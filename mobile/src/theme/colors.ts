@@ -1,4 +1,10 @@
 export const Colors = {
+  // Vitlojas Brand Identity Palette
+  brandObsidian: '#0b0f17',
+  brandNeon: '#ccff00',
+  brandWhite: '#ffffff',
+  brandNeonDark: '#99cc00',
+
   primary: '#0284c7',
   primaryHover: '#0369a1',
   primaryLight: '#e0f2fe',

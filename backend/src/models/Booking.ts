@@ -1,11 +1,32 @@
 import mongoose, { Schema, Document } from 'mongoose';
-import { BookingSource, ServiceMode, EngagementType, BookingStatus } from '../constants/enums';
+import { BookingSource, ServiceMode, EngagementType, BookingStatus, BookingPlan } from '../constants/enums';
 
 export enum PlanStatus {
   ACTIVE = 'ACTIVE',
   PAUSED = 'PAUSED',
   COMPLETED = 'COMPLETED',
   CANCELLED = 'CANCELLED',
+}
+
+export interface IPricingRules {
+  plan: 'SINGLE' | 'WEEKLY' | 'MONTHLY';
+  serviceCategory: string;
+  customerPricePerVisit: number;
+  platformCommissionPerVisit: number;
+  providerEarningPerVisit: number;
+  discountPercent: number;
+  discountAmountPerVisit: number;
+  scheduledVisitsCount: number;
+  totalPlanPrice: number;
+  totalPlatformCommission?: number;
+  totalProviderEarnings?: number;
+  couponCode?: string;
+  couponDiscount?: number;
+  couponAllocation?: 'CAREPULSE' | 'PROVIDER' | 'PROPORTIONAL';
+  pricingVersion?: number;
+  startDate?: string;
+  endDate?: string;
+  rulesAppliedAt?: Date;
 }
 
 export interface IStatusHistoryItem {
@@ -26,12 +47,31 @@ export interface IRecurringConfig {
   totalSessionsExpected?: number;
 }
 
+export interface ILiveCoordinate {
+  latitude: number;
+  longitude: number;
+  accuracy?: number;
+  heading?: number;
+  speed?: number;
+  updatedAt: Date;
+}
+
+export interface ILiveTracking {
+  providerLocation?: ILiveCoordinate;
+  customerLocation?: ILiveCoordinate;
+  distanceMeters?: number;
+  distanceFormatted?: string;
+  isSharingActive: boolean;
+  lastActiveAt?: Date;
+}
+
 export interface IBooking extends Document {
   bookingNumber: string;
   bookingSource: BookingSource;
   createdById: mongoose.Types.ObjectId;
 
   customerId: mongoose.Types.ObjectId;
+  customerCarePulseId?: string;
   customerDetails: {
     name: string;
     phone: string;
@@ -39,6 +79,7 @@ export interface IBooking extends Document {
   };
 
   providerId?: mongoose.Types.ObjectId;
+  providerCarePulseId?: string;
   assignedProviderId?: mongoose.Types.ObjectId;
   clinicId?: mongoose.Types.ObjectId;
   labId?: mongoose.Types.ObjectId;
@@ -47,6 +88,16 @@ export interface IBooking extends Document {
   serviceId: mongoose.Types.ObjectId;
   serviceMode: ServiceMode;
   engagementType: EngagementType;
+
+  // Patient Gender Selection & Safe Provider Matching
+  bookingFor?: 'SELF' | 'SOMEONE_ELSE';
+  patientType?: 'MALE' | 'FEMALE' | 'CHILD';
+  preferredProviderGender?: 'MALE' | 'FEMALE' | 'NO_PREFERENCE';
+
+  // Booking Plan (Single, Weekly, Monthly)
+  bookingPlan?: BookingPlan;
+  planType?: 'SINGLE' | 'WEEKLY' | 'MONTHLY';
+  pricingRules?: IPricingRules;
 
   // Recurring Parent / Child Architecture
   isRecurringParent?: boolean;
@@ -85,6 +136,26 @@ export interface IBooking extends Document {
     homeCollectionFee: number;
     discountFee: number;
     totalAmount: number;
+    perVisitPrice?: number;
+    scheduledVisitsCount?: number;
+    discountPercent?: number;
+    platformFee?: number;
+    platformCommission?: number;
+    providerAmount?: number;
+    commissionType?: 'PERCENTAGE' | 'FIXED';
+    commissionRate?: number;
+    commissionFixedAmount?: number;
+    couponCode?: string;
+    couponDiscount?: number;
+    couponAllocation?: 'CAREPULSE' | 'PROVIDER' | 'PROPORTIONAL';
+    pricingVersion?: number;
+  };
+
+  rescheduledFrom?: {
+    bookingDate: string;
+    timeSlot: { startTime: string; endTime: string };
+    rescheduledAt: Date;
+    reason?: string;
   };
 
   nearbyProviderCount?: number;
@@ -105,8 +176,21 @@ export interface IBooking extends Document {
   gatewayPaymentId?: string;
   paidAt?: Date;
 
+  liveTracking?: ILiveTracking;
+
   status: BookingStatus;
   statusHistory: IStatusHistoryItem[];
+  hasReview?: boolean;
+  reviewId?: mongoose.Types.ObjectId;
+  rebookedFromBookingId?: mongoose.Types.ObjectId;
+  rejectedAt?: Date;
+  rejectionReason?: string;
+  rejectedBy?: mongoose.Types.ObjectId;
+  cancellationReason?: string;
+  cancelledAt?: Date;
+  cancelledBy?: mongoose.Types.ObjectId;
+  cancelledByRole?: 'CUSTOMER' | 'PROVIDER' | 'ADMIN';
+  pushNotificationDispatchedAt?: Date;
   notes?: string;
   createdAt: Date;
   updatedAt: Date;
@@ -133,6 +217,7 @@ const BookingSchema: Schema = new Schema(
     createdById: { type: Schema.Types.ObjectId, ref: 'User', required: true },
 
     customerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    customerCarePulseId: { type: String, index: true, trim: true },
     customerDetails: {
       name: { type: String, required: true },
       phone: { type: String, required: true },
@@ -140,6 +225,7 @@ const BookingSchema: Schema = new Schema(
     },
 
     providerId: { type: Schema.Types.ObjectId, ref: 'User', index: true },
+    providerCarePulseId: { type: String, index: true, trim: true },
     assignedProviderId: { type: Schema.Types.ObjectId, ref: 'User', index: true },
     clinicId: { type: Schema.Types.ObjectId, ref: 'User', index: true },
     labId: { type: Schema.Types.ObjectId, ref: 'User', index: true },
@@ -148,6 +234,50 @@ const BookingSchema: Schema = new Schema(
     serviceId: { type: Schema.Types.ObjectId, ref: 'Service', required: true },
     serviceMode: { type: String, enum: Object.values(ServiceMode), required: true },
     engagementType: { type: String, enum: Object.values(EngagementType), default: EngagementType.ONE_TIME },
+
+    // Patient Gender Selection & Safe Provider Matching
+    bookingFor: {
+      type: String,
+      enum: ['SELF', 'SOMEONE_ELSE'],
+      required: false,
+      index: true,
+    },
+    patientType: {
+      type: String,
+      enum: ['MALE', 'FEMALE', 'CHILD'],
+      required: false,
+      index: true,
+    },
+    preferredProviderGender: {
+      type: String,
+      enum: ['MALE', 'FEMALE', 'NO_PREFERENCE'],
+      required: false,
+      index: true,
+    },
+
+    // Booking Plan (Single, Weekly, Monthly)
+    bookingPlan: { type: String, enum: ['SINGLE', 'WEEKLY', 'MONTHLY'], default: 'SINGLE', index: true },
+    planType: { type: String, enum: ['SINGLE', 'WEEKLY', 'MONTHLY'], default: 'SINGLE' },
+    pricingRules: {
+      plan: { type: String, enum: ['SINGLE', 'WEEKLY', 'MONTHLY'], default: 'SINGLE' },
+      serviceCategory: { type: String },
+      customerPricePerVisit: { type: Number },
+      platformCommissionPerVisit: { type: Number },
+      providerEarningPerVisit: { type: Number },
+      discountPercent: { type: Number, default: 0 },
+      discountAmountPerVisit: { type: Number, default: 0 },
+      scheduledVisitsCount: { type: Number, default: 1 },
+      totalPlanPrice: { type: Number },
+      totalPlatformCommission: { type: Number },
+      totalProviderEarnings: { type: Number },
+      couponCode: { type: String },
+      couponDiscount: { type: Number, default: 0 },
+      couponAllocation: { type: String, enum: ['CAREPULSE', 'PROVIDER', 'PROPORTIONAL'], default: 'CAREPULSE' },
+      pricingVersion: { type: Number, default: 1 },
+      startDate: { type: String },
+      endDate: { type: String },
+      rulesAppliedAt: { type: Date, default: Date.now },
+    },
 
     // Recurring Parent / Child session relationship
     isRecurringParent: { type: Boolean, default: false, index: true },
@@ -186,6 +316,29 @@ const BookingSchema: Schema = new Schema(
       homeCollectionFee: { type: Number, default: 0 },
       discountFee: { type: Number, default: 0 },
       totalAmount: { type: Number, required: true },
+      perVisitPrice: { type: Number },
+      scheduledVisitsCount: { type: Number, default: 1 },
+      discountPercent: { type: Number, default: 0 },
+      platformFee: { type: Number, default: 0 },
+      platformCommission: { type: Number, default: 0 },
+      providerAmount: { type: Number, default: 0 },
+      commissionType: { type: String, enum: ['PERCENTAGE', 'FIXED'], default: 'PERCENTAGE' },
+      commissionRate: { type: Number, default: 0 },
+      commissionFixedAmount: { type: Number, default: 0 },
+      couponCode: { type: String },
+      couponDiscount: { type: Number, default: 0 },
+      couponAllocation: { type: String, enum: ['CAREPULSE', 'PROVIDER', 'PROPORTIONAL'], default: 'CAREPULSE' },
+      pricingVersion: { type: Number, default: 1 },
+    },
+
+    rescheduledFrom: {
+      bookingDate: { type: String },
+      timeSlot: {
+        startTime: { type: String },
+        endTime: { type: String },
+      },
+      rescheduledAt: { type: Date },
+      reason: { type: String },
     },
 
     nearbyProviderCount: { type: Number, default: 0 },
@@ -208,7 +361,34 @@ const BookingSchema: Schema = new Schema(
     gatewayPaymentId: { type: String },
     paidAt: { type: Date },
 
+    liveTracking: {
+      providerLocation: {
+        latitude: { type: Number },
+        longitude: { type: Number },
+        accuracy: { type: Number },
+        heading: { type: Number },
+        speed: { type: Number },
+        updatedAt: { type: Date },
+      },
+      customerLocation: {
+        latitude: { type: Number },
+        longitude: { type: Number },
+        accuracy: { type: Number },
+        updatedAt: { type: Date },
+      },
+      distanceMeters: { type: Number },
+      distanceFormatted: { type: String },
+      isSharingActive: { type: Boolean, default: false },
+      lastActiveAt: { type: Date },
+    },
+
     status: { type: String, enum: Object.values(BookingStatus), default: BookingStatus.REQUESTED, index: true },
+    hasReview: { type: Boolean, default: false, index: true },
+    reviewId: { type: Schema.Types.ObjectId, ref: 'Review' },
+    rebookedFromBookingId: { type: Schema.Types.ObjectId, ref: 'Booking', index: true },
+    rejectedAt: { type: Date },
+    rejectionReason: { type: String },
+    rejectedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     statusHistory: [
       {
         status: { type: String, enum: Object.values(BookingStatus), required: true },
@@ -217,6 +397,11 @@ const BookingSchema: Schema = new Schema(
         notes: { type: String },
       },
     ],
+    cancellationReason: { type: String },
+    cancelledAt: { type: Date },
+    cancelledBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    cancelledByRole: { type: String, enum: ['CUSTOMER', 'PROVIDER', 'ADMIN'] },
+    pushNotificationDispatchedAt: { type: Date },
     notes: { type: String },
   },
   { timestamps: true }

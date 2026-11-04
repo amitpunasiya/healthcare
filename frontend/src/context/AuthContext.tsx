@@ -1,28 +1,21 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import {
-  signInWithPopup,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  signOut as firebaseSignOut,
-  onAuthStateChanged,
-  User as FirebaseUser,
-} from 'firebase/auth';
-import { auth, googleProvider, githubProvider } from '../config/firebase';
 import api from '../api/client';
 import { User } from '../types';
 
 interface AuthContextType {
   user: User | null;
   token: string | null;
-  firebaseUser: FirebaseUser | null;
   loading: boolean;
   login: (token: string, user: User) => void;
   logout: () => Promise<void>;
-  loginWithGoogle: () => Promise<void>;
-  loginWithGitHub: () => Promise<void>;
-  signInWithEmail: (email: string, pass: string) => Promise<void>;
-  signUpWithEmail: (email: string, pass: string, metadata?: any) => Promise<void>;
+  sendLoginOtp: (phone: string) => Promise<{ success: boolean; message: string; devOtp?: string; requiresAccountSelection?: boolean; accounts?: any[] }>;
+  verifyLoginOtp: (phone: string, otp?: string, accountId?: string, accountSelectionToken?: string) => Promise<{ success: boolean; token?: string; user?: User; message: string; requiresAccountSelection?: boolean; accountSelectionToken?: string; accounts?: any[] }>;
+  sendRegisterPhoneOtp: (phone: string) => Promise<{ success: boolean; message: string; devOtp?: string }>;
+  verifyRegisterPhoneOtp: (phone: string, otp: string) => Promise<{ success: boolean; message: string; phoneVerificationToken: string }>;
+  sendRegisterEmailOtp: (email: string) => Promise<{ success: boolean; message: string; devOtp?: string }>;
+  verifyRegisterEmailOtp: (email: string, otp: string) => Promise<{ success: boolean; message: string; emailVerificationToken: string }>;
   refreshUser: () => Promise<void>;
+  updateUser: (updatedFields: Partial<User>) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -37,46 +30,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   });
   const [token, setToken] = useState<string | null>(() => localStorage.getItem('token'));
-  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
-
-  // Sync token and load user profile from backend
-  const syncBackendSession = async (idToken: string, fUser?: FirebaseUser | null, extraData?: any) => {
-    try {
-      localStorage.setItem('token', idToken);
-      setToken(idToken);
-
-      const syncRes = await api.post(
-        '/webhooks/sync-session',
-        {
-          fullName: extraData?.fullName || fUser?.displayName || '',
-          phone: extraData?.phone || fUser?.phoneNumber || '',
-          role: extraData?.role || 'CUSTOMER',
-        },
-        {
-          headers: { Authorization: `Bearer ${idToken}` },
-        }
-      );
-
-      if (syncRes.data.success && syncRes.data.user) {
-        setUser(syncRes.data.user);
-        localStorage.setItem('user', JSON.stringify(syncRes.data.user));
-      }
-    } catch (err) {
-      console.warn('[AUTH SYNC] Backend sync fallback to /auth/me');
-      try {
-        const meRes = await api.get('/auth/me', {
-          headers: { Authorization: `Bearer ${idToken}` },
-        });
-        if (meRes.data.success && meRes.data.user) {
-          setUser(meRes.data.user);
-          localStorage.setItem('user', JSON.stringify(meRes.data.user));
-        }
-      } catch (meErr) {
-        console.error('[AUTH ERROR] Could not fetch profile:', meErr);
-      }
-    }
-  };
 
   const fetchCurrentUser = async () => {
     const currentToken = localStorage.getItem('token');
@@ -101,119 +55,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  // Listen to Firebase auth state transitions & handle backend JWT persistence
   useEffect(() => {
-    let isSubscribed = true;
+    fetchCurrentUser();
 
-    // Listen to global unauthorized events (e.g. from axios 401 interceptor)
     const handleUnauthorized = () => {
       logout();
     };
     window.addEventListener('auth:unauthorized', handleUnauthorized);
-
-    if (!auth) {
-      // If Firebase config is omitted in local dev, fallback to stored token
-      fetchCurrentUser();
-      return () => {
-        isSubscribed = false;
-        window.removeEventListener('auth:unauthorized', handleUnauthorized);
-      };
-    }
-
-    const unsubscribe = onAuthStateChanged(auth, async (currentFirebaseUser) => {
-      if (!isSubscribed) return;
-      setFirebaseUser(currentFirebaseUser);
-
-      if (currentFirebaseUser) {
-        try {
-          const idToken = await currentFirebaseUser.getIdToken();
-          await syncBackendSession(idToken, currentFirebaseUser);
-        } catch (error) {
-          console.error('[Firebase Auth] Error retrieving ID token:', error);
-        } finally {
-          if (isSubscribed) setLoading(false);
-        }
-      } else {
-        // Firebase user is null; check for stored backend JWT session
-        const storedToken = localStorage.getItem('token');
-        if (storedToken) {
-          try {
-            const res = await api.get('/auth/me');
-            if (isSubscribed && res.data.success && res.data.user) {
-              setUser(res.data.user);
-              localStorage.setItem('user', JSON.stringify(res.data.user));
-            }
-          } catch (err: any) {
-            if (err?.response?.status === 401 || err?.response?.status === 403) {
-              if (isSubscribed) await logout();
-            }
-          } finally {
-            if (isSubscribed) setLoading(false);
-          }
-        } else {
-          if (isSubscribed) {
-            setUser(null);
-            setToken(null);
-            setLoading(false);
-          }
-        }
-      }
-    });
-
     return () => {
-      isSubscribed = false;
-      unsubscribe();
       window.removeEventListener('auth:unauthorized', handleUnauthorized);
     };
   }, []);
-
-  const loginWithGoogle = async () => {
-    if (!auth) throw new Error('Firebase Auth is not configured');
-    setLoading(true);
-    try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      const idToken = await cred.user.getIdToken();
-      await syncBackendSession(idToken, cred.user);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const loginWithGitHub = async () => {
-    if (!auth) throw new Error('Firebase Auth is not configured');
-    setLoading(true);
-    try {
-      const cred = await signInWithPopup(auth, githubProvider);
-      const idToken = await cred.user.getIdToken();
-      await syncBackendSession(idToken, cred.user);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const signInWithEmail = async (email: string, pass: string) => {
-    if (!auth) throw new Error('Firebase Auth is not configured');
-    setLoading(true);
-    try {
-      const cred = await signInWithEmailAndPassword(auth, email, pass);
-      const idToken = await cred.user.getIdToken();
-      await syncBackendSession(idToken, cred.user);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const signUpWithEmail = async (email: string, pass: string, metadata?: any) => {
-    if (!auth) throw new Error('Firebase Auth is not configured');
-    setLoading(true);
-    try {
-      const cred = await createUserWithEmailAndPassword(auth, email, pass);
-      const idToken = await cred.user.getIdToken();
-      await syncBackendSession(idToken, cred.user, metadata);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const login = (newToken: string, newUser: User) => {
     localStorage.setItem('token', newToken);
@@ -223,20 +75,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = async () => {
-    try {
-      if (auth && auth.currentUser) {
-        await firebaseSignOut(auth);
-      }
-    } catch (err) {
-      console.warn('[Firebase Auth] Logout notice:', err);
-    } finally {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
-      sessionStorage.removeItem('pending_booking_state');
-      setToken(null);
-      setUser(null);
-      setFirebaseUser(null);
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
+    sessionStorage.removeItem('pending_booking_state');
+    setToken(null);
+    setUser(null);
+  };
+
+  const sendLoginOtp = async (phone: string) => {
+    const res = await api.post('/auth/login/send-otp', { phone });
+    return res.data;
+  };
+
+  const verifyLoginOtp = async (phone: string, otp?: string, accountId?: string, accountSelectionToken?: string) => {
+    const res = await api.post('/auth/login/verify-otp', { phone, otp, accountId, accountSelectionToken });
+    if (res.data.success && res.data.token && res.data.user) {
+      login(res.data.token, res.data.user);
     }
+    return res.data;
+  };
+
+  const sendRegisterPhoneOtp = async (phone: string) => {
+    const res = await api.post('/auth/register/send-phone-otp', { phone });
+    return res.data;
+  };
+
+  const verifyRegisterPhoneOtp = async (phone: string, otp: string) => {
+    const res = await api.post('/auth/register/verify-phone-otp', { phone, otp });
+    return res.data;
+  };
+
+  const sendRegisterEmailOtp = async (email: string) => {
+    const res = await api.post('/auth/register/send-email-otp', { email });
+    return res.data;
+  };
+
+  const verifyRegisterEmailOtp = async (email: string, otp: string) => {
+    const res = await api.post('/auth/register/verify-email-otp', { email, otp });
+    return res.data;
+  };
+
+  const updateUser = (updatedFields: Partial<User>) => {
+    setUser((prev) => {
+      if (!prev) return null;
+      const merged = { ...prev, ...updatedFields };
+      localStorage.setItem('user', JSON.stringify(merged));
+      return merged;
+    });
   };
 
   return (
@@ -244,15 +129,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       value={{
         user,
         token,
-        firebaseUser,
         loading,
         login,
         logout,
-        loginWithGoogle,
-        loginWithGitHub,
-        signInWithEmail,
-        signUpWithEmail,
+        sendLoginOtp,
+        verifyLoginOtp,
+        sendRegisterPhoneOtp,
+        verifyRegisterPhoneOtp,
+        sendRegisterEmailOtp,
+        verifyRegisterEmailOtp,
         refreshUser: fetchCurrentUser,
+        updateUser,
       }}
     >
       {children}

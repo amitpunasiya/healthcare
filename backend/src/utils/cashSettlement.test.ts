@@ -1,4 +1,5 @@
 import { BookingStatus, PaymentStatus, PaymentMethod, PlatformSettlementStatus } from '../constants/enums';
+import { calculateCommission } from './commissionCalculator';
 
 let testsPassed = 0;
 let testsFailed = 0;
@@ -18,10 +19,11 @@ console.log(' RUNNING CASH PAYMENT & PLATFORM PAYABLE TEST SUITE            ');
 console.log('===============================================================\n');
 
 // Mock helper to calculate cash settlement fields
-function calculateCashSettlement(booking: any, paymentMethod: string) {
+function calculateCashSettlement(booking: any, paymentMethod: string, category: string = 'ELDER_CARE') {
   const grossAmount = booking.pricing?.totalAmount || 0;
-  const platformFee = Math.round(grossAmount * 0.2); // 20% platform fee
-  const netEarning = grossAmount - platformFee;
+  const comm = calculateCommission(booking.category || category, grossAmount);
+  const platformFee = comm.platformCommission;
+  const netEarning = comm.providerAmount;
 
   const isEligible = (booking.status === BookingStatus.COMPLETED || booking.status === BookingStatus.PAID) &&
                      (booking.paymentStatus === PaymentStatus.PAID || booking.status === BookingStatus.PAID);
@@ -41,6 +43,7 @@ function calculateCashSettlement(booking: any, paymentMethod: string) {
     platformSettlementStatus,
     isEligible,
     isCash,
+    commissionType: comm.commissionType,
   };
 }
 
@@ -194,13 +197,38 @@ const sep15Filter = cashList.filter(c => c.date === '2026-09-15');
 assert(sep15Filter.length === 1 && sep15Filter[0].amount === 200, 'Date filter returns only 2026-09-15 cash payable (₹200)');
 
 // -------------------------------------------------------------
-// Test 13: Duplicate platform payable prevention on reload
+// Test 14: Category-wise Cash Booking: Physiotherapy ₹450 -> ₹50 platform payable
 // -------------------------------------------------------------
-console.log('\nTest 13: Duplicate settlement prevention');
-const settlementMap = new Map<string, any>();
-settlementMap.set('b_cash_1', res1);
-settlementMap.set('b_cash_1', res1); // duplicate insertion attempt
-assert(settlementMap.size === 1, 'Map lookup prevents duplicate settlement entries');
+console.log('\nTest 14: Physiotherapy cash booking ₹450');
+const physioCashBooking = {
+  _id: 'b_cash_physio',
+  category: 'PHYSIOTHERAPY',
+  status: BookingStatus.PAID,
+  paymentStatus: PaymentStatus.PAID,
+  pricing: { totalAmount: 450 },
+};
+const resPhysioCash = calculateCashSettlement(physioCashBooking, PaymentMethod.CASH);
+assert(resPhysioCash.grossAmount === 450, 'Physio gross is ₹450');
+assert(resPhysioCash.platformPayableAmount === 50, 'Physio platform payable is fixed ₹50');
+assert(resPhysioCash.netEarning === 400, 'Physio net provider earning is ₹400');
+assert(resPhysioCash.commissionType === 'FIXED', 'Physio commission type is FIXED');
+
+// -------------------------------------------------------------
+// Test 15: Category-wise Cash Booking: Occupational Therapy ₹450 -> ₹50 platform payable
+// -------------------------------------------------------------
+console.log('\nTest 15: Occupational Therapy cash booking ₹450');
+const otCashBooking = {
+  _id: 'b_cash_ot',
+  category: 'OCCUPATIONAL_THERAPY',
+  status: BookingStatus.PAID,
+  paymentStatus: PaymentStatus.PAID,
+  pricing: { totalAmount: 450 },
+};
+const resOTCash = calculateCashSettlement(otCashBooking, PaymentMethod.CASH);
+assert(resOTCash.grossAmount === 450, 'OT gross is ₹450');
+assert(resOTCash.platformPayableAmount === 50, 'OT platform payable is fixed ₹50');
+assert(resOTCash.netEarning === 400, 'OT net provider earning is ₹400');
+assert(resOTCash.commissionType === 'FIXED', 'OT commission type is FIXED');
 
 console.log(`\n===============================================================`);
 console.log(` TEST RESULTS: ${testsPassed} Passed, ${testsFailed} Failed`);
@@ -209,3 +237,4 @@ console.log(`===============================================================\n`)
 if (testsFailed > 0) {
   process.exit(1);
 }
+

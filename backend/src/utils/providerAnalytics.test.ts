@@ -1,4 +1,5 @@
 import { BookingStatus, PaymentStatus } from '../constants/enums';
+import { calculateCommission } from './commissionCalculator';
 
 let testsPassed = 0;
 let testsFailed = 0;
@@ -20,8 +21,9 @@ console.log('===============================================================\n')
 // Mock helper function simulating backend getBookingEarningDetails
 function calculateBookingEarnings(booking: any) {
   const grossAmount = booking.pricing?.totalAmount || 0;
-  const platformFee = Math.round(grossAmount * 0.2); // 20% platform fee
-  const netEarning = grossAmount - platformFee; // 80% net provider earning
+  const comm = calculateCommission(booking.category || 'ELDER_CARE', grossAmount);
+  const platformFee = comm.platformCommission;
+  const netEarning = comm.providerAmount;
 
   const isEligible = (booking.status === BookingStatus.COMPLETED || booking.status === BookingStatus.PAID) &&
                      (booking.paymentStatus === PaymentStatus.PAID || booking.status === BookingStatus.PAID);
@@ -31,6 +33,7 @@ function calculateBookingEarnings(booking: any) {
     platformFee,
     netEarning: isEligible ? netEarning : 0,
     isEligible,
+    commissionType: comm.commissionType,
   };
 }
 

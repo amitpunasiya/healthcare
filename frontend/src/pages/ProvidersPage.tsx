@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import { ProviderProfile, ServiceCategory } from '../types';
+import { formatProviderName, formatCategoryName } from '../utils/nameUtils';
 import { Search, MapPin, CheckCircle2, ShieldCheck, Home, Building2, Calendar, ArrowRight } from 'lucide-react';
 
 export const ProvidersPage: React.FC = () => {
@@ -104,7 +105,7 @@ export const ProvidersPage: React.FC = () => {
             <select value={selectedCatId} onChange={(e) => setSelectedCatId(e.target.value)} className="form-select">
               <option value="">All Categories</option>
               {categories.map((c) => (
-                <option key={c._id} value={c._id}>{c.name}</option>
+                <option key={c._id} value={c._id}>{formatCategoryName(c.name)}</option>
               ))}
             </select>
           </div>
@@ -143,15 +144,15 @@ export const ProvidersPage: React.FC = () => {
               <div>
                 <div style={{ display: 'flex', gap: '1rem', alignItems: 'flex-start', marginBottom: '1rem' }}>
                   <div style={{ width: '64px', height: '64px', borderRadius: '50%', background: 'linear-gradient(135deg, #0284c7 0%, #0d9488 100%)', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.5rem', fontWeight: 800, flexShrink: 0 }}>
-                    {p.fullName.charAt(0)}
+                    {formatProviderName(p.fullName).charAt(0)}
                   </div>
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                      <h3 style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-main)' }}>{p.fullName}</h3>
+                      <h3 style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-main)' }}>{formatProviderName(p.fullName)}</h3>
                       <CheckCircle2 size={18} color="#10b981" />
                     </div>
                     <p style={{ color: 'var(--primary)', fontSize: '0.85rem', fontWeight: 600 }}>
-                      {p.category?.name || 'Healthcare Specialist'}
+                      {formatCategoryName(p.category?.name)}
                     </p>
                     <p style={{ color: 'var(--text-muted)', fontSize: '0.825rem' }}>
                       {p.qualification} • {p.experienceYears} Years Exp

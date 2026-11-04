@@ -3,8 +3,11 @@ import { useParams, useSearchParams, useNavigate, useLocation, Link } from 'reac
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { ServiceCategory, Service, ServiceMode, EngagementType, ProviderProfile, ClinicProfile, LabProfile } from '../types';
+import { formatProviderName, formatCategoryName } from '../utils/nameUtils';
 import { INDIAN_STATES_AND_UTS, parseNominatimAddress, reverseGeocodeLocation, buildReadableAddress, calculateHaversineDistance, lookupIndianPincode } from '../utils/location';
 import { LocationMap } from '../components/LocationMap';
+import { ProviderCard } from '../components/ProviderCard';
+import { ProviderProfileModal, ProviderModalData } from '../components/ProviderProfileModal';
 import { Calendar, Clock, MapPin, Check, ArrowLeft, ArrowRight, Home, Building2, FlaskConical, AlertCircle, Search, Navigation, Edit2, ShieldCheck, Activity, HeartHandshake, UserCheck, RefreshCw, Lock, LogIn, X } from 'lucide-react';
 
 const DEFAULT_CATEGORIES: ServiceCategory[] = [
@@ -77,7 +80,8 @@ const DEFAULT_SERVICES: Service[] = [
 export const deduplicateCategories = (cats: ServiceCategory[]): ServiceCategory[] => {
   const seen = new Set<string>();
   return cats.filter((cat) => {
-    const key = (cat.slug || cat.name).toLowerCase().replace(/s$/, '').replace(/[^a-z0-9]/g, '');
+    const clean = formatCategoryName(cat.name);
+    const key = clean.toLowerCase().replace(/s$/, '').replace(/[^a-z0-9]/g, '');
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -125,8 +129,43 @@ export const BookingWizardPage: React.FC = () => {
   const [selectedClinicId, setSelectedClinicId] = useState<string>(queryClinicId);
   const [selectedLabId, setSelectedLabId] = useState<string>(queryLabId);
 
+  // Previously Booked Providers State
+  const [previousProviders, setPreviousProviders] = useState<any[]>([]);
+  const [loadingPreviousProviders, setLoadingPreviousProviders] = useState<boolean>(false);
+  const [viewingProfileProvider, setViewingProfileProvider] = useState<ProviderModalData | null>(null);
+
+  // Booking For (Myself vs Someone Else) and Patient Gender Selection State
+  const [bookingFor, setBookingFor] = useState<'SELF' | 'SOMEONE_ELSE' | null>(
+    (location.state as any)?.bookingFor || null
+  );
+  const [patientType, setPatientType] = useState<'MALE' | 'FEMALE' | 'CHILD' | null>(
+    (location.state as any)?.patientType || null
+  );
+  const [preferredProviderGender, setPreferredProviderGender] = useState<'MALE' | 'FEMALE' | 'NO_PREFERENCE'>(
+    (location.state as any)?.preferredProviderGender || 'NO_PREFERENCE'
+  );
+  const [showPreferenceChangeModal, setShowPreferenceChangeModal] = useState<boolean>(false);
+
+  const handleSelectPatientType = (type: 'MALE' | 'FEMALE' | 'CHILD') => {
+    setPatientType(type);
+    if (requiresGenderMatching) {
+      if (type === 'MALE') {
+        setPreferredProviderGender('MALE');
+      } else if (type === 'FEMALE') {
+        setPreferredProviderGender('FEMALE');
+      } else if (type === 'CHILD') {
+        // Guardian selects provider gender preference; default to NO_PREFERENCE
+        setPreferredProviderGender('NO_PREFERENCE');
+      }
+    } else {
+      setPreferredProviderGender('NO_PREFERENCE');
+    }
+  };
+
   // Schedule & Slot State
   const [engagementType, setEngagementType] = useState<EngagementType>('ONE_TIME');
+  const [bookingPlan, setBookingPlan] = useState<'SINGLE' | 'WEEKLY' | 'MONTHLY'>('SINGLE');
+  const [planScheduleType, setPlanScheduleType] = useState<'WEEKDAYS' | 'ALL_DAYS'>('WEEKDAYS');
   const [bookingDate, setBookingDate] = useState<string>(new Date().toISOString().slice(0, 10));
   const [availableSlots, setAvailableSlots] = useState<{ startTime: string; endTime: string }[]>([]);
   const [selectedSlot, setSelectedSlot] = useState<{ startTime: string; endTime: string } | null>(null);
@@ -232,6 +271,9 @@ export const BookingWizardPage: React.FC = () => {
         if (parsed.state) setState(parsed.state);
         if (parsed.pincode) setPincode(parsed.pincode);
         if (parsed.userCoords) setUserCoords(parsed.userCoords);
+        if (parsed.bookingFor) setBookingFor(parsed.bookingFor);
+        if (parsed.patientType) setPatientType(parsed.patientType);
+        if (parsed.preferredProviderGender) setPreferredProviderGender(parsed.preferredProviderGender);
         if (parsed.selectedProviderId) setSelectedProviderId(parsed.selectedProviderId);
         if (parsed.engagementType) setEngagementType(parsed.engagementType);
         if (parsed.bookingDate) setBookingDate(parsed.bookingDate);
@@ -249,6 +291,36 @@ export const BookingWizardPage: React.FC = () => {
       }
     }
   }, [user]);
+
+  // Fetch previously booked providers for relevant category when entering provider selection
+  useEffect(() => {
+    if (user && (user.role === 'CUSTOMER' || (user.role as string) === 'customer' || !user.role) && step === 5) {
+      const fetchPrevious = async () => {
+        setLoadingPreviousProviders(true);
+        try {
+          const res = await api.get('/bookings/previously-booked-providers', {
+            params: {
+              categoryId: selectedCategoryId,
+              serviceId: selectedServiceId,
+              ...(preferredProviderGender ? { preferredProviderGender } : {}),
+              ...(patientType ? { patientType } : {}),
+              ...(userCoords ? { latitude: userCoords.latitude, longitude: userCoords.longitude } : {}),
+            },
+          });
+          if (res.data?.success && Array.isArray(res.data.providers)) {
+            setPreviousProviders(res.data.providers);
+          } else {
+            setPreviousProviders([]);
+          }
+        } catch (e) {
+          setPreviousProviders([]);
+        } finally {
+          setLoadingPreviousProviders(false);
+        }
+      };
+      fetchPrevious();
+    }
+  }, [step, selectedCategoryId, selectedServiceId, user, userCoords, preferredProviderGender, patientType]);
 
   // Fetch catalog data from backend API
   const fetchCatalog = useCallback(async () => {
@@ -576,6 +648,9 @@ const DEFAULT_FALLBACK_SLOTS = [
         state,
         pincode,
         userCoords,
+        bookingFor,
+        patientType,
+        preferredProviderGender,
         selectedProviderId,
         engagementType,
         bookingDate,
@@ -624,6 +699,21 @@ const DEFAULT_FALLBACK_SLOTS = [
         engagementType,
         providerId: finalProviderId,
         labId: finalLabId,
+        bookingFor: bookingFor || undefined,
+        patientType: patientType || undefined,
+        preferredProviderGender: requiresGenderMatching ? (preferredProviderGender || undefined) : undefined,
+        bookingPlan: planInfo.effectivePlan,
+        scheduledDates: planInfo.scheduledDates,
+        scheduledVisitsCount: planInfo.visitCount,
+        recurringConfig: planInfo.effectivePlan !== 'SINGLE' ? {
+          frequency: 'WEEKLY',
+          startDate: bookingDate,
+          endDate: planInfo.endDate,
+          durationWeeks: planInfo.effectivePlan === 'WEEKLY' ? 1 : 4,
+          daysOfWeek: planScheduleType === 'WEEKDAYS' ? [1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6],
+          preferredTimeSlot: selectedSlot,
+          totalSessionsExpected: planInfo.visitCount,
+        } : undefined,
         bookingDate,
         timeSlot: selectedSlot,
         serviceAddress: {
@@ -791,10 +881,133 @@ const DEFAULT_FALLBACK_SLOTS = [
     })
     .sort((a, b) => a.distance - b.distance);
 
-  const basePrice = selectedService?.basePrice || 0;
+  // Lab Test Exception & Safe Gender Matching Flag
+  const selectedCatSlug = (selectedCategory?.slug || (typeof selectedService?.categoryId === 'object' ? selectedService.categoryId.slug : '') || '').toLowerCase();
+  const selectedCatName = (selectedCategory?.name || (typeof selectedService?.categoryId === 'object' ? selectedService.categoryId.name : '') || '').toLowerCase();
+  const isLabCategory = selectedCatSlug.includes('lab') || selectedCatName.includes('lab');
   const isHomeLabTest = (serviceMode === 'LAB_VISIT' && labVisitSubMode === 'HOME_COLLECTION') || (serviceMode === 'HOME_VISIT' && selectedService?.categoryId && (typeof selectedService.categoryId === 'object' ? selectedService.categoryId.slug === 'lab-tests' : false));
-  const homeFee = isHomeLabTest ? 150 : 0;
-  const totalAmount = basePrice + homeFee;
+
+  // Dynamic Pricing & Plan Schedule Resolver
+  const planInfo = React.useMemo(() => {
+    let catKey: 'PHYSIOTHERAPY' | 'OCCUPATIONAL_THERAPY' | 'ELDER_CARE' | 'LAB_TEST' = 'PHYSIOTHERAPY';
+    if (selectedCatSlug.includes('occupational') || selectedCatName.includes('occupational') || selectedCatSlug.includes('ot')) {
+      catKey = 'OCCUPATIONAL_THERAPY';
+    } else if (selectedCatSlug.includes('elder') || selectedCatName.includes('elder') || selectedCatSlug.includes('adult')) {
+      catKey = 'ELDER_CARE';
+    } else if (isLabCategory) {
+      catKey = 'LAB_TEST';
+    }
+
+    const effectivePlan = isLabCategory ? 'SINGLE' : bookingPlan;
+    const baseP = selectedService?.basePrice || (catKey === 'PHYSIOTHERAPY' ? 450 : catKey === 'OCCUPATIONAL_THERAPY' ? 550 : 1100);
+
+    // Dynamic Scheduled Dates Generator
+    const dates: string[] = [];
+    const startDateObj = new Date(bookingDate || new Date().toISOString().slice(0, 10));
+
+    if (effectivePlan === 'SINGLE') {
+      dates.push(bookingDate);
+    } else {
+      const weeks = effectivePlan === 'WEEKLY' ? 1 : 4;
+      const totalDays = weeks * 7;
+      const cur = new Date(startDateObj);
+      for (let i = 0; i < totalDays; i++) {
+        const day = cur.getDay(); // 0 is Sun, 6 is Sat
+        const dStr = cur.toISOString().slice(0, 10);
+        if (planScheduleType === 'ALL_DAYS') {
+          dates.push(dStr);
+        } else {
+          // WEEKDAYS: Mon-Fri (1, 2, 3, 4, 5)
+          if (day >= 1 && day <= 5) {
+            dates.push(dStr);
+          }
+        }
+        cur.setDate(cur.getDate() + 1);
+      }
+      if (dates.length === 0) dates.push(bookingDate);
+    }
+
+    const visitCount = dates.length;
+
+    // Pricing calculation per visit
+    let custPerVisit = 450;
+    let commPerVisit = 50;
+    let provPerVisit = 400;
+    let discountPercent = 0;
+
+    if (catKey === 'PHYSIOTHERAPY') {
+      if (effectivePlan === 'SINGLE') {
+        custPerVisit = 450; commPerVisit = 50; provPerVisit = 400; discountPercent = 0;
+      } else if (effectivePlan === 'WEEKLY') {
+        custPerVisit = 440; commPerVisit = 30; provPerVisit = 410; discountPercent = 2.22;
+      } else {
+        custPerVisit = 430; commPerVisit = 20; provPerVisit = 410; discountPercent = 4.44;
+      }
+    } else if (catKey === 'OCCUPATIONAL_THERAPY') {
+      if (effectivePlan === 'SINGLE') {
+        custPerVisit = 550; commPerVisit = 50; provPerVisit = 500; discountPercent = 0;
+      } else if (effectivePlan === 'WEEKLY') {
+        custPerVisit = 540; commPerVisit = 30; provPerVisit = 510; discountPercent = 1.82;
+      } else {
+        custPerVisit = 530; commPerVisit = 20; provPerVisit = 510; discountPercent = 3.64;
+      }
+    } else if (catKey === 'ELDER_CARE') {
+      if (effectivePlan === 'SINGLE') {
+        custPerVisit = baseP;
+        commPerVisit = Math.round(baseP * 0.20);
+        provPerVisit = baseP - commPerVisit;
+        discountPercent = 0;
+      } else if (effectivePlan === 'WEEKLY') {
+        custPerVisit = Math.round(baseP * 0.95);
+        commPerVisit = Math.round(baseP * 0.15);
+        provPerVisit = custPerVisit - commPerVisit;
+        discountPercent = 5;
+      } else {
+        custPerVisit = Math.round(baseP * 0.92);
+        commPerVisit = Math.round(baseP * 0.12);
+        provPerVisit = custPerVisit - commPerVisit;
+        discountPercent = 8;
+      }
+    } else {
+      // Lab test
+      custPerVisit = baseP;
+      commPerVisit = Math.round(baseP * 0.20);
+      provPerVisit = baseP - commPerVisit;
+      discountPercent = 0;
+    }
+
+    const homeCollection = isHomeLabTest ? 150 : 0;
+    const totalCustPrice = (custPerVisit * visitCount) + homeCollection;
+
+    return {
+      catKey,
+      effectivePlan,
+      custPerVisit,
+      commPerVisit,
+      provPerVisit,
+      discountPercent,
+      visitCount,
+      scheduledDates: dates,
+      endDate: dates[dates.length - 1],
+      totalCustPrice,
+      homeCollection,
+    };
+  }, [selectedCatSlug, selectedCatName, isLabCategory, bookingPlan, selectedService, bookingDate, planScheduleType, isHomeLabTest]);
+
+  const basePrice = planInfo.custPerVisit;
+  const homeFee = planInfo.homeCollection;
+  const totalAmount = planInfo.totalCustPrice;
+
+  const requiresGenderMatching = !isLabCategory && (
+    selectedCatSlug.includes('physio') ||
+    selectedCatSlug.includes('occupational') ||
+    selectedCatSlug.includes('elder') ||
+    selectedCatSlug.includes('adult') ||
+    selectedCatName.includes('physio') ||
+    selectedCatName.includes('occupational') ||
+    selectedCatName.includes('elder') ||
+    selectedCatName.includes('adult')
+  );
 
   // Category Selection Handler
   const handleSelectCategory = (cat: ServiceCategory) => {
@@ -851,7 +1064,7 @@ const DEFAULT_FALLBACK_SLOTS = [
           </button>
 
           <span style={{ fontSize: '0.775rem', fontWeight: 800, color: 'var(--primary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            CarePulse Mobile Booking • Step {step} of 6
+            Vitlojas Mobile Booking • Step {step} of 6
           </span>
         </div>
 
@@ -874,7 +1087,7 @@ const DEFAULT_FALLBACK_SLOTS = [
         <div>
           <div style={{ textAlign: 'center', marginBottom: '1.75rem' }}>
             <h1 style={{ fontSize: '1.65rem', fontWeight: 800, color: 'var(--text-main)' }}>
-              CarePulse Home Visit Booking
+              Vitlojas Home Visit Booking
             </h1>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.925rem', marginTop: '0.35rem' }}>
               Healthcare professional visits your home for personalized care.
@@ -1188,8 +1401,347 @@ const DEFAULT_FALLBACK_SLOTS = [
 
           <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
             <h2 style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--text-main)' }}>
-              {serviceMode === 'HOME_VISIT' || labVisitSubMode === 'HOME_COLLECTION' ? 'Where should the specialist visit?' : 'Where are you located?'}
+              {serviceMode === 'HOME_VISIT' || labVisitSubMode === 'HOME_COLLECTION' ? 'Patient & Visit Details' : 'Where are you located?'}
             </h2>
+          </div>
+
+          {/* =========================================================================
+              PATIENT DETAILS STEP (Q1: WHO IS THIS BOOKING FOR?, Q2: PATIENT'S GENDER, Q3: PROVIDER PREFERENCE)
+             ========================================================================= */}
+          <div style={{
+            backgroundColor: 'white',
+            borderRadius: '20px',
+            border: `2px solid ${(!bookingFor || !patientType) ? '#f59e0b' : 'var(--border)'}`,
+            padding: '1.25rem 1.5rem',
+            marginBottom: '1.75rem',
+            boxShadow: '0 4px 16px rgba(0, 0, 0, 0.05)',
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <span style={{ fontSize: '1.25rem' }}>👤</span>
+                <div>
+                  <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-main)', margin: 0 }}>
+                    Patient Details *
+                  </h3>
+                  <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    Tell us about the person receiving care
+                  </span>
+                </div>
+              </div>
+              <span style={{ fontSize: '0.72rem', backgroundColor: '#eff6ff', color: '#1d4ed8', fontWeight: 800, padding: '0.2rem 0.6rem', borderRadius: '999px' }}>
+                Required
+              </span>
+            </div>
+
+            {/* 1. WHO ARE YOU BOOKING THIS SERVICE FOR? */}
+            <div style={{ marginBottom: '1.25rem' }}>
+              <label style={{ display: 'block', fontSize: '0.925rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '0.5rem' }}>
+                1. Who are you booking this service for? *
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem' }}>
+                {/* Myself Card */}
+                <div
+                  id="booking-for-self"
+                  onClick={() => setBookingFor('SELF')}
+                  style={{
+                    padding: '1rem',
+                    borderRadius: '16px',
+                    border: `2px solid ${bookingFor === 'SELF' ? 'var(--primary)' : 'var(--border)'}`,
+                    backgroundColor: bookingFor === 'SELF' ? 'var(--primary-light)' : 'white',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.75rem',
+                    transition: 'all 0.2s ease',
+                  }}
+                >
+                  <div style={{
+                    width: '42px',
+                    height: '42px',
+                    borderRadius: '12px',
+                    backgroundColor: bookingFor === 'SELF' ? 'white' : '#f1f5f9',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '1.4rem',
+                    flexShrink: 0,
+                  }}>
+                    🙋‍♂️
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontWeight: 800, fontSize: '0.95rem', color: bookingFor === 'SELF' ? 'var(--primary)' : 'var(--text-main)' }}>
+                      Myself
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                      Service is for my own care
+                    </div>
+                  </div>
+                  {bookingFor === 'SELF' && (
+                    <span style={{ fontSize: '0.68rem', backgroundColor: '#dcfce7', color: '#166534', fontWeight: 800, padding: '0.15rem 0.5rem', borderRadius: '4px' }}>
+                      Selected ✓
+                    </span>
+                  )}
+                </div>
+
+                {/* Someone Else Card */}
+                <div
+                  id="booking-for-someone-else"
+                  onClick={() => setBookingFor('SOMEONE_ELSE')}
+                  style={{
+                    padding: '1rem',
+                    borderRadius: '16px',
+                    border: `2px solid ${bookingFor === 'SOMEONE_ELSE' ? 'var(--primary)' : 'var(--border)'}`,
+                    backgroundColor: bookingFor === 'SOMEONE_ELSE' ? 'var(--primary-light)' : 'white',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.75rem',
+                    transition: 'all 0.2s ease',
+                  }}
+                >
+                  <div style={{
+                    width: '42px',
+                    height: '42px',
+                    borderRadius: '12px',
+                    backgroundColor: bookingFor === 'SOMEONE_ELSE' ? 'white' : '#f1f5f9',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '1.4rem',
+                    flexShrink: 0,
+                  }}>
+                    👥
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontWeight: 800, fontSize: '0.95rem', color: bookingFor === 'SOMEONE_ELSE' ? 'var(--primary)' : 'var(--text-main)' }}>
+                      Someone Else
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                      Family Member / Other Person
+                    </div>
+                  </div>
+                  {bookingFor === 'SOMEONE_ELSE' && (
+                    <span style={{ fontSize: '0.68rem', backgroundColor: '#dcfce7', color: '#166534', fontWeight: 800, padding: '0.15rem 0.5rem', borderRadius: '4px' }}>
+                      Selected ✓
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* 2. WHAT IS THE PATIENT'S GENDER? */}
+            {bookingFor && (
+              <div style={{ marginBottom: requiresGenderMatching ? '1.25rem' : '0.5rem' }}>
+                <label style={{ display: 'block', fontSize: '0.925rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '0.2rem' }}>
+                  2. What is the patient's gender? *
+                </label>
+                <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.65rem' }}>
+                  {bookingFor === 'SELF'
+                    ? "Please specify your gender for accurate healthcare service (never assumed from account profile)."
+                    : "Please specify the actual patient's gender, not your own."}
+                </p>
+
+                {/* Three Selectable Options: Male, Female, Child */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '0.75rem' }}>
+                  {/* Male Patient Card */}
+                  <div
+                    id="patient-option-male"
+                    onClick={() => handleSelectPatientType('MALE')}
+                    style={{
+                      padding: '1.1rem 1rem',
+                      borderRadius: '16px',
+                      border: `2px solid ${patientType === 'MALE' ? 'var(--primary)' : 'var(--border)'}`,
+                      backgroundColor: patientType === 'MALE' ? 'var(--primary-light)' : 'white',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                      textAlign: 'center',
+                      transition: 'all 0.2s ease',
+                    }}
+                  >
+                    <span style={{ fontSize: '2.2rem' }}>👨</span>
+                    <span style={{ fontWeight: 800, fontSize: '0.975rem', color: patientType === 'MALE' ? 'var(--primary)' : 'var(--text-main)' }}>
+                      Male
+                    </span>
+                    {requiresGenderMatching && (
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                        Matched with eligible male specialist
+                      </span>
+                    )}
+                    {patientType === 'MALE' && (
+                      <span style={{ fontSize: '0.68rem', backgroundColor: '#dcfce7', color: '#166534', fontWeight: 800, padding: '0.15rem 0.5rem', borderRadius: '4px', marginTop: '0.25rem' }}>
+                        Selected ✓
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Female Patient Card */}
+                  <div
+                    id="patient-option-female"
+                    onClick={() => handleSelectPatientType('FEMALE')}
+                    style={{
+                      padding: '1.1rem 1rem',
+                      borderRadius: '16px',
+                      border: `2px solid ${patientType === 'FEMALE' ? '#0d9488' : 'var(--border)'}`,
+                      backgroundColor: patientType === 'FEMALE' ? '#ccfbf1' : 'white',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                      textAlign: 'center',
+                      transition: 'all 0.2s ease',
+                    }}
+                  >
+                    <span style={{ fontSize: '2.2rem' }}>👩</span>
+                    <span style={{ fontWeight: 800, fontSize: '0.975rem', color: patientType === 'FEMALE' ? '#0f766e' : 'var(--text-main)' }}>
+                      Female
+                    </span>
+                    {requiresGenderMatching && (
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                        Matched with eligible female specialist
+                      </span>
+                    )}
+                    {patientType === 'FEMALE' && (
+                      <span style={{ fontSize: '0.68rem', backgroundColor: '#dcfce7', color: '#166534', fontWeight: 800, padding: '0.15rem 0.5rem', borderRadius: '4px', marginTop: '0.25rem' }}>
+                        Selected ✓
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Child Patient Card */}
+                  <div
+                    id="patient-option-child"
+                    onClick={() => handleSelectPatientType('CHILD')}
+                    style={{
+                      padding: '1.1rem 1rem',
+                      borderRadius: '16px',
+                      border: `2px solid ${patientType === 'CHILD' ? '#7c3aed' : 'var(--border)'}`,
+                      backgroundColor: patientType === 'CHILD' ? '#f5f3ff' : 'white',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                      textAlign: 'center',
+                      transition: 'all 0.2s ease',
+                    }}
+                  >
+                    <span style={{ fontSize: '2.2rem' }}>🧒</span>
+                    <span style={{ fontWeight: 800, fontSize: '0.975rem', color: patientType === 'CHILD' ? '#6d28d9' : 'var(--text-main)' }}>
+                      Child
+                    </span>
+                    {requiresGenderMatching && (
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                        Parent / guardian chooses provider
+                      </span>
+                    )}
+                    {patientType === 'CHILD' && (
+                      <span style={{ fontSize: '0.68rem', backgroundColor: '#dcfce7', color: '#166534', fontWeight: 800, padding: '0.15rem 0.5rem', borderRadius: '4px', marginTop: '0.25rem' }}>
+                        Selected ✓
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 3. PROVIDER GENDER PREFERENCE (Only for Physiotherapy, OT, Elder Care; Skipped for Lab Test) */}
+            {bookingFor && patientType && requiresGenderMatching && (
+              <>
+                {patientType === 'CHILD' ? (
+                  <div style={{
+                    backgroundColor: '#f8fafc',
+                    border: '1.5px solid #e2e8f0',
+                    borderRadius: '14px',
+                    padding: '1.1rem 1.25rem',
+                    marginTop: '0.85rem',
+                  }}>
+                    <div style={{ fontWeight: 800, fontSize: '0.9rem', color: 'var(--text-main)', marginBottom: '0.2rem' }}>
+                      3. Which provider would you prefer? *
+                    </div>
+                    <p style={{ fontSize: '0.775rem', color: 'var(--text-muted)', marginBottom: '0.85rem' }}>
+                      Select parent / guardian preference for the child's visit:
+                    </p>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '0.6rem' }}>
+                      <button
+                        type="button"
+                        id="child-provider-male"
+                        onClick={() => setPreferredProviderGender('MALE')}
+                        style={{
+                          padding: '0.75rem 0.6rem',
+                          borderRadius: '10px',
+                          border: `2px solid ${preferredProviderGender === 'MALE' ? 'var(--primary)' : 'var(--border)'}`,
+                          backgroundColor: preferredProviderGender === 'MALE' ? 'var(--primary-light)' : 'white',
+                          color: preferredProviderGender === 'MALE' ? 'var(--primary)' : 'var(--text-main)',
+                          fontWeight: 800,
+                          fontSize: '0.85rem',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        👨 Male Provider
+                      </button>
+                      <button
+                        type="button"
+                        id="child-provider-female"
+                        onClick={() => setPreferredProviderGender('FEMALE')}
+                        style={{
+                          padding: '0.75rem 0.6rem',
+                          borderRadius: '10px',
+                          border: `2px solid ${preferredProviderGender === 'FEMALE' ? '#0d9488' : 'var(--border)'}`,
+                          backgroundColor: preferredProviderGender === 'FEMALE' ? '#ccfbf1' : 'white',
+                          color: preferredProviderGender === 'FEMALE' ? '#0f766e' : 'var(--text-main)',
+                          fontWeight: 800,
+                          fontSize: '0.85rem',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        👩 Female Provider
+                      </button>
+                      <button
+                        type="button"
+                        id="child-provider-none"
+                        onClick={() => setPreferredProviderGender('NO_PREFERENCE')}
+                        style={{
+                          padding: '0.75rem 0.6rem',
+                          borderRadius: '10px',
+                          border: `2px solid ${preferredProviderGender === 'NO_PREFERENCE' ? '#475569' : 'var(--border)'}`,
+                          backgroundColor: preferredProviderGender === 'NO_PREFERENCE' ? '#f1f5f9' : 'white',
+                          color: preferredProviderGender === 'NO_PREFERENCE' ? '#1e293b' : 'var(--text-main)',
+                          fontWeight: 800,
+                          fontSize: '0.85rem',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        🤝 No Preference
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    backgroundColor: '#f0fdf4',
+                    border: '1px solid #bbf7d0',
+                    borderRadius: '12px',
+                    padding: '0.75rem 1rem',
+                    fontSize: '0.825rem',
+                    color: '#166534',
+                    marginTop: '0.65rem',
+                    flexWrap: 'wrap',
+                    gap: '0.5rem',
+                  }}>
+                    <span>
+                      🛡️ Safe Gender Matching: Matching only eligible <strong>{preferredProviderGender === 'MALE' ? 'Male' : preferredProviderGender === 'FEMALE' ? 'Female' : 'Any'}</strong> specialists.
+                    </span>
+                  </div>
+                )}
+              </>
+            )}
           </div>
 
           {/* Location Choice Block */}
@@ -1416,7 +1968,20 @@ const DEFAULT_FALLBACK_SLOTS = [
 
           <button
             type="button"
+            id="btn-goto-step-5"
             onClick={() => {
+              if (!bookingFor) {
+                setErrorMsg('Please select who you are booking this service for (Myself or Someone Else).');
+                return;
+              }
+              if (!patientType) {
+                setErrorMsg("Please select the patient's gender before proceeding.");
+                return;
+              }
+              if (requiresGenderMatching && patientType === 'CHILD' && !preferredProviderGender) {
+                setErrorMsg('Please select your preferred provider gender for the child.');
+                return;
+              }
               if ((serviceMode === 'HOME_VISIT' || labVisitSubMode === 'HOME_COLLECTION') && !validateAddress()) return;
               setErrorMsg('');
               setStep(5);
@@ -1465,6 +2030,76 @@ const DEFAULT_FALLBACK_SLOTS = [
               ⚡ Any Available Verified Professional (Fastest Auto-Assignment)
             </div>
 
+            {/* PREVIOUSLY BOOKED PROFESSIONALS SECTION (Relevant category only, filtered by gender preference) */}
+            {(() => {
+              const eligiblePrevious = previousProviders.filter((prov) => {
+                if (!requiresGenderMatching) return true;
+                if (!preferredProviderGender || preferredProviderGender === 'NO_PREFERENCE') return true;
+                const pGen = (prov.gender || '').toUpperCase();
+                if (pGen !== 'MALE' && pGen !== 'FEMALE') return false;
+                return pGen === preferredProviderGender;
+              });
+
+              if (eligiblePrevious.length === 0) return null;
+
+              return (
+                <div style={{ marginTop: '0.25rem', marginBottom: '0.5rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+                    <h3 style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-main)', margin: 0 }}>
+                      {(() => {
+                        const cName = selectedCategory?.name || 'Specialist';
+                        if (cName.toLowerCase().includes('physio')) return 'Previously Booked Physiotherapists';
+                        if (cName.toLowerCase().includes('occupational')) return 'Previously Booked Occupational Therapists';
+                        if (cName.toLowerCase().includes('elder') || cName.toLowerCase().includes('nurse')) return 'Previously Booked Care Specialists';
+                        return `Previously Booked ${cName}s`;
+                      })()}
+                    </h3>
+                    <span style={{ fontSize: '0.75rem', fontWeight: 700, backgroundColor: '#f1f5f9', color: '#64748b', padding: '0.2rem 0.6rem', borderRadius: '999px' }}>
+                      {eligiblePrevious.length} past staff
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '1rem' }}>
+                    {eligiblePrevious.map((prov) => {
+                      const isSelected = selectedProviderId === prov.providerId;
+                      const cardData: ProviderModalData = {
+                        providerId: prov.providerId,
+                        fullName: prov.fullName,
+                        photo: prov.photo,
+                        category: prov.category,
+                        qualification: prov.qualification,
+                        experienceYears: prov.experienceYears,
+                        experienceText: prov.experienceText,
+                        rating: prov.rating ?? 5.0,
+                        reviewCount: prov.reviewCount ?? 0,
+                        distanceKm: prov.distanceKm,
+                        distanceText: prov.distanceText,
+                        isAvailable: prov.isAvailable,
+                        availabilityStatus: prov.availabilityStatus,
+                        bio: prov.bio,
+                        chargesPerSession: prov.chargesPerSession,
+                        gender: prov.gender,
+                      };
+                      return (
+                        <ProviderCard
+                          key={prov.providerId}
+                          provider={cardData}
+                          isSelected={isSelected}
+                          onSelect={() => {
+                            setSelectedProviderId(prov.providerId);
+                            setStep(6);
+                          }}
+                          onViewProfile={() => setViewingProfileProvider(cardData)}
+                          actionLabel="Book Again"
+                          price={basePrice || prov.lastService?.basePrice}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
             {(() => {
               const categoryFiltered = providers.filter((p) => {
                 if (!selectedCategory && !selectedCategoryId) return true;
@@ -1492,10 +2127,18 @@ const DEFAULT_FALLBACK_SLOTS = [
                 return matchId || matchCatObjId || matchSlugOrName;
               });
 
-              const displayProvidersList = categoryFiltered.length > 0 ? categoryFiltered : providers;
+              // Strict Provider Gender Compatibility Filtering
+              const genderFiltered = categoryFiltered.filter((p) => {
+                if (!requiresGenderMatching) return true;
+                if (!preferredProviderGender || preferredProviderGender === 'NO_PREFERENCE') return true;
+                const pGen = (p.gender || '').toUpperCase();
+                // Undisclosed / unrecorded providers are excluded from restricted matching
+                if (pGen !== 'MALE' && pGen !== 'FEMALE') return false;
+                return pGen === preferredProviderGender;
+              });
 
               // Compute Haversine distance and sort by proximity
-              const providersWithDistance = displayProvidersList.map((p) => {
+              const providersWithDistance = genderFiltered.map((p) => {
                 const distanceKm = (userCoords?.latitude && userCoords?.longitude && p.latitude && p.longitude)
                   ? calculateHaversineDistance(userCoords.latitude, userCoords.longitude, p.latitude, p.longitude)
                   : undefined;
@@ -1510,47 +2153,137 @@ const DEFAULT_FALLBACK_SLOTS = [
                 });
               }
 
-              return providersWithDistance.map((p) => {
-                const entityUserId = p.userId?._id || p.userId;
+              // Within 5 KM matching filter
+              const nearby5KMProviders = providersWithDistance.filter((p) => {
+                if (userCoords && p.distanceKm !== undefined) return p.distanceKm <= 5.0;
+                return true;
+              });
+
+              // NO MATCHING PROVIDER AVAILABLE FALLBACK
+              if (nearby5KMProviders.length === 0) {
                 return (
                   <div
-                    key={p._id}
-                    onClick={() => {
-                      setSelectedProviderId(entityUserId);
-                      setStep(6);
-                    }}
-                    className="card card-hover"
+                    id="no-matching-provider-card"
                     style={{
-                      padding: '1.25rem',
+                      backgroundColor: '#fffbebf0',
+                      border: '1.5px solid #fde68a',
                       borderRadius: '16px',
-                      border: `2px solid ${selectedProviderId === entityUserId ? 'var(--primary)' : 'var(--border)'}`,
-                      backgroundColor: selectedProviderId === entityUserId ? 'var(--primary-light)' : 'white',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
+                      padding: '1.75rem 1.25rem',
+                      textAlign: 'center',
+                      marginTop: '0.5rem',
+                      boxShadow: '0 4px 14px rgba(217, 119, 6, 0.08)',
                     }}
                   >
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                        <h4 style={{ fontWeight: 800, fontSize: '1rem' }}>{p.fullName}</h4>
-                        <span style={{ fontSize: '0.7rem', backgroundColor: '#dcfce7', color: '#15803d', padding: '0.15rem 0.45rem', borderRadius: '4px', fontWeight: 700 }}>
-                          VERIFIED
-                        </span>
-                        {p.distanceKm !== undefined && (
-                          <span style={{ fontSize: '0.75rem', backgroundColor: '#e0f2fe', color: '#0369a1', padding: '0.15rem 0.55rem', borderRadius: '999px', fontWeight: 700 }}>
-                            📍 {p.distanceKm} km away
-                          </span>
-                        )}
-                      </div>
-                      <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-                        {p.qualification} • {p.experienceYears} Yrs Exp • {p.city || 'Available'}
-                      </p>
+                    <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>📍</div>
+                    <h3 style={{ fontSize: '1.15rem', fontWeight: 800, color: '#92400e', marginBottom: '0.4rem' }}>
+                      No matching verified provider is currently available nearby.
+                    </h3>
+                    <p style={{ fontSize: '0.85rem', color: '#b45309', maxWidth: '420px', margin: '0 auto 1.25rem', lineHeight: '1.5' }}>
+                      {requiresGenderMatching && preferredProviderGender !== 'NO_PREFERENCE'
+                        ? `We could not find active verified ${preferredProviderGender.toLowerCase()} specialists within 5 KM matching your preferences.`
+                        : 'We could not find active verified specialists within 5 KM matching this request.'}
+                    </p>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', maxWidth: '320px', margin: '0 auto' }}>
+                      <button
+                        type="button"
+                        id="btn-refresh-nearby"
+                        onClick={fetchCatalog}
+                        className="btn btn-primary btn-sm"
+                        style={{ fontWeight: 800, padding: '0.7rem', justifyContent: 'center', borderRadius: '10px' }}
+                      >
+                        <RefreshCw size={15} style={{ marginRight: '0.35rem' }} /> Refresh nearby providers
+                      </button>
+
+                      {requiresGenderMatching && (
+                        <button
+                          type="button"
+                          id="btn-change-gender-pref"
+                          onClick={() => {
+                            const next = preferredProviderGender === 'NO_PREFERENCE'
+                              ? (patientType === 'MALE' ? 'MALE' : 'FEMALE')
+                              : 'NO_PREFERENCE';
+                            setPreferredProviderGender(next);
+                          }}
+                          className="btn btn-outline btn-sm"
+                          style={{ fontWeight: 700, padding: '0.7rem', justifyContent: 'center', borderRadius: '10px' }}
+                        >
+                          ⚙️ {preferredProviderGender === 'NO_PREFERENCE' ? 'Filter by patient gender' : 'Change preference (Allow any gender)'}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        id="btn-search-again"
+                        onClick={() => setStep(4)}
+                        className="btn btn-outline btn-sm"
+                        style={{ fontWeight: 700, padding: '0.7rem', justifyContent: 'center', borderRadius: '10px' }}
+                      >
+                        Search again
+                      </button>
+
+                      <button
+                        type="button"
+                        id="btn-cancel-request"
+                        onClick={() => navigate('/')}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          color: '#dc2626',
+                          fontWeight: 700,
+                          fontSize: '0.825rem',
+                          cursor: 'pointer',
+                          padding: '0.4rem',
+                          textDecoration: 'underline',
+                        }}
+                      >
+                        Cancel request
+                      </button>
                     </div>
-                    <span style={{ fontWeight: 800, color: 'var(--primary)', fontSize: '1.1rem' }}>₹{basePrice || p.chargesPerSession}</span>
                   </div>
                 );
-              });
+              }
+
+              return (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '1rem' }}>
+                  {nearby5KMProviders.map((p) => {
+                    const entityUserId = p.userId?._id || p.userId;
+                    const cardData: ProviderModalData = {
+                      providerId: entityUserId,
+                      fullName: p.fullName,
+                      photo: p.photo,
+                      category: p.category,
+                      qualification: p.qualification,
+                      experienceYears: p.experienceYears,
+                      experienceText: p.experienceYears ? `${p.experienceYears}+ Yrs Exp` : undefined,
+                      rating: p.rating ?? 5.0,
+                      reviewCount: p.reviewCount ?? 0,
+                      distanceKm: p.distanceKm,
+                      isAvailable: p.isAvailable !== undefined ? Boolean(p.isAvailable) : true,
+                      availabilityStatus: p.availabilityStatus || 'available',
+                      isVerified: true,
+                      gender: p.gender,
+                      chargesPerSession: p.chargesPerSession,
+                      servicesOffered: p.servicesOffered,
+                      bio: p.bio,
+                    };
+                    return (
+                      <ProviderCard
+                        key={p._id}
+                        provider={cardData}
+                        isSelected={selectedProviderId === entityUserId}
+                        onSelect={() => {
+                          setSelectedProviderId(entityUserId);
+                          setStep(6);
+                        }}
+                        onViewProfile={() => setViewingProfileProvider(cardData)}
+                        actionLabel="Select Specialist"
+                        price={basePrice || p.chargesPerSession}
+                      />
+                    );
+                  })}
+                </div>
+              );
             })()}
           </div>
         </div>
@@ -1563,15 +2296,169 @@ const DEFAULT_FALLBACK_SLOTS = [
         <form onSubmit={handleSubmitBooking}>
           <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
             <h2 style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--text-main)' }}>
-              Schedule Appointment & Finalize
+              Choose Plan & Schedule Appointment
             </h2>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
-              Pick your preferred date and available time slot.
+              Select your care frequency, start date, and preferred time slot.
             </p>
           </div>
 
+          {/* 1. Booking Plan Options (Physiotherapy, OT, Elder Care) */}
+          {!isLabCategory && (
+            <div style={{ marginBottom: '1.5rem' }}>
+              <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>Select Care Plan</span>
+                <span style={{ fontSize: '0.75rem', color: '#0284c7', fontWeight: 700 }}>Choose Single or Save with Recurring Plans</span>
+              </label>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem', marginTop: '0.5rem' }}>
+                {/* Single Visit Card */}
+                <div
+                  onClick={() => setBookingPlan('SINGLE')}
+                  style={{
+                    border: bookingPlan === 'SINGLE' ? '2.5px solid var(--primary)' : '1px solid #cbd5e1',
+                    borderRadius: '14px',
+                    padding: '1rem',
+                    cursor: 'pointer',
+                    backgroundColor: bookingPlan === 'SINGLE' ? '#f0f9ff' : 'white',
+                    boxShadow: bookingPlan === 'SINGLE' ? '0 4px 12px rgba(2, 132, 199, 0.15)' : 'none',
+                    transition: 'all 0.2s ease',
+                    position: 'relative',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                    <span style={{ fontWeight: 800, fontSize: '0.95rem', color: '#0f172a' }}>Single Visit</span>
+                    <span style={{ fontSize: '0.7rem', backgroundColor: '#e2e8f0', color: '#475569', fontWeight: 700, padding: '0.1rem 0.4rem', borderRadius: '6px' }}>
+                      Standard
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '1.3rem', fontWeight: 900, color: 'var(--primary)', marginBottom: '0.25rem' }}>
+                    ₹{planInfo.catKey === 'PHYSIOTHERAPY' ? 450 : planInfo.catKey === 'OCCUPATIONAL_THERAPY' ? 550 : (selectedService?.basePrice || 1100)}
+                    <span style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600 }}> / visit</span>
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginBottom: '0.35rem' }}>
+                    • 1 Scheduled Session<br />
+                    • Provider Earns: ₹{planInfo.catKey === 'PHYSIOTHERAPY' ? 400 : planInfo.catKey === 'OCCUPATIONAL_THERAPY' ? 500 : Math.round((selectedService?.basePrice || 1100) * 0.8)} / visit
+                  </div>
+                  <div style={{ fontSize: '0.7rem', color: '#0369a1', fontWeight: 600, borderTop: '1px dashed #cbd5e1', paddingTop: '0.35rem' }}>
+                    Free cancel & reschedule before visit
+                  </div>
+                </div>
+
+                {/* Weekly Plan Card */}
+                <div
+                  onClick={() => setBookingPlan('WEEKLY')}
+                  style={{
+                    border: bookingPlan === 'WEEKLY' ? '2.5px solid var(--primary)' : '1px solid #cbd5e1',
+                    borderRadius: '14px',
+                    padding: '1rem',
+                    cursor: 'pointer',
+                    backgroundColor: bookingPlan === 'WEEKLY' ? '#f0f9ff' : 'white',
+                    boxShadow: bookingPlan === 'WEEKLY' ? '0 4px 12px rgba(2, 132, 199, 0.15)' : 'none',
+                    transition: 'all 0.2s ease',
+                    position: 'relative',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                    <span style={{ fontWeight: 800, fontSize: '0.95rem', color: '#0f172a' }}>Weekly Plan</span>
+                    <span style={{ fontSize: '0.7rem', backgroundColor: '#dcfce7', color: '#166534', fontWeight: 800, padding: '0.1rem 0.4rem', borderRadius: '6px' }}>
+                      {planInfo.catKey === 'ELDER_CARE' ? '5% OFF' : '₹10 OFF/visit'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '1.3rem', fontWeight: 900, color: 'var(--primary)', marginBottom: '0.25rem' }}>
+                    ₹{planInfo.catKey === 'PHYSIOTHERAPY' ? 440 : planInfo.catKey === 'OCCUPATIONAL_THERAPY' ? 540 : Math.round((selectedService?.basePrice || 1100) * 0.95)}
+                    <span style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600 }}> / visit</span>
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginBottom: '0.35rem' }}>
+                    • {planScheduleType === 'WEEKDAYS' ? '5 Scheduled Visits' : '7 Scheduled Visits'}<br />
+                    • Provider Earns: ₹{planInfo.catKey === 'PHYSIOTHERAPY' ? 410 : planInfo.catKey === 'OCCUPATIONAL_THERAPY' ? 510 : Math.round((selectedService?.basePrice || 1100) * 0.8)} / visit
+                  </div>
+                  <div style={{ fontSize: '0.7rem', color: '#0369a1', fontWeight: 600, borderTop: '1px dashed #cbd5e1', paddingTop: '0.35rem' }}>
+                    Flexible per-visit cancel & reschedule
+                  </div>
+                </div>
+
+                {/* Monthly Plan Card */}
+                <div
+                  onClick={() => setBookingPlan('MONTHLY')}
+                  style={{
+                    border: bookingPlan === 'MONTHLY' ? '2.5px solid var(--primary)' : '1px solid #cbd5e1',
+                    borderRadius: '14px',
+                    padding: '1rem',
+                    cursor: 'pointer',
+                    backgroundColor: bookingPlan === 'MONTHLY' ? '#f0f9ff' : 'white',
+                    boxShadow: bookingPlan === 'MONTHLY' ? '0 4px 12px rgba(2, 132, 199, 0.15)' : 'none',
+                    transition: 'all 0.2s ease',
+                    position: 'relative',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                    <span style={{ fontWeight: 800, fontSize: '0.95rem', color: '#0f172a' }}>Monthly Plan</span>
+                    <span style={{ fontSize: '0.7rem', backgroundColor: '#fef3c7', color: '#92400e', fontWeight: 800, padding: '0.1rem 0.4rem', borderRadius: '6px' }}>
+                      {planInfo.catKey === 'ELDER_CARE' ? '8% OFF' : '₹20 OFF/visit'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '1.3rem', fontWeight: 900, color: 'var(--primary)', marginBottom: '0.25rem' }}>
+                    ₹{planInfo.catKey === 'PHYSIOTHERAPY' ? 430 : planInfo.catKey === 'OCCUPATIONAL_THERAPY' ? 530 : Math.round((selectedService?.basePrice || 1100) * 0.92)}
+                    <span style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600 }}> / visit</span>
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginBottom: '0.35rem' }}>
+                    • {planScheduleType === 'WEEKDAYS' ? '20 Scheduled Visits' : '28 Scheduled Visits'}<br />
+                    • Provider Earns: ₹{planInfo.catKey === 'PHYSIOTHERAPY' ? 410 : planInfo.catKey === 'OCCUPATIONAL_THERAPY' ? 510 : Math.round((selectedService?.basePrice || 1100) * 0.8)} / visit
+                  </div>
+                  <div style={{ fontSize: '0.7rem', color: '#0369a1', fontWeight: 600, borderTop: '1px dashed #cbd5e1', paddingTop: '0.35rem' }}>
+                    Top value • Reschedule any visit freely
+                  </div>
+                </div>
+              </div>
+
+              {/* Recurring Schedule Frequency Selector */}
+              {bookingPlan !== 'SINGLE' && (
+                <div style={{ marginTop: '1rem', backgroundColor: '#f8fafc', padding: '0.9rem 1rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+                  <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.5rem' }}>
+                    📅 Recurring Plan Schedule Option:
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.5rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => setPlanScheduleType('WEEKDAYS')}
+                      style={{
+                        padding: '0.45rem 0.85rem',
+                        borderRadius: '8px',
+                        border: planScheduleType === 'WEEKDAYS' ? '2px solid var(--primary)' : '1px solid #cbd5e1',
+                        backgroundColor: planScheduleType === 'WEEKDAYS' ? 'white' : '#f1f5f9',
+                        color: planScheduleType === 'WEEKDAYS' ? 'var(--primary)' : '#475569',
+                        fontWeight: 800,
+                        fontSize: '0.8rem',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ✓ Mon - Fri (Weekdays: {bookingPlan === 'WEEKLY' ? '5' : '20'} sessions)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPlanScheduleType('ALL_DAYS')}
+                      style={{
+                        padding: '0.45rem 0.85rem',
+                        borderRadius: '8px',
+                        border: planScheduleType === 'ALL_DAYS' ? '2px solid var(--primary)' : '1px solid #cbd5e1',
+                        backgroundColor: planScheduleType === 'ALL_DAYS' ? 'white' : '#f1f5f9',
+                        color: planScheduleType === 'ALL_DAYS' ? 'var(--primary)' : '#475569',
+                        fontWeight: 800,
+                        fontSize: '0.8rem',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Everyday (All 7 Days: {bookingPlan === 'WEEKLY' ? '7' : '28'} sessions)
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="form-group">
-            <label className="form-label">Booking Date</label>
+            <label className="form-label">{bookingPlan === 'SINGLE' ? 'Booking Date' : 'Plan Start Date'}</label>
             <input
               type="date"
               min={new Date().toISOString().slice(0, 10)}
@@ -1580,6 +2467,38 @@ const DEFAULT_FALLBACK_SLOTS = [
               className="form-input"
             />
           </div>
+
+          {/* Exact Schedule Dates Preview (Do not assume fixed visit counts) */}
+          {bookingPlan !== 'SINGLE' && planInfo.scheduledDates.length > 0 && (
+            <div style={{ margin: '0.8rem 0 1.25rem', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '12px', padding: '0.85rem 1rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
+                <span style={{ fontSize: '0.85rem', fontWeight: 800, color: '#166534' }}>
+                  🗓️ Exact Scheduled Dates ({planInfo.visitCount} visits confirmed):
+                </span>
+                <span style={{ fontSize: '0.75rem', color: '#15803d', fontWeight: 700 }}>
+                  Ends {planInfo.endDate}
+                </span>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', maxHeight: '110px', overflowY: 'auto' }}>
+                {planInfo.scheduledDates.map((d, i) => (
+                  <span
+                    key={d}
+                    style={{
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                      backgroundColor: 'white',
+                      border: '1px solid #86efac',
+                      color: '#166534',
+                      padding: '0.15rem 0.5rem',
+                      borderRadius: '6px',
+                    }}
+                  >
+                    #{i + 1}: {new Date(d).toLocaleDateString([], { month: 'short', day: 'numeric', weekday: 'short' })}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="form-group" style={{ marginTop: '1.25rem', marginBottom: '1.5rem' }}>
             <label className="form-label">Available Time Slots for {bookingDate}</label>
@@ -1617,33 +2536,79 @@ const DEFAULT_FALLBACK_SLOTS = [
             <textarea rows={2} placeholder="Any specific health or entry instructions..." value={notes} onChange={(e) => setNotes(e.target.value)} className="form-textarea" />
           </div>
 
-          {/* Summary Price Breakdown with Discount Highlight */}
-          <div style={{ backgroundColor: '#f8fafc', padding: '1.25rem', borderRadius: '16px', border: '1px solid var(--border)', marginBottom: '1.5rem' }}>
-            {selectedService?.originalPrice && selectedService.originalPrice > basePrice && (
-              <>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.875rem' }}>
-                  <span style={{ color: 'var(--text-muted)' }}>Standard Rate:</span>
-                  <span style={{ textDecoration: 'line-through', color: '#94a3b8', fontWeight: 600 }}>₹{selectedService.originalPrice}</span>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.875rem', color: '#16a34a' }}>
-                  <span style={{ fontWeight: 600 }}>Discount Available ({selectedService.discountPercent || Math.round(((selectedService.originalPrice - basePrice) / selectedService.originalPrice) * 100)}% OFF):</span>
-                  <span style={{ fontWeight: 700 }}>-₹{selectedService.originalPrice - basePrice}</span>
-                </div>
-              </>
-            )}
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem', fontSize: '0.875rem' }}>
-              <span>Service Fee ({selectedService?.name}):</span>
-              <span style={{ fontWeight: 700 }}>₹{basePrice}</span>
+          {/* Patient Details Summary */}
+          <div style={{ backgroundColor: '#f0f9ff', padding: '1.1rem 1.25rem', borderRadius: '16px', border: '1px solid #bae6fd', marginBottom: '1.25rem' }}>
+            <div style={{ fontWeight: 800, fontSize: '0.9rem', color: '#0369a1', marginBottom: '0.6rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <span>👤</span> Patient Details Overview
             </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.75rem', fontSize: '0.85rem' }}>
+              <div>
+                <span style={{ color: '#64748b', display: 'block', fontSize: '0.75rem' }}>Booking For:</span>
+                <span style={{ fontWeight: 700, color: '#0f172a' }}>{bookingFor === 'SELF' ? 'Myself' : 'Someone Else'}</span>
+              </div>
+              <div>
+                <span style={{ color: '#64748b', display: 'block', fontSize: '0.75rem' }}>Patient Gender:</span>
+                <span style={{ fontWeight: 700, color: '#0f172a' }}>{patientType === 'CHILD' ? 'Child 🧒' : patientType === 'FEMALE' ? 'Female 👩' : 'Male 👨'}</span>
+              </div>
+              {requiresGenderMatching && (
+                <div>
+                  <span style={{ color: '#64748b', display: 'block', fontSize: '0.75rem' }}>Provider Matching:</span>
+                  <span style={{ fontWeight: 700, color: '#0f172a' }}>
+                    {preferredProviderGender === 'FEMALE' ? 'Female Specialist 👩‍⚕️' : preferredProviderGender === 'MALE' ? 'Male Specialist 👨‍⚕️' : 'Any Gender'}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Summary Price Breakdown with Plan & Discount Highlight */}
+          <div style={{ backgroundColor: '#f8fafc', padding: '1.25rem', borderRadius: '16px', border: '1px solid var(--border)', marginBottom: '1.5rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem' }}>
+              <span style={{ fontWeight: 800, fontSize: '0.95rem', color: '#0f172a' }}>
+                {planInfo.effectivePlan === 'SINGLE' ? 'Single Visit Care' : planInfo.effectivePlan === 'WEEKLY' ? 'Weekly Care Package' : 'Monthly Care Package'}
+              </span>
+              <span style={{ fontSize: '0.75rem', fontWeight: 800, padding: '0.15rem 0.5rem', borderRadius: '6px', backgroundColor: planInfo.effectivePlan === 'SINGLE' ? '#e2e8f0' : '#dcfce7', color: planInfo.effectivePlan === 'SINGLE' ? '#475569' : '#166534' }}>
+                {planInfo.visitCount} {planInfo.visitCount === 1 ? 'Visit' : 'Visits'}
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem', fontSize: '0.875rem' }}>
+              <span>Price Per Visit:</span>
+              <span style={{ fontWeight: 700 }}>₹{planInfo.custPerVisit}</span>
+            </div>
+
+            {planInfo.discountPercent > 0 && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem', fontSize: '0.875rem', color: '#16a34a' }}>
+                <span style={{ fontWeight: 600 }}>Plan Discount Applied ({planInfo.discountPercent}% OFF):</span>
+                <span style={{ fontWeight: 700 }}>Active</span>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem', fontSize: '0.875rem', color: '#0369a1' }}>
+              <span>Specialist Direct Payout:</span>
+              <span style={{ fontWeight: 700 }}>₹{planInfo.provPerVisit} / completed visit</span>
+            </div>
+
             {isHomeLabTest && (
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem', fontSize: '0.875rem' }}>
                 <span>Home Sample Collection Fee:</span>
                 <span style={{ fontWeight: 700 }}>₹150</span>
               </div>
             )}
+
             <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.65rem', marginTop: '0.65rem', display: 'flex', justifyContent: 'space-between', fontSize: '1.15rem', fontWeight: 900 }}>
-              <span>Total Amount Payable:</span>
+              <span>Total Plan Amount:</span>
               <span style={{ color: 'var(--primary)' }}>₹{totalAmount}</span>
+            </div>
+
+            {/* Clear Cancellation & Rescheduling Rules */}
+            <div style={{ marginTop: '0.75rem', paddingTop: '0.65rem', borderTop: '1px dashed #cbd5e1', fontSize: '0.75rem', color: '#64748b' }}>
+              <div style={{ marginBottom: '0.2rem' }}>
+                <strong style={{ color: '#0f172a' }}>Cancellation Rule:</strong> Free cancellation up to session start. You pay ONLY after a visit is completed.
+              </div>
+              <div>
+                <strong style={{ color: '#0f172a' }}>Rescheduling Rule:</strong> Free rescheduling of individual visits available anytime.
+              </div>
             </div>
           </div>
 
@@ -1703,6 +2668,18 @@ const DEFAULT_FALLBACK_SLOTS = [
           </div>
         </div>
       )}
+
+      {/* Dedicated Provider Profile Details Modal */}
+      <ProviderProfileModal
+        provider={viewingProfileProvider}
+        isOpen={Boolean(viewingProfileProvider)}
+        onClose={() => setViewingProfileProvider(null)}
+        onSelectProvider={(p) => {
+          setSelectedProviderId(p.providerId);
+          setStep(6);
+        }}
+        currentServicePrice={basePrice}
+      />
     </div>
   );
 };

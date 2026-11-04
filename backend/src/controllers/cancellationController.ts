@@ -31,8 +31,16 @@ export const cancelBookingWithRefund = async (req: AuthRequest, res: Response, n
       return res.status(403).json({ success: false, message: 'Access denied. You cannot cancel this booking.' });
     }
 
-    if (booking.status === BookingStatus.CANCELLED || booking.status === BookingStatus.COMPLETED || booking.status === BookingStatus.REJECTED) {
-      return res.status(400).json({ success: false, message: `Booking is already in '${booking.status}' status.` });
+    if (
+      booking.status === BookingStatus.CANCELLED ||
+      booking.status === BookingStatus.COMPLETED ||
+      booking.status === BookingStatus.REJECTED ||
+      booking.status === BookingStatus.IN_PROGRESS
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: `Booking cannot be cancelled in '${booking.status}' status.`,
+      });
     }
 
     // Find payment record
@@ -49,6 +57,7 @@ export const cancelBookingWithRefund = async (req: AuthRequest, res: Response, n
 
     booking.status = BookingStatus.CANCELLED;
     const reasonText = cancellationReason ? `Cancelled: ${cancellationReason}` : 'Booking cancelled by user';
+    booking.cancellationReason = cancellationReason || 'Booking cancelled by user';
     booking.notes = booking.notes ? `${booking.notes} | ${reasonText}` : reasonText;
 
     booking.statusHistory.push({

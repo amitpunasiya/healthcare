@@ -4,12 +4,17 @@
   "description": "Healthcare Services Booking Marketplace - Monorepo",
   "private": true,
   "scripts": {
+    "start": "npm --prefix mobile start",
     "dev": "concurrently -n \"backend,frontend,admin\" -c \"blue,green,magenta\" \"npm --prefix backend run dev\" \"npm --prefix frontend run dev\" \"npm --prefix admin run dev\"",
     "dev:backend": "npm --prefix backend run dev",
     "dev:frontend": "npm --prefix frontend run dev",
     "dev:admin": "npm --prefix admin run dev",
     "dev:mobile": "npm --prefix mobile start",
+    "dev:mobile:tunnel": "npm --prefix mobile run tunnel",
     "mobile": "npm --prefix mobile start",
+    "tunnel": "node tunnel.js",
+    "dev:tunnel": "concurrently -n \"backend,tunnel\" -c \"blue,yellow\" \"npm --prefix backend run dev\" \"node tunnel.js\"",
+    "reset:password": "npm --prefix backend run reset:password",
     "build": "npm --prefix backend run build && npm --prefix frontend run build && npm --prefix admin run build",
     "build:backend": "npm --prefix backend run build",
     "build:frontend": "npm --prefix frontend run build",
@@ -23,7 +28,8 @@
   "author": "",
   "license": "ISC",
   "devDependencies": {
-    "concurrently": "^8.2.2"
+    "concurrently": "^8.2.2",
+    "localtunnel": "^2.0.2"
   },
   "dependencies": {
     "firebase": "^12.19.0"

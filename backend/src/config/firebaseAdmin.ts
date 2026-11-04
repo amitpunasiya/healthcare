@@ -1,19 +1,42 @@
 import { initializeApp, getApps, cert, applicationDefault, App } from 'firebase-admin/app';
 import { getAuth, Auth } from 'firebase-admin/auth';
+import { getMessaging, Messaging } from 'firebase-admin/messaging';
 
 let firebaseApp: App | null = null;
 let firebaseAuth: Auth | null = null;
+let firebaseMessaging: Messaging | null = null;
+let isConfiguredWithServiceAccount = false;
 
-export const initFirebaseAdmin = (): { app: App; auth: Auth } => {
+export const initFirebaseAdmin = (): {
+  app: App;
+  auth: Auth;
+  messaging: Messaging | null;
+  hasCredentials: boolean;
+} => {
   if (firebaseApp && firebaseAuth) {
-    return { app: firebaseApp, auth: firebaseAuth };
+    return {
+      app: firebaseApp,
+      auth: firebaseAuth,
+      messaging: firebaseMessaging,
+      hasCredentials: isConfiguredWithServiceAccount,
+    };
   }
 
   const existingApps = getApps();
   if (existingApps.length > 0) {
     firebaseApp = existingApps[0];
     firebaseAuth = getAuth(firebaseApp);
-    return { app: firebaseApp, auth: firebaseAuth };
+    try {
+      firebaseMessaging = getMessaging(firebaseApp);
+    } catch {
+      firebaseMessaging = null;
+    }
+    return {
+      app: firebaseApp,
+      auth: firebaseAuth,
+      messaging: firebaseMessaging,
+      hasCredentials: isConfiguredWithServiceAccount,
+    };
   }
 
   const projectId = process.env.FIREBASE_PROJECT_ID;
@@ -33,6 +56,7 @@ export const initFirebaseAdmin = (): { app: App; auth: Auth } => {
           privateKey,
         }),
       });
+      isConfiguredWithServiceAccount = true;
       console.log('[Firebase Admin] Successfully initialized with service account credentials.');
     } catch (err: any) {
       console.error('[Firebase Admin] Initialization error:', err?.message);
@@ -42,6 +66,7 @@ export const initFirebaseAdmin = (): { app: App; auth: Auth } => {
       firebaseApp = initializeApp({
         credential: applicationDefault(),
       });
+      isConfiguredWithServiceAccount = true;
       console.log('[Firebase Admin] Initialized with Google Application Default Credentials.');
     } catch (err: any) {
       console.error('[Firebase Admin] ADC initialization error:', err?.message);
@@ -62,9 +87,22 @@ export const initFirebaseAdmin = (): { app: App; auth: Auth } => {
   }
 
   firebaseAuth = getAuth(firebaseApp!);
-  return { app: firebaseApp!, auth: firebaseAuth };
+  try {
+    firebaseMessaging = getMessaging(firebaseApp!);
+  } catch (err: any) {
+    console.warn('[Firebase Admin] Messaging initialization notice:', err?.message);
+    firebaseMessaging = null;
+  }
+
+  return {
+    app: firebaseApp!,
+    auth: firebaseAuth,
+    messaging: firebaseMessaging,
+    hasCredentials: isConfiguredWithServiceAccount,
+  };
 };
 
-const { app, auth } = initFirebaseAdmin();
-export { app, auth };
+const { app, auth, messaging, hasCredentials } = initFirebaseAdmin();
+export { app, auth, messaging, hasCredentials };
+export const hasFirebaseCredentials = (): boolean => isConfiguredWithServiceAccount;
 export default auth;

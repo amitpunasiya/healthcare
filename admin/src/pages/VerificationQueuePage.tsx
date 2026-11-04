@@ -96,7 +96,7 @@ export const VerificationQueuePage: React.FC = () => {
     if (categoryFilter === 'LAB_TEST') return role === 'LAB';
     if (categoryFilter === 'PHYSIOTHERAPY') return catSlug.includes('physio') || catName.includes('physio');
     if (categoryFilter === 'OCCUPATIONAL_THERAPY') return catSlug.includes('occupational') || catName.includes('occupational');
-    if (categoryFilter === 'ELDER_CARE') return catSlug.includes('elder') || catSlug.includes('adult') || catName.includes('elder') || catName.includes('adult');
+    if (categoryFilter === 'ELDER_CARE') return catSlug.includes('elder') || catName.includes('elder');
 
     return true;
   });
@@ -302,6 +302,8 @@ export const VerificationQueuePage: React.FC = () => {
                         </>
                       ) : (
                         <>
+                          {renderDocBadge(p.selfieDocId || p.profilePhotoDocId, 'Provider Live Selfie')}
+
                           {p.education?.courseStatus === 'CURRENTLY_STUDYING'
                             ? renderDocBadge(p.studentIdDocId, 'College / Student ID Card')
                             : renderDocBadge(p.degreeDocId, 'Degree / Diploma Certificate')}
@@ -345,6 +347,19 @@ export const VerificationQueuePage: React.FC = () => {
             <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '10px', marginBottom: '1.25rem', border: '1px solid #e2e8f0', fontSize: '0.85rem' }}>
               <div><strong>Document Type:</strong> {selectedDocModal.docType}</div>
               <div><strong>File Name:</strong> {selectedDocModal.originalName || 'Attachment'}</div>
+
+              {/* Inline Image Preview for Selfies & Photo Documents */}
+              <div style={{ marginTop: '0.75rem', textAlign: 'center', backgroundColor: '#e2e8f0', borderRadius: '8px', padding: '6px', overflow: 'hidden' }}>
+                <img
+                  src={`${typeof window !== 'undefined' && window.location.hostname ? `http://${window.location.hostname}:5000` : 'http://localhost:5000'}/api/v1/documents/view/${selectedDocModal.docId}`}
+                  alt="Document preview"
+                  onError={(e) => {
+                    (e.target as HTMLElement).style.display = 'none';
+                  }}
+                  style={{ maxHeight: '240px', maxWidth: '100%', objectFit: 'contain', borderRadius: '6px' }}
+                />
+              </div>
+
               <div style={{ marginTop: '0.75rem' }}>
                 <a
                   href={`${typeof window !== 'undefined' && window.location.hostname ? `http://${window.location.hostname}:5000` : 'http://localhost:5000'}/api/v1/documents/view/${selectedDocModal.docId}`}
@@ -353,7 +368,7 @@ export const VerificationQueuePage: React.FC = () => {
                   className="btn btn-primary btn-sm"
                   style={{ fontWeight: 700 }}
                 >
-                  <Eye size={14} /> Open Document Binary Stream (New Tab)
+                  <Eye size={14} /> Open Full Document in New Tab
                 </a>
               </div>
             </div>

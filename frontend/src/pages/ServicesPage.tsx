@@ -1,14 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import { ServiceCategory, Service } from '../types';
-import { Activity, HeartHandshake, UserCheck, FlaskConical, Clock, ShieldCheck, ArrowRight, Home, Building2 } from 'lucide-react';
+import { formatCategoryName } from '../utils/nameUtils';
+import { Activity, HeartHandshake, UserCheck, FlaskConical, Clock, ShieldCheck, ArrowRight, Home, Building2, Search, X } from 'lucide-react';
 
 export const ServicesPage: React.FC = () => {
   const [categories, setCategories] = useState<ServiceCategory[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [selectedCategorySlug, setSelectedCategorySlug] = useState<string>('ALL');
   const [selectedMode, setSelectedMode] = useState<string>('ALL');
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
 
@@ -21,7 +23,8 @@ export const ServicesPage: React.FC = () => {
         if (cRes.data.success) {
           const seen = new Set<string>();
           const deduplicated = cRes.data.categories.filter((cat: any) => {
-            const key = (cat.slug || cat.name).toLowerCase().replace(/s$/, '').replace(/[^a-z0-9]/g, '');
+            const clean = formatCategoryName(cat.name);
+            const key = clean.toLowerCase().replace(/s$/, '').replace(/[^a-z0-9]/g, '');
             if (seen.has(key)) return false;
             seen.add(key);
             return true;
@@ -38,16 +41,47 @@ export const ServicesPage: React.FC = () => {
     fetchData();
   }, []);
 
-  const filteredServices = services.filter((s) => {
-    if (selectedCategorySlug !== 'ALL') {
-      const catObj = typeof s.categoryId === 'object' ? s.categoryId : null;
-      if (catObj && catObj.slug !== selectedCategorySlug) return false;
-    }
-    if (selectedMode !== 'ALL') {
-      if (!s.serviceModesSupported.includes(selectedMode as any)) return false;
-    }
-    return true;
-  });
+  const filteredServices = useMemo(() => {
+    return services.filter((s) => {
+      // 1. Category Filter
+      if (selectedCategorySlug !== 'ALL') {
+        const catObj = typeof s.categoryId === 'object' ? s.categoryId : null;
+        if (!catObj) return false;
+
+        const isLabSelected = selectedCategorySlug === 'lab-test' || selectedCategorySlug === 'lab-tests';
+        const isLabService = catObj.slug === 'lab-test' || catObj.slug === 'lab-tests';
+
+        if (isLabSelected) {
+          if (!isLabService) return false;
+        } else if (catObj.slug !== selectedCategorySlug) {
+          return false;
+        }
+      }
+
+      // 2. Service Mode Filter
+      if (selectedMode !== 'ALL') {
+        if (!s.serviceModesSupported.includes(selectedMode as any)) return false;
+      }
+
+      // 3. Search Query Filter (Case-insensitive matching across name, description, category, testCategory, prep, sample)
+      if (searchQuery.trim()) {
+        const tokens = searchQuery.toLowerCase().trim().split(/\s+/);
+        const name = (s.name || '').toLowerCase();
+        const desc = (s.description || '').toLowerCase();
+        const testCategory = ((s as any).testCategory || '').toLowerCase();
+        const prep = ((s as any).prepInstructions || '').toLowerCase();
+        const sample = ((s as any).sampleCollectionInfo || '').toLowerCase();
+        const catName = (typeof s.categoryId === 'object' && s.categoryId ? s.categoryId.name : '').toLowerCase();
+
+        const searchableText = `${name} ${desc} ${testCategory} ${prep} ${sample} ${catName}`;
+
+        const matches = tokens.every((token) => searchableText.includes(token));
+        if (!matches) return false;
+      }
+
+      return true;
+    });
+  }, [services, selectedCategorySlug, selectedMode, searchQuery]);
 
   return (
     <div className="container" style={{ padding: '3.5rem 1.5rem' }}>
@@ -64,7 +98,7 @@ export const ServicesPage: React.FC = () => {
       </div>
 
       {/* Filter Toolbar */}
-      <div style={{ backgroundColor: 'white', padding: '1.25rem 1.5rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)', boxShadow: 'var(--shadow-sm)', marginBottom: '2.5rem', display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+      <div style={{ backgroundColor: 'white', padding: '1.25rem 1.5rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)', boxShadow: 'var(--shadow-sm)', marginBottom: '1.5rem', display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
         <div style={{ display: 'flex', gap: '0.5rem', overflowX: 'auto', paddingBottom: '0.25rem' }}>
           <button
             onClick={() => setSelectedCategorySlug('ALL')}
@@ -78,7 +112,7 @@ export const ServicesPage: React.FC = () => {
               onClick={() => setSelectedCategorySlug(cat.slug)}
               className={`btn btn-sm ${selectedCategorySlug === cat.slug ? 'btn-primary' : 'btn-outline'}`}
             >
-              {cat.name}
+              {formatCategoryName(cat.name)}
             </button>
           ))}
         </div>
@@ -90,17 +124,146 @@ export const ServicesPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Smart Search Bar */}
+      <div style={{ marginBottom: '2.5rem' }}>
+        <div
+          style={{
+            position: 'relative',
+            width: '100%',
+            maxWidth: '640px',
+            margin: '0 auto',
+          }}
+        >
+          <Search
+            size={18}
+            style={{
+              position: 'absolute',
+              left: '1.25rem',
+              top: '50%',
+              transform: 'translateY(-50%)',
+              color: '#64748b',
+              pointerEvents: 'none',
+            }}
+          />
+          <input
+            type="text"
+            placeholder="Search services..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            style={{
+              width: '100%',
+              padding: '0.85rem 3rem 0.85rem 3rem',
+              borderRadius: '999px',
+              border: '1.5px solid #cbd5e1',
+              backgroundColor: '#ffffff',
+              fontSize: '0.95rem',
+              color: 'var(--text-main)',
+              outline: 'none',
+              boxShadow: '0 2px 8px rgba(0, 0, 0, 0.04)',
+              transition: 'border-color 0.2s ease, box-shadow 0.2s ease',
+              boxSizing: 'border-box',
+            }}
+            onFocus={(e) => {
+              e.currentTarget.style.borderColor = 'var(--primary)';
+              e.currentTarget.style.boxShadow = '0 0 0 3px rgba(2, 132, 199, 0.15)';
+            }}
+            onBlur={(e) => {
+              e.currentTarget.style.borderColor = '#cbd5e1';
+              e.currentTarget.style.boxShadow = '0 2px 8px rgba(0, 0, 0, 0.04)';
+            }}
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search text"
+              style={{
+                position: 'absolute',
+                right: '0.85rem',
+                top: '50%',
+                transform: 'translateY(-50%)',
+                background: '#f1f5f9',
+                border: 'none',
+                borderRadius: '50%',
+                width: '28px',
+                height: '28px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                color: '#64748b',
+                padding: 0,
+                transition: 'all 0.15s ease',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.backgroundColor = '#e2e8f0';
+                e.currentTarget.style.color = '#0f172a';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = '#f1f5f9';
+                e.currentTarget.style.color = '#64748b';
+              }}
+            >
+              <X size={15} />
+            </button>
+          )}
+        </div>
+
+        {searchQuery.trim() && (
+          <div
+            style={{
+              textAlign: 'center',
+              marginTop: '0.65rem',
+              fontSize: '0.85rem',
+              color: '#64748b',
+              fontWeight: 500,
+            }}
+          >
+            Found <strong>{filteredServices.length}</strong> {filteredServices.length === 1 ? 'service' : 'services'} matching "<strong>{searchQuery}</strong>"
+            {selectedCategorySlug !== 'ALL' && (
+              <span> in <strong>{categories.find((c) => c.slug === selectedCategorySlug)?.name || selectedCategorySlug}</strong></span>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Services Grid */}
       {loading ? (
         <div style={{ padding: '4rem', textAlign: 'center', color: 'var(--text-muted)' }}>Loading services marketplace...</div>
       ) : filteredServices.length === 0 ? (
-        <div className="card" style={{ padding: '4rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-          No healthcare services found matching your filter options.
+        <div className="card" style={{ padding: '4rem 1.5rem', textAlign: 'center', borderRadius: '16px', border: '1px dashed var(--border)' }}>
+          <div style={{ width: '56px', height: '56px', borderRadius: '50%', backgroundColor: '#f1f5f9', color: '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1rem' }}>
+            <Search size={26} />
+          </div>
+          <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.5rem' }}>
+            No services found. Try another search.
+          </h3>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', maxWidth: '420px', margin: '0 auto 1.5rem', lineHeight: 1.5 }}>
+            {searchQuery.trim() ? (
+              <>
+                No services match "<strong>{searchQuery}</strong>"
+                {selectedCategorySlug !== 'ALL' && (
+                  <span> in {categories.find((c) => c.slug === selectedCategorySlug)?.name || 'this category'}</span>
+                )}.
+              </>
+            ) : (
+              'No healthcare services found matching your filter options.'
+            )}
+          </p>
+          {searchQuery.trim() && (
+            <button
+              onClick={() => setSearchQuery('')}
+              className="btn btn-outline btn-sm"
+              style={{ fontWeight: 700 }}
+            >
+              Clear Search
+            </button>
+          )}
         </div>
       ) : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.75rem' }}>
           {filteredServices.map((srv) => {
-            const catName = typeof srv.categoryId === 'object' ? srv.categoryId.name : 'Healthcare Service';
+            const catName = typeof srv.categoryId === 'object' ? formatCategoryName(srv.categoryId.name) : 'Healthcare Service';
             return (
               <div key={srv._id} className="card card-hover" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                 <div>
@@ -144,3 +307,5 @@ export const ServicesPage: React.FC = () => {
     </div>
   );
 };
+
+export default ServicesPage;

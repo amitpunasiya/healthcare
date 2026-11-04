@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 80" width="320" height="80">
+  <defs>
+    <linearGradient id="pulseDark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#CCFF00" />
+      <stop offset="100%" stop-color="#A6E600" />
+    </linearGradient>
+  </defs>
+  <!-- Icon Mark -->
+  <g transform="translate(10, 10)">
+    <rect width="60" height="60" rx="16" fill="#0B0F17" stroke="#1E293B" stroke-width="1.5" />
+    <!-- V Wings -->
+    <path d="M 15 17 L 24 17 L 30 38 L 24 38 Z" fill="#FFFFFF" />
+    <path d="M 45 17 L 36 17 L 30 38 L 36 38 Z" fill="#FFFFFF" opacity="0.9" />
+    <!-- Neon Heartbeat -->
+    <path d="M 19 30 L 25 30 L 27 23 L 30 40 L 33 30 L 41 30" 
+          fill="none" 
+          stroke="url(#pulseDark)" 
+          stroke-width="3.5" 
+          stroke-linecap="round" 
+          stroke-linejoin="round" />
+    <!-- Diamond -->
+    <polygon points="30,46 32.5,48.5 30,51 27.5,48.5" fill="#CCFF00" />
+  </g>
+  
+  <!-- Wordmark "VITLOJAS" -->
+  <text x="86" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-weight="900" font-size="28" letter-spacing="1.5" fill="#FFFFFF">
+    VIT<tspan fill="#CCFF00">LOJAS</tspan>
+  </text>
+  <text x="88" y="58" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-weight="600" font-size="9" letter-spacing="3" fill="#94A3B8">
+    HEALTHCARE MARKETPLACE
+  </text>
+</svg>

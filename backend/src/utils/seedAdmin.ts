@@ -5,7 +5,7 @@ import { hashPassword, verifyPassword } from './passwordSecurity';
 
 export const seedDefaultAdmin = async () => {
   try {
-    const adminEmail = (env.DEFAULT_ADMIN_EMAIL || 'admin@healthcare.com').toLowerCase().trim();
+    const adminEmail = (env.DEFAULT_ADMIN_EMAIL || 'admin@vitlojas.com').toLowerCase().trim();
     const adminPassword = env.DEFAULT_ADMIN_PASSWORD ? env.DEFAULT_ADMIN_PASSWORD.trim() : '';
 
     if (!adminPassword) {
@@ -18,7 +18,17 @@ export const seedDefaultAdmin = async () => {
       return;
     }
 
+    // Check for existing admin by new email, old email, or role ADMIN
     let admin = await User.findOne({ email: adminEmail });
+    if (!admin) {
+      // Check if previous legacy admin exists
+      admin = await User.findOne({ email: 'admin@healthcare.com' });
+      if (admin) {
+        admin.email = adminEmail;
+        console.log(`[Admin Seed] Migrated admin email to ${adminEmail}`);
+      }
+    }
+
     if (!admin) {
       const passwordHash = await hashPassword(adminPassword);
       admin = await User.create({
@@ -39,6 +49,9 @@ export const seedDefaultAdmin = async () => {
         await admin.save();
         console.log(`[Admin Seed] Admin password updated successfully to match DEFAULT_ADMIN_PASSWORD (${adminEmail})`);
       } else {
+        if (admin.isModified()) {
+          await admin.save();
+        }
         console.log(`[Admin Seed] Admin user already present and verified in database (${adminEmail})`);
       }
     }

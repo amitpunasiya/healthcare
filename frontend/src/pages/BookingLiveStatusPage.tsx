@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import api from '../api/client';
+import api, { getApiBaseUrl } from '../api/client';
+import { io, Socket } from 'socket.io-client';
 import { RazorpayCheckoutModal } from '../components/payment/RazorpayCheckoutModal';
 import {
   ShieldCheck,
@@ -16,9 +17,13 @@ import {
   Key,
   Play,
   ArrowRight,
+  ArrowLeft,
+  XCircle,
+  HelpCircle,
 } from 'lucide-react';
 
 import { useAuth } from '../context/AuthContext';
+import { getProviderPhotoUrl } from '../utils/photoUtils';
 
 export const BookingLiveStatusPage: React.FC = () => {
   const { user } = useAuth();
@@ -29,6 +34,10 @@ export const BookingLiveStatusPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
+  const [cancellationReasonInput, setCancellationReasonInput] = useState('Changed my plans');
 
   const fetchLiveStatus = async () => {
     if (!bookingId) return;
@@ -45,15 +54,67 @@ export const BookingLiveStatusPage: React.FC = () => {
     }
   };
 
+  const handleConfirmCancel = async () => {
+    if (!bookingId) return;
+    setCancelling(true);
+    setCancelError('');
+    try {
+      const res = await api.patch(`/bookings/${bookingId}/cancel`, {
+        cancellationReason: cancellationReasonInput.trim() || 'Cancelled by patient',
+        reason: cancellationReasonInput.trim() || 'Cancelled by patient',
+      });
+      if (res.data.success) {
+        setShowCancelModal(false);
+        setBooking(res.data.booking);
+      }
+    } catch (err: any) {
+      setCancelError(err.response?.data?.message || 'Could not cancel booking request. Please try again.');
+    } finally {
+      setCancelling(false);
+    }
+  };
+
   useEffect(() => {
     if (!user) {
       navigate(`/auth/login?redirect=/booking-live/${bookingId}`);
       return;
     }
     fetchLiveStatus();
-    // Real-Time Polling every 3 seconds for live request state updates
+    // Real-Time Polling every 3 seconds as resilient fallback
     const interval = setInterval(fetchLiveStatus, 3000);
-    return () => clearInterval(interval);
+
+    // Real-Time Socket Connection for immediate state transitions
+    const token = localStorage.getItem('token');
+    let socket: Socket | null = null;
+    if (token && bookingId) {
+      const apiBase = getApiBaseUrl();
+      const socketUrl = apiBase.replace(/\/api(\/v1)?\/?$/, '');
+      socket = io(socketUrl, {
+        auth: { token },
+        transports: ['websocket', 'polling'],
+      });
+
+      socket.on('connect', () => {
+        socket?.emit('join:booking', { bookingId });
+      });
+
+      const handleLiveEvent = () => {
+        fetchLiveStatus();
+      };
+
+      socket.on('booking:accepted', handleLiveEvent);
+      socket.on('booking:started', handleLiveEvent);
+      socket.on('booking:completed', handleLiveEvent);
+      socket.on('booking:cancelled', handleLiveEvent);
+    }
+
+    return () => {
+      clearInterval(interval);
+      if (socket) {
+        socket.emit('leave:booking', { bookingId });
+        socket.disconnect();
+      }
+    };
   }, [user, bookingId]);
 
   if (loading) {
@@ -95,6 +156,8 @@ export const BookingLiveStatusPage: React.FC = () => {
     serviceStartedAt,
     serviceCompletedAt,
     paidAt,
+    cancelledAt,
+    cancellationReason,
   } = booking;
 
   const isSearching = status === 'REQUESTED' || status === 'SEARCHING' || status === 'PENDING';
@@ -103,6 +166,7 @@ export const BookingLiveStatusPage: React.FC = () => {
   const isCompletedPendingPayment = status === 'COMPLETED' || status === 'PAYMENT_PENDING';
   const isPaid = status === 'PAID' || paymentStatus === 'PAID';
   const isNoProvider = status === 'NO_PROVIDER_FOUND';
+  const isCancelled = status === 'CANCELLED';
 
   const serviceName = serviceId?.name || 'Healthcare Service';
   const categoryName = serviceCategoryId?.name || 'Healthcare';
@@ -187,6 +251,37 @@ export const BookingLiveStatusPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Cancel Request Button — below status card and above payment protection */}
+          <div style={{ marginBottom: '1.25rem' }}>
+            <button
+              type="button"
+              id="cancel-request-btn"
+              onClick={() => {
+                setCancellationReasonInput('Changed my plans');
+                setCancelError('');
+                setShowCancelModal(true);
+              }}
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '0.5rem',
+                padding: '0.75rem 1rem',
+                borderRadius: '12px',
+                fontWeight: 700,
+                fontSize: '0.925rem',
+                border: '1.5px solid #ef4444',
+                color: '#dc2626',
+                backgroundColor: '#fef2f2',
+                cursor: 'pointer',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <XCircle size={18} /> Cancel Request
+            </button>
+          </div>
+
           <div style={{ backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', color: '#166534', padding: '0.75rem 1rem', borderRadius: '10px', fontSize: '0.875rem', fontWeight: 600 }}>
             🛡️ <strong>Post-Service Payment Protection:</strong> No payment is required right now. You pay only after the specialist completes your service session.
           </div>
@@ -226,6 +321,7 @@ export const BookingLiveStatusPage: React.FC = () => {
                   height: '64px',
                   borderRadius: '50%',
                   backgroundColor: 'var(--primary-light)',
+                  border: '2px solid #0284c7',
                   color: 'var(--primary)',
                   display: 'flex',
                   alignItems: 'center',
@@ -233,9 +329,21 @@ export const BookingLiveStatusPage: React.FC = () => {
                   fontSize: '1.5rem',
                   fontWeight: 800,
                   flexShrink: 0,
+                  overflow: 'hidden',
                 }}
               >
-                {assignedProvider.fullName ? assignedProvider.fullName.charAt(0) : <User size={32} />}
+                {getProviderPhotoUrl(assignedProvider.photo) ? (
+                  <img
+                    src={getProviderPhotoUrl(assignedProvider.photo)!}
+                    alt={assignedProvider.fullName}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    onError={(e) => {
+                      (e.target as HTMLElement).style.display = 'none';
+                    }}
+                  />
+                ) : (
+                  <span>{assignedProvider.fullName ? assignedProvider.fullName.charAt(0) : <User size={32} />}</span>
+                )}
               </div>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -266,7 +374,7 @@ export const BookingLiveStatusPage: React.FC = () => {
               <Key size={20} /> YOUR SERVICE START OTP
             </div>
             <div style={{ fontSize: '3rem', fontWeight: 900, letterSpacing: '0.25em', color: '#1e40af', margin: '0.25rem 0' }}>
-              {serviceOtp || '1234'}
+              {serviceOtp || '----'}
             </div>
             <p style={{ fontSize: '0.85rem', color: '#1e40af', fontWeight: 600, margin: 0 }}>
               🔒 Share this 4-digit OTP with your specialist when they arrive at your home to start your session.
@@ -275,6 +383,37 @@ export const BookingLiveStatusPage: React.FC = () => {
 
           <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', textAlign: 'center' }}>
             Status: <strong>Provider Arriving • Payment Pending After Completion</strong>
+          </div>
+
+          {/* Cancel Booking Button for Accepted booking */}
+          <div style={{ marginTop: '1.5rem', paddingTop: '1.25rem', borderTop: '1px solid var(--border)' }}>
+            <button
+              type="button"
+              id="cancel-booking-btn"
+              onClick={() => {
+                setCancellationReasonInput('Need to reschedule');
+                setCancelError('');
+                setShowCancelModal(true);
+              }}
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '0.5rem',
+                padding: '0.75rem 1rem',
+                borderRadius: '12px',
+                fontWeight: 700,
+                fontSize: '0.925rem',
+                border: '1.5px solid #ef4444',
+                color: '#dc2626',
+                backgroundColor: '#fef2f2',
+                cursor: 'pointer',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <XCircle size={18} /> Cancel Booking
+            </button>
           </div>
         </div>
       )}
@@ -305,6 +444,19 @@ export const BookingLiveStatusPage: React.FC = () => {
               <span>Payment Status:</span>
               <strong style={{ color: '#d97706' }}>Due After Service Completion (₹{pricing?.totalAmount})</strong>
             </div>
+          </div>
+
+          <div style={{ backgroundColor: '#fffbeb', border: '1px solid #fde68a', borderRadius: '12px', padding: '0.85rem 1rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <div style={{ fontSize: '0.85rem', color: '#92400e' }}>
+              <strong>🔒 Active Service Session:</strong> Service has started after OTP verification. Direct cancellation is locked.
+            </div>
+            <Link
+              to="/support"
+              className="btn btn-outline btn-sm"
+              style={{ fontSize: '0.75rem', fontWeight: 700, borderColor: '#d97706', color: '#b45309' }}
+            >
+              <HelpCircle size={14} style={{ display: 'inline', marginRight: '0.25rem' }} /> Contact Support
+            </Link>
           </div>
         </div>
       )}
@@ -351,7 +503,7 @@ export const BookingLiveStatusPage: React.FC = () => {
           <CheckCircle2 size={56} color="#16a34a" style={{ margin: '0 auto 1rem' }} />
           <h2 style={{ fontSize: '1.6rem', fontWeight: 800, color: '#15803d' }}>Payment Successful & Booking Closed!</h2>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem', marginTop: '0.35rem', marginBottom: '1.75rem' }}>
-            Thank you for using CarePulse. Your payment has been verified and settled.
+            Thank you for using Vitlojas. Your payment has been verified and settled.
           </p>
 
           <div style={{ backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', padding: '1.25rem', borderRadius: '12px', textAlign: 'left', marginBottom: '1.75rem' }}>
@@ -396,6 +548,247 @@ export const BookingLiveStatusPage: React.FC = () => {
         </div>
       )}
 
+      {/* =========================================================================
+          STATE 7: BOOKING CANCELLED BY PATIENT
+         ========================================================================= */}
+      {isCancelled && (
+        <div className="card" style={{ padding: '2.5rem', textAlign: 'center', border: '2px solid #ef4444' }}>
+          <div
+            style={{
+              width: '68px',
+              height: '68px',
+              borderRadius: '50%',
+              backgroundColor: '#fee2e2',
+              color: '#dc2626',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              margin: '0 auto 1.25rem',
+            }}
+          >
+            <XCircle size={40} />
+          </div>
+          <h2 style={{ fontSize: '1.5rem', fontWeight: 800, color: '#991b1b', marginBottom: '0.4rem' }}>
+            Your booking request has been cancelled.
+          </h2>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem', marginBottom: '1.75rem' }}>
+            {cancellationReason ? `Reason: "${cancellationReason}"` : 'This booking request was cancelled by you.'}
+          </p>
+
+          <div
+            style={{
+              backgroundColor: '#fef2f2',
+              border: '1px solid #fecaca',
+              padding: '1.25rem',
+              borderRadius: '14px',
+              textAlign: 'left',
+              marginBottom: '2rem',
+              maxWidth: '460px',
+              margin: '0 auto 2rem',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem', fontSize: '0.9rem' }}>
+              <span style={{ color: '#7f1d1d' }}>Status:</span>
+              <strong style={{ color: '#dc2626', fontWeight: 700 }}>Cancelled by Patient</strong>
+            </div>
+            {cancelledAt && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem', fontSize: '0.9rem' }}>
+                <span style={{ color: '#7f1d1d' }}>Cancelled At:</span>
+                <strong style={{ color: '#1f2937' }}>{new Date(cancelledAt).toLocaleString()}</strong>
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem' }}>
+              <span style={{ color: '#7f1d1d' }}>Cancellation Fee:</span>
+              <strong style={{ color: '#16a34a' }}>₹0 (No Charges Incurred)</strong>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: '0.85rem', justifyContent: 'center', flexWrap: 'wrap' }}>
+            <Link
+              to="/customer/dashboard"
+              className="btn btn-outline"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontWeight: 700 }}
+            >
+              <ArrowLeft size={18} /> Return to Home
+            </Link>
+            <button
+              type="button"
+              onClick={() => navigate('/book')}
+              className="btn btn-primary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontWeight: 700 }}
+            >
+              🔄 Book Again
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Cancellation Confirmation Modal */}
+      {showCancelModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.65)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+            padding: '1rem',
+          }}
+        >
+          <div
+            className="card"
+            style={{
+              maxWidth: '460px',
+              width: '100%',
+              padding: '2rem',
+              borderRadius: '20px',
+              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2)',
+              animation: 'modalSlideUp 0.2s ease-out',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem', color: '#dc2626' }}>
+              <div
+                style={{
+                  width: '42px',
+                  height: '42px',
+                  borderRadius: '50%',
+                  backgroundColor: '#fee2e2',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <AlertCircle size={24} />
+              </div>
+              <h3 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0, color: '#111827' }}>
+                {isAccepted ? 'Cancel Booking' : 'Cancel Request'}
+              </h3>
+            </div>
+
+            <p style={{ fontSize: '0.95rem', color: '#4b5563', lineHeight: 1.5, marginBottom: '1.25rem' }}>
+              {isAccepted
+                ? 'Are you sure you want to cancel this booking? The assigned specialist will be notified immediately.'
+                : 'Are you sure you want to cancel this request? We will stop searching for nearby specialists.'}
+            </p>
+
+            <div style={{ marginBottom: '1.25rem' }}>
+              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, color: '#374151', marginBottom: '0.4rem' }}>
+                Reason for Cancellation (optional):
+              </label>
+              <select
+                value={cancellationReasonInput}
+                onChange={(e) => setCancellationReasonInput(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '0.65rem 0.75rem',
+                  borderRadius: '10px',
+                  border: '1px solid #d1d5db',
+                  fontSize: '0.875rem',
+                  backgroundColor: '#fff',
+                  marginBottom: '0.5rem',
+                }}
+              >
+                <option value="Changed my plans">Changed my plans</option>
+                <option value="Need to reschedule">Need to reschedule</option>
+                <option value="Booked by mistake">Booked by mistake</option>
+                <option value="Waiting time too long">Waiting time too long</option>
+                <option value="Found alternative care">Found alternative care</option>
+                <option value="Other">Other</option>
+              </select>
+
+              {cancellationReasonInput === 'Other' && (
+                <input
+                  type="text"
+                  placeholder="Please specify your reason..."
+                  onChange={(e) => setCancellationReasonInput(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '0.65rem 0.75rem',
+                    borderRadius: '10px',
+                    border: '1px solid #d1d5db',
+                    fontSize: '0.875rem',
+                    marginTop: '0.25rem',
+                  }}
+                />
+              )}
+            </div>
+
+            {cancelError && (
+              <div
+                style={{
+                  backgroundColor: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#dc2626',
+                  padding: '0.65rem 0.85rem',
+                  borderRadius: '10px',
+                  fontSize: '0.825rem',
+                  marginBottom: '1.25rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                }}
+              >
+                <AlertCircle size={16} /> {cancelError}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                onClick={() => setShowCancelModal(false)}
+                disabled={cancelling}
+                className="btn btn-outline"
+                style={{
+                  flex: 1,
+                  padding: '0.7rem 1rem',
+                  fontWeight: 700,
+                  fontSize: '0.9rem',
+                }}
+              >
+                {isAccepted ? 'Keep Booking' : 'Keep Request'}
+              </button>
+              <button
+                type="button"
+                id="confirm-cancel-btn"
+                onClick={handleConfirmCancel}
+                disabled={cancelling}
+                style={{
+                  flex: 1,
+                  padding: '0.7rem 1rem',
+                  borderRadius: '10px',
+                  backgroundColor: '#dc2626',
+                  color: '#fff',
+                  border: 'none',
+                  fontWeight: 700,
+                  fontSize: '0.9rem',
+                  cursor: cancelling ? 'not-allowed' : 'pointer',
+                  opacity: cancelling ? 0.7 : 1,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.4rem',
+                  boxShadow: '0 2px 8px rgba(220, 38, 38, 0.3)',
+                }}
+              >
+                {cancelling ? (
+                  <>
+                    <RefreshCw size={16} className="spin" /> Cancelling...
+                  </>
+                ) : isAccepted ? (
+                  'Yes, Cancel Booking'
+                ) : (
+                  'Yes, Cancel Request'
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Razorpay Checkout Modal for Post-Service Payment */}
       {showPaymentModal && (
         <RazorpayCheckoutModal
@@ -412,3 +805,4 @@ export const BookingLiveStatusPage: React.FC = () => {
     </div>
   );
 };
+

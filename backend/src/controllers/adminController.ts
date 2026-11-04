@@ -12,6 +12,8 @@ import Settlement from '../models/Settlement';
 import ServiceCategory from '../models/ServiceCategory';
 import Service from '../models/Service';
 import AuditLog from '../models/AuditLog';
+import Complaint from '../models/Complaint';
+import Review from '../models/Review';
 import { UserRole, VerificationStatus, BookingStatus } from '../constants/enums';
 
 // ----------------------------------------------------------------------
@@ -258,7 +260,7 @@ export const getAdminCustomerById = async (req: Request, res: Response, next: Ne
 };
 
 // ----------------------------------------------------------------------
-// PROVIDERS MANAGEMENT APIs (Includes Physiotherapy, OT, Adult Care)
+// PROVIDERS MANAGEMENT APIs (Includes Physiotherapy, OT, Elder Care)
 // ----------------------------------------------------------------------
 
 export const getAdminProviders = async (req: Request, res: Response, next: NextFunction) => {
@@ -1046,6 +1048,315 @@ export const getUserAuditLogs = async (req: any, res: Response, next: NextFuncti
       .lean();
 
     return res.json({ success: true, logs });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ----------------------------------------------------------------------
+// GLOBAL USER SEARCH & CAREPULSE ID 360-DEGREE PROFILE APIs
+// ----------------------------------------------------------------------
+
+const findUserByIdentifier = async (identifier: string) => {
+  const clean = (identifier || '').trim();
+  if (!clean) return null;
+  // First attempt: exact carePulseId match (e.g. CP-CUS-000001, CP-PRV-000124)
+  let user = await User.findOne({ carePulseId: clean.toUpperCase() });
+  if (!user && mongoose.Types.ObjectId.isValid(clean)) {
+    user = await User.findById(clean);
+  }
+  return user;
+};
+
+export const searchAdminUsers = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const q = (req.query.q as string || '').trim();
+    const role = (req.query.role as string || 'ALL').trim().toUpperCase();
+    const status = (req.query.status as string || 'ALL').trim().toUpperCase();
+    const page = Math.max(1, parseInt(req.query.page as string) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20));
+    const skip = (page - 1) * limit;
+
+    const query: any = {};
+    if (role !== 'ALL') {
+      query.role = role;
+    }
+    if (status === 'ACTIVE') {
+      query.isActive = true;
+      query.isBlocked = false;
+    } else if (status === 'BLOCKED') {
+      query.isBlocked = true;
+    } else if (status === 'VERIFIED') {
+      query.verificationStatus = VerificationStatus.VERIFIED;
+    } else if (status === 'PENDING_VERIFICATION') {
+      query.verificationStatus = VerificationStatus.PENDING_VERIFICATION;
+    }
+
+    if (q) {
+      const regex = new RegExp(q, 'i');
+      const orConditions: any[] = [
+        { carePulseId: regex },
+        { email: regex },
+        { phone: regex },
+      ];
+
+      if (mongoose.Types.ObjectId.isValid(q)) {
+        orConditions.push({ _id: new mongoose.Types.ObjectId(q) });
+      }
+
+      // Search by Name in CustomerProfile & ProviderProfile & LabProfile
+      const [matchedCustomers, matchedProviders, matchedLabs] = await Promise.all([
+        CustomerProfile.find({ fullName: regex }).select('userId').limit(50).lean(),
+        ProviderProfile.find({ fullName: regex }).select('userId').limit(50).lean(),
+        LabProfile.find({ labName: regex }).select('userId').limit(50).lean(),
+      ]);
+
+      const matchedUserIds = [
+        ...matchedCustomers.map((c) => c.userId),
+        ...matchedProviders.map((p) => p.userId),
+        ...matchedLabs.map((l) => l.userId),
+      ];
+
+      if (matchedUserIds.length > 0) {
+        orConditions.push({ _id: { $in: matchedUserIds } });
+      }
+
+      query.$or = orConditions;
+    }
+
+    const [users, total] = await Promise.all([
+      User.find(query)
+        .select('-passwordHash')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      User.countDocuments(query),
+    ]);
+
+    // Attach profile names
+    const userIds = users.map((u) => u._id);
+    const [customerProfiles, providerProfiles, labProfiles, clinicProfiles] = await Promise.all([
+      CustomerProfile.find({ userId: { $in: userIds } }).select('userId fullName').lean(),
+      ProviderProfile.find({ userId: { $in: userIds } }).select('userId fullName qualification category').populate('category', 'name').lean(),
+      LabProfile.find({ userId: { $in: userIds } }).select('userId labName').lean(),
+      ClinicProfile.find({ userId: { $in: userIds } }).select('userId clinicName').lean(),
+    ]);
+
+    const nameMap = new Map<string, any>();
+    customerProfiles.forEach((cp) => nameMap.set(cp.userId.toString(), { name: cp.fullName }));
+    providerProfiles.forEach((pp) => nameMap.set(pp.userId.toString(), { name: pp.fullName, subtitle: (pp.category as any)?.name || pp.qualification }));
+    labProfiles.forEach((lp) => nameMap.set(lp.userId.toString(), { name: lp.labName }));
+    clinicProfiles.forEach((clp) => nameMap.set(clp.userId.toString(), { name: clp.clinicName }));
+
+    const formattedUsers = users.map((u) => {
+      const extra = nameMap.get(u._id.toString()) || {};
+      return {
+        id: u._id,
+        carePulseId: u.carePulseId || `CP-${u.role.slice(0, 3)}-PENDING`,
+        email: u.email,
+        phone: u.phone || 'N/A',
+        role: u.role,
+        name: extra.name || u.email.split('@')[0],
+        subtitle: extra.subtitle,
+        verificationStatus: u.verificationStatus,
+        isActive: u.isActive,
+        isBlocked: u.isBlocked,
+        createdAt: u.createdAt,
+      };
+    });
+
+    return res.json({
+      success: true,
+      users: formattedUsers,
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getAdminUserDetail = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const identifier = req.params.carePulseId;
+    const user = await findUserByIdentifier(identifier);
+    if (!user) {
+      return res.status(404).json({ success: false, message: `User not found for identifier: ${identifier}` });
+    }
+
+    const userId = user._id;
+
+    // Fetch Profile
+    let profile: any = null;
+    if (user.role === UserRole.CUSTOMER) {
+      profile = await CustomerProfile.findOne({ userId }).lean();
+    } else if (user.role === UserRole.PROVIDER) {
+      profile = await ProviderProfile.findOne({ userId })
+        .populate('category', 'name slug')
+        .populate('servicesOffered')
+        .lean();
+    } else if (user.role === UserRole.LAB) {
+      profile = await LabProfile.findOne({ userId }).lean();
+    } else if (user.role === UserRole.CLINIC) {
+      profile = await ClinicProfile.findOne({ userId }).lean();
+    }
+
+    // Booking Aggregates
+    const bookingMatch: any = user.role === UserRole.PROVIDER
+      ? { $or: [{ providerId: userId }, { assignedProviderId: userId }] }
+      : { customerId: userId };
+
+    const [bookingStats, recentBookings, complaints, reviews] = await Promise.all([
+      Booking.aggregate([
+        { $match: bookingMatch },
+        {
+          $group: {
+            _id: null,
+            totalBookings: { $sum: 1 },
+            completedBookings: {
+              $sum: { $cond: [{ $in: ['$status', [BookingStatus.COMPLETED, BookingStatus.PAID]] }, 1, 0] },
+            },
+            cancelledBookings: {
+              $sum: { $cond: [{ $eq: ['$status', BookingStatus.CANCELLED] }, 1, 0] },
+            },
+            totalRevenue: { $sum: '$pricing.totalAmount' },
+          },
+        },
+      ]),
+      Booking.find(bookingMatch)
+        .populate('serviceId', 'name')
+        .populate('serviceCategoryId', 'name')
+        .sort({ createdAt: -1 })
+        .limit(10)
+        .lean(),
+      Complaint.find({
+        $or: [{ reporterId: userId }, { reportedUserId: userId }],
+      })
+        .sort({ createdAt: -1 })
+        .limit(10)
+        .lean(),
+      user.role === UserRole.PROVIDER
+        ? Review.find({ providerId: userId }).sort({ createdAt: -1 }).limit(10).lean()
+        : [],
+    ]);
+
+    const stats = bookingStats[0] || {
+      totalBookings: 0,
+      completedBookings: 0,
+      cancelledBookings: 0,
+      totalRevenue: 0,
+    };
+
+    return res.json({
+      success: true,
+      user: {
+        id: user._id,
+        carePulseId: user.carePulseId,
+        email: user.email,
+        phone: user.phone,
+        role: user.role,
+        verificationStatus: user.verificationStatus,
+        isActive: user.isActive,
+        isBlocked: user.isBlocked,
+        blockedReason: user.blockedReason,
+        blockedAt: user.blockedAt,
+        referralCode: user.referralCode,
+        referredBy: user.referredBy,
+        createdAt: user.createdAt,
+      },
+      profile,
+      stats,
+      recentBookings,
+      complaints,
+      reviews,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getAdminUserBookings = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const identifier = req.params.carePulseId;
+    const user = await findUserByIdentifier(identifier);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const bookingMatch: any = user.role === UserRole.PROVIDER
+      ? { $or: [{ providerId: user._id }, { assignedProviderId: user._id }] }
+      : { customerId: user._id };
+
+    const bookings = await Booking.find(bookingMatch)
+      .populate('customerId', 'fullName email phone carePulseId')
+      .populate('providerId', 'fullName email phone carePulseId')
+      .populate('serviceId', 'name')
+      .populate('serviceCategoryId', 'name')
+      .sort({ createdAt: -1 })
+      .lean();
+
+    return res.json({ success: true, count: bookings.length, bookings });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getAdminUserComplaints = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const identifier = req.params.carePulseId;
+    const user = await findUserByIdentifier(identifier);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const complaints = await Complaint.find({
+      $or: [{ reporterId: user._id }, { reportedUserId: user._id }],
+    })
+      .populate('reporterId', 'fullName email phone carePulseId role')
+      .populate('reportedUserId', 'fullName email phone carePulseId role')
+      .sort({ createdAt: -1 })
+      .lean();
+
+    return res.json({ success: true, count: complaints.length, complaints });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const toggleUserStatusByIdentifier = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const identifier = req.params.carePulseId;
+    const { isBlocked, reason } = req.body;
+    const user = await findUserByIdentifier(identifier);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    user.isBlocked = Boolean(isBlocked);
+    if (user.isBlocked) {
+      user.blockedAt = new Date();
+      user.blockedReason = reason?.trim() || 'Blocked by administrator';
+    } else {
+      user.blockedAt = null;
+      user.blockedReason = null;
+    }
+    await user.save();
+
+    return res.json({
+      success: true,
+      message: `User ${user.carePulseId || user.email} status updated.`,
+      user: {
+        id: user._id,
+        carePulseId: user.carePulseId,
+        isBlocked: user.isBlocked,
+        blockedReason: user.blockedReason,
+      },
+    });
   } catch (error) {
     next(error);
   }

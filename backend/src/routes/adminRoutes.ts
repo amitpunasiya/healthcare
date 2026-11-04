@@ -12,6 +12,11 @@ import {
   blockUser,
   unblockUser,
   getUserAuditLogs,
+  searchAdminUsers,
+  getAdminUserDetail,
+  getAdminUserBookings,
+  getAdminUserComplaints,
+  toggleUserStatusByIdentifier,
 } from '../controllers/adminController';
 import { authenticateToken, authorizeRoles } from '../middlewares/auth';
 import { UserRole } from '../constants/enums';
@@ -20,6 +25,13 @@ const router = Router();
 
 // Protect all admin endpoints
 router.use(authenticateToken, authorizeRoles(UserRole.ADMIN));
+
+// Global CarePulse User Search & 360-Degree Profile
+router.get('/users/search', searchAdminUsers);
+router.get('/users/:carePulseId', getAdminUserDetail);
+router.get('/users/:carePulseId/bookings', getAdminUserBookings);
+router.get('/users/:carePulseId/complaints', getAdminUserComplaints);
+router.patch('/users/:carePulseId/status', toggleUserStatusByIdentifier);
 
 // Customer management
 router.get('/customers', getAdminCustomers);

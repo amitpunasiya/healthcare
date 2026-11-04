@@ -43,6 +43,7 @@ export interface IProviderProfile extends Document {
   degreeDocId?: mongoose.Types.ObjectId;
   studentIdDocId?: mongoose.Types.ObjectId;
   profilePhotoDocId?: mongoose.Types.ObjectId;
+  selfieDocId?: mongoose.Types.ObjectId;
   experienceCertDocId?: mongoose.Types.ObjectId;
   labCertDocId?: mongoose.Types.ObjectId;
   experienceWorkplaces?: IWorkplaceExperience[];
@@ -60,10 +61,31 @@ export interface IProviderProfile extends Document {
   chargesPerSession: number;
   homeVisitAvailable: boolean;
   clinicVisitAvailable: boolean;
+  gender?: 'MALE' | 'FEMALE' | 'UNDISCLOSED';
   serviceLocations: string[];
   workingHours: IWorkingHours[];
+  isAvailable?: boolean;
+  availabilityStatus?: 'available' | 'offline';
+  lastAvailabilityToggleAt?: Date;
+
+  // Cash Payment 24-Hour Settlement & Restriction Tracking
+  isCashSettlementOverdue?: boolean;
+  cashSettlementRestrictedAt?: Date | null;
+  overdueSettlementCount?: number;
+  earliestOverdueDeadline?: Date | null;
+  cashSettlementRestrictionReason?: string;
+
+  rating?: number;
+  reviewCount?: number;
+
   address?: string;
+  houseNumber?: string;
+  buildingName?: string;
+  street?: string;
+  landmark?: string;
   city?: string;
+  district?: string;
+  state?: string;
   pincode?: string;
   latitude?: number;
   longitude?: number;
@@ -108,6 +130,7 @@ const ProviderProfileSchema: Schema = new Schema(
     degreeDocId: { type: Schema.Types.ObjectId, ref: 'Document' },
     studentIdDocId: { type: Schema.Types.ObjectId, ref: 'Document' },
     profilePhotoDocId: { type: Schema.Types.ObjectId, ref: 'Document' },
+    selfieDocId: { type: Schema.Types.ObjectId, ref: 'Document' },
     experienceCertDocId: { type: Schema.Types.ObjectId, ref: 'Document' },
     labCertDocId: { type: Schema.Types.ObjectId, ref: 'Document' },
     experienceWorkplaces: [WorkplaceExperienceSchema],
@@ -130,10 +153,35 @@ const ProviderProfileSchema: Schema = new Schema(
     chargesPerSession: { type: Number, required: true, default: 0 },
     homeVisitAvailable: { type: Boolean, default: true },
     clinicVisitAvailable: { type: Boolean, default: false },
+    gender: {
+      type: String,
+      enum: ['MALE', 'FEMALE', 'UNDISCLOSED'],
+      default: 'UNDISCLOSED',
+      index: true,
+    },
     serviceLocations: [{ type: String }],
     workingHours: [WorkingHoursSchema],
+    isAvailable: { type: Boolean, default: false, index: true },
+    availabilityStatus: { type: String, enum: ['available', 'offline'], default: 'offline', index: true },
+    lastAvailabilityToggleAt: { type: Date, default: null },
+
+    // Cash Payment 24-Hour Settlement & Restriction Tracking
+    isCashSettlementOverdue: { type: Boolean, default: false, index: true },
+    cashSettlementRestrictedAt: { type: Date, default: null },
+    overdueSettlementCount: { type: Number, default: 0 },
+    earliestOverdueDeadline: { type: Date, default: null },
+    cashSettlementRestrictionReason: { type: String, default: null },
+
+    rating: { type: Number, default: 5.0, min: 1, max: 5 },
+    reviewCount: { type: Number, default: 0 },
     address: { type: String },
+    houseNumber: { type: String },
+    buildingName: { type: String },
+    street: { type: String },
+    landmark: { type: String },
     city: { type: String },
+    district: { type: String },
+    state: { type: String },
     pincode: { type: String },
     latitude: { type: Number },
     longitude: { type: Number },

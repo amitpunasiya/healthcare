@@ -16,7 +16,14 @@ export const getPendingVerifications = async (req: Request, res: Response, next:
       pendingUsers.map(async (u) => {
         let profile = null;
         if (u.role === UserRole.PROVIDER) {
-          profile = await ProviderProfile.findOne({ userId: u._id }).populate('category');
+          profile = await ProviderProfile.findOne({ userId: u._id })
+            .populate('category')
+            .populate('selfieDocId')
+            .populate('profilePhotoDocId')
+            .populate('degreeDocId')
+            .populate('studentIdDocId')
+            .populate('aadhaarDocId')
+            .populate('panDocId');
         } else if (u.role === UserRole.CLINIC) {
           profile = await ClinicProfile.findOne({ userId: u._id });
         } else if (u.role === UserRole.LAB) {

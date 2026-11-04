@@ -29,6 +29,12 @@ export enum EngagementType {
   REGULAR_RECURRING = 'REGULAR_RECURRING',
 }
 
+export enum BookingPlan {
+  SINGLE = 'SINGLE',
+  WEEKLY = 'WEEKLY',
+  MONTHLY = 'MONTHLY',
+}
+
 export enum BookingStatus {
   REQUESTED = 'REQUESTED',
   SEARCHING = 'SEARCHING',
@@ -84,6 +90,7 @@ export enum SettlementStatus {
 
 export enum PlatformSettlementStatus {
   DUE = 'DUE',
+  OVERDUE = 'OVERDUE',
   SUBMITTED = 'SUBMITTED',
   VERIFIED = 'VERIFIED',
   PAID = 'PAID',

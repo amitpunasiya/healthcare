@@ -220,44 +220,79 @@ export const AdminSettlementManagementPage: React.FC = () => {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Settlement #</th>
+                  <th>Settlement # / Booking ID</th>
                   <th>Partner Entity</th>
-                  <th>Role</th>
-                  <th>Gross</th>
-                  <th>Fee (20%)</th>
-                  <th>Net Payout</th>
+                  <th>Category</th>
+                  <th>Plan</th>
+                  <th>Payment Method</th>
+                  <th>Gross Amount</th>
+                  <th>Platform Commission</th>
+                  <th>Provider Earning</th>
                   <th>Status</th>
                   <th>Action</th>
                 </tr>
               </thead>
               <tbody>
-                {settlements.map((s) => (
-                  <tr key={s._id}>
-                    <td style={{ fontWeight: 700 }}>#{s.settlementId}</td>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{typeof s.entityUserId === 'object' ? (s.entityUserId?.fullName || s.entityUserId?.email) : 'Partner'}</div>
-                      <div style={{ color: '#64748b', fontSize: '0.8rem' }}>{typeof s.entityUserId === 'object' ? s.entityUserId?.phone : 'N/A'}</div>
-                    </td>
-                    <td>
-                      <span className="badge badge-manual">{s.entityRole}</span>
-                    </td>
-                    <td>₹{s.grossAmount}</td>
-                    <td style={{ color: '#d97706' }}>-₹{s.platformFee}</td>
-                    <td style={{ fontWeight: 800, color: '#16a34a' }}>₹{s.netEarning}</td>
-                    <td>
-                      <span className={`badge ${s.status === 'SETTLED' ? 'badge-verified' : 'badge-pending'}`}>
-                        {s.status}
-                      </span>
-                    </td>
-                    <td>
-                      {s.status === 'PENDING' && (
-                        <button onClick={() => handleProcessSettlement(s._id)} className="btn btn-primary btn-sm">
-                          Process Payout
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {settlements.map((s) => {
+                  const catName = s.categoryName || s.bookingId?.serviceCategoryId?.name || s.bookingId?.serviceId?.name || 'Healthcare';
+                  const bookingNumber = s.bookingId?.bookingNumber || 'N/A';
+                  const effectivePlan = s.bookingPlan || s.bookingId?.bookingPlan || 'SINGLE';
+                  const commRuleLabel = effectivePlan === 'WEEKLY' ? 'Weekly Rate' : effectivePlan === 'MONTHLY' ? 'Monthly Rate' : (s.commissionType === 'FIXED' ? '₹50 Fixed' : '20%');
+                  const pMethod = s.paymentMethod || 'RAZORPAY';
+
+                  return (
+                    <tr key={s._id}>
+                      <td>
+                        <div style={{ fontWeight: 700 }}>#{s.settlementId}</div>
+                        <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Booking: {bookingNumber}</div>
+                      </td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{typeof s.entityUserId === 'object' ? (s.entityUserId?.fullName || s.entityUserId?.email) : 'Partner'}</div>
+                        <div style={{ color: '#64748b', fontSize: '0.8rem' }}>{typeof s.entityUserId === 'object' ? s.entityUserId?.phone : 'N/A'}</div>
+                      </td>
+                      <td>
+                        <span className="badge" style={{ backgroundColor: '#f1f5f9', color: '#334155', fontWeight: 600 }}>
+                          {catName}
+                        </span>
+                      </td>
+                      <td>
+                        <span
+                          className="badge"
+                          style={{
+                            backgroundColor: effectivePlan === 'WEEKLY' ? '#e0f2fe' : effectivePlan === 'MONTHLY' ? '#f3e8ff' : '#f1f5f9',
+                            color: effectivePlan === 'WEEKLY' ? '#0369a1' : effectivePlan === 'MONTHLY' ? '#7c3aed' : '#475569',
+                            fontWeight: 800,
+                          }}
+                        >
+                          {effectivePlan}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={`badge ${pMethod.includes('CASH') ? 'badge-manual' : 'badge-verified'}`}>
+                          {pMethod}
+                        </span>
+                      </td>
+                      <td style={{ fontWeight: 700 }}>₹{s.grossAmount}</td>
+                      <td>
+                        <span style={{ color: '#d97706', fontWeight: 700 }}>-₹{s.platformCommission || s.platformFee}</span>
+                        <span style={{ display: 'block', fontSize: '0.7rem', color: '#b45309' }}>({commRuleLabel})</span>
+                      </td>
+                      <td style={{ fontWeight: 800, color: '#16a34a' }}>₹{s.providerAmount || s.netEarning}</td>
+                      <td>
+                        <span className={`badge ${s.status === 'SETTLED' ? 'badge-verified' : 'badge-pending'}`}>
+                          {s.status}
+                        </span>
+                      </td>
+                      <td>
+                        {s.status === 'PENDING' && (
+                          <button onClick={() => handleProcessSettlement(s._id)} className="btn btn-primary btn-sm">
+                            Process Payout
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
@@ -272,7 +307,7 @@ export const AdminSettlementManagementPage: React.FC = () => {
             </div>
 
             <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '12px', border: '1px solid #e2e8f0', borderLeft: '4px solid #d97706' }}>
-              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#64748b' }}>PLATFORM FEE DUE (CAREPULSE)</span>
+              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#64748b' }}>PLATFORM FEE DUE (VITLOJAS)</span>
               <h2 style={{ fontSize: '1.6rem', fontWeight: 800, marginTop: '0.25rem', color: '#d97706' }}>₹{cashSummary?.totalPlatformFeeDue || 0}</h2>
             </div>
 
@@ -294,6 +329,7 @@ export const AdminSettlementManagementPage: React.FC = () => {
               <select value={cashStatusFilter} onChange={(e) => setCashStatusFilter(e.target.value)} className="form-select" style={{ width: '180px' }}>
                 <option value="ALL">All Statuses</option>
                 <option value="DUE">DUE</option>
+                <option value="OVERDUE">OVERDUE</option>
                 <option value="SUBMITTED">SUBMITTED</option>
                 <option value="VERIFIED">VERIFIED</option>
                 <option value="PAID">PAID</option>
@@ -312,13 +348,15 @@ export const AdminSettlementManagementPage: React.FC = () => {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Settlement #</th>
-                  <th>Provider / Partner</th>
-                  <th>Booking Service</th>
-                  <th>Gross Cash</th>
-                  <th>Platform Fee (20%)</th>
-                  <th>Provider Net</th>
-                  <th>Status</th>
+                  <th>Settlement # / Booking</th>
+                  <th>Provider & Vitlojas ID</th>
+                  <th>Category & Service</th>
+                  <th>Cash Collected At</th>
+                  <th>24-Hr Deadline</th>
+                  <th>Platform Due</th>
+                  <th>Settlement Status</th>
+                  <th>Booking Eligibility</th>
+                  <th>Settlement History</th>
                   <th>Action</th>
                 </tr>
               </thead>
@@ -326,34 +364,74 @@ export const AdminSettlementManagementPage: React.FC = () => {
                 {cashSettlements.map((s) => {
                   const statusColors: Record<string, { bg: string; color: string }> = {
                     DUE: { bg: '#fff7ed', color: '#c2410c' },
+                    OVERDUE: { bg: '#fef2f2', color: '#dc2626' },
                     SUBMITTED: { bg: '#eff6ff', color: '#1d4ed8' },
                     VERIFIED: { bg: '#f0fdf4', color: '#15803d' },
                     PAID: { bg: '#f0fdf4', color: '#16a34a' },
                     DISPUTED: { bg: '#fef2f2', color: '#b91c1c' },
                   };
                   const st = statusColors[s.platformSettlementStatus] || { bg: '#f1f5f9', color: '#475569' };
+                  const catName = s.categoryName || s.bookingId?.serviceCategoryId?.name || s.bookingId?.serviceId?.name || 'Healthcare';
+                  const bookingNumber = s.bookingId?.bookingNumber || 'N/A';
+                  const commRuleLabel = s.commissionType === 'FIXED' ? '₹50 Fixed' : '20%';
+                  const pUser = typeof s.entityUserId === 'object' ? s.entityUserId : null;
+                  const cpId = pUser?.carePulseId || 'CP-PROV';
+                  const isRestricted = s.isProviderRestricted || s.platformSettlementStatus === 'OVERDUE';
+                  const isPastDeadline = s.paymentDeadline && new Date(s.paymentDeadline).getTime() < Date.now();
 
                   return (
                     <tr key={s._id}>
-                      <td style={{ fontWeight: 700 }}>#{s.settlementId}</td>
                       <td>
-                        <div style={{ fontWeight: 600 }}>{typeof s.entityUserId === 'object' ? (s.entityUserId?.fullName || s.entityUserId?.email) : 'Provider'}</div>
-                        <div style={{ color: '#64748b', fontSize: '0.8rem' }}>{typeof s.entityUserId === 'object' ? s.entityUserId?.phone : 'N/A'}</div>
+                        <div style={{ fontWeight: 700 }}>#{s.settlementId}</div>
+                        <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Booking #{bookingNumber}</div>
+                        <span className="badge badge-manual" style={{ fontSize: '0.65rem', marginTop: '2px' }}>CASH</span>
                       </td>
                       <td>
-                        <div style={{ fontWeight: 600 }}>{s.bookingId?.serviceId?.name || 'Healthcare Service'}</div>
-                        <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Method: CASH</div>
+                        <div style={{ fontWeight: 700, color: '#0f172a' }}>{pUser?.fullName || 'Provider'}</div>
+                        <div style={{ fontSize: '0.75rem', color: '#0284c7', fontWeight: 600 }}>ID: {cpId}</div>
+                        <div style={{ color: '#64748b', fontSize: '0.75rem' }}>{pUser?.phone || 'N/A'}</div>
                       </td>
-                      <td style={{ fontWeight: 700 }}>₹{s.cashCollectedByProvider || s.grossAmount}</td>
-                      <td style={{ fontWeight: 800, color: '#d97706' }}>₹{s.platformPayableAmount || s.platformFee}</td>
-                      <td style={{ fontWeight: 700, color: '#16a34a' }}>₹{s.netEarning}</td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{s.bookingId?.serviceId?.name || catName}</div>
+                        <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{catName}</div>
+                      </td>
+                      <td>
+                        <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                          {s.cashRecordedAt ? new Date(s.cashRecordedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : new Date(s.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                        </div>
+                        <div style={{ fontSize: '0.75rem', color: '#16a34a', fontWeight: 700 }}>₹{s.cashCollectedByProvider || s.grossAmount} Collected</div>
+                      </td>
+                      <td>
+                        {s.paymentDeadline ? (
+                          <div>
+                            <div style={{ fontSize: '0.8rem', fontWeight: 700, color: isPastDeadline ? '#dc2626' : '#d97706' }}>
+                              {new Date(s.paymentDeadline).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                            </div>
+                            <span
+                              style={{
+                                fontSize: '0.68rem',
+                                fontWeight: 700,
+                                color: isPastDeadline ? '#991b1b' : '#b45309',
+                              }}
+                            >
+                              {isPastDeadline ? 'Expired (Overdue)' : 'Active (24h)'}
+                            </span>
+                          </div>
+                        ) : (
+                          <span style={{ color: '#94a3b8', fontSize: '0.75rem' }}>N/A</span>
+                        )}
+                      </td>
+                      <td>
+                        <span style={{ fontWeight: 800, color: '#d97706', fontSize: '0.9rem' }}>₹{s.platformPayableAmount || s.platformFee}</span>
+                        <span style={{ display: 'block', fontSize: '0.7rem', color: '#b45309' }}>({commRuleLabel})</span>
+                      </td>
                       <td>
                         <span
                           style={{
                             padding: '4px 10px',
                             borderRadius: '12px',
                             fontSize: '0.75rem',
-                            fontWeight: 700,
+                            fontWeight: 800,
                             backgroundColor: st.bg,
                             color: st.color,
                             display: 'inline-block',
@@ -363,12 +441,41 @@ export const AdminSettlementManagementPage: React.FC = () => {
                         </span>
                       </td>
                       <td>
+                        <span
+                          style={{
+                            padding: '4px 8px',
+                            borderRadius: '6px',
+                            fontSize: '0.72rem',
+                            fontWeight: 800,
+                            backgroundColor: isRestricted ? '#fee2e2' : '#dcfce7',
+                            color: isRestricted ? '#b91c1c' : '#15803d',
+                            display: 'inline-block',
+                          }}
+                        >
+                          {isRestricted ? 'RESTRICTED' : 'ELIGIBLE'}
+                        </span>
+                      </td>
+                      <td>
+                        {s.platformPaymentTxnId ? (
+                          <div style={{ fontSize: '0.75rem' }}>
+                            <div style={{ fontWeight: 600, color: '#16a34a' }}>Ref: {s.platformPaymentTxnId}</div>
+                            {s.paidToPlatformAt && (
+                              <div style={{ color: '#64748b' }}>
+                                {new Date(s.paidToPlatformAt).toLocaleDateString()}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Unpaid</span>
+                        )}
+                      </td>
+                      <td>
                         <button
                           onClick={() => handleVerifyCashSettlement(s._id, s.platformSettlementStatus)}
                           className="btn btn-secondary btn-sm"
-                          style={{ fontSize: '0.8rem', padding: '4px 10px' }}
+                          style={{ fontSize: '0.75rem', padding: '4px 8px' }}
                         >
-                          Verify / Update
+                          Verify / Status
                         </button>
                       </td>
                     </tr>

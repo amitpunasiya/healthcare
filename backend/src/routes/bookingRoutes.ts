@@ -15,6 +15,13 @@ import {
   completeBooking,
   cancelBooking,
   getLiveBookingStatus,
+  getCustomerActiveBooking,
+  getPreviouslyBookedProviders,
+  getBookingContact,
+  updateBookingLocation,
+  getBookingLiveLocation,
+  rescheduleBooking,
+  getPricingQuote,
 } from '../controllers/bookingController';
 import { authenticateToken, authorizeRoles } from '../middlewares/auth';
 import { validateRequest } from '../middlewares/validate';
@@ -25,6 +32,8 @@ import {
   updateBookingStatusSchema,
   cancelBookingSchema,
   mongoIdParamSchema,
+  rescheduleBookingSchema,
+  pricingQuoteSchema,
 } from '../validators/bookingValidators';
 
 const router = Router();
@@ -37,13 +46,20 @@ router.get('/provider', authorizeRoles(UserRole.PROVIDER, UserRole.ADMIN), getPr
 router.get('/clinic', authorizeRoles(UserRole.CLINIC, UserRole.ADMIN), getClinicBookings);
 router.get('/lab', authorizeRoles(UserRole.LAB, UserRole.ADMIN), getLabBookings);
 
-// Booking Action Endpoints
+// Booking Action & Real-time Tracking Endpoints
 router.get('/:id/live-status', validateRequest(mongoIdParamSchema), getLiveBookingStatus);
+router.get('/:id/contact', validateRequest(mongoIdParamSchema), getBookingContact);
+router.post('/:id/location', validateRequest(mongoIdParamSchema), updateBookingLocation);
+router.get('/:id/live-location', validateRequest(mongoIdParamSchema), getBookingLiveLocation);
 router.patch('/:id/accept', authorizeRoles(UserRole.PROVIDER, UserRole.CLINIC, UserRole.LAB, UserRole.ADMIN), validateRequest(mongoIdParamSchema), acceptBooking);
 router.patch('/:id/reject', authorizeRoles(UserRole.PROVIDER, UserRole.CLINIC, UserRole.LAB, UserRole.ADMIN), validateRequest(mongoIdParamSchema), rejectBooking);
 router.patch('/:id/start', authorizeRoles(UserRole.PROVIDER, UserRole.CLINIC, UserRole.LAB, UserRole.ADMIN), validateRequest(mongoIdParamSchema), startBooking);
 router.patch('/:id/complete', authorizeRoles(UserRole.PROVIDER, UserRole.CLINIC, UserRole.LAB, UserRole.ADMIN), validateRequest(mongoIdParamSchema), completeBooking);
 router.patch('/:id/cancel', validateRequest(cancelBookingSchema), cancelBooking);
+router.patch('/:id/reschedule', validateRequest(rescheduleBookingSchema), rescheduleBooking);
+
+// Centralized dynamic pricing quote calculation
+router.post('/pricing-quote', validateRequest(pricingQuoteSchema), getPricingQuote);
 
 // Customer & Multi-Role Online Booking creation
 router.post('/', authorizeRoles(UserRole.CUSTOMER, UserRole.PROVIDER, UserRole.CLINIC, UserRole.LAB, UserRole.ADMIN), validateRequest(createOnlineBookingSchema), createOnlineBooking);
@@ -53,6 +69,8 @@ router.post('/manual', authorizeRoles(UserRole.ADMIN, UserRole.CLINIC, UserRole.
 
 // Generic bookings query & details
 router.get('/', getMyBookings);
+router.get('/active', getCustomerActiveBooking);
+router.get('/previously-booked-providers', authorizeRoles(UserRole.CUSTOMER, UserRole.ADMIN), getPreviouslyBookedProviders);
 router.get('/:id', validateRequest(mongoIdParamSchema), getBookingById);
 router.patch('/:id/status', validateRequest(updateBookingStatusSchema), updateBookingStatus);
 

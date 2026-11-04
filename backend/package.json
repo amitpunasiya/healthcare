@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
     "build": "tsc",
-    "start": "node dist/server.js"
+    "start": "node dist/server.js",
+    "seed:demo": "ts-node src/scripts/seedDemoAccounts.ts",
+    "reset:password": "ts-node src/scripts/resetPassword.ts"
   },
   "dependencies": {
     "@types/multer": "^2.2.0",
@@ -18,6 +20,7 @@
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.4.1",
     "multer": "^2.4.0",
+    "socket.io": "^4.8.4",
     "zod": "^3.23.8"
   },
   "devDependencies": {

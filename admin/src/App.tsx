@@ -12,11 +12,16 @@ import { ManualBookingDeskPage } from './pages/ManualBookingDeskPage';
 import { AdminPaymentLedgerPage } from './pages/AdminPaymentLedgerPage';
 import { AdminRefundManagementPage } from './pages/AdminRefundManagementPage';
 import { AdminSettlementManagementPage } from './pages/AdminSettlementManagementPage';
+import { ComplaintsSupportPage } from './pages/ComplaintsSupportPage';
+import { GlobalUserSearchPage } from './pages/GlobalUserSearchPage';
 import { AdminLoginPage } from './pages/AdminLoginPage';
+import { NotificationManagementPage } from './pages/NotificationManagementPage';
+import { VitlojasLogo } from './components/VitlojasLogo';
 
 import {
   LayoutDashboard,
   ShieldCheck,
+  Search,
   Users,
   Stethoscope,
   FlaskConical,
@@ -29,64 +34,82 @@ import {
   CreditCard,
   RotateCcw,
   Landmark,
+  LifeBuoy,
+  Bell,
   LogOut,
+  Menu,
+  X,
 } from 'lucide-react';
 
 interface SidebarLinksProps {
   onLogout: () => void;
+  onNavigate?: () => void;
 }
 
-const SidebarLinks: React.FC<SidebarLinksProps> = ({ onLogout }) => {
+const SidebarLinks: React.FC<SidebarLinksProps> = ({ onLogout, onNavigate }) => {
   const location = useLocation();
   const isActive = (path: string) => location.pathname === path;
+
+  const handleLinkClick = () => {
+    if (onNavigate) onNavigate();
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', marginTop: '1.25rem', height: 'calc(100% - 60px)', justifyContent: 'space-between', overflowY: 'auto' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-        <Link to="/" className={`sidebar-link ${isActive('/') ? 'active' : ''}`}>
+        <Link to="/" onClick={handleLinkClick} className={`sidebar-link ${isActive('/') ? 'active' : ''}`}>
           <LayoutDashboard size={18} /> Dashboard
         </Link>
-        <Link to="/verifications" className={`sidebar-link ${isActive('/verifications') ? 'active' : ''}`}>
+        <Link to="/search-users" onClick={handleLinkClick} className={`sidebar-link ${isActive('/search-users') ? 'active' : ''}`}>
+          <Search size={18} /> Search Users (ID/Name)
+        </Link>
+        <Link to="/verifications" onClick={handleLinkClick} className={`sidebar-link ${isActive('/verifications') ? 'active' : ''}`}>
           <ShieldCheck size={18} /> Verification Queue
         </Link>
-        <Link to="/customers" className={`sidebar-link ${isActive('/customers') ? 'active' : ''}`}>
+        <Link to="/customers" onClick={handleLinkClick} className={`sidebar-link ${isActive('/customers') ? 'active' : ''}`}>
           <Users size={18} /> Customers
         </Link>
-        <Link to="/providers" className={`sidebar-link ${isActive('/providers') ? 'active' : ''}`}>
+        <Link to="/providers" onClick={handleLinkClick} className={`sidebar-link ${isActive('/providers') ? 'active' : ''}`}>
           <Stethoscope size={18} /> Providers
         </Link>
-        <Link to="/labs" className={`sidebar-link ${isActive('/labs') ? 'active' : ''}`}>
+        <Link to="/labs" onClick={handleLinkClick} className={`sidebar-link ${isActive('/labs') ? 'active' : ''}`}>
           <FlaskConical size={18} /> Labs
         </Link>
 
         {/* Specialized Service Providers */}
-        <Link to="/physiotherapy" className={`sidebar-link ${isActive('/physiotherapy') ? 'active' : ''}`}>
+        <Link to="/physiotherapy" onClick={handleLinkClick} className={`sidebar-link ${isActive('/physiotherapy') ? 'active' : ''}`}>
           <Activity size={18} /> Physiotherapy
         </Link>
-        <Link to="/occupational-therapy" className={`sidebar-link ${isActive('/occupational-therapy') ? 'active' : ''}`}>
+        <Link to="/occupational-therapy" onClick={handleLinkClick} className={`sidebar-link ${isActive('/occupational-therapy') ? 'active' : ''}`}>
           <HeartHandshake size={18} /> Occupational Therapy
         </Link>
-        <Link to="/adult-care" className={`sidebar-link ${isActive('/adult-care') ? 'active' : ''}`}>
-          <UserCheck size={18} /> Adult Care
+        <Link to="/elder-care" onClick={handleLinkClick} className={`sidebar-link ${isActive('/elder-care') || isActive('/adult-care') ? 'active' : ''}`}>
+          <UserCheck size={18} /> Elder Care
         </Link>
 
-        <Link to="/services" className={`sidebar-link ${isActive('/services') ? 'active' : ''}`}>
-          <Sliders size={18} /> Dynamic Services
+        <Link to="/services" onClick={handleLinkClick} className={`sidebar-link ${isActive('/services') ? 'active' : ''}`}>
+          <Sliders size={18} /> Service & Revenue Management
         </Link>
-        <Link to="/bookings" className={`sidebar-link ${isActive('/bookings') ? 'active' : ''}`}>
+        <Link to="/bookings" onClick={handleLinkClick} className={`sidebar-link ${isActive('/bookings') ? 'active' : ''}`}>
           <CalendarCheck size={18} /> Master Ledger
         </Link>
-        <Link to="/manual-booking" className={`sidebar-link ${isActive('/manual-booking') ? 'active' : ''}`}>
+        <Link to="/manual-booking" onClick={handleLinkClick} className={`sidebar-link ${isActive('/manual-booking') ? 'active' : ''}`}>
           <PlusCircle size={18} /> Manual Booking Desk
         </Link>
-        <Link to="/payments" className={`sidebar-link ${isActive('/payments') ? 'active' : ''}`}>
+        <Link to="/payments" onClick={handleLinkClick} className={`sidebar-link ${isActive('/payments') ? 'active' : ''}`}>
           <CreditCard size={18} /> Payment Ledger
         </Link>
-        <Link to="/refunds" className={`sidebar-link ${isActive('/refunds') ? 'active' : ''}`}>
+        <Link to="/refunds" onClick={handleLinkClick} className={`sidebar-link ${isActive('/refunds') ? 'active' : ''}`}>
           <RotateCcw size={18} /> Refund Console
         </Link>
-        <Link to="/settlements" className={`sidebar-link ${isActive('/settlements') ? 'active' : ''}`}>
+        <Link to="/settlements" onClick={handleLinkClick} className={`sidebar-link ${isActive('/settlements') ? 'active' : ''}`}>
           <Landmark size={18} /> Partner Settlements
+        </Link>
+        <Link to="/notifications" onClick={handleLinkClick} className={`sidebar-link ${isActive('/notifications') ? 'active' : ''}`}>
+          <Bell size={18} /> Notifications
+        </Link>
+        <Link to="/complaints-support" onClick={handleLinkClick} className={`sidebar-link ${isActive('/complaints-support') ? 'active' : ''}`}>
+          <LifeBuoy size={18} /> Complaints & Support
         </Link>
       </div>
 
@@ -107,6 +130,7 @@ export const App: React.FC = () => {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     return !!localStorage.getItem('admin_token');
   });
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   useEffect(() => {
     const handleUnauthorized = () => {
@@ -135,23 +159,67 @@ export const App: React.FC = () => {
   return (
     <BrowserRouter>
       <div className="admin-layout">
-        <aside className="admin-sidebar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', color: 'white' }}>
-            <div style={{ background: '#0284c7', width: '36px', height: '36px', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Activity size={22} color="white" />
-            </div>
-            <div>
-              <span style={{ fontSize: '1.1rem', fontWeight: 800 }}>CarePulse</span>
-              <span style={{ fontSize: '0.7rem', display: 'block', color: '#0284c7', fontWeight: 700 }}>ADMIN PORTAL</span>
+        {/* Mobile Header Bar */}
+        <header className="admin-mobile-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+            <button
+              type="button"
+              onClick={() => setMobileDrawerOpen(!mobileDrawerOpen)}
+              className="admin-menu-toggle-btn"
+              aria-label="Toggle Navigation Drawer"
+            >
+              {mobileDrawerOpen ? <X size={22} /> : <Menu size={22} />}
+            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <VitlojasLogo size="sm" variant="icon" theme="light" />
+              <div style={{ display: 'flex', alignItems: 'baseline', fontSize: '1rem', fontWeight: 900 }}>
+                <span style={{ color: '#0f172a' }}>VIT</span>
+                <span style={{ color: '#ca8a04' }}>LOJAS</span>
+                <span style={{ fontSize: '0.7rem', color: '#64748b', marginLeft: '4px', fontWeight: 700 }}>ADMIN</span>
+              </div>
             </div>
           </div>
+        </header>
 
-          <SidebarLinks onLogout={handleLogout} />
+        {/* Backdrop for Mobile Drawer */}
+        {mobileDrawerOpen && (
+          <div
+            className="admin-drawer-backdrop"
+            onClick={() => setMobileDrawerOpen(false)}
+          />
+        )}
+
+        {/* Sidebar (Desktop fixed, Mobile sliding drawer) */}
+        <aside className={`admin-sidebar ${mobileDrawerOpen ? 'mobile-open' : ''}`}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: 'white' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+              <VitlojasLogo size="sm" variant="icon" theme="dark" />
+              <div>
+                <div style={{ display: 'flex', alignItems: 'baseline', fontSize: '1.1rem', fontWeight: 900 }}>
+                  <span style={{ color: '#ffffff' }}>VIT</span>
+                  <span style={{ color: '#EFF76E', textShadow: '0 0 10px rgba(239, 247, 110, 0.4)' }}>LOJAS</span>
+                </div>
+                <span style={{ fontSize: '0.65rem', display: 'block', color: '#ccff00', fontWeight: 800, letterSpacing: '0.1em' }}>ADMIN COMMAND CENTER</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileDrawerOpen(false)}
+              className="admin-drawer-close-btn"
+              aria-label="Close Drawer"
+            >
+              <X size={20} />
+            </button>
+          </div>
+
+          <SidebarLinks onLogout={handleLogout} onNavigate={() => setMobileDrawerOpen(false)} />
         </aside>
 
         <main className="admin-main">
           <Routes>
             <Route path="/" element={<AdminDashboard />} />
+            <Route path="/search-users" element={<GlobalUserSearchPage />} />
+            <Route path="/user-search" element={<GlobalUserSearchPage />} />
             <Route path="/verifications" element={<VerificationQueuePage />} />
             <Route path="/customers" element={<CustomerManagementPage />} />
             <Route path="/providers" element={<ProviderManagementPage />} />
@@ -178,12 +246,22 @@ export const App: React.FC = () => {
               }
             />
             <Route
+              path="/elder-care"
+              element={
+                <ServiceProvidersPage
+                  categorySlug="elder-care"
+                  title="Elder Care Specialists"
+                  subtitle="Manage senior companions, geriatric nurses, and daily living assistance providers"
+                />
+              }
+            />
+            <Route
               path="/adult-care"
               element={
                 <ServiceProvidersPage
                   categorySlug="elder-care"
-                  title="Adult & Elder Care Providers"
-                  subtitle="Manage senior companions, geriatric nurses, and adult living assistance providers"
+                  title="Elder Care Specialists"
+                  subtitle="Manage senior companions, geriatric nurses, and daily living assistance providers"
                 />
               }
             />
@@ -194,6 +272,8 @@ export const App: React.FC = () => {
             <Route path="/payments" element={<AdminPaymentLedgerPage />} />
             <Route path="/refunds" element={<AdminRefundManagementPage />} />
             <Route path="/settlements" element={<AdminSettlementManagementPage />} />
+            <Route path="/complaints-support" element={<ComplaintsSupportPage />} />
+            <Route path="/notifications" element={<NotificationManagementPage />} />
           </Routes>
         </main>
       </div>

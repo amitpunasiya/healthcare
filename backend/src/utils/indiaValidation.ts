@@ -217,7 +217,7 @@ export const parseNominatimAddress = (
       isValidInIndia: false,
       hasMissingFields: true,
       missingFields: ['country'],
-      error: 'Sorry, CarePulse currently provides services only in India.',
+      error: 'Sorry, Vitlojas currently provides services only in India.',
     };
   }
 
@@ -245,7 +245,7 @@ export const parseNominatimAddress = (
       isValidInIndia: false,
       hasMissingFields: true,
       missingFields: ['country'],
-      error: 'Sorry, CarePulse currently provides services only in India.',
+      error: 'Sorry, Vitlojas currently provides services only in India.',
     };
   }
 

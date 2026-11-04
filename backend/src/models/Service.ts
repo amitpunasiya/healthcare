@@ -1,6 +1,14 @@
 import mongoose, { Schema, Document } from 'mongoose';
 import { ServiceMode, EngagementType } from '../constants/enums';
 
+export interface IPlanPricingDetail {
+  customerPrice: number;
+  platformCommission: number;
+  providerPayout: number;
+  discountPercent?: number;
+  isActive?: boolean;
+}
+
 export interface IService extends Document {
   categoryId: mongoose.Types.ObjectId;
   name: string;
@@ -15,9 +23,32 @@ export interface IService extends Document {
   discountPercent?: number;
   testCategory?: string;
   isActive: boolean;
+  // Financial & Commission Management Fields
+  commissionType?: 'PERCENTAGE' | 'FIXED' | 'MANUAL_COMMISSION' | 'MANUAL_PROVIDER' | 'INDEPENDENT';
+  commissionValue?: number;
+  platformCommission?: number;
+  providerPayout?: number;
+  pricingEffectiveDate?: Date;
+  pricingVersion?: number;
+  planPricing?: {
+    SINGLE?: IPlanPricingDetail;
+    WEEKLY?: IPlanPricingDetail;
+    MONTHLY?: IPlanPricingDetail;
+  };
   createdAt: Date;
   updatedAt: Date;
 }
+
+const PlanPricingDetailSchema = new Schema(
+  {
+    customerPrice: { type: Number, required: true },
+    platformCommission: { type: Number, required: true },
+    providerPayout: { type: Number, required: true },
+    discountPercent: { type: Number, default: 0 },
+    isActive: { type: Boolean, default: true },
+  },
+  { _id: false }
+);
 
 const ServiceSchema: Schema = new Schema(
   {
@@ -46,6 +77,22 @@ const ServiceSchema: Schema = new Schema(
     prepInstructions: { type: String },
     sampleCollectionInfo: { type: String },
     isActive: { type: Boolean, default: true },
+    // Financial & Commission Management Fields
+    commissionType: {
+      type: String,
+      enum: ['PERCENTAGE', 'FIXED', 'MANUAL_COMMISSION', 'MANUAL_PROVIDER', 'INDEPENDENT'],
+      default: 'PERCENTAGE',
+    },
+    commissionValue: { type: Number },
+    platformCommission: { type: Number },
+    providerPayout: { type: Number },
+    pricingEffectiveDate: { type: Date, default: Date.now },
+    pricingVersion: { type: Number, default: 1 },
+    planPricing: {
+      SINGLE: { type: PlanPricingDetailSchema },
+      WEEKLY: { type: PlanPricingDetailSchema },
+      MONTHLY: { type: PlanPricingDetailSchema },
+    },
   },
   { timestamps: true }
 );

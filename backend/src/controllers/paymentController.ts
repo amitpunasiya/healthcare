@@ -7,6 +7,7 @@ import { AuthRequest } from '../middlewares/auth';
 import { BookingStatus, PaymentStatus, PaymentMethod, PaymentSource, UserRole } from '../constants/enums';
 import { createNotification } from '../services/notificationService';
 import { createEarningLedgerRecord } from './settlementController';
+import { calculateCommission } from '../utils/commissionCalculator';
 import { env } from '../config/env';
 
 const RAZORPAY_KEY_ID = env.RAZORPAY_KEY_ID;
@@ -19,7 +20,7 @@ export const createRazorpayOrder = async (req: AuthRequest, res: Response, next:
     const customerId = req.user!.id;
     const { bookingId } = req.body;
 
-    const booking = await Booking.findById(bookingId).populate('serviceId');
+    const booking = await Booking.findById(bookingId).populate('serviceId').populate('serviceCategoryId');
     if (!booking) {
       return res.status(404).json({ success: false, message: 'Booking record not found' });
     }
@@ -42,6 +43,10 @@ export const createRazorpayOrder = async (req: AuthRequest, res: Response, next:
     const currency = 'INR';
     const gatewayOrderId = `order_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`;
 
+    // Category-wise commission calculation
+    const categorySource = booking.serviceCategoryId || booking.serviceMode;
+    const commResult = calculateCommission(categorySource, totalAmount);
+
     // Check if existing pending payment exists
     let payment = await Payment.findOne({ bookingId: booking._id, status: PaymentStatus.PENDING });
     if (!payment) {
@@ -60,7 +65,12 @@ export const createRazorpayOrder = async (req: AuthRequest, res: Response, next:
         pricingBreakdown: {
           baseFee: booking.pricing.baseFee,
           homeCollectionFee: booking.pricing.homeCollectionFee,
-          platformFee: Math.round(totalAmount * 0.2),
+          platformFee: commResult.platformCommission,
+          platformCommission: commResult.platformCommission,
+          providerAmount: commResult.providerAmount,
+          commissionType: commResult.commissionType,
+          commissionRate: commResult.commissionRate,
+          commissionFixedAmount: commResult.commissionFixedAmount,
           taxAmount: 0,
           discountFee: booking.pricing.discountFee || 0,
           totalAmount,
@@ -68,6 +78,12 @@ export const createRazorpayOrder = async (req: AuthRequest, res: Response, next:
       });
     } else {
       payment.gatewayOrderId = gatewayOrderId;
+      payment.pricingBreakdown.platformFee = commResult.platformCommission;
+      payment.pricingBreakdown.platformCommission = commResult.platformCommission;
+      payment.pricingBreakdown.providerAmount = commResult.providerAmount;
+      payment.pricingBreakdown.commissionType = commResult.commissionType;
+      payment.pricingBreakdown.commissionRate = commResult.commissionRate;
+      payment.pricingBreakdown.commissionFixedAmount = commResult.commissionFixedAmount;
       await payment.save();
     }
 
@@ -167,29 +183,37 @@ export const verifyRazorpayPayment = async (req: AuthRequest, res: Response, nex
   }
 };
 
-// 3. Handle Razorpay Webhook Event Idempotently
-export const handleRazorpayWebhook = async (req: AuthRequest, res: Response, next: NextFunction) => {
+// 3. Handle Razorpay Webhook Event Idempotently & Cryptographically Verified
+export const handleRazorpayWebhook = async (req: any, res: Response, next: NextFunction) => {
   try {
     const signature = req.headers['x-razorpay-signature'] as string;
-    const bodyStr = JSON.stringify(req.body);
+    const webhookSecret = env.RAZORPAY_WEBHOOK_SECRET;
 
-    if (env.RAZORPAY_WEBHOOK_SECRET) {
+    if (webhookSecret) {
+      if (!signature) {
+        return res.status(400).json({ success: false, message: 'Missing x-razorpay-signature header' });
+      }
+
+      const rawBody = req.rawBody ? req.rawBody.toString('utf8') : (typeof req.body === 'string' ? req.body : JSON.stringify(req.body));
       const expectedSignature = crypto
-        .createHmac('sha256', RAZORPAY_WEBHOOK_SECRET)
-        .update(bodyStr)
+        .createHmac('sha256', webhookSecret)
+        .update(rawBody)
         .digest('hex');
 
-      if (expectedSignature !== signature) {
+      const signatureBuffer = Buffer.from(signature, 'utf8');
+      const expectedBuffer = Buffer.from(expectedSignature, 'utf8');
+
+      if (signatureBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(signatureBuffer, expectedBuffer)) {
         return res.status(400).json({ success: false, message: 'Invalid webhook signature' });
       }
     }
 
-    const event = req.body;
+    const event = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
     const eventType = event.event;
 
     if (eventType === 'payment.captured' || eventType === 'order.paid') {
       const paymentEntity = event.payload?.payment?.entity;
-      const orderId = paymentEntity?.order_id;
+      const orderId = paymentEntity?.order_id || event.payload?.order?.entity?.id;
       const paymentId = paymentEntity?.id;
 
       if (orderId) {
@@ -202,14 +226,33 @@ export const handleRazorpayWebhook = async (req: AuthRequest, res: Response, nex
           payment.rawWebhookEvents.push(event);
           await payment.save();
 
-          await Booking.findByIdAndUpdate(payment.bookingId, {
-            status: BookingStatus.ACCEPTED,
-          });
+          const booking = await Booking.findById(payment.bookingId);
+          if (booking) {
+            booking.paymentStatus = PaymentStatus.PAID;
+            booking.gatewayPaymentId = paymentId;
+            booking.paidAt = new Date();
+
+            if (booking.status === BookingStatus.REQUESTED || booking.status === BookingStatus.PENDING) {
+              booking.status = BookingStatus.ACCEPTED;
+            } else if (booking.status === BookingStatus.COMPLETED || booking.status === BookingStatus.PAYMENT_PENDING) {
+              booking.status = BookingStatus.PAID;
+            }
+
+            booking.statusHistory.push({
+              status: booking.status,
+              changedBy: booking.customerId as any,
+              timestamp: new Date(),
+              notes: `Payment confirmed via Razorpay Webhook (Payment ID: ${paymentId})`,
+            });
+
+            await booking.save();
+            await createEarningLedgerRecord(booking._id.toString());
+          }
         }
       }
     }
 
-    return res.status(200).json({ success: true, message: 'Webhook event processed' });
+    return res.status(200).json({ success: true, message: 'Webhook event processed successfully', idempotent: true });
   } catch (error) {
     next(error);
   }
@@ -327,6 +370,11 @@ export const recordCashPayment = async (req: AuthRequest, res: Response, next: N
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
+    // Category-wise commission calculation
+    const populatedBooking = await Booking.findById(booking._id).populate('serviceCategoryId');
+    const categorySource = populatedBooking?.serviceCategoryId || booking.serviceCategoryId || booking.serviceMode;
+    const commResult = calculateCommission(categorySource, booking.pricing.totalAmount);
+
     let payment = await Payment.findOne({ bookingId: booking._id });
     if (!payment) {
       payment = await Payment.create({
@@ -344,7 +392,12 @@ export const recordCashPayment = async (req: AuthRequest, res: Response, next: N
         pricingBreakdown: {
           baseFee: booking.pricing.baseFee,
           homeCollectionFee: booking.pricing.homeCollectionFee,
-          platformFee: Math.round(booking.pricing.totalAmount * 0.2), // 20% Platform fee
+          platformFee: commResult.platformCommission,
+          platformCommission: commResult.platformCommission,
+          providerAmount: commResult.providerAmount,
+          commissionType: commResult.commissionType,
+          commissionRate: commResult.commissionRate,
+          commissionFixedAmount: commResult.commissionFixedAmount,
           taxAmount: 0,
           discountFee: booking.pricing.discountFee || 0,
           totalAmount: booking.pricing.totalAmount,
@@ -355,6 +408,12 @@ export const recordCashPayment = async (req: AuthRequest, res: Response, next: N
       payment.paymentMethod = PaymentMethod.CASH;
       payment.paymentSource = PaymentSource.MANUAL;
       payment.paidAt = new Date();
+      payment.pricingBreakdown.platformFee = commResult.platformCommission;
+      payment.pricingBreakdown.platformCommission = commResult.platformCommission;
+      payment.pricingBreakdown.providerAmount = commResult.providerAmount;
+      payment.pricingBreakdown.commissionType = commResult.commissionType;
+      payment.pricingBreakdown.commissionRate = commResult.commissionRate;
+      payment.pricingBreakdown.commissionFixedAmount = commResult.commissionFixedAmount;
       await payment.save();
     }
 
@@ -377,12 +436,12 @@ export const recordCashPayment = async (req: AuthRequest, res: Response, next: N
     });
     await booking.save();
 
-    // Log 20% platform fee / 80% provider earnings entry in settlement ledger
+    // Log platform fee / provider earnings entry in settlement ledger
     await createEarningLedgerRecord(booking._id.toString());
 
     return res.json({
       success: true,
-      message: 'Cash payment recorded successfully. 20% platform commission and 80% provider earnings logged to settlement ledger.',
+      message: `Cash payment recorded successfully. ${commResult.formula} platform commission logged to settlement ledger.`,
       payment,
       booking,
     });

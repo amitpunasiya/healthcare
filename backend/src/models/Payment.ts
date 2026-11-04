@@ -25,6 +25,11 @@ export interface IPayment extends Document {
     baseFee: number;
     homeCollectionFee: number;
     platformFee: number;
+    platformCommission?: number;
+    providerAmount?: number;
+    commissionType?: 'PERCENTAGE' | 'FIXED';
+    commissionRate?: number;
+    commissionFixedAmount?: number;
     taxAmount: number;
     discountFee: number;
     totalAmount: number;
@@ -60,6 +65,11 @@ const PaymentSchema: Schema = new Schema(
       baseFee: { type: Number, required: true },
       homeCollectionFee: { type: Number, default: 0 },
       platformFee: { type: Number, default: 0 },
+      platformCommission: { type: Number, default: 0 },
+      providerAmount: { type: Number, default: 0 },
+      commissionType: { type: String, enum: ['PERCENTAGE', 'FIXED'], default: 'PERCENTAGE' },
+      commissionRate: { type: Number, default: 0 },
+      commissionFixedAmount: { type: Number, default: 0 },
       taxAmount: { type: Number, default: 0 },
       discountFee: { type: Number, default: 0 },
       totalAmount: { type: Number, required: true },

@@ -1,10 +1,13 @@
 import express from 'express';
 import cors from 'cors';
+import http from 'http';
 import { env } from './config/env';
 import { connectDB } from './config/db';
+import { initSocketServer } from './services/socketService';
 import { errorHandler } from './middlewares/errorHandler';
 import { seedDefaultServices } from './controllers/serviceController';
 import { seedDefaultAdmin } from './utils/seedAdmin';
+import { seedDemoAccounts } from './scripts/seedDemoAccounts';
 
 import authRoutes from './routes/authRoutes';
 import serviceRoutes from './routes/serviceRoutes';
@@ -19,9 +22,15 @@ import paymentRoutes from './routes/paymentRoutes';
 import refundRoutes from './routes/refundRoutes';
 import settlementRoutes from './routes/settlementRoutes';
 import adminRoutes from './routes/adminRoutes';
+import adminNotificationRoutes from './routes/adminNotificationRoutes';
 import documentRoutes from './routes/documentRoutes';
 import webhookRoutes from './routes/webhookRoutes';
+import reviewRoutes from './routes/reviewRoutes';
+import supportRoutes from './routes/supportRoutes';
+import inviteRoutes from './routes/inviteRoutes';
+import couponRoutes from './routes/couponRoutes';
 import { publicRateLimiter, authenticatedRateLimiter } from './middlewares/rateLimiter';
+import { runCashDeadlineSweeper } from './services/cashSettlementService';
 
 const app = express();
 
@@ -50,7 +59,13 @@ app.use(
     credentials: true,
   })
 );
-app.use(express.json());
+app.use(
+  express.json({
+    verify: (req: any, _res, buf) => {
+      req.rawBody = buf;
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true }));
 
 // API Health Check (Moderate public rate limiting)
@@ -64,6 +79,7 @@ app.use('/api/v1/auth', authRoutes);
 // Tier 2: Public Endpoints (Moderate rate limiting per IP)
 app.use('/api/v1/services', publicRateLimiter, serviceRoutes);
 app.use('/api/v1/providers', publicRateLimiter, providerRoutes);
+app.use('/api/v1/provider', publicRateLimiter, providerRoutes);
 app.use('/api/v1/clinics', publicRateLimiter, clinicRoutes);
 app.use('/api/v1/labs', publicRateLimiter, labRoutes);
 
@@ -75,8 +91,13 @@ app.use('/api/v1/notifications', authenticatedRateLimiter, notificationRoutes);
 app.use('/api/v1/payments', authenticatedRateLimiter, paymentRoutes);
 app.use('/api/v1/refunds', authenticatedRateLimiter, refundRoutes);
 app.use('/api/v1/settlements', authenticatedRateLimiter, settlementRoutes);
+app.use('/api/v1/admin/notifications', authenticatedRateLimiter, adminNotificationRoutes);
 app.use('/api/v1/admin', authenticatedRateLimiter, adminRoutes);
 app.use('/api/v1/documents', authenticatedRateLimiter, documentRoutes);
+app.use('/api/v1/reviews', reviewRoutes);
+app.use('/api/v1/support', supportRoutes);
+app.use('/api/v1/invites', inviteRoutes);
+app.use('/api/v1/coupons', couponRoutes);
 app.use('/api/v1/webhooks', webhookRoutes);
 
 // Unmatched route 404 handler - prevents default HTML error leaking Express framework details
@@ -110,9 +131,17 @@ const startServer = async () => {
   await connectDB();
   await seedDefaultServices();
   await seedDefaultAdmin();
+  await seedDemoAccounts();
 
-  app.listen(env.PORT, () => {
-    console.log(`[Server] Healthcare API running on port ${env.PORT} in ${env.NODE_ENV} mode`);
+  const httpServer = http.createServer(app);
+  initSocketServer(httpServer);
+
+  // Authoritative Cash Settlement Deadline Sweeper: Run on startup and schedule periodic checks
+  await runCashDeadlineSweeper();
+  setInterval(runCashDeadlineSweeper, 60 * 1000);
+
+  httpServer.listen(env.PORT, () => {
+    console.log(`[Server] Healthcare API with Socket.IO running on port ${env.PORT} in ${env.NODE_ENV} mode`);
   });
 };
 // Start server instance

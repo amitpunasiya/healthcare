@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+export const gmailRegex = /^[a-zA-Z0-9._%+-]+@(gmail|googlemail)\.com$/i;
 export const indianPhoneRegex = /^[6-9]\d{9}$/;
 export const indianPincodeRegex = /^[1-9][0-9]{5}$/;
 export const mongoIdRegex = /^[0-9a-fA-F]{24}$/;
@@ -37,6 +38,16 @@ export const safeEmailSchema = z
   .regex(emailRegex, 'Please enter a valid email address')
   .refine((val) => !containsHtmlOrScript(val), {
     message: 'Email contains invalid characters or forbidden tags',
+  });
+
+export const safeGmailSchema = z
+  .string({ required_error: 'Gmail ID is required' })
+  .trim()
+  .min(5, 'Gmail ID must be at least 5 characters')
+  .max(120, 'Gmail ID cannot exceed 120 characters')
+  .regex(gmailRegex, 'Only valid Gmail IDs (@gmail.com) are accepted for registration')
+  .refine((val) => !containsHtmlOrScript(val), {
+    message: 'Gmail ID contains invalid characters or forbidden tags',
   });
 
 export const safePasswordSchema = z
@@ -81,31 +92,38 @@ export const safePincodeSchema = z
   .trim()
   .regex(indianPincodeRegex, 'Please enter a valid 6-digit Indian PIN code');
 
-// --- AUTHENTICATION & SIGNUP SCHEMAS ---
-
 export const registerCustomerSchema = z.object({
   body: z
     .object({
-      email: safeEmailSchema,
-      password: safePasswordSchema,
-      fullName: safeNameSchema,
+      email: safeGmailSchema,
       phone: safePhoneSchema,
+      password: safePasswordSchema.optional(),
+      fullName: safeNameSchema,
       gender: z.enum(['MALE', 'FEMALE', 'OTHER', 'Male', 'Female', 'Other']).optional(),
       dob: z
         .string()
         .regex(dateRegex, 'Date of birth must be in YYYY-MM-DD format')
         .optional(),
+      referralCode: z.string().optional(),
+      phoneVerificationToken: z.string().optional(),
+      emailVerificationToken: z.string().optional(),
+      phoneOtp: z.string().optional(),
+      emailOtp: z.string().optional(),
     })
-    .strict(),
+    .passthrough(),
 });
 
 export const registerProviderSchema = z.object({
   body: z
     .object({
-      email: safeEmailSchema,
-      password: safePasswordSchema,
-      fullName: safeNameSchema,
+      email: safeGmailSchema,
       phone: safePhoneSchema,
+      password: safePasswordSchema.optional(),
+      fullName: safeNameSchema,
+      phoneVerificationToken: z.string().optional(),
+      emailVerificationToken: z.string().optional(),
+      phoneOtp: z.string().optional(),
+      emailOtp: z.string().optional(),
       category: z
         .string({ required_error: 'Category ID is required' })
         .trim()
@@ -155,6 +173,9 @@ export const registerProviderSchema = z.object({
         .optional(),
       degreeDocId: z.string().max(100).optional(),
       studentIdDocId: z.string().max(100).optional(),
+      profilePhotoDocId: z.string().max(100).optional(),
+      selfieDocId: z.string().max(100).optional(),
+      selfie: z.string().max(100).optional(),
       aadhaarDocId: z.string().max(100).optional(),
       panDocId: z.string().max(100).optional(),
       isNurse: z.boolean().optional(),
@@ -185,11 +206,15 @@ export const registerProviderSchema = z.object({
 export const registerClinicSchema = z.object({
   body: z
     .object({
-      email: safeEmailSchema,
-      password: safePasswordSchema,
+      email: safeGmailSchema,
+      phone: safePhoneSchema,
+      password: safePasswordSchema.optional(),
+      phoneVerificationToken: z.string().optional(),
+      emailVerificationToken: z.string().optional(),
+      phoneOtp: z.string().optional(),
+      emailOtp: z.string().optional(),
       clinicName: safeTextSchema(2, 150, true, 'Clinic name'),
       ownerContactPerson: safeNameSchema,
-      phone: safePhoneSchema,
       addressLine1: safeTextSchema(3, 250, true, 'Address line 1'),
       city: safeTextSchema(1, 100, false, 'City').optional(),
       state: safeTextSchema(1, 100, false, 'State').optional(),
@@ -204,15 +229,19 @@ export const registerClinicSchema = z.object({
         .optional(),
       homeVisitAvailable: z.boolean().default(false),
     })
-    .strict(),
+    .passthrough(),
 });
 
 export const registerLabSchema = z.object({
   body: z
     .object({
-      email: safeEmailSchema,
-      password: safePasswordSchema,
+      email: safeGmailSchema,
       phone: safePhoneSchema,
+      password: safePasswordSchema.optional(),
+      phoneVerificationToken: z.string().optional(),
+      emailVerificationToken: z.string().optional(),
+      phoneOtp: z.string().optional(),
+      emailOtp: z.string().optional(),
       labName: safeTextSchema(0, 150, false, 'Lab name').optional(),
       diagnosticCenterName: safeTextSchema(0, 150, false, 'Diagnostic center name').optional(),
       contactPerson: safeNameSchema.optional(),
@@ -236,7 +265,7 @@ export const registerLabSchema = z.object({
       labVisitAvailable: z.boolean().default(true),
       homeCollectionFee: z.number().min(0).max(1000).default(150),
     })
-    .strict()
+    .passthrough()
     .superRefine((data, ctx) => {
       const effectiveLabName = (data.labName || data.diagnosticCenterName || '').trim();
       if (!effectiveLabName) {
@@ -267,19 +296,73 @@ export const registerLabSchema = z.object({
     }),
 });
 
+// --- PHONE OTP & AUTHENTICATION SCHEMAS ---
+
+export const sendLoginOtpSchema = z.object({
+  body: z
+    .object({
+      phone: safePhoneSchema,
+    })
+    .passthrough(),
+});
+
+export const verifyLoginOtpSchema = z.object({
+  body: z
+    .object({
+      phone: safePhoneSchema,
+      otp: z.string().trim().regex(/^\d{4,6}$/, 'OTP must be 4 to 6 numeric digits').optional(),
+      accountId: z.string().optional(),
+      accountSelectionToken: z.string().optional(),
+    })
+    .passthrough()
+    .refine((data) => data.otp || data.accountSelectionToken, {
+      message: 'Either OTP or account selection token is required',
+    }),
+});
+
+export const sendRegisterPhoneOtpSchema = z.object({
+  body: z
+    .object({
+      phone: safePhoneSchema,
+    })
+    .passthrough(),
+});
+
+export const verifyRegisterPhoneOtpSchema = z.object({
+  body: z
+    .object({
+      phone: safePhoneSchema,
+      otp: z.string().trim().regex(/^\d{4,6}$/, 'OTP must be 4 to 6 numeric digits'),
+    })
+    .passthrough(),
+});
+
+export const sendRegisterEmailOtpSchema = z.object({
+  body: z
+    .object({
+      email: safeGmailSchema,
+    })
+    .passthrough(),
+});
+
+export const verifyRegisterEmailOtpSchema = z.object({
+  body: z
+    .object({
+      email: safeGmailSchema,
+      otp: z.string().trim().regex(/^\d{4,6}$/, 'OTP must be 4 to 6 numeric digits'),
+    })
+    .passthrough(),
+});
+
 export const loginSchema = z.object({
   body: z
     .object({
-      email: safeEmailSchema,
-      password: z
-        .string({ required_error: 'Password is required' })
-        .min(1, 'Password is required')
-        .max(128, 'Password cannot exceed 128 characters')
-        .refine((val) => !val.includes('\0'), {
-          message: 'Password cannot contain null bytes',
-        }),
+      phone: safePhoneSchema.optional(),
+      otp: z.string().optional(),
+      email: z.string().optional(),
+      password: z.string().optional(),
     })
-    .strict(),
+    .passthrough(),
 });
 
 export const forgotPasswordSchema = z.object({

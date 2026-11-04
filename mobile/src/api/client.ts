@@ -1,15 +1,29 @@
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { NativeModules } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
+
+import activeTunnelConfig from './active_tunnel.json';
 
 // Fallback LAN IP for physical device connection on same Wi-Fi
-export const FALLBACK_SERVER_IP = '192.168.29.14';
+export const FALLBACK_SERVER_IP = process.env.EXPO_PUBLIC_SERVER_IP || '192.168.29.14';
+
+// Cloud tunnel URL accessible anywhere (4G / 5G / Wi-Fi)
+export const CLOUD_TUNNEL_URL = activeTunnelConfig?.url || 'https://carepulse-api.loca.lt';
 
 /**
  * Automatically extracts the Metro bundler host IP that Expo Go used to load the app.
- * E.g., if bundle was fetched from http://192.168.29.14:8081/..., returns "192.168.29.14"
+ * - Web development: preserves 'localhost' so browser dev never breaks.
+ * - Physical device (Android / iOS): extracts host from Metro bundler scriptURL (e.g., "192.168.29.14")
+ *   or falls back to the detected PC LAN IPv4.
  */
 export const getAutoDetectedHost = (): string => {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined' && window.location?.hostname) {
+      return window.location.hostname;
+    }
+    return 'localhost';
+  }
+
   try {
     const scriptURL = NativeModules?.SourceCode?.scriptURL;
     if (scriptURL && typeof scriptURL === 'string') {
@@ -21,25 +35,23 @@ export const getAutoDetectedHost = (): string => {
   } catch (e) {
     // ignore
   }
-  return FALLBACK_SERVER_IP;
+
+  return process.env.EXPO_PUBLIC_SERVER_IP || FALLBACK_SERVER_IP;
 };
 
 /**
  * Normalizes input string into a valid API v1 base URL.
- * Handles:
- *  - "192.168.29.14" -> "http://192.168.29.14:5000/api/v1"
- *  - "192.168.29.14:5000" -> "http://192.168.29.14:5000/api/v1"
- *  - "http://192.168.29.14:5000" -> "http://192.168.29.14:5000/api/v1"
- *  - "https://tunnel.loca.lt" -> "https://tunnel.loca.lt/api/v1"
  */
 export const normalizeApiUrl = (input?: string | null): string => {
   let val = (input || '').trim();
   if (!val) {
-    return `http://${getAutoDetectedHost()}:5000/api/v1`;
+    return Platform.OS === 'web'
+      ? 'http://localhost:5000/api/v1'
+      : `http://${getAutoDetectedHost()}:5000/api/v1`;
   }
   if (!val.startsWith('http://') && !val.startsWith('https://')) {
-    if (val.includes(':')) {
-      val = `http://${val}`;
+    if (val.includes(':') || val.includes('loca.lt')) {
+      val = val.includes('loca.lt') ? `https://${val}` : `http://${val}`;
     } else {
       val = `http://${val}:5000`;
     }
@@ -51,7 +63,12 @@ export const normalizeApiUrl = (input?: string | null): string => {
   return val;
 };
 
-export const DEFAULT_API_BASE_URL = normalizeApiUrl(getAutoDetectedHost());
+// Default to local LAN for physical mobile, localhost for web, with cloud tunnel failover
+export const DEFAULT_API_BASE_URL =
+  process.env.EXPO_PUBLIC_API_URL ||
+  (Platform.OS === 'web'
+    ? 'http://localhost:5000/api/v1'
+    : `http://${getAutoDetectedHost()}:5000/api/v1`);
 
 let currentBaseUrl = DEFAULT_API_BASE_URL;
 
@@ -85,10 +102,7 @@ export const saveServerTarget = async (target: string): Promise<string> => {
 
 export const resetServerTargetToDefault = async (): Promise<string> => {
   await AsyncStorage.removeItem('@carepulse_server_ip');
-  const detected = getAutoDetectedHost();
-  const normalized = normalizeApiUrl(detected);
-  setApiBaseUrl(normalized);
-  return normalized;
+  return autoResolveWorkingServerUrl();
 };
 
 export const testServerConnection = async (
@@ -101,36 +115,101 @@ export const testServerConnection = async (
 
   try {
     const res = await axios.get(healthEndpoint, {
-      timeout: 5000,
+      timeout: 3500,
       headers: {
         'bypass-tunnel-reminder': 'true',
       },
     });
     const latency = Date.now() - startTime;
-    if (res.status === 200) {
+    // Check for valid JSON response and healthy status
+    if (res.status === 200 && (res.data?.status === 'ok' || typeof res.data === 'object')) {
       return { ok: true, message: `Connected (${latency}ms)`, latency };
     }
     return { ok: false, message: `Server HTTP ${res.status}` };
   } catch (err: any) {
-    // If /api/health failed, try /api/v1 directly
+    const status = err?.response?.status;
+    const bodyStr = typeof err?.response?.data === 'string' ? err.response.data : '';
+
+    // If localtunnel or proxy returned 503 Tunnel Unavailable
+    if (status === 503 || bodyStr.includes('Tunnel Unavailable')) {
+      return { ok: false, message: 'Cloud tunnel offline (503)' };
+    }
+    if (status === 502 || status === 504) {
+      return { ok: false, message: `Gateway timeout / offline (${status})` };
+    }
+    if (status && status >= 500) {
+      return { ok: false, message: `Server error (${status})` };
+    }
+
     try {
-      await axios.get(urlToTest, {
-        timeout: 4000,
+      const apiRes = await axios.get(urlToTest, {
+        timeout: 3000,
         headers: { 'bypass-tunnel-reminder': 'true' },
       });
-      return { ok: true, message: `Connected to API (${Date.now() - startTime}ms)` };
+      if (apiRes.status >= 200 && apiRes.status < 400) {
+        return { ok: true, message: `Connected (${Date.now() - startTime}ms)` };
+      }
+      return { ok: false, message: `Server HTTP ${apiRes.status}` };
     } catch (innerErr: any) {
-      if (innerErr?.response?.status) {
-        return { ok: true, message: `Server reachable (${innerErr.response.status})` };
+      const innerStatus = innerErr?.response?.status;
+      const innerData = innerErr?.response?.data;
+      if (innerStatus && innerStatus >= 200 && innerStatus < 500 && innerStatus !== 404 && typeof innerData === 'object') {
+        return { ok: true, message: `Server reachable (${innerStatus})` };
+      }
+      if (innerStatus === 503) {
+        return { ok: false, message: 'Tunnel Offline (503)' };
       }
       return {
         ok: false,
-        message: err.message?.includes('Network Error')
-          ? 'Network Error (Unreachable)'
-          : err.message || 'Connection failed',
+        message:
+          err.code === 'ECONNABORTED'
+            ? 'Connection timed out'
+            : err.message?.includes('Network Error') || err.code === 'ERR_NETWORK'
+            ? 'Network Unreachable'
+            : err.message || 'Connection failed',
       };
     }
   }
+};
+
+/**
+ * Automatically tests and resolves the best available server URL.
+ * 1. Checks detected Metro host
+ * 2. Checks local Wi-Fi LAN IP
+ * 3. Checks Cloud Tunnel
+ */
+export const autoResolveWorkingServerUrl = async (): Promise<string> => {
+  if (Platform.OS === 'web') {
+    const webUrl = 'http://localhost:5000/api/v1';
+    setApiBaseUrl(webUrl);
+    return webUrl;
+  }
+
+  const detectedHost = getAutoDetectedHost();
+  const candidateUrls: string[] = [
+    `http://${detectedHost}:5000/api/v1`,
+    `http://${FALLBACK_SERVER_IP}:5000/api/v1`,
+    `${CLOUD_TUNNEL_URL}/api/v1`,
+  ];
+
+  const uniqueCandidates = Array.from(new Set(candidateUrls));
+
+  for (const candidate of uniqueCandidates) {
+    try {
+      const test = await testServerConnection(candidate);
+      if (test.ok) {
+        setApiBaseUrl(candidate);
+        return candidate;
+      }
+    } catch (e) {
+      // try next candidate
+    }
+  }
+
+  // If none passed live check, default to best LAN IP
+  const defaultUrl = `http://${detectedHost}:5000/api/v1`;
+  setApiBaseUrl(defaultUrl);
+  return defaultUrl;
 };
 
 const api = axios.create({
@@ -145,15 +224,13 @@ const api = axios.create({
 api.interceptors.request.use(
   async (config) => {
     try {
-      const saved = await AsyncStorage.getItem('@carepulse_server_ip');
-      const activeUrl = normalizeApiUrl(saved);
-      config.baseURL = activeUrl;
-      currentBaseUrl = activeUrl;
+      config.baseURL = currentBaseUrl;
 
       const token = await AsyncStorage.getItem('@carepulse_token');
       if (token) {
         config.headers.Authorization = `Bearer ${token}`;
       }
+      config.headers['bypass-tunnel-reminder'] = 'true';
     } catch (e) {
       console.log('[API Interceptor] Error setting baseURL / token:', e);
     }
@@ -165,6 +242,60 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
+    const originalRequest = error.config;
+
+    // Failover Case 1: LAN request failed due to Network Error / timeout -> switch to Cloud Tunnel
+    if (
+      originalRequest &&
+      !originalRequest._retry &&
+      (error.code === 'ERR_NETWORK' ||
+        error.message?.includes('Network Error') ||
+        error.code === 'ECONNABORTED' ||
+        !error.response)
+    ) {
+      if (!originalRequest.baseURL?.includes('loca.lt') && !originalRequest.url?.includes('loca.lt')) {
+        originalRequest._retry = true;
+        console.log('[API Auto-Failover] LAN unreachable, switching to Cloud Tunnel:', CLOUD_TUNNEL_URL);
+        const fallbackUrl = `${CLOUD_TUNNEL_URL}/api/v1`;
+        setApiBaseUrl(fallbackUrl);
+        originalRequest.baseURL = fallbackUrl;
+        originalRequest.headers['bypass-tunnel-reminder'] = 'true';
+        try {
+          return await axios(originalRequest);
+        } catch (retryError) {
+          return Promise.reject(retryError);
+        }
+      }
+    }
+
+    // Failover Case 2: Cloud Tunnel returned 503 / 502 / 504 / network error -> fallback to LAN IP
+    if (
+      originalRequest &&
+      !originalRequest._retry &&
+      (error.response?.status === 503 ||
+        error.response?.status === 502 ||
+        error.response?.status === 504 ||
+        !error.response ||
+        error.code === 'ERR_NETWORK')
+    ) {
+      const isCloudTunnel =
+        originalRequest.baseURL?.includes('loca.lt') ||
+        originalRequest.url?.includes('loca.lt');
+
+      if (isCloudTunnel) {
+        originalRequest._retry = true;
+        const lanUrl = `http://192.168.29.14:5000/api/v1`;
+        console.log('[API Auto-Failover] Cloud tunnel error (503/offline), falling back to LAN:', lanUrl);
+        setApiBaseUrl(lanUrl);
+        originalRequest.baseURL = lanUrl;
+        try {
+          return await axios(originalRequest);
+        } catch (retryError) {
+          return Promise.reject(retryError);
+        }
+      }
+    }
+
     if (error.response && error.response.status === 401) {
       await AsyncStorage.removeItem('@carepulse_token');
       await AsyncStorage.removeItem('@carepulse_user');
@@ -172,6 +303,9 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+// Trigger initial async resolution
+autoResolveWorkingServerUrl().catch(() => {});
 
 export default api;
 

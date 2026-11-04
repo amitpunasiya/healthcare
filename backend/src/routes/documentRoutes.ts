@@ -2,7 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env';
 import { authenticateToken, AuthRequest } from '../middlewares/auth';
-import { uploadMulter, uploadDocument, viewDocument } from '../controllers/documentController';
+import { uploadMulter, uploadDocument, viewDocument, viewProfilePhoto } from '../controllers/documentController';
 
 const router = Router();
 
@@ -24,5 +24,8 @@ router.post('/upload', optionalAuth, uploadMulter.single('document'), uploadDocu
 
 // View secure document (Authenticated with IDOR check)
 router.get('/view/:docId', authenticateToken, viewDocument);
+
+// View public provider profile photo (Strict privacy: Only PROFILE_PHOTO/SELFIE documents)
+router.get('/profile-photo/:docId', viewProfilePhoto);
 
 export default router;

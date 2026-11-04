@@ -13,6 +13,7 @@ export const BookingLedgerPage: React.FC = () => {
   const [sourceFilter, setSourceFilter] = useState(initialSource);
   const [statusFilter, setStatusFilter] = useState(initialStatus);
   const [modeFilter, setModeFilter] = useState('ALL');
+  const [planFilter, setPlanFilter] = useState('ALL');
   const [dateFilter, setDateFilter] = useState('');
   const [loading, setLoading] = useState(true);
 
@@ -45,6 +46,7 @@ export const BookingLedgerPage: React.FC = () => {
     if (sourceFilter !== 'ALL' && b.bookingSource !== sourceFilter) return false;
     if (statusFilter !== 'ALL' && b.status !== statusFilter) return false;
     if (modeFilter !== 'ALL' && b.serviceMode !== modeFilter) return false;
+    if (planFilter !== 'ALL' && (b.bookingPlan || 'SINGLE') !== planFilter) return false;
     if (dateFilter && b.bookingDate !== dateFilter) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
@@ -114,6 +116,16 @@ export const BookingLedgerPage: React.FC = () => {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Plan:</span>
+          <select value={planFilter} onChange={(e) => setPlanFilter(e.target.value)} className="form-select" style={{ width: '130px' }}>
+            <option value="ALL">All Plans</option>
+            <option value="SINGLE">SINGLE</option>
+            <option value="WEEKLY">WEEKLY</option>
+            <option value="MONTHLY">MONTHLY</option>
+          </select>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Date:</span>
           <input
             type="date"
@@ -136,6 +148,7 @@ export const BookingLedgerPage: React.FC = () => {
             <tr>
               <th>Booking #</th>
               <th>Source</th>
+              <th>Plan</th>
               <th>Customer</th>
               <th>Service & Mode</th>
               <th>Assigned Fulfillment</th>
@@ -152,6 +165,18 @@ export const BookingLedgerPage: React.FC = () => {
                 <td>
                   <span className={`badge ${b.bookingSource === 'MANUAL' ? 'badge-manual' : 'badge-online'}`}>
                     {b.bookingSource}
+                  </span>
+                </td>
+                <td>
+                  <span
+                    className="badge"
+                    style={{
+                      backgroundColor: b.bookingPlan === 'WEEKLY' ? '#e0f2fe' : b.bookingPlan === 'MONTHLY' ? '#f3e8ff' : '#f1f5f9',
+                      color: b.bookingPlan === 'WEEKLY' ? '#0369a1' : b.bookingPlan === 'MONTHLY' ? '#7c3aed' : '#475569',
+                      fontWeight: 800,
+                    }}
+                  >
+                    {b.bookingPlan || 'SINGLE'}
                   </span>
                 </td>
                 <td>
@@ -239,9 +264,15 @@ export const BookingLedgerPage: React.FC = () => {
               </div>
 
               <div style={{ padding: '0.85rem', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>PRICING BREAKDOWN</span>
-                <p style={{ fontWeight: 700, color: '#0284c7', marginTop: '0.2rem' }}>Total: ₹{selectedBooking.pricing?.totalAmount}</p>
-                <p style={{ fontSize: '0.75rem', color: '#64748b' }}>Base: ₹{selectedBooking.pricing?.baseFee} • Collection: ₹{selectedBooking.pricing?.homeCollectionFee || 0}</p>
+                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>PLAN & PRICING</span>
+                <p style={{ fontWeight: 800, color: '#0284c7', marginTop: '0.2rem' }}>
+                  {selectedBooking.bookingPlan || 'SINGLE'} • Total: ₹{selectedBooking.pricing?.totalAmount}
+                </p>
+                <p style={{ fontSize: '0.75rem', color: '#475569', marginTop: '0.15rem' }}>
+                  Visit: ₹{selectedBooking.perVisitPrice || selectedBooking.pricingRules?.perVisitCustomerPrice || selectedBooking.pricing?.baseFee} •
+                  Comm: ₹{selectedBooking.pricingRules?.perVisitCommission || 50} •
+                  Prov: ₹{selectedBooking.pricingRules?.perVisitProviderEarning || 400}
+                </p>
               </div>
 
               <div style={{ padding: '0.85rem', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
@@ -270,6 +301,86 @@ export const BookingLedgerPage: React.FC = () => {
                 <p style={{ fontSize: '0.85rem', color: '#64748b' }}>
                   {[selectedBooking.serviceAddress.area, selectedBooking.serviceAddress.city, selectedBooking.serviceAddress.state].filter(Boolean).join(', ')} - {selectedBooking.serviceAddress.pincode}
                 </p>
+              </div>
+            )}
+
+            {/* Vitlojas ID & Rebooking Audit Block */}
+            <div style={{ padding: '1.25rem', border: '1.5px solid #cbd5e1', borderRadius: '12px', backgroundColor: '#f8fafc', marginBottom: '1.5rem' }}>
+              <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#475569', display: 'block', marginBottom: '0.75rem', letterSpacing: '0.5px' }}>
+                IDENTITY & REBOOKING RELATIONSHIP AUDIT
+              </span>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem', fontSize: '0.85rem' }}>
+                <div>
+                  <span style={{ color: '#64748b', fontSize: '0.75rem', fontWeight: 700 }}>BOOKING ID</span>
+                  <p style={{ fontWeight: 700, marginTop: '0.15rem' }}>#{selectedBooking.bookingNumber || selectedBooking._id}</p>
+                </div>
+                <div>
+                  <span style={{ color: '#64748b', fontSize: '0.75rem', fontWeight: 700 }}>CUSTOMER VITLOJAS ID</span>
+                  <p style={{ fontWeight: 700, marginTop: '0.15rem', color: '#0284c7' }}>
+                    {selectedBooking.customerCarePulseId || selectedBooking.customerId?.carePulseId || 'N/A'}
+                  </p>
+                </div>
+                <div>
+                  <span style={{ color: '#64748b', fontSize: '0.75rem', fontWeight: 700 }}>PROVIDER VITLOJAS ID</span>
+                  <p style={{ fontWeight: 700, marginTop: '0.15rem', color: '#16a34a' }}>
+                    {selectedBooking.providerCarePulseId || selectedBooking.providerId?.carePulseId || (selectedBooking.providerId ? 'Assigned' : 'Unassigned')}
+                  </p>
+                </div>
+                <div>
+                  <span style={{ color: '#64748b', fontSize: '0.75rem', fontWeight: 700 }}>REBOOKED VISIT?</span>
+                  <p style={{ fontWeight: 800, marginTop: '0.15rem', color: selectedBooking.rebookedFromBookingId ? '#2563eb' : '#64748b' }}>
+                    {selectedBooking.rebookedFromBookingId ? 'Yes ✓' : 'No'}
+                  </p>
+                </div>
+              </div>
+
+              {selectedBooking.rebookedFromBookingId && (
+                <div style={{ marginTop: '0.85rem', padding: '0.75rem', backgroundColor: '#eff6ff', borderRadius: '8px', border: '1px solid #bfdbfe', fontSize: '0.8rem' }}>
+                  <div style={{ fontWeight: 700, color: '#1e40af', marginBottom: '0.25rem' }}>
+                    Rebooking Lineage Link:
+                  </div>
+                  <div>
+                    <strong>Original Booking ID:</strong> #{typeof selectedBooking.rebookedFromBookingId === 'object' ? (selectedBooking.rebookedFromBookingId.bookingNumber || selectedBooking.rebookedFromBookingId._id) : selectedBooking.rebookedFromBookingId}
+                  </div>
+                  <div>
+                    <strong>New Booking ID:</strong> #{selectedBooking.bookingNumber || selectedBooking._id}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Provider Rejection Audit (if applicable) */}
+            {(selectedBooking.status === 'REJECTED' || selectedBooking.rejectedAt) && (
+              <div style={{ padding: '1.25rem', border: '1.5px solid #fecdd3', borderRadius: '12px', backgroundColor: '#fff1f2', marginBottom: '1.5rem' }}>
+                <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#dc2626', display: 'block', marginBottom: '0.75rem', letterSpacing: '0.5px' }}>
+                  ❌ PROVIDER REJECTION AUDIT
+                </span>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem', fontSize: '0.85rem' }}>
+                  <div>
+                    <span style={{ color: '#64748b', fontSize: '0.75rem', fontWeight: 700 }}>STATUS</span>
+                    <p style={{ fontWeight: 800, color: '#dc2626', marginTop: '0.15rem' }}>Rejected</p>
+                  </div>
+                  <div>
+                    <span style={{ color: '#64748b', fontSize: '0.75rem', fontWeight: 700 }}>REJECTION TIME</span>
+                    <p style={{ fontWeight: 700, marginTop: '0.15rem' }}>
+                      {selectedBooking.rejectedAt ? new Date(selectedBooking.rejectedAt).toLocaleString('en-IN') : 'N/A'}
+                    </p>
+                  </div>
+                  <div>
+                    <span style={{ color: '#64748b', fontSize: '0.75rem', fontWeight: 700 }}>REJECTION REASON</span>
+                    <p style={{ fontWeight: 600, color: '#991b1b', marginTop: '0.15rem' }}>
+                      {selectedBooking.rejectionReason || 'No reason provided'}
+                    </p>
+                  </div>
+                  <div>
+                    <span style={{ color: '#64748b', fontSize: '0.75rem', fontWeight: 700 }}>REJECTED BY</span>
+                    <p style={{ fontWeight: 700, marginTop: '0.15rem' }}>
+                      {typeof selectedBooking.rejectedBy === 'object'
+                        ? (selectedBooking.rejectedBy?.fullName || selectedBooking.rejectedBy?.name || 'Assigned Specialist')
+                        : 'Assigned Specialist'}
+                    </p>
+                  </div>
+                </div>
               </div>
             )}
 

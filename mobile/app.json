@@ -1,21 +1,54 @@
 {
   "expo": {
-    "name": "CarePulse",
+    "name": "Vitlojas",
     "slug": "carepulse-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "splash": {
-      "backgroundColor": "#0284c7"
+      "backgroundColor": "#0b0f17"
     },
     "ios": {
-      "supportsTablet": true
-    },
-    "android": {
-      "adaptiveIcon": {
-        "backgroundColor": "#0284c7"
+      "supportsTablet": true,
+      "bundleIdentifier": "com.carepulse.healthcare",
+      "googleServicesFile": "./GoogleService-Info.plist",
+      "infoPlist": {
+        "UIBackgroundModes": [
+          "remote-notification"
+        ]
       }
     },
+    "android": {
+      "package": "com.carepulse.healthcare",
+      "googleServicesFile": "./google-services.json",
+      "adaptiveIcon": {
+        "backgroundColor": "#0b0f17"
+      },
+      "permissions": [
+        "RECEIVE_BOOT_COMPLETED",
+        "VIBRATE",
+        "WAKE_LOCK",
+        "POST_NOTIFICATIONS"
+      ]
+    },
+    "notification": {
+      "icon": "./assets/icon.png",
+      "color": "#ccff00",
+      "androidMode": "default",
+      "androidCollapsedTitle": "Vitlojas"
+    },
+    "plugins": [
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#ccff00",
+          "sounds": []
+        }
+      ],
+      "expo-asset",
+      "expo-status-bar"
+    ],
     "web": {
       "bundler": "metro"
     }

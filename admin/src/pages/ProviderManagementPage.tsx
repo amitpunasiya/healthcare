@@ -223,7 +223,7 @@ export const ProviderManagementPage: React.FC<ProviderManagementPageProps> = ({
               <option value="ALL">All Categories</option>
               <option value="physiotherapy">Physiotherapy</option>
               <option value="occupational-therapy">Occupational Therapy</option>
-              <option value="elder-care">Adult / Elder Care</option>
+              <option value="elder-care">Elder Care</option>
             </select>
           </div>
         )}
@@ -468,7 +468,7 @@ export const ProviderManagementPage: React.FC<ProviderManagementPageProps> = ({
                       ₹{providerDetail.earningsSummary?.netEarnings || 0} Net
                     </p>
                     <p style={{ fontSize: '0.8rem', color: '#64748b' }}>
-                      Gross: ₹{providerDetail.earningsSummary?.grossTotal || 0} • Fee (20%): ₹{providerDetail.earningsSummary?.platformFees || 0}
+                      Gross: ₹{providerDetail.earningsSummary?.grossTotal || 0} • Platform Fee: ₹{providerDetail.earningsSummary?.platformFees || 0}
                     </p>
                   </div>
                 </div>

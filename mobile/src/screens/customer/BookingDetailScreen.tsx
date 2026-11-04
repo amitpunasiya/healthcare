@@ -9,12 +9,27 @@ import {
   Alert,
   RefreshControl,
   Modal,
+  Image,
+  TextInput,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Colors } from '../../theme/colors';
 import api from '../../api/client';
 import { Booking } from '../../types';
 import { Ionicons } from '@expo/vector-icons';
+import { LiveTrackingMap } from '../../components/common/LiveTrackingMap';
+import { useLiveLocationTracking } from '../../hooks/useLiveLocationTracking';
+import { PreviousProvidersModal } from '../../components/common/PreviousProvidersModal';
+import { getProviderPhotoUrl } from '../../utils/photoUtils';
+import { ProviderProfileModal } from '../../components/common/ProviderProfileModal';
+
+const CANCELLATION_REASONS = [
+  'Changed my plans',
+  'Provider is taking too long',
+  'No longer required',
+  'Found another provider',
+  'Other',
+];
 
 export const BookingDetailScreen: React.FC<{ route: any; navigation: any }> = ({
   route,
@@ -25,8 +40,27 @@ export const BookingDetailScreen: React.FC<{ route: any; navigation: any }> = ({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [cancelModalVisible, setCancelModalVisible] = useState(false);
+  const [previousModalVisible, setPreviousModalVisible] = useState(false);
+  const [showProviderProfileModal, setShowProviderProfileModal] = useState(false);
+  const [selectedReason, setSelectedReason] = useState<string>('Changed my plans');
+  const [otherReasonText, setOtherReasonText] = useState<string>('');
   const [paymentModalVisible, setPaymentModalVisible] = useState(false);
   const [paying, setPaying] = useState(false);
+
+  // Specialist Rating & Review State
+  const [reviewModalVisible, setReviewModalVisible] = useState(false);
+  const [reviewRating, setReviewRating] = useState<number>(5);
+  const [reviewComment, setReviewComment] = useState<string>('');
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [submittedReview, setSubmittedReview] = useState<any | null>(null);
+
+  const liveTracking = useLiveLocationTracking({
+    bookingId,
+    userRole: 'CUSTOMER',
+    initialStatus: booking?.status || 'ACCEPTED',
+    enabled: ['ACCEPTED', 'IN_PROGRESS'].includes(booking?.status || ''),
+  });
 
   const fetchDetail = async (isPull = false) => {
     if (isPull) setRefreshing(true);
@@ -34,6 +68,20 @@ export const BookingDetailScreen: React.FC<{ route: any; navigation: any }> = ({
       const res = await api.get(`/bookings/${bookingId}`);
       if (res.data.success && res.data.booking) {
         setBooking(res.data.booking);
+        // Check if review exists for completed booking
+        if (
+          res.data.booking.hasReview ||
+          ['COMPLETED', 'PAYMENT_PENDING', 'PAID'].includes(res.data.booking.status)
+        ) {
+          try {
+            const revRes = await api.get(`/reviews/booking/${bookingId}`);
+            if (revRes.data.success && revRes.data.review) {
+              setSubmittedReview(revRes.data.review);
+            }
+          } catch (e) {
+            // silent fallback
+          }
+        }
       }
     } catch (e) {
       console.warn('Failed to load booking details:', e);
@@ -43,9 +91,48 @@ export const BookingDetailScreen: React.FC<{ route: any; navigation: any }> = ({
     }
   };
 
+  const handleSubmitReview = async () => {
+    if (!booking) return;
+    if (reviewRating < 1 || reviewRating > 5) {
+      Alert.alert('Invalid Rating', 'Please select a star rating between 1 and 5.');
+      return;
+    }
+    setSubmittingReview(true);
+    try {
+      const res = await api.post('/reviews', {
+        bookingId: booking._id,
+        rating: reviewRating,
+        comment: reviewComment.trim() || undefined,
+      });
+      if (res.data.success) {
+        setSubmittedReview(res.data.review);
+        setReviewModalVisible(false);
+        setBooking((prev) => (prev ? { ...prev, hasReview: true } : prev));
+        Alert.alert('Review Submitted ⭐', 'Thank you for rating your specialist!');
+      } else {
+        Alert.alert('Error', res.data.message || 'Could not submit review.');
+      }
+    } catch (err: any) {
+      const msg = err.response?.data?.message || 'Failed to submit review.';
+      Alert.alert('Review Error', msg);
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
+
+  useEffect(() => {
+    if (route?.params?.openPayment) {
+      setPaymentModalVisible(true);
+    }
+  }, [route?.params?.openPayment]);
+
   useFocusEffect(
     useCallback(() => {
       fetchDetail();
+      const interval = setInterval(() => {
+        fetchDetail();
+      }, 4000);
+      return () => clearInterval(interval);
     }, [bookingId])
   );
 
@@ -126,30 +213,50 @@ export const BookingDetailScreen: React.FC<{ route: any; navigation: any }> = ({
     );
   };
 
-  const handleCancelBooking = async () => {
-    Alert.alert('Cancel Appointment', 'Are you sure you want to cancel this booking?', [
-      { text: 'No', style: 'cancel' },
-      {
-        text: 'Yes, Cancel',
-        style: 'destructive',
-        onPress: async () => {
-          setCancelling(true);
-          try {
-            const res = await api.patch(`/bookings/${bookingId}/cancel`, {
-              cancellationReason: 'Cancelled by customer from mobile app',
-            });
-            if (res.data.success) {
-              Alert.alert('Booking Cancelled', 'Your booking has been cancelled.');
-              fetchDetail();
-            }
-          } catch (err: any) {
-            Alert.alert('Notice', err.response?.data?.message || 'Could not cancel booking');
-          } finally {
-            setCancelling(false);
-          }
-        },
-      },
-    ]);
+  const handleOpenCancelModal = () => {
+    setSelectedReason('Changed my plans');
+    setOtherReasonText('');
+    setCancelModalVisible(true);
+  };
+
+  const handleConfirmCancellation = async () => {
+    const finalReason =
+      selectedReason === 'Other'
+        ? (otherReasonText.trim() || 'Other reason')
+        : selectedReason;
+
+    setCancelling(true);
+    try {
+      const res = await api.patch(`/bookings/${bookingId}/cancel`, {
+        cancellationReason: finalReason,
+        reason: finalReason,
+      });
+      if (res.data.success) {
+        setCancelModalVisible(false);
+        Alert.alert(
+          'Appointment Cancelled',
+          'Appointment cancelled successfully.',
+          [
+            {
+              text: 'OK',
+              onPress: () => {
+                fetchDetail();
+              },
+            },
+          ]
+        );
+        fetchDetail();
+      } else {
+        Alert.alert('Notice', res.data.message || 'Could not cancel booking');
+      }
+    } catch (err: any) {
+      Alert.alert(
+        'Notice',
+        err.response?.data?.message || 'Could not cancel booking'
+      );
+    } finally {
+      setCancelling(false);
+    }
   };
 
   if (loading) {
@@ -271,28 +378,260 @@ export const BookingDetailScreen: React.FC<{ route: any; navigation: any }> = ({
           <View style={{ flex: 1 }}>
             <Text style={styles.paidTitle}>Payment Completed</Text>
             <Text style={styles.paidSubtitle}>
-              ₹{totalPrice} paid successfully. Thank you for choosing CarePulse!
+              ₹{totalPrice} paid successfully. Thank you for choosing Vitlojas!
             </Text>
           </View>
         </View>
       )}
 
-      {/* 3. OTP Display for Active/Upcoming Visit (before completion) */}
-      {otpCode &&
-        ['REQUESTED', 'SEARCHING', 'PENDING', 'ACCEPTED', 'IN_PROGRESS'].includes(
-          booking.status
-        ) && (
-          <View style={styles.otpCard}>
-            <Ionicons name="key" size={28} color={Colors.warning} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.otpTitle}>Service Verification OTP</Text>
-              <Text style={styles.otpValue}>{otpCode}</Text>
-              <Text style={styles.otpDesc}>
-                Share this 4-digit code with the healthcare staff when they arrive
+      {/* 3. Live Searching Status Banner when in REQUESTED / SEARCHING */}
+      {['REQUESTED', 'SEARCHING', 'PENDING'].includes(booking.status) && (
+        <TouchableOpacity
+          style={styles.searchingDetailCard}
+          onPress={() =>
+            navigation.navigate('FindingProvider', {
+              bookingId: booking._id,
+              initialNearbyCount: booking.nearbyProviderCount || 8,
+              serviceName,
+              addressText: addressLine,
+              city,
+              totalAmount: totalPrice,
+            })
+          }
+          activeOpacity={0.85}
+        >
+          <View style={styles.searchingDetailTop}>
+            <View style={styles.searchingDot} />
+            <Text style={styles.searchingDetailTitle}>🔎 Finding Healthcare Provider</Text>
+          </View>
+          <Text style={styles.searchingDetailSub}>
+            Searching for nearby verified providers within 5 KM...
+          </Text>
+          <View style={styles.openRadarBtn}>
+            <Text style={styles.openRadarBtnText}>Open Search Radar</Text>
+            <Ionicons name="locate-outline" size={16} color="#0284c7" />
+          </View>
+        </TouchableOpacity>
+      )}
+
+      {/* 4. Provider Accepted Banner */}
+      {booking.status === 'ACCEPTED' && (
+        <View style={styles.acceptedDetailCard}>
+          <Ionicons name="checkmark-circle" size={24} color="#16a34a" />
+          <View style={{ flex: 1, marginLeft: 10 }}>
+            <Text style={styles.acceptedDetailTitle}>✓ Provider Accepted</Text>
+            <Text style={styles.acceptedDetailSub}>
+              Specialist has accepted your visit request. Please share your Start OTP upon arrival.
+            </Text>
+            {booking.serviceOtp ? (
+              <View style={styles.otpBannerPill}>
+                <Ionicons name="key" size={16} color="#047857" />
+                <Text style={styles.otpBannerLabel}>SERVICE START OTP:</Text>
+                <Text style={styles.otpBannerDigits}>{booking.serviceOtp}</Text>
+              </View>
+            ) : null}
+          </View>
+        </View>
+      )}
+
+      {/* 5. In-Progress Banner */}
+      {booking.status === 'IN_PROGRESS' && (
+        <View style={[styles.acceptedDetailCard, { backgroundColor: '#fffbeb', borderColor: '#fde68a' }]}>
+          <Ionicons name="lock-closed" size={24} color="#d97706" />
+          <View style={{ flex: 1, marginLeft: 10 }}>
+            <Text style={[styles.acceptedDetailTitle, { color: '#b45309' }]}>● Service in progress</Text>
+            <Text style={[styles.acceptedDetailSub, { color: '#92400e' }]}>
+              Healthcare specialist has verified OTP and started your session. Direct cancellation is locked.
+            </Text>
+            <TouchableOpacity
+              style={{
+                marginTop: 8,
+                paddingVertical: 6,
+                paddingHorizontal: 12,
+                borderRadius: 8,
+                borderWidth: 1,
+                borderColor: '#d97706',
+                alignSelf: 'flex-start',
+                backgroundColor: '#fef3c7',
+              }}
+              onPress={() =>
+                Alert.alert(
+                  'Contact Support',
+                  'For urgent assistance regarding an active service session in progress, please reach out to Vitlojas Helpdesk at +91 98765 43210 or email support@vitlojas.com.'
+                )
+              }
+            >
+              <Text style={{ fontSize: 12, color: '#b45309', fontWeight: '700' }}>
+                Contact Support
               </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+
+      {/* Real-time Live Tracking Map for Accepted / In-Progress Visits */}
+      {['ACCEPTED', 'IN_PROGRESS'].includes(booking.status) && (
+        <LiveTrackingMap
+          userRole="CUSTOMER"
+          bookingId={booking._id}
+          bookingStatus={booking.status}
+          providerLocation={liveTracking.otherLocation}
+          destinationAddress={booking.serviceAddress || booking.address}
+          distanceFormatted={liveTracking.distanceFormatted}
+          distanceMeters={liveTracking.distanceMeters}
+          connectionStatus={liveTracking.connectionStatus}
+          lastUpdatedAt={liveTracking.lastUpdatedAt}
+          isStale={liveTracking.isStale}
+          contactName={
+            liveTracking.contact?.name ||
+            (typeof booking.providerId === 'object' ? (booking.providerId as any)?.fullName : undefined)
+          }
+          contactPhone={
+            liveTracking.contact?.phone ||
+            (typeof booking.providerId === 'object' ? (booking.providerId as any)?.phone : undefined)
+          }
+          contactCarePulseId={
+            liveTracking.contact?.carePulseId ||
+            booking.providerCarePulseId ||
+            (typeof booking.providerId === 'object' ? (booking.providerId as any)?.carePulseId : undefined)
+          }
+          contactPhoto={
+            liveTracking.contact?.photo ||
+            (typeof booking.providerId === 'object' ? (booking.providerId as any)?.photo : null)
+          }
+          contactRating={liveTracking.contact?.rating || 4.9}
+          locationPermissionDenied={liveTracking.permissionDenied}
+          onRequestPermission={liveTracking.requestPermission}
+        />
+      )}
+
+      {/* 6. Assigned Specialist Details when accepted */}
+      {['ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'PAYMENT_PENDING', 'PAID'].includes(booking.status) && booking.providerId && (
+        <View style={styles.card}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <Text style={styles.sectionHeader}>Assigned Healthcare Specialist</Text>
+            <TouchableOpacity
+              onPress={() => setShowProviderProfileModal(true)}
+              style={styles.viewProfileTextBtn}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="eye-outline" size={14} color={Colors.primary} />
+              <Text style={styles.viewProfileTextLink}>View Profile</Text>
+            </TouchableOpacity>
+          </View>
+          <View style={styles.providerRow}>
+            <View style={styles.providerAvatarBox}>
+              {typeof booking.providerId === 'object' && (booking.providerId as any)?.photo ? (
+                <Image
+                  source={{ uri: getProviderPhotoUrl((booking.providerId as any).photo) }}
+                  style={styles.providerAvatarImg}
+                  resizeMode="cover"
+                />
+              ) : (
+                <Ionicons name="person" size={24} color={Colors.primary} />
+              )}
+            </View>
+            <View style={{ flex: 1, marginLeft: 12 }}>
+              <Text style={styles.providerNameText}>
+                {typeof booking.providerId === 'object' ? (booking.providerId as any)?.fullName : 'Verified Specialist'}
+              </Text>
+              <View style={styles.providerVerifiedBadge}>
+                <Ionicons name="shield-checkmark" size={12} color="#15803d" />
+                <Text style={styles.providerVerifiedText}>Verified Specialist ✓</Text>
+              </View>
+              {typeof booking.providerId === 'object' && (booking.providerId as any)?.phone ? (
+                <Text style={styles.providerPhoneText}>📞 {(booking.providerId as any).phone}</Text>
+              ) : null}
             </View>
           </View>
-        )}
+        </View>
+      )}
+
+      {/* 6.1. Provider Rating & Reviews (Completed Bookings Only) */}
+      {['COMPLETED', 'PAYMENT_PENDING', 'PAID'].includes(booking.status) && booking.providerId && (
+        <View style={styles.card}>
+          {submittedReview || booking.hasReview ? (
+            <View style={styles.reviewSubmittedContainer}>
+              <View style={styles.reviewHeaderRow}>
+                <View style={styles.reviewStarBadge}>
+                  <Ionicons name="star" size={15} color="#d97706" />
+                  <Text style={styles.reviewStarBadgeText}>
+                    {submittedReview?.rating || 5}.0
+                  </Text>
+                </View>
+                <Text style={styles.reviewSubmittedTitle}>Your Rating & Feedback</Text>
+                <View style={styles.verifiedCheckPill}>
+                  <Ionicons name="shield-checkmark" size={12} color="#15803d" />
+                  <Text style={styles.verifiedCheckText}>Submitted</Text>
+                </View>
+              </View>
+
+              <View style={styles.starRowStatic}>
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <Ionicons
+                    key={star}
+                    name={star <= (submittedReview?.rating || 5) ? 'star' : 'star-outline'}
+                    size={22}
+                    color="#f59e0b"
+                  />
+                ))}
+              </View>
+
+              {submittedReview?.comment ? (
+                <Text style={styles.submittedCommentText}>
+                  "{submittedReview.comment}"
+                </Text>
+              ) : (
+                <Text style={styles.submittedCommentMuted}>
+                  ⭐ Rated {submittedReview?.rating || 5} out of 5 stars for care quality & professionalism.
+                </Text>
+              )}
+            </View>
+          ) : (
+            <View style={styles.rateSpecialistCard}>
+              <View style={styles.rateSpecialistTop}>
+                <View style={styles.rateIconCircle}>
+                  <Ionicons name="star" size={24} color="#ca8a04" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rateSpecialistTitle}>Rate Your Healthcare Specialist</Text>
+                  <Text style={styles.rateSpecialistSubtitle}>
+                    Share your experience with{' '}
+                    <Text style={{ fontWeight: '700', color: Colors.textMain }}>
+                      {typeof booking.providerId === 'object'
+                        ? (booking.providerId as any)?.fullName
+                        : 'your specialist'}
+                    </Text>
+                  </Text>
+                </View>
+              </View>
+
+              <TouchableOpacity
+                style={styles.openRateBtn}
+                onPress={() => setReviewModalVisible(true)}
+                activeOpacity={0.85}
+              >
+                <Ionicons name="star" size={17} color="#ffffff" />
+                <Text style={styles.openRateBtnText}>Leave 1–5 Star Rating & Review</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
+      )}
+
+      {/* 7. OTP Display for Accepted/In-Progress Visit ONLY */}
+      {otpCode && ['ACCEPTED', 'IN_PROGRESS'].includes(booking.status) && (
+        <View style={styles.otpCard}>
+          <Ionicons name="key" size={28} color={Colors.warning} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.otpTitle}>Service Verification OTP</Text>
+            <Text style={styles.otpValue}>{otpCode}</Text>
+            <Text style={styles.otpDesc}>
+              Share this 4-digit code with the healthcare staff when they arrive
+            </Text>
+          </View>
+        </View>
+      )}
 
       {/* Patient & Location */}
       <View style={styles.card}>
@@ -301,6 +640,30 @@ export const BookingDetailScreen: React.FC<{ route: any; navigation: any }> = ({
           <Ionicons name="person" size={18} color={Colors.primary} />
           <Text style={styles.itemText}>{patientName}</Text>
         </View>
+        {booking.bookingFor && (
+          <View style={styles.itemRow}>
+            <Ionicons name="people" size={18} color={Colors.primary} />
+            <Text style={styles.itemText}>
+              Booking For: {booking.bookingFor === 'SELF' ? 'Myself' : 'Someone Else (Family Member / Other Person)'}
+            </Text>
+          </View>
+        )}
+        {booking.patientType && (
+          <View style={styles.itemRow}>
+            <Ionicons name="medical" size={18} color="#0284c7" />
+            <Text style={styles.itemText}>
+              Patient's Gender: {booking.patientType === 'CHILD' ? 'Child Patient 🧒' : booking.patientType === 'FEMALE' ? 'Female Patient 👩' : 'Male Patient 👨'}
+            </Text>
+          </View>
+        )}
+        {booking.preferredProviderGender && booking.preferredProviderGender !== 'NO_PREFERENCE' && (
+          <View style={styles.itemRow}>
+            <Ionicons name="shield-checkmark" size={18} color="#059669" />
+            <Text style={styles.itemText}>
+              Matching: {booking.preferredProviderGender === 'FEMALE' ? 'Female Specialist Required 👩‍⚕️' : 'Male Specialist Required 👨‍⚕️'}
+            </Text>
+          </View>
+        )}
         <View style={styles.itemRow}>
           <Ionicons name="call" size={18} color={Colors.primary} />
           <Text style={styles.itemText}>{patientPhone}</Text>
@@ -342,19 +705,251 @@ export const BookingDetailScreen: React.FC<{ route: any; navigation: any }> = ({
       </View>
 
       {/* Cancel button if applicable */}
-      {['REQUESTED', 'SEARCHING', 'PENDING'].includes(booking.status) && (
+      {['REQUESTED', 'SEARCHING', 'PENDING', 'ACCEPTED'].includes(booking.status) && (
         <TouchableOpacity
           style={styles.cancelBtn}
-          onPress={handleCancelBooking}
+          onPress={handleOpenCancelModal}
           disabled={cancelling}
+          activeOpacity={0.8}
         >
           {cancelling ? (
             <ActivityIndicator color={Colors.danger} />
           ) : (
-            <Text style={styles.cancelBtnText}>Cancel Appointment</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Ionicons name="close-circle-outline" size={18} color={Colors.danger} />
+              <Text style={styles.cancelBtnText}>
+                {booking.status === 'ACCEPTED' ? 'Cancel Booking' : 'Cancel Request'}
+              </Text>
+            </View>
           )}
         </TouchableOpacity>
       )}
+
+      {/* 4.5. Rejected Banner & Immediate Options */}
+      {booking.status === 'REJECTED' && (
+        <View style={styles.rejectedDetailCard}>
+          <View style={styles.rejectedDetailTop}>
+            <View style={styles.rejectedIconCircle}>
+              <Ionicons name="close-circle" size={28} color="#dc2626" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rejectedDetailTitle}>❌ Request Rejected</Text>
+              <Text style={styles.rejectedDetailSub}>
+                {typeof booking.providerId === 'object' && (booking.providerId as any)?.fullName
+                  ? `${(booking.providerId as any).fullName} has rejected your booking request.`
+                  : 'Specialist has rejected your booking request.'}
+              </Text>
+              {booking.rejectionReason ? (
+                <Text style={styles.rejectionReasonNote}>
+                  Reason: "{booking.rejectionReason}"
+                </Text>
+              ) : null}
+            </View>
+          </View>
+
+          <Text style={styles.rejectedPromptText}>What would you like to do?</Text>
+
+          <View style={styles.rejectedActionCol}>
+            <TouchableOpacity
+              style={styles.findAvailableBtn}
+              onPress={() => {
+                const srv = typeof booking.serviceId === 'object' ? booking.serviceId : undefined;
+                const rejectedProvId = typeof booking.providerId === 'object' ? (booking.providerId as any)?._id : booking.providerId;
+                navigation.navigate('BookService', {
+                  service: srv,
+                  prefilledAddress: booking.serviceAddress || booking.address,
+                  excludeProviderIds: rejectedProvId ? [rejectedProvId] : [],
+                });
+              }}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="search" size={17} color="#fff" />
+              <Text style={styles.findAvailableBtnText}>Find Available Provider (5 KM)</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.choosePreviousBtn}
+              onPress={() => setPreviousModalVisible(true)}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="time" size={17} color={Colors.primary} />
+              <Text style={styles.choosePreviousBtnText}>Choose From Previously Booked</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+
+      {/* Cancelled Banner & Rebook Option */}
+      {booking.status === 'CANCELLED' && (
+        <View style={styles.cancelledDetailCard}>
+          <Ionicons name="close-circle" size={26} color="#dc2626" />
+          <View style={{ flex: 1, marginLeft: 10 }}>
+            <Text style={styles.cancelledDetailTitle}>Cancelled by Patient</Text>
+            {booking.cancelledAt && (
+              <Text style={{ fontSize: 12, color: '#991b1b', marginTop: 2, fontWeight: '600' }}>
+                Cancelled on: {new Date(booking.cancelledAt).toLocaleString()}
+              </Text>
+            )}
+            <Text style={styles.cancelledDetailSub}>
+              {booking.cancellationReason ? `Reason: ${booking.cancellationReason}` : 'This appointment was cancelled by you.'}
+            </Text>
+            <Text style={{ fontSize: 12, color: '#15803d', fontWeight: '700', marginTop: 4 }}>
+              ✓ ₹0 Cancellation Fee Charged
+            </Text>
+          </View>
+        </View>
+      )}
+
+      {booking.status === 'CANCELLED' && (
+        <TouchableOpacity
+          style={styles.rebookBtn}
+          onPress={() => {
+            const srv = typeof booking.serviceId === 'object' ? booking.serviceId : undefined;
+            navigation.navigate('BookService', {
+              service: srv,
+              prefilledAddress: booking.serviceAddress || booking.address,
+              rebookedFromBookingId: booking._id,
+              bookingFor: booking.bookingFor,
+              patientType: booking.patientType,
+              preferredProviderGender: booking.preferredProviderGender,
+            });
+          }}
+          activeOpacity={0.85}
+        >
+          <Ionicons name="repeat" size={18} color="#fff" />
+          <Text style={styles.rebookBtnText}>Book Again</Text>
+        </TouchableOpacity>
+      )}
+
+      {/* Completed Booking: Rebook / Book Again with this Specialist */}
+      {['COMPLETED', 'PAID'].includes(booking.status) && (
+        <TouchableOpacity
+          style={styles.completedRebookBtn}
+          onPress={() => {
+            const srv = typeof booking.serviceId === 'object' ? booking.serviceId : undefined;
+            const provId = typeof booking.providerId === 'object' ? (booking.providerId as any)?._id : booking.providerId;
+            navigation.navigate('BookService', {
+              service: srv,
+              providerId: provId,
+              preselectedProviderId: provId,
+              prefilledAddress: booking.serviceAddress || booking.address,
+              rebookedFromBookingId: booking._id,
+              bookingFor: booking.bookingFor,
+              patientType: booking.patientType,
+              preferredProviderGender: booking.preferredProviderGender,
+            });
+          }}
+          activeOpacity={0.85}
+        >
+          <Ionicons name="repeat" size={18} color="#ffffff" />
+          <Text style={styles.completedRebookBtnText}>
+            {typeof booking.providerId === 'object' && (booking.providerId as any)?.fullName
+              ? `Book Again with ${(booking.providerId as any).fullName}`
+              : 'Book Again with this Specialist'}
+          </Text>
+        </TouchableOpacity>
+      )}
+
+      {/* Cancellation Confirmation & Reason Modal */}
+      <Modal
+        visible={cancelModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!cancelling) setCancelModalVisible(false);
+        }}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.cancelModalSheet}>
+            <View style={styles.cancelModalHeader}>
+              <View style={styles.cancelIconCircle}>
+                <Ionicons name="alert-circle" size={24} color="#dc2626" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.cancelModalTitle}>Cancel Appointment?</Text>
+                <Text style={styles.cancelModalSubtitle}>
+                  Are you sure you want to cancel this appointment?
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setCancelModalVisible(false)}
+                disabled={cancelling}
+              >
+                <Ionicons name="close" size={22} color={Colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.cancelReasonHeader}>Please select a reason for cancellation:</Text>
+
+            <View style={styles.reasonRadioList}>
+              {CANCELLATION_REASONS.map((reason) => {
+                const isSelected = selectedReason === reason;
+                return (
+                  <TouchableOpacity
+                    key={reason}
+                    style={[
+                      styles.reasonRadioItem,
+                      isSelected && styles.reasonRadioItemSelected,
+                    ]}
+                    onPress={() => setSelectedReason(reason)}
+                    activeOpacity={0.7}
+                    disabled={cancelling}
+                  >
+                    <View style={[styles.radioCircle, isSelected && styles.radioCircleSelected]}>
+                      {isSelected && <View style={styles.radioDot} />}
+                    </View>
+                    <Text
+                      style={[
+                        styles.reasonRadioText,
+                        isSelected && styles.reasonRadioTextSelected,
+                      ]}
+                    >
+                      {reason}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {selectedReason === 'Other' && (
+              <TextInput
+                style={styles.otherReasonInput}
+                placeholder="Please enter your reason (optional)..."
+                placeholderTextColor={Colors.textMuted}
+                value={otherReasonText}
+                onChangeText={setOtherReasonText}
+                multiline
+                numberOfLines={2}
+                editable={!cancelling}
+              />
+            )}
+
+            <View style={styles.cancelModalActions}>
+              <TouchableOpacity
+                style={styles.keepBtn}
+                onPress={() => setCancelModalVisible(false)}
+                disabled={cancelling}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.keepBtnText}>Keep Appointment</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.confirmCancelBtn}
+                onPress={handleConfirmCancellation}
+                disabled={cancelling}
+                activeOpacity={0.85}
+              >
+                {cancelling ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Text style={styles.confirmCancelBtnText}>Cancel Appointment</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Payment Selection Modal */}
       <Modal
@@ -445,6 +1040,167 @@ export const BookingDetailScreen: React.FC<{ route: any; navigation: any }> = ({
           </View>
         </View>
       </Modal>
+
+      {/* Specialist Rating & Review Modal */}
+      <Modal
+        visible={reviewModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!submittingReview) setReviewModalVisible(false);
+        }}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.reviewModalBox}>
+            <View style={styles.reviewModalHeaderRow}>
+              <View style={styles.reviewModalIconCircle}>
+                <Ionicons name="star" size={24} color="#ca8a04" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.reviewModalTitle}>Rate Your Specialist</Text>
+                <Text style={styles.reviewModalSubtitle} numberOfLines={1}>
+                  {typeof booking.providerId === 'object'
+                    ? (booking.providerId as any)?.fullName
+                    : 'Healthcare Specialist'}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setReviewModalVisible(false)}
+                disabled={submittingReview}
+              >
+                <Ionicons name="close-circle" size={26} color={Colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Interactive Stars */}
+            <View style={styles.starRowInteractive}>
+              {[1, 2, 3, 4, 5].map((star) => (
+                <TouchableOpacity
+                  key={star}
+                  onPress={() => setReviewRating(star)}
+                  activeOpacity={0.7}
+                  style={styles.starTouch}
+                  disabled={submittingReview}
+                >
+                  <Ionicons
+                    name={star <= reviewRating ? 'star' : 'star-outline'}
+                    size={38}
+                    color={star <= reviewRating ? '#f59e0b' : '#cbd5e1'}
+                  />
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {/* Rating Sentiment Label */}
+            <View style={styles.ratingSentimentBadge}>
+              <Text style={styles.ratingSentimentText}>
+                {reviewRating === 5
+                  ? '⭐⭐⭐⭐⭐ Excellent Service'
+                  : reviewRating === 4
+                  ? '⭐⭐⭐⭐ Very Good'
+                  : reviewRating === 3
+                  ? '⭐⭐⭐ Good Experience'
+                  : reviewRating === 2
+                  ? '⭐⭐ Fair'
+                  : '⭐ Needs Improvement'}
+              </Text>
+            </View>
+
+            {/* Written Review Input */}
+            <Text style={styles.reviewInputLabel}>Written Review / Feedback (Optional)</Text>
+            <TextInput
+              style={styles.reviewTextInput}
+              placeholder="Tell others how was the treatment, punctuality, and staff behavior..."
+              placeholderTextColor={Colors.textLight}
+              value={reviewComment}
+              onChangeText={setReviewComment}
+              multiline
+              numberOfLines={3}
+              maxLength={500}
+              editable={!submittingReview}
+            />
+
+            <View style={styles.reviewModalActions}>
+              <TouchableOpacity
+                style={styles.reviewCancelBtn}
+                onPress={() => setReviewModalVisible(false)}
+                disabled={submittingReview}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.reviewCancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.submitReviewBtn, submittingReview && styles.btnDisabled]}
+                onPress={handleSubmitReview}
+                disabled={submittingReview}
+                activeOpacity={0.85}
+              >
+                {submittingReview ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Ionicons name="checkmark-circle" size={18} color="#fff" />
+                    <Text style={styles.submitReviewBtnText}>Submit Review</Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <PreviousProvidersModal
+        visible={previousModalVisible}
+        onClose={() => setPreviousModalVisible(false)}
+        category={
+          booking.serviceCategory ||
+          (typeof booking.serviceCategoryId === 'object' ? (booking.serviceCategoryId as any)?.name : undefined)
+        }
+        excludeProviderIds={
+          booking.providerId
+            ? [typeof booking.providerId === 'object' ? (booking.providerId as any)?._id : booking.providerId]
+            : []
+        }
+        onSelectProvider={(prov) => {
+          setPreviousModalVisible(false);
+          const srv = typeof booking.serviceId === 'object' ? booking.serviceId : undefined;
+          navigation.navigate('BookService', {
+            service: srv,
+            providerId: prov.providerId,
+            preselectedProviderId: prov.providerId,
+            prefilledAddress: booking.serviceAddress || booking.address,
+            rebookedFromBookingId: booking._id,
+            bookingFor: booking.bookingFor,
+            patientType: booking.patientType,
+            preferredProviderGender: booking.preferredProviderGender,
+          });
+        }}
+      />
+
+      <ProviderProfileModal
+        visible={showProviderProfileModal}
+        provider={
+          booking?.providerId && typeof booking.providerId === 'object'
+            ? {
+                providerId: (booking.providerId as any)._id || (booking.providerId as any).providerId || 'specialist',
+                fullName: (booking.providerId as any).fullName,
+                photo: (booking.providerId as any).photo,
+                rating: (booking.providerId as any).rating,
+                reviewCount: (booking.providerId as any).reviewsCount || (booking.providerId as any).reviewCount || 0,
+                experienceYears: (booking.providerId as any).experience || (booking.providerId as any).experienceYears || 0,
+                qualification: (booking.providerId as any).qualification,
+                bio: (booking.providerId as any).bio,
+                specializations: (booking.providerId as any).specializations || [],
+                servicesOffered: (booking.providerId as any).servicesOffered || [],
+                category: typeof booking.serviceCategoryId === 'object' ? booking.serviceCategoryId : { name: booking.serviceCategory },
+                isAvailable: true,
+              }
+            : null
+        }
+        onClose={() => setShowProviderProfileModal(false)}
+        showSelectButton={false}
+      />
     </ScrollView>
   );
 };
@@ -601,6 +1357,126 @@ const styles = StyleSheet.create({
     padding: 18,
     borderWidth: 1.5,
     borderColor: '#fed7aa',
+  },
+  searchingDetailCard: {
+    backgroundColor: '#f0f9ff',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1.5,
+    borderColor: '#38bdf8',
+  },
+  searchingDetailTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 4,
+  },
+  searchingDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#0284c7',
+  },
+  searchingDetailTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0369a1',
+  },
+  searchingDetailSub: {
+    fontSize: 12,
+    color: '#64748b',
+    marginBottom: 10,
+  },
+  openRadarBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderTopWidth: 1,
+    borderTopColor: '#e0f2fe',
+    paddingTop: 8,
+  },
+  openRadarBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#0284c7',
+  },
+  acceptedDetailCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f0fdf4',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1.5,
+    borderColor: '#bbf7d0',
+  },
+  acceptedDetailTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#15803d',
+  },
+  acceptedDetailSub: {
+    fontSize: 12,
+    color: '#64748b',
+    marginTop: 2,
+  },
+  providerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  providerAvatarBox: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: '#e0f2fe',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  providerAvatarImg: {
+    width: '100%',
+    height: '100%',
+  },
+  viewProfileTextBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    backgroundColor: '#eff6ff',
+    borderWidth: 1,
+    borderColor: '#bfdbfe',
+  },
+  viewProfileTextLink: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.primary,
+  },
+  providerNameText: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+  providerVerifiedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#dcfce7',
+    paddingVertical: 2,
+    paddingHorizontal: 8,
+    borderRadius: 999,
+    alignSelf: 'flex-start',
+    marginTop: 2,
+  },
+  providerVerifiedText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#15803d',
+  },
+  providerPhoneText: {
+    fontSize: 12,
+    color: '#64748b',
+    marginTop: 2,
   },
   paymentDueTop: {
     flexDirection: 'row',
@@ -813,5 +1689,519 @@ const styles = StyleSheet.create({
     color: Colors.textMuted,
     fontWeight: '700',
     fontSize: 14,
+  },
+  // Cancelled Banner
+  cancelledDetailCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#fef2f2',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1.5,
+    borderColor: '#fecaca',
+  },
+  cancelledDetailTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#dc2626',
+  },
+  cancelledDetailSub: {
+    fontSize: 12,
+    color: '#64748b',
+    marginTop: 2,
+  },
+  rebookBtn: {
+    backgroundColor: Colors.primary,
+    borderRadius: 14,
+    height: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 6,
+  },
+  rebookBtnText: {
+    color: '#fff',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  // Cancellation Modal
+  cancelModalSheet: {
+    backgroundColor: Colors.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 20,
+    paddingBottom: 36,
+  },
+  cancelModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 12,
+  },
+  cancelIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#fee2e2',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  cancelModalTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: Colors.textMain,
+  },
+  cancelModalSubtitle: {
+    fontSize: 13,
+    color: Colors.textMuted,
+    marginTop: 2,
+  },
+  cancelReasonHeader: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.textMain,
+    marginTop: 8,
+    marginBottom: 10,
+  },
+  reasonRadioList: {
+    gap: 8,
+    marginBottom: 12,
+  },
+  reasonRadioItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: '#f8fafc',
+  },
+  reasonRadioItemSelected: {
+    borderColor: '#ef4444',
+    backgroundColor: '#fef2f2',
+  },
+  radioCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: '#94a3b8',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 10,
+  },
+  radioCircleSelected: {
+    borderColor: '#ef4444',
+  },
+  radioDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#ef4444',
+  },
+  reasonRadioText: {
+    fontSize: 14,
+    color: '#334155',
+    fontWeight: '600',
+    flex: 1,
+  },
+  reasonRadioTextSelected: {
+    color: '#b91c1c',
+    fontWeight: '700',
+  },
+  otherReasonInput: {
+    borderWidth: 1.5,
+    borderColor: Colors.border,
+    borderRadius: 12,
+    padding: 12,
+    fontSize: 14,
+    color: Colors.textMain,
+    backgroundColor: '#fff',
+    minHeight: 56,
+    textAlignVertical: 'top',
+    marginBottom: 16,
+  },
+  cancelModalActions: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 8,
+  },
+  keepBtn: {
+    flex: 1,
+    height: 48,
+    borderRadius: 12,
+    backgroundColor: '#f1f5f9',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+  },
+  keepBtnText: {
+    color: '#334155',
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  confirmCancelBtn: {
+    flex: 1.2,
+    height: 48,
+    borderRadius: 12,
+    backgroundColor: '#dc2626',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#dc2626',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 5,
+    elevation: 3,
+  },
+  confirmCancelBtnText: {
+    color: '#fff',
+    fontWeight: '800',
+    fontSize: 14,
+  },
+
+  // Specialist Rating & Review Styles
+  rateSpecialistCard: {
+    paddingVertical: 4,
+  },
+  rateSpecialistTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 12,
+  },
+  rateIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#fef3c7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rateSpecialistTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: Colors.textMain,
+  },
+  rateSpecialistSubtitle: {
+    fontSize: 12,
+    color: Colors.textMuted,
+    marginTop: 2,
+  },
+  openRateBtn: {
+    backgroundColor: '#0284c7',
+    borderRadius: 12,
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  openRateBtnText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  reviewSubmittedContainer: {
+    paddingVertical: 2,
+  },
+  reviewHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  reviewStarBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#fef3c7',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  reviewStarBadgeText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#b45309',
+  },
+  reviewSubmittedTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: Colors.textMain,
+    flex: 1,
+    marginLeft: 8,
+  },
+  verifiedCheckPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#dcfce7',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  verifiedCheckText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#15803d',
+  },
+  starRowStatic: {
+    flexDirection: 'row',
+    gap: 4,
+    marginBottom: 8,
+  },
+  submittedCommentText: {
+    fontSize: 13,
+    fontStyle: 'italic',
+    color: Colors.textMain,
+    lineHeight: 18,
+  },
+  submittedCommentMuted: {
+    fontSize: 12,
+    color: Colors.textMuted,
+  },
+
+  // Rating Modal Styles
+  reviewModalBox: {
+    backgroundColor: Colors.surface,
+    borderRadius: 20,
+    padding: 20,
+    width: '90%',
+    maxWidth: 420,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 10,
+    elevation: 8,
+  },
+  reviewModalHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 16,
+  },
+  reviewModalIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#fef3c7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reviewModalTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: Colors.textMain,
+  },
+  reviewModalSubtitle: {
+    fontSize: 13,
+    color: Colors.textMuted,
+    marginTop: 2,
+  },
+  starRowInteractive: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 10,
+    marginVertical: 10,
+  },
+  starTouch: {
+    padding: 4,
+  },
+  ratingSentimentBadge: {
+    alignSelf: 'center',
+    backgroundColor: '#f1f5f9',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 12,
+    marginBottom: 14,
+  },
+  ratingSentimentText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  reviewInputLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.textMuted,
+    marginBottom: 6,
+  },
+  reviewTextInput: {
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 12,
+    padding: 12,
+    fontSize: 13,
+    color: Colors.textMain,
+    height: 80,
+    textAlignVertical: 'top',
+    marginBottom: 16,
+  },
+  reviewModalActions: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  reviewCancelBtn: {
+    flex: 1,
+    height: 46,
+    borderRadius: 12,
+    backgroundColor: '#f1f5f9',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  reviewCancelBtnText: {
+    color: '#64748b',
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  submitReviewBtn: {
+    flex: 2,
+    height: 46,
+    borderRadius: 12,
+    backgroundColor: '#0284c7',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  submitReviewBtnText: {
+    color: '#ffffff',
+    fontWeight: '800',
+    fontSize: 14,
+  },
+  btnDisabled: {
+    opacity: 0.6,
+  },
+  completedRebookBtn: {
+    backgroundColor: '#0284c7',
+    borderRadius: 14,
+    height: 50,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 10,
+    marginBottom: 16,
+    shadowColor: '#0284c7',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  completedRebookBtnText: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  otpBannerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#dcfce7',
+    borderWidth: 1.5,
+    borderColor: '#86efac',
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    marginTop: 10,
+    gap: 8,
+  },
+  otpBannerLabel: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#15803d',
+    letterSpacing: 0.5,
+  },
+  otpBannerDigits: {
+    fontSize: 17,
+    fontWeight: '900',
+    color: '#14532d',
+    letterSpacing: 2,
+  },
+  // Rejected State Styles
+  rejectedDetailCard: {
+    backgroundColor: '#fff1f2',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1.5,
+    borderColor: '#fecdd3',
+  },
+  rejectedDetailTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  rejectedIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#fee2e2',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  rejectedDetailTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#dc2626',
+  },
+  rejectedDetailSub: {
+    fontSize: 13,
+    color: '#475569',
+    marginTop: 2,
+    lineHeight: 18,
+  },
+  rejectionReasonNote: {
+    fontSize: 12,
+    fontStyle: 'italic',
+    color: '#b91c1c',
+    marginTop: 4,
+  },
+  rejectedPromptText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.textMain,
+    marginTop: 14,
+    marginBottom: 10,
+  },
+  rejectedActionCol: {
+    gap: 10,
+  },
+  findAvailableBtn: {
+    backgroundColor: Colors.primary,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    shadowColor: Colors.primary,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  findAvailableBtnText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  choosePreviousBtn: {
+    backgroundColor: '#eff6ff',
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderWidth: 1.5,
+    borderColor: '#bfdbfe',
+  },
+  choosePreviousBtnText: {
+    color: Colors.primary,
+    fontSize: 14,
+    fontWeight: '800',
   },
 });

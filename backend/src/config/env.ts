@@ -10,8 +10,8 @@ export const env = {
   JWT_SECRET: process.env.JWT_SECRET || '',
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '1d',
   CORS_ORIGIN: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : ['http://localhost:5173', 'http://localhost:5174'],
-  DEFAULT_ADMIN_EMAIL: process.env.DEFAULT_ADMIN_EMAIL || 'admin@healthcare.com',
-  DEFAULT_ADMIN_PASSWORD: process.env.DEFAULT_ADMIN_PASSWORD || '',
+  DEFAULT_ADMIN_EMAIL: process.env.ADMIN_EMAIL || process.env.DEFAULT_ADMIN_EMAIL || 'admin@vitlojas.com',
+  DEFAULT_ADMIN_PASSWORD: process.env.ADMIN_PASSWORD || process.env.DEFAULT_ADMIN_PASSWORD || '',
 
   // Firebase Admin SDK Credentials
   FIREBASE_PROJECT_ID: process.env.FIREBASE_PROJECT_ID || '',
@@ -22,6 +22,16 @@ export const env = {
   RAZORPAY_KEY_ID: process.env.RAZORPAY_KEY_ID || '',
   RAZORPAY_KEY_SECRET: process.env.RAZORPAY_KEY_SECRET || '',
   RAZORPAY_WEBHOOK_SECRET: process.env.RAZORPAY_WEBHOOK_SECRET || '',
+
+  // Vitlojas Support & Assistant Configuration
+  SUPPORT_PHONE_NUMBER: process.env.SUPPORT_PHONE_NUMBER || '+918120966578',
+  AI_API_KEY: process.env.AI_API_KEY || '',
+  AI_MODEL: process.env.AI_MODEL || 'gemini-1.5-flash',
+
+  // Share & Invite App Links Configuration
+  ANDROID_APP_LINK: process.env.ANDROID_APP_LINK || 'https://play.google.com/store/apps/details?id=com.vitlojas.health',
+  IOS_APP_LINK: process.env.IOS_APP_LINK || 'https://apps.apple.com/app/vitlojas-healthcare/id647000000',
+  APP_INVITE_BASE_URL: process.env.APP_INVITE_BASE_URL || 'https://vitlojas.app/invite',
 
   // Rate Limiting Configurations (Fully Configurable)
   RATE_LIMIT_ENABLED: process.env.RATE_LIMIT_ENABLED !== 'false',

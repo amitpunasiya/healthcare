@@ -31,14 +31,14 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowe
             border: '3px solid var(--border, #e2e8f0)',
             borderTopColor: 'var(--primary, #0284c7)',
             borderRadius: '50%',
-            animation: 'carepulse-spin 0.8s linear infinite',
+            animation: 'vitlojas-spin 0.8s linear infinite',
           }}
         />
         <p style={{ color: 'var(--text-muted, #64748b)', fontSize: '0.95rem', fontWeight: 600 }}>
           Verifying session...
         </p>
         <style>{`
-          @keyframes carepulse-spin {
+          @keyframes vitlojas-spin {
             to { transform: rotate(360deg); }
           }
         `}</style>

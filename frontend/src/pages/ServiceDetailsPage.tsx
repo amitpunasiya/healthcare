@@ -2,6 +2,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import { ServiceCategory, Service, ProviderProfile, LabProfile } from '../types';
+import { formatProviderName, formatCategoryName } from '../utils/nameUtils';
 import { Home, FlaskConical, Clock, ShieldCheck, CheckCircle2, ArrowRight, Search, Tag } from 'lucide-react';
 
 export const ServiceDetailsPage: React.FC = () => {
@@ -92,7 +93,7 @@ export const ServiceDetailsPage: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
           <div>
             <h1 style={{ fontSize: '2.25rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.75rem' }}>
-              {category.name} Services
+              {formatCategoryName(category.name)} Services
             </h1>
             <p style={{ color: 'var(--text-muted)', fontSize: '1.05rem', maxWidth: '800px', lineHeight: 1.6, marginBottom: '1rem' }}>
               {category.description}
@@ -260,11 +261,11 @@ export const ServiceDetailsPage: React.FC = () => {
           {providers.map((p) => (
             <div key={p._id} className="card" style={{ display: 'flex', gap: '1rem' }}>
               <div style={{ width: '60px', height: '60px', borderRadius: '50%', backgroundColor: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '1.25rem', color: '#475569', flexShrink: 0 }}>
-                {p.fullName.charAt(0)}
+                {formatProviderName(p.fullName).charAt(0)}
               </div>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  <h4 style={{ fontWeight: 700, fontSize: '1.05rem' }}>{p.fullName}</h4>
+                  <h4 style={{ fontWeight: 700, fontSize: '1.05rem' }}>{formatProviderName(p.fullName)}</h4>
                   <CheckCircle2 size={16} color="#10b981" />
                 </div>
                 <p style={{ color: 'var(--primary)', fontSize: '0.85rem', fontWeight: 600 }}>{p.qualification} • {p.experienceYears} Years Exp</p>

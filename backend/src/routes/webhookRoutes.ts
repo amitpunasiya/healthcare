@@ -77,80 +77,14 @@ router.post('/auth-events', async (req: Request, res: Response) => {
 
 /**
  * Synchronize current Firebase user session with MongoDB database.
- * Called by frontend client upon successful sign-in or social login.
+ * SECURITY NOTICE: Disabled in accordance with Vitlojas authentication rules.
+ * All logins strictly require registered mobile number OTP.
  */
-router.post('/sync-session', async (req: Request, res: Response) => {
-  try {
-    const authHeader = req.headers.authorization;
-    const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
-
-    if (!token) {
-      return res.status(401).json({ success: false, message: 'Authentication required' });
-    }
-
-    const decoded = await firebaseAuth.verifyIdToken(token);
-    const { uid, email } = decoded;
-    const { fullName, phone, role } = req.body;
-
-    let user = await User.findOne({ authProviderId: uid });
-    if (!user && email) {
-      user = await User.findOne({ email: email.toLowerCase() });
-    }
-
-    if (!user) {
-      user = await User.create({
-        authProviderId: uid,
-        email: (email || '').toLowerCase(),
-        phone: phone || '',
-        role: role || UserRole.CUSTOMER,
-        plan: 'standard',
-        preferences: {
-          notifications: { email: true, sms: true },
-          language: 'en',
-          theme: 'light',
-        },
-        isActive: true,
-      });
-
-      await CustomerProfile.create({
-        userId: user._id,
-        fullName: fullName || (email ? email.split('@')[0] : 'User'),
-        gender: 'OTHER',
-        addresses: [],
-      });
-    } else {
-      user.authProviderId = uid;
-      if (phone && !user.phone) user.phone = phone;
-      await user.save();
-    }
-
-    if (user.isBlocked) {
-      return res.status(403).json({
-        success: false,
-        isBlocked: true,
-        message: `Your account has been blocked by an administrator. Reason: ${user.blockedReason || 'Policy or terms violation'}. Please contact support.`,
-      });
-    }
-
-    const customerProfile = await CustomerProfile.findOne({ userId: user._id });
-
-    return res.json({
-      success: true,
-      message: 'User session synchronized successfully',
-      user: {
-        id: user._id,
-        email: user.email,
-        phone: user.phone,
-        role: user.role,
-        plan: user.plan,
-        preferences: user.preferences,
-        fullName: customerProfile?.fullName || user.email.split('@')[0],
-      },
-    });
-  } catch (error: any) {
-    console.error('[SYNC SESSION ERROR]:', error?.message);
-    return res.status(401).json({ success: false, message: 'Failed to verify provider session' });
-  }
+router.post('/sync-session', async (_req: Request, res: Response) => {
+  return res.status(403).json({
+    success: false,
+    message: 'Direct social session synchronization is disabled. Vitlojas authentication strictly requires registered mobile number OTP.',
+  });
 });
 
 export default router;

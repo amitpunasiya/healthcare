@@ -5,15 +5,30 @@ import { useAuth } from '../context/AuthContext';
 import { UserRole, ServiceCategory } from '../types';
 
 export const LoginPage: React.FC = () => {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [phone, setPhone] = useState('');
+  const [otp, setOtp] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [devOtp, setDevOtp] = useState<string | null>(null);
+  const [countdown, setCountdown] = useState(0);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [emailWarning, setEmailWarning] = useState('');
+  const [accounts, setAccounts] = useState<any[]>([]);
+  const [selectedAccountId, setSelectedAccountId] = useState<string>('');
+  const [accountSelectionToken, setAccountSelectionToken] = useState<string>('');
 
-  const { login, loginWithGoogle, loginWithGitHub, signInWithEmail } = useAuth();
+  const { sendLoginOtp, verifyLoginOtp } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirectPath = searchParams.get('redirect') || '/';
+
+  useEffect(() => {
+    let timer: any;
+    if (countdown > 0) {
+      timer = setTimeout(() => setCountdown(countdown - 1), 1000);
+    }
+    return () => clearTimeout(timer);
+  }, [countdown]);
 
   const navigateAfterAuth = (role?: string) => {
     if (role === 'CUSTOMER' || !role) {
@@ -29,54 +44,106 @@ export const LoginPage: React.FC = () => {
     else if (role === 'ADMIN') window.location.href = 'http://localhost:5174';
   };
 
-  const handleGoogleLogin = async () => {
+  const handlePhoneChange = (val: string) => {
+    setErrorMsg('');
+    if (val.includes('@')) {
+      setEmailWarning('Gmail ID / Email cannot be used for login. Vitlojas login is strictly permitted via registered mobile number OTP.');
+    } else {
+      setEmailWarning('');
+    }
+    // Keep only numbers and plus prefix
+    const cleaned = val.replace(/[^\d+]/g, '');
+    setPhone(cleaned);
+  };
+
+  const handleSendOtp = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (phone.includes('@') || emailWarning) {
+      setErrorMsg('Gmail ID / Email cannot be used for login. Vitlojas login is strictly permitted via registered mobile number OTP.');
+      return;
+    }
+
+    const digitsOnly = phone.replace(/\D/g, '');
+    const cleanNumber = digitsOnly.length > 10 ? digitsOnly.slice(-10) : digitsOnly;
+    if (cleanNumber.length !== 10) {
+      setErrorMsg('Please enter a valid 10-digit registered Indian mobile number.');
+      return;
+    }
+
     setLoading(true);
     setErrorMsg('');
+    setDevOtp(null);
+    setAccounts([]);
+    setAccountSelectionToken('');
+
     try {
-      await loginWithGoogle();
-      navigateAfterAuth('CUSTOMER');
+      const res = await sendLoginOtp(cleanNumber);
+      if (res.success) {
+        setOtpSent(true);
+        setCountdown(60);
+        if (res.devOtp) {
+          setDevOtp(res.devOtp);
+        }
+      }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Google authentication failed');
+      setErrorMsg(err.response?.data?.message || 'Failed to send OTP. Please ensure this number is registered.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleGitHubLogin = async () => {
+  const handleSelectAccountLogin = async (accId: string) => {
+    setSelectedAccountId(accId);
+    const digitsOnly = phone.replace(/\D/g, '');
+    const cleanNumber = digitsOnly.length > 10 ? digitsOnly.slice(-10) : digitsOnly;
     setLoading(true);
     setErrorMsg('');
     try {
-      await loginWithGitHub();
-      navigateAfterAuth('CUSTOMER');
+      const res = await verifyLoginOtp(cleanNumber, undefined, accId, accountSelectionToken);
+      if (res.success && res.user) {
+        navigateAfterAuth(res.user.role);
+      }
     } catch (err: any) {
-      setErrorMsg(err.message || 'GitHub authentication failed');
+      setErrorMsg(err.response?.data?.message || 'Failed to sign in with selected profile.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleLogin = async (e: React.FormEvent) => {
+  const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!accountSelectionToken && (!otp || otp.trim().length < 4)) {
+      setErrorMsg('Please enter the 6-digit verification code sent to your phone.');
+      return;
+    }
+
+    const digitsOnly = phone.replace(/\D/g, '');
+    const cleanNumber = digitsOnly.length > 10 ? digitsOnly.slice(-10) : digitsOnly;
+
     setLoading(true);
     setErrorMsg('');
 
     try {
-      // 1. Try Firebase Auth client sign-in
-      try {
-        await signInWithEmail(email, password);
-        navigateAfterAuth('CUSTOMER');
+      const res = await verifyLoginOtp(
+        cleanNumber,
+        otp ? otp.trim() : undefined,
+        selectedAccountId || undefined,
+        accountSelectionToken || undefined
+      );
+      if (res.requiresAccountSelection && Array.isArray(res.accounts)) {
+        setAccounts(res.accounts);
+        if (res.accountSelectionToken) {
+          setAccountSelectionToken(res.accountSelectionToken);
+        }
+        setErrorMsg('Multiple profiles found for this mobile number. Click on the profile you wish to sign into:');
         return;
-      } catch (firebaseErr: any) {
-        // Fallback to backend API if Firebase is in dev mock mode
       }
 
-      const res = await api.post('/auth/login', { email, password });
-      if (res.data.success) {
-        login(res.data.token, res.data.user);
-        navigateAfterAuth(res.data.user?.role);
+      if (res.success && res.user) {
+        navigateAfterAuth(res.user.role);
       }
     } catch (err: any) {
-      setErrorMsg(err.response?.data?.message || 'Login failed. Please check your credentials.');
+      setErrorMsg(err.response?.data?.message || 'Invalid or expired OTP. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -84,109 +151,213 @@ export const LoginPage: React.FC = () => {
 
   return (
     <div className="container" style={{ padding: '4rem 1.5rem', maxWidth: '480px' }}>
-      <div className="card" style={{ padding: '2.5rem', borderRadius: '16px' }}>
-        <h2 style={{ fontSize: '1.75rem', fontWeight: 800, textAlign: 'center', marginBottom: '0.5rem', color: 'var(--text-main)' }}>
-          Welcome Back
-        </h2>
-        <p style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.9rem', marginBottom: '1.5rem' }}>
-          Log in with your Google, GitHub, or Email account
-        </p>
+      <div className="card" style={{ padding: '2.5rem', borderRadius: '18px', boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.01)' }}>
+        <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
+          <div style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            width: '56px',
+            height: '56px',
+            borderRadius: '16px',
+            backgroundColor: '#eff6ff',
+            color: 'var(--primary)',
+            marginBottom: '1rem',
+            fontSize: '1.5rem'
+          }}>
+            📱
+          </div>
+          <h2 style={{ fontSize: '1.75rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.4rem' }}>
+            Vitlojas Secure Login
+          </h2>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem' }}>
+            Login using your registered mobile number via Phone OTP
+          </p>
+        </div>
 
-        {errorMsg && (
-          <div style={{ backgroundColor: '#fee2e2', color: '#991b1b', padding: '0.75rem 1rem', borderRadius: '8px', marginBottom: '1.5rem', fontSize: '0.875rem' }}>
-            {errorMsg}
+        {emailWarning && (
+          <div style={{ backgroundColor: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', padding: '0.85rem 1rem', borderRadius: '10px', marginBottom: '1.25rem', fontSize: '0.85rem', lineHeight: '1.4' }}>
+            🚫 <strong>Gmail ID Disabled for Login:</strong> {emailWarning}
           </div>
         )}
 
-        {/* Social Authentication Buttons */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.5rem' }}>
-          <button
-            type="button"
-            onClick={handleGoogleLogin}
-            disabled={loading}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.75rem',
-              padding: '0.75rem 1rem',
-              backgroundColor: '#fff',
-              border: '1px solid #e2e8f0',
-              borderRadius: '8px',
-              fontWeight: 600,
-              fontSize: '0.9rem',
-              color: '#1e293b',
-              cursor: loading ? 'not-allowed' : 'pointer',
-              transition: 'background-color 0.15s ease',
-            }}
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24">
-              <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-              <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-              <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
-              <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
-            </svg>
-            Continue with Google
-          </button>
-
-          <button
-            type="button"
-            onClick={handleGitHubLogin}
-            disabled={loading}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.75rem',
-              padding: '0.75rem 1rem',
-              backgroundColor: '#24292f',
-              border: '1px solid #24292f',
-              borderRadius: '8px',
-              fontWeight: 600,
-              fontSize: '0.9rem',
-              color: '#ffffff',
-              cursor: loading ? 'not-allowed' : 'pointer',
-              transition: 'opacity 0.15s ease',
-            }}
-          >
-            <svg width="18" height="18" fill="currentColor" viewBox="0 0 24 24">
-              <path fillRule="evenodd" clipRule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" />
-            </svg>
-            Continue with GitHub
-          </button>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', margin: '1.25rem 0', color: '#94a3b8', fontSize: '0.8rem' }}>
-          <div style={{ flex: 1, height: '1px', backgroundColor: '#e2e8f0' }} />
-          <span style={{ padding: '0 0.75rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>or sign in with email</span>
-          <div style={{ flex: 1, height: '1px', backgroundColor: '#e2e8f0' }} />
-        </div>
-
-        <form onSubmit={handleLogin}>
-          <div className="form-group">
-            <label className="form-label">Email Address</label>
-            <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="form-input" placeholder="user@example.com" />
+        {errorMsg && (
+          <div style={{ backgroundColor: '#fee2e2', color: '#991b1b', padding: '0.75rem 1rem', borderRadius: '10px', marginBottom: '1.25rem', fontSize: '0.875rem' }}>
+            ⚠️ {errorMsg}
           </div>
+        )}
 
-          <div className="form-group">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
-              <label className="form-label" style={{ marginBottom: 0 }}>Password</label>
-              <Link to="/auth/forgot-password" style={{ fontSize: '0.825rem', color: 'var(--primary)', fontWeight: 600, textDecoration: 'none' }}>
-                Forgot Password?
-              </Link>
+        {devOtp && (
+          <div style={{ backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', padding: '0.75rem 1rem', borderRadius: '10px', marginBottom: '1.25rem', fontSize: '0.85rem' }}>
+            🔑 <strong>Test OTP Code:</strong> <span style={{ fontFamily: 'monospace', fontSize: '1.1rem', fontWeight: 700, letterSpacing: '2px', marginLeft: '6px' }}>{devOtp}</span>
+          </div>
+        )}
+
+        {accounts.length > 0 ? (
+          <div style={{ marginBottom: '1.5rem' }}>
+            <div style={{ backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '10px', padding: '0.85rem 1rem', marginBottom: '1rem', fontSize: '0.85rem', color: '#1e40af' }}>
+              👤 <strong>Multiple profiles found:</strong> Please select which profile you want to sign into with this mobile number.
             </div>
-            <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} className="form-input" placeholder="••••••••" />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              {accounts.map((acc) => (
+                <div
+                  key={acc.id}
+                  onClick={() => !loading && handleSelectAccountLogin(acc.id)}
+                  style={{
+                    padding: '0.85rem 1rem',
+                    borderRadius: '12px',
+                    border: '1px solid #cbd5e1',
+                    backgroundColor: '#ffffff',
+                    cursor: loading ? 'not-allowed' : 'pointer',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    boxShadow: '0 1px 3px 0 rgba(0, 0, 0, 0.05)',
+                    transition: 'all 0.15s ease'
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.borderColor = 'var(--primary)')}
+                  onMouseLeave={(e) => (e.currentTarget.style.borderColor = '#cbd5e1')}
+                >
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.2rem' }}>
+                      <strong style={{ fontSize: '0.95rem', color: '#0f172a' }}>{acc.fullName}</strong>
+                      <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '0.15rem 0.45rem', borderRadius: '4px', backgroundColor: '#e0f2fe', color: '#0369a1' }}>
+                        {acc.role}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '0.8rem', color: '#64748b' }}>
+                      ID: <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{acc.carePulseId}</span> • {acc.email}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    className="btn btn-primary"
+                    style={{ fontSize: '0.8rem', padding: '0.4rem 0.8rem', borderRadius: '8px' }}
+                  >
+                    {loading && selectedAccountId === acc.id ? 'Signing In...' : 'Sign In →'}
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div style={{ textAlign: 'center', marginTop: '1.25rem' }}>
+              <button
+                type="button"
+                onClick={() => { setAccounts([]); setOtpSent(false); setOtp(''); setAccountSelectionToken(''); }}
+                style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '0.85rem', cursor: 'pointer', textDecoration: 'underline' }}
+              >
+                Use a different mobile number
+              </button>
+            </div>
           </div>
+        ) : !otpSent ? (
+          <form onSubmit={handleSendOtp}>
+            <div className="form-group" style={{ marginBottom: '1.25rem' }}>
+              <label className="form-label" style={{ fontWeight: 600, fontSize: '0.875rem' }}>
+                Registered Mobile Number
+              </label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <span style={{
+                  padding: '0.65rem 0.85rem',
+                  backgroundColor: '#f1f5f9',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: '8px',
+                  fontWeight: 700,
+                  fontSize: '0.9rem',
+                  color: '#334155'
+                }}>
+                  +91
+                </span>
+                <input
+                  type="tel"
+                  required
+                  autoFocus
+                  maxLength={10}
+                  value={phone}
+                  onChange={(e) => handlePhoneChange(e.target.value)}
+                  className="form-input"
+                  style={{ flex: 1, letterSpacing: '0.5px' }}
+                  placeholder="9876543210"
+                />
+              </div>
+              <small style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '0.35rem', display: 'block' }}>
+                Enter your 10-digit registered Indian phone number.
+              </small>
+            </div>
 
-          <button type="submit" disabled={loading} className="btn btn-primary" style={{ width: '100%', marginTop: '1.25rem', fontWeight: 700 }}>
-            {loading ? 'Authenticating...' : 'Sign In'}
-          </button>
-        </form>
+            <button
+              type="submit"
+              disabled={loading || Boolean(emailWarning)}
+              className="btn btn-primary"
+              style={{ width: '100%', padding: '0.75rem', fontWeight: 700, borderRadius: '10px' }}
+            >
+              {loading ? 'Sending OTP...' : 'Send Login OTP'}
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleVerifyOtp}>
+            <div style={{ backgroundColor: '#f8fafc', padding: '0.75rem 1rem', borderRadius: '10px', marginBottom: '1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: '0.85rem', color: '#475569' }}>
+                OTP sent to <strong>+91 {phone}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => { setOtpSent(false); setOtp(''); setDevOtp(null); }}
+                style={{ background: 'none', border: 'none', color: 'var(--primary)', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer' }}
+              >
+                Change
+              </button>
+            </div>
 
-        <div style={{ textAlign: 'center', marginTop: '1.75rem', fontSize: '0.9rem', color: 'var(--text-muted)', paddingTop: '1.25rem', borderTop: '1px solid #f1f5f9' }}>
+            <div className="form-group" style={{ marginBottom: '1.25rem' }}>
+              <label className="form-label" style={{ fontWeight: 600, fontSize: '0.875rem' }}>
+                Enter 6-Digit OTP
+              </label>
+              <input
+                type="text"
+                required
+                autoFocus
+                maxLength={6}
+                value={otp}
+                onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
+                className="form-input"
+                style={{ textAlign: 'center', fontSize: '1.5rem', letterSpacing: '8px', fontWeight: 700 }}
+                placeholder="••••••"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading || otp.length < 4}
+              className="btn btn-primary"
+              style={{ width: '100%', padding: '0.75rem', fontWeight: 700, borderRadius: '10px', marginBottom: '1rem' }}
+            >
+              {loading ? 'Verifying OTP...' : 'Verify OTP & Log In'}
+            </button>
+
+            <div style={{ textAlign: 'center' }}>
+              {countdown > 0 ? (
+                <span style={{ fontSize: '0.825rem', color: '#64748b' }}>
+                  Resend OTP in <strong>{countdown}s</strong>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSendOtp}
+                  disabled={loading}
+                  style={{ background: 'none', border: 'none', color: 'var(--primary)', fontSize: '0.825rem', fontWeight: 700, cursor: 'pointer' }}
+                >
+                  Resend OTP
+                </button>
+              )}
+            </div>
+          </form>
+        )}
+
+        <div style={{ textAlign: 'center', marginTop: '1.75rem', fontSize: '0.875rem', color: 'var(--text-muted)', paddingTop: '1.25rem', borderTop: '1px solid #f1f5f9' }}>
           Don't have an account?{' '}
           <Link to="/auth/register" style={{ color: 'var(--primary)', fontWeight: 700, textDecoration: 'none' }}>
-            Create Account
+            Register Now
           </Link>
         </div>
       </div>
@@ -195,88 +366,20 @@ export const LoginPage: React.FC = () => {
 };
 
 export const ForgotPasswordPage: React.FC = () => {
-  const [email, setEmail] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState('');
-  const [devResetUrl, setDevResetUrl] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-    setErrorMsg('');
-    setMessage('');
-    setDevResetUrl('');
-
-    try {
-      const res = await api.post('/auth/forgot-password', { email: email.trim() });
-      if (res.data.success) {
-        setMessage(res.data.message || 'If an account exists with this email, a password reset link has been sent.');
-        if (res.data.devResetUrl) {
-          setDevResetUrl(res.data.devResetUrl);
-        }
-      }
-    } catch (err: any) {
-      setErrorMsg(err.response?.data?.message || 'Failed to request password reset. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  const navigate = useNavigate();
   return (
     <div className="container" style={{ padding: '4rem 1.5rem', maxWidth: '480px' }}>
-      <div className="card" style={{ padding: '2.5rem', borderRadius: '16px' }}>
-        <h2 style={{ fontSize: '1.75rem', fontWeight: 800, textAlign: 'center', marginBottom: '0.5rem', color: 'var(--text-main)' }}>
-          Forgot Password
+      <div className="card" style={{ padding: '2.5rem', borderRadius: '16px', textAlign: 'center' }}>
+        <div style={{ fontSize: '2rem', marginBottom: '0.75rem' }}>📱</div>
+        <h2 style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.5rem' }}>
+          Passwordless Authentication
         </h2>
-        <p style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.9rem', marginBottom: '2rem' }}>
-          Enter your registered email address and we will send you a password reset link.
+        <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', lineHeight: '1.5', marginBottom: '1.5rem' }}>
+          Vitlojas uses secure, instant phone number OTP for all logins. Passwords and password resets are no longer needed.
         </p>
-
-        {message && (
-          <div style={{ backgroundColor: '#dcfce7', color: '#166534', padding: '1rem', borderRadius: '10px', marginBottom: '1.5rem', fontSize: '0.875rem', border: '1px solid #bbf7d0' }}>
-            ✅ {message}
-          </div>
-        )}
-
-        {devResetUrl && (
-          <div style={{ backgroundColor: '#eff6ff', color: '#1e40af', padding: '1rem', borderRadius: '10px', marginBottom: '1.5rem', fontSize: '0.825rem', border: '1px solid #bfdbfe', wordBreak: 'break-all' }}>
-            <strong>Dev Mode Instant Reset Link:</strong><br />
-            <a href={devResetUrl} style={{ color: '#2563eb', fontWeight: 600, wordBreak: 'break-all' }}>
-              {devResetUrl}
-            </a>
-          </div>
-        )}
-
-        {errorMsg && (
-          <div style={{ backgroundColor: '#fee2e2', color: '#991b1b', padding: '0.75rem 1rem', borderRadius: '10px', marginBottom: '1.5rem', fontSize: '0.875rem' }}>
-            ⚠️ {errorMsg}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit}>
-          <div className="form-group">
-            <label className="form-label">Email Address</label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="form-input"
-              placeholder="user@example.com"
-            />
-          </div>
-
-          <button type="submit" disabled={loading} className="btn btn-primary" style={{ width: '100%', marginTop: '1.25rem', fontWeight: 700 }}>
-            {loading ? 'Sending Link...' : 'Send Reset Link'}
-          </button>
-        </form>
-
-        <div style={{ textAlign: 'center', marginTop: '1.75rem', fontSize: '0.9rem', paddingTop: '1.25rem', borderTop: '1px solid #f1f5f9' }}>
-          <Link to="/auth/login" style={{ color: 'var(--text-muted)', textDecoration: 'none', fontWeight: 600 }}>
-            ← Back to Sign In
-          </Link>
-        </div>
+        <button onClick={() => navigate('/auth/login')} className="btn btn-primary" style={{ width: '100%', fontWeight: 700 }}>
+          Go to Phone Login
+        </button>
       </div>
     </div>
   );
@@ -416,6 +519,7 @@ export const RegisterPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
   const [fullName, setFullName] = useState('');
+  const [providerGender, setProviderGender] = useState<'MALE' | 'FEMALE' | 'UNDISCLOSED'>('UNDISCLOSED');
 
   // Categories fetched from backend for mapping provider categories
   const [categories, setCategories] = useState<ServiceCategory[]>([]);
@@ -471,8 +575,138 @@ export const RegisterPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const { login, loginWithGoogle, loginWithGitHub } = useAuth();
+  const {
+    login,
+    sendRegisterPhoneOtp,
+    verifyRegisterPhoneOtp,
+    sendRegisterEmailOtp,
+    verifyRegisterEmailOtp,
+  } = useAuth();
   const navigate = useNavigate();
+
+  // Dual Verification State
+  const [phoneOtp, setPhoneOtp] = useState('');
+  const [phoneOtpSent, setPhoneOtpSent] = useState(false);
+  const [phoneVerified, setPhoneVerified] = useState(false);
+  const [phoneVerificationToken, setPhoneVerificationToken] = useState('');
+  const [phoneDevOtp, setPhoneDevOtp] = useState<string | null>(null);
+  const [phoneLoading, setPhoneLoading] = useState(false);
+  const [phoneCountdown, setPhoneCountdown] = useState(0);
+  const [phoneError, setPhoneError] = useState('');
+
+  const [emailOtp, setEmailOtp] = useState('');
+  const [emailOtpSent, setEmailOtpSent] = useState(false);
+  const [emailVerified, setEmailVerified] = useState(false);
+  const [emailVerificationToken, setEmailVerificationToken] = useState('');
+  const [emailDevOtp, setEmailDevOtp] = useState<string | null>(null);
+  const [emailLoading, setEmailLoading] = useState(false);
+  const [emailCountdown, setEmailCountdown] = useState(0);
+  const [emailError, setEmailError] = useState('');
+
+  useEffect(() => {
+    let timer: any;
+    if (phoneCountdown > 0) timer = setTimeout(() => setPhoneCountdown(phoneCountdown - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [phoneCountdown]);
+
+  useEffect(() => {
+    let timer: any;
+    if (emailCountdown > 0) timer = setTimeout(() => setEmailCountdown(emailCountdown - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [emailCountdown]);
+
+  const handleSendPhoneOtp = async () => {
+    setPhoneError('');
+    const digitsOnly = phone.replace(/\D/g, '');
+    const cleanNumber = digitsOnly.length > 10 ? digitsOnly.slice(-10) : digitsOnly;
+    if (cleanNumber.length !== 10) {
+      setPhoneError('Please enter a valid 10-digit Indian mobile number.');
+      return;
+    }
+
+    setPhoneLoading(true);
+    setPhoneDevOtp(null);
+    try {
+      const res = await sendRegisterPhoneOtp(cleanNumber);
+      if (res.success) {
+        setPhoneOtpSent(true);
+        setPhoneCountdown(30);
+        if (res.devOtp) setPhoneDevOtp(res.devOtp);
+      }
+    } catch (err: any) {
+      setPhoneError(err.response?.data?.message || 'Failed to send phone OTP. This number might already be registered.');
+    } finally {
+      setPhoneLoading(false);
+    }
+  };
+
+  const handleVerifyPhoneOtp = async () => {
+    setPhoneError('');
+    if (!phoneOtp || phoneOtp.trim().length < 4) {
+      setPhoneError('Enter the 6-digit OTP sent to your mobile number.');
+      return;
+    }
+
+    setPhoneLoading(true);
+    try {
+      const digitsOnly = phone.replace(/\D/g, '');
+      const cleanNumber = digitsOnly.length > 10 ? digitsOnly.slice(-10) : digitsOnly;
+      const res = await verifyRegisterPhoneOtp(cleanNumber, phoneOtp.trim());
+      if (res.success) {
+        setPhoneVerified(true);
+        setPhoneVerificationToken(res.phoneVerificationToken);
+      }
+    } catch (err: any) {
+      setPhoneError(err.response?.data?.message || 'Invalid or expired phone OTP.');
+    } finally {
+      setPhoneLoading(false);
+    }
+  };
+
+  const handleSendEmailOtp = async () => {
+    setEmailError('');
+    const gmailRegex = /^[a-zA-Z0-9._%+-]+@(gmail|googlemail)\.com$/i;
+    if (!email || !gmailRegex.test(email.trim())) {
+      setEmailError('Gmail ID is mandatory. Only valid Gmail addresses (@gmail.com) are accepted.');
+      return;
+    }
+
+    setEmailLoading(true);
+    setEmailDevOtp(null);
+    try {
+      const res = await sendRegisterEmailOtp(email.trim().toLowerCase());
+      if (res.success) {
+        setEmailOtpSent(true);
+        setEmailCountdown(30);
+        if (res.devOtp) setEmailDevOtp(res.devOtp);
+      }
+    } catch (err: any) {
+      setEmailError(err.response?.data?.message || 'Failed to send Gmail OTP. This Gmail ID might already be registered.');
+    } finally {
+      setEmailLoading(false);
+    }
+  };
+
+  const handleVerifyEmailOtp = async () => {
+    setEmailError('');
+    if (!emailOtp || emailOtp.trim().length < 4) {
+      setEmailError('Enter the 6-digit OTP sent to your Gmail inbox.');
+      return;
+    }
+
+    setEmailLoading(true);
+    try {
+      const res = await verifyRegisterEmailOtp(email.trim().toLowerCase(), emailOtp.trim());
+      if (res.success) {
+        setEmailVerified(true);
+        setEmailVerificationToken(res.emailVerificationToken);
+      }
+    } catch (err: any) {
+      setEmailError(err.response?.data?.message || 'Invalid or expired Gmail OTP.');
+    } finally {
+      setEmailLoading(false);
+    }
+  };
 
   // Load Categories on mount
   useEffect(() => {
@@ -524,8 +758,23 @@ export const RegisterPage: React.FC = () => {
     setDmltQualification('DMLT / B.Sc MLT');
     setDmltCertNumber('');
     setDmltCertDocId(null);
+    setProviderGender('UNDISCLOSED');
     setErrorMsg('');
     setFieldErrors({});
+
+    // Reset OTP verification
+    setPhoneOtp('');
+    setPhoneOtpSent(false);
+    setPhoneVerified(false);
+    setPhoneVerificationToken('');
+    setPhoneDevOtp(null);
+    setPhoneError('');
+    setEmailOtp('');
+    setEmailOtpSent(false);
+    setEmailVerified(false);
+    setEmailVerificationToken('');
+    setEmailDevOtp(null);
+    setEmailError('');
 
     if (newType === 'PHYSIOTHERAPY') setCourseName('B.P.T (Bachelor of Physiotherapy)');
     else if (newType === 'OCCUPATIONAL_THERAPY') setCourseName('B.O.T (Bachelor of Occupational Therapy)');
@@ -570,18 +819,20 @@ export const RegisterPage: React.FC = () => {
       errors.fullName = selectedType === 'LAB_TEST' ? 'Contact Person Name is required' : 'Full Name is required';
     }
 
-    const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-    if (!email || !email.trim() || !emailRegex.test(email.trim())) {
-      errors.email = 'Please enter a valid email address';
+    const gmailRegex = /^[a-zA-Z0-9._%+-]+@(gmail|googlemail)\.com$/i;
+    if (!email || !email.trim() || !gmailRegex.test(email.trim())) {
+      errors.email = 'Gmail ID is mandatory. Only valid Gmail addresses (@gmail.com) are accepted';
+    } else if (!emailVerified) {
+      errors.email = 'Gmail ID must be verified via OTP before registration';
     }
 
     const indianPhoneRegex = /^[6-9]\d{9}$/;
-    if (!phone || !phone.trim() || !indianPhoneRegex.test(phone.trim())) {
-      errors.phone = 'Please enter a valid 10-digit mobile number';
-    }
-
-    if (!password || password.length < 6) {
-      errors.password = 'Password must be at least 6 characters';
+    const digitsOnly = phone.replace(/\D/g, '');
+    const cleanNumber = digitsOnly.length > 10 ? digitsOnly.slice(-10) : digitsOnly;
+    if (!cleanNumber || !indianPhoneRegex.test(cleanNumber)) {
+      errors.phone = 'Please enter a valid 10-digit Indian mobile number';
+    } else if (!phoneVerified) {
+      errors.phone = 'Mobile number must be verified via Phone OTP before registration';
     }
 
     if (selectedType === 'PHYSIOTHERAPY' || selectedType === 'OCCUPATIONAL_THERAPY' || selectedType === 'ELDER_CARE') {
@@ -623,9 +874,23 @@ export const RegisterPage: React.FC = () => {
     e.preventDefault();
     setErrorMsg('');
 
+    if (!phoneVerified) {
+      setErrorMsg('Mobile number must be verified via Phone OTP before registration.');
+      return;
+    }
+
+    if (!emailVerified) {
+      setErrorMsg('Gmail ID must be verified via OTP before registration.');
+      return;
+    }
+
     if (!validateForm()) return;
 
     setLoading(true);
+
+    const digitsOnly = phone.replace(/\D/g, '');
+    const cleanNumber = digitsOnly.length > 10 ? digitsOnly.slice(-10) : digitsOnly;
+    const cleanEmail = email.trim().toLowerCase();
 
     try {
       let endpoint = '/auth/register/customer';
@@ -633,10 +898,14 @@ export const RegisterPage: React.FC = () => {
 
       if (selectedType === 'PATIENT') {
         payload = {
-          email: email.trim(),
+          email: cleanEmail,
           password,
-          phone: phone.trim(),
+          phone: cleanNumber,
           fullName: fullName.trim(),
+          phoneVerificationToken,
+          emailVerificationToken,
+          phoneOtp,
+          emailOtp,
         };
       } else if (selectedType === 'PHYSIOTHERAPY' || selectedType === 'OCCUPATIONAL_THERAPY' || selectedType === 'ELDER_CARE') {
         endpoint = '/auth/register/provider';
@@ -653,10 +922,10 @@ export const RegisterPage: React.FC = () => {
         );
 
         payload = {
-          email: email.trim(),
+          email: cleanEmail,
           password,
           fullName: fullName.trim(),
-          phone: phone.trim(),
+          phone: cleanNumber,
           category: matchedCategory?._id || categories[0]?._id,
           qualification: courseName || selectedType.replace(/_/g, ' '),
           education: {
@@ -687,17 +956,22 @@ export const RegisterPage: React.FC = () => {
           chargesPerSession: 800,
           homeVisitAvailable: true,
           clinicVisitAvailable: true,
+          gender: providerGender,
+          phoneVerificationToken,
+          emailVerificationToken,
+          phoneOtp,
+          emailOtp,
         };
       } else if (selectedType === 'LAB_TEST') {
         endpoint = '/auth/register/lab';
         payload = {
-          email: email.trim(),
+          email: cleanEmail,
           password,
           labName: labName.trim(),
           labCertNumber: labCertNumber.trim(),
           labCertDocId,
           contactPerson: fullName.trim(),
-          phone: phone.trim(),
+          phone: cleanNumber,
           addressLine1: addressLine1.trim(),
           city: city.trim(),
           district: district.trim(),
@@ -712,6 +986,10 @@ export const RegisterPage: React.FC = () => {
           homeSampleCollectionAvailable: true,
           labVisitAvailable: true,
           homeCollectionFee: 150,
+          phoneVerificationToken,
+          emailVerificationToken,
+          phoneOtp,
+          emailOtp,
         };
       }
 
@@ -753,7 +1031,7 @@ export const RegisterPage: React.FC = () => {
           Create Healthcare Account
         </h2>
         <p style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.875rem', marginBottom: '1.5rem' }}>
-          Select category to register on CarePulse Marketplace
+          Select category to register on Vitlojas Marketplace
         </p>
 
         {/* Category Tabs */}
@@ -795,121 +1073,296 @@ export const RegisterPage: React.FC = () => {
           </div>
         )}
 
-        {selectedType === 'PATIENT' && (
-          <div style={{ marginBottom: '1.5rem' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.25rem' }}>
-              <button
-                type="button"
-                onClick={async () => {
-                  setLoading(true);
-                  setErrorMsg('');
-                  try {
-                    await loginWithGoogle();
-                    navigate('/customer/dashboard');
-                  } catch (err: any) {
-                    setErrorMsg(err.message || 'Google sign-up failed');
-                  } finally {
-                    setLoading(false);
-                  }
-                }}
-                disabled={loading}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '0.75rem',
-                  padding: '0.75rem 1rem',
-                  backgroundColor: '#fff',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: '8px',
-                  fontWeight: 600,
-                  fontSize: '0.9rem',
-                  color: '#1e293b',
-                  cursor: loading ? 'not-allowed' : 'pointer',
-                }}
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24">
-                  <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-                  <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                  <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
-                  <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
-                </svg>
-                Sign up instantly with Google
-              </button>
-
-              <button
-                type="button"
-                onClick={async () => {
-                  setLoading(true);
-                  setErrorMsg('');
-                  try {
-                    await loginWithGitHub();
-                    navigate('/customer/dashboard');
-                  } catch (err: any) {
-                    setErrorMsg(err.message || 'GitHub sign-up failed');
-                  } finally {
-                    setLoading(false);
-                  }
-                }}
-                disabled={loading}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '0.75rem',
-                  padding: '0.75rem 1rem',
-                  backgroundColor: '#24292f',
-                  border: '1px solid #24292f',
-                  borderRadius: '8px',
-                  fontWeight: 600,
-                  fontSize: '0.9rem',
-                  color: '#ffffff',
-                  cursor: loading ? 'not-allowed' : 'pointer',
-                }}
-              >
-                <svg width="18" height="18" fill="currentColor" viewBox="0 0 24 24">
-                  <path fillRule="evenodd" clipRule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" />
-                </svg>
-                Sign up instantly with GitHub
-              </button>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', margin: '1.25rem 0', color: '#94a3b8', fontSize: '0.8rem' }}>
-              <div style={{ flex: 1, height: '1px', backgroundColor: '#e2e8f0' }} />
-              <span style={{ padding: '0 0.75rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>or fill in details below</span>
-              <div style={{ flex: 1, height: '1px', backgroundColor: '#e2e8f0' }} />
-            </div>
-          </div>
-        )}
-
         <form key={selectedType} noValidate onSubmit={handleRegister}>
-          {/* COMMON ACCOUNT CREATION FIELDS */}
-          <div style={{ backgroundColor: '#f8fafc', padding: '1.25rem', borderRadius: '14px', marginBottom: '1.5rem', border: '1px solid #e2e8f0' }}>
-            <h4 style={{ fontSize: '1rem', fontWeight: 800, marginBottom: '1rem', color: '#0f172a' }}>
-              Account & Basic Contact Details
-            </h4>
-            <div className="form-group">
-              <label className="form-label">{selectedType === 'LAB_TEST' ? 'Contact Person Name' : 'Full Name'} *</label>
-              <input type="text" value={fullName} onChange={(e) => { setFullName(e.target.value); clearFieldError('fullName'); }} className="form-input" placeholder="Full Legal Name" />
+          {/* MANDATORY DUAL-VERIFIED ACCOUNT CREATION FIELDS */}
+          <div style={{ backgroundColor: '#f8fafc', padding: '1.5rem', borderRadius: '16px', marginBottom: '1.5rem', border: '1px solid #e2e8f0' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', borderBottom: '1px solid #e2e8f0', paddingBottom: '0.75rem' }}>
+              <div>
+                <h4 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                  Mandatory Account Credentials
+                </h4>
+                <p style={{ fontSize: '0.8rem', color: '#64748b', margin: '0.2rem 0 0 0' }}>
+                  Mobile number and Gmail ID are both required, verified via OTP, and unique across Vitlojas.
+                </p>
+              </div>
+            </div>
+
+            <div className="form-group" style={{ marginBottom: '1.25rem' }}>
+              <label className="form-label" style={{ fontWeight: 700 }}>
+                {selectedType === 'LAB_TEST' ? 'Contact Person Name' : 'Full Name'} *
+              </label>
+              <input
+                type="text"
+                value={fullName}
+                onChange={(e) => { setFullName(e.target.value); clearFieldError('fullName'); }}
+                className="form-input"
+                placeholder="Full Legal Name"
+              />
               {renderFieldError('fullName')}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
-              <div className="form-group">
-                <label className="form-label">Email Address *</label>
-                <input type="email" value={email} onChange={(e) => { setEmail(e.target.value); clearFieldError('email'); }} className="form-input" placeholder="user@example.com" />
-                {renderFieldError('email')}
+            {/* FIELD 1: MANDATORY MOBILE NUMBER & OTP VERIFICATION */}
+            <div style={{
+              backgroundColor: phoneVerified ? '#f0fdf4' : '#ffffff',
+              border: phoneVerified ? '1px solid #86efac' : '1px solid #cbd5e1',
+              borderRadius: '12px',
+              padding: '1.1rem',
+              marginBottom: '1.25rem'
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
+                <label className="form-label" style={{ fontWeight: 700, margin: 0, color: '#0f172a' }}>
+                  📱 Mobile Number (Mandatory) *
+                </label>
+                {phoneVerified && (
+                  <span style={{ backgroundColor: '#dcfce7', color: '#15803d', fontSize: '0.75rem', fontWeight: 800, padding: '0.25rem 0.6rem', borderRadius: '20px', border: '1px solid #bbf7d0' }}>
+                    ✓ Mobile Verified
+                  </span>
+                )}
               </div>
-              <div className="form-group">
-                <label className="form-label">Mobile Phone Number *</label>
-                <input type="tel" value={phone} onChange={(e) => { setPhone(e.target.value); clearFieldError('phone'); }} className="form-input" placeholder="9876543210" />
-                {renderFieldError('phone')}
+
+              {!phoneVerified ? (
+                <>
+                  <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                    <span style={{ padding: '0.65rem 0.85rem', backgroundColor: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: '8px', fontWeight: 700, fontSize: '0.9rem', color: '#334155' }}>
+                      +91
+                    </span>
+                    <input
+                      type="tel"
+                      maxLength={10}
+                      value={phone}
+                      disabled={phoneLoading || phoneOtpSent}
+                      onChange={(e) => {
+                        const cleaned = e.target.value.replace(/\D/g, '');
+                        setPhone(cleaned);
+                        clearFieldError('phone');
+                      }}
+                      className="form-input"
+                      placeholder="9876543210"
+                      style={{ flex: 1 }}
+                    />
+                    {!phoneOtpSent ? (
+                      <button
+                        type="button"
+                        onClick={handleSendPhoneOtp}
+                        disabled={phoneLoading || phone.length !== 10}
+                        className="btn btn-secondary"
+                        style={{ padding: '0.65rem 1rem', fontSize: '0.85rem', fontWeight: 700, whiteSpace: 'nowrap' }}
+                      >
+                        {phoneLoading ? 'Sending...' : 'Send OTP'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => { setPhoneOtpSent(false); setPhoneOtp(''); setPhoneDevOtp(null); }}
+                        style={{ background: 'none', border: 'none', color: 'var(--primary)', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                      >
+                        Change
+                      </button>
+                    )}
+                  </div>
+                  {renderFieldError('phone')}
+                  {phoneError && (
+                    <div style={{ color: '#dc2626', fontSize: '0.8rem', marginTop: '0.4rem', fontWeight: 600 }}>
+                      ⚠️ {phoneError}
+                    </div>
+                  )}
+
+                  {phoneDevOtp && (
+                    <div style={{ backgroundColor: '#ecfdf5', color: '#065f46', padding: '0.4rem 0.75rem', borderRadius: '6px', fontSize: '0.8rem', marginTop: '0.5rem' }}>
+                      🔑 Test Phone OTP: <strong>{phoneDevOtp}</strong>
+                    </div>
+                  )}
+
+                  {phoneOtpSent && (
+                    <div style={{ marginTop: '0.75rem', padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                        <input
+                          type="text"
+                          maxLength={6}
+                          value={phoneOtp}
+                          onChange={(e) => setPhoneOtp(e.target.value.replace(/\D/g, ''))}
+                          placeholder="Enter 6-digit Phone OTP"
+                          className="form-input"
+                          style={{ flex: 1, letterSpacing: '4px', fontWeight: 700, textAlign: 'center' }}
+                        />
+                        <button
+                          type="button"
+                          onClick={handleVerifyPhoneOtp}
+                          disabled={phoneLoading || phoneOtp.length < 4}
+                          className="btn btn-primary"
+                          style={{ padding: '0.65rem 1.1rem', fontSize: '0.85rem', fontWeight: 700 }}
+                        >
+                          {phoneLoading ? 'Verifying...' : 'Verify Phone'}
+                        </button>
+                      </div>
+                      <div style={{ marginTop: '0.4rem', fontSize: '0.75rem', color: '#64748b' }}>
+                        {phoneCountdown > 0 ? (
+                          <span>Resend in {phoneCountdown}s</span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={handleSendPhoneOtp}
+                            style={{ background: 'none', border: 'none', color: 'var(--primary)', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                          >
+                            Resend Phone OTP
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: '0.95rem', fontWeight: 700, color: '#166534' }}>
+                    +91 {phone}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => { setPhoneVerified(false); setPhoneOtpSent(false); setPhoneVerificationToken(''); }}
+                    style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '0.8rem', textDecoration: 'underline', cursor: 'pointer' }}
+                  >
+                    Change Number
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* FIELD 2: MANDATORY GMAIL ID & OTP VERIFICATION */}
+            <div style={{
+              backgroundColor: emailVerified ? '#f0fdf4' : '#ffffff',
+              border: emailVerified ? '1px solid #86efac' : '1px solid #cbd5e1',
+              borderRadius: '12px',
+              padding: '1.1rem',
+              marginBottom: '1.25rem'
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
+                <label className="form-label" style={{ fontWeight: 700, margin: 0, color: '#0f172a' }}>
+                  ✉️ Gmail ID (Mandatory) *
+                </label>
+                {emailVerified && (
+                  <span style={{ backgroundColor: '#dcfce7', color: '#15803d', fontSize: '0.75rem', fontWeight: 800, padding: '0.25rem 0.6rem', borderRadius: '20px', border: '1px solid #bbf7d0' }}>
+                    ✓ Gmail Verified
+                  </span>
+                )}
               </div>
+
+              {!emailVerified ? (
+                <>
+                  <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                    <input
+                      type="email"
+                      value={email}
+                      disabled={emailLoading || emailOtpSent}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        clearFieldError('email');
+                      }}
+                      className="form-input"
+                      placeholder="yourname@gmail.com"
+                      style={{ flex: 1 }}
+                    />
+                    {!emailOtpSent ? (
+                      <button
+                        type="button"
+                        onClick={handleSendEmailOtp}
+                        disabled={emailLoading || !email.includes('@')}
+                        className="btn btn-secondary"
+                        style={{ padding: '0.65rem 1rem', fontSize: '0.85rem', fontWeight: 700, whiteSpace: 'nowrap' }}
+                      >
+                        {emailLoading ? 'Sending...' : 'Send OTP'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => { setEmailOtpSent(false); setEmailOtp(''); setEmailDevOtp(null); }}
+                        style={{ background: 'none', border: 'none', color: 'var(--primary)', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                      >
+                        Change
+                      </button>
+                    )}
+                  </div>
+                  <small style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '0.25rem', display: 'block' }}>
+                    Only personal Google Gmail addresses (@gmail.com) are accepted.
+                  </small>
+                  {renderFieldError('email')}
+                  {emailError && (
+                    <div style={{ color: '#dc2626', fontSize: '0.8rem', marginTop: '0.4rem', fontWeight: 600 }}>
+                      ⚠️ {emailError}
+                    </div>
+                  )}
+
+                  {emailDevOtp && (
+                    <div style={{ backgroundColor: '#ecfdf5', color: '#065f46', padding: '0.4rem 0.75rem', borderRadius: '6px', fontSize: '0.8rem', marginTop: '0.5rem' }}>
+                      🔑 Test Gmail OTP: <strong>{emailDevOtp}</strong>
+                    </div>
+                  )}
+
+                  {emailOtpSent && (
+                    <div style={{ marginTop: '0.75rem', padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                        <input
+                          type="text"
+                          maxLength={6}
+                          value={emailOtp}
+                          onChange={(e) => setEmailOtp(e.target.value.replace(/\D/g, ''))}
+                          placeholder="Enter 6-digit Gmail OTP"
+                          className="form-input"
+                          style={{ flex: 1, letterSpacing: '4px', fontWeight: 700, textAlign: 'center' }}
+                        />
+                        <button
+                          type="button"
+                          onClick={handleVerifyEmailOtp}
+                          disabled={emailLoading || emailOtp.length < 4}
+                          className="btn btn-primary"
+                          style={{ padding: '0.65rem 1.1rem', fontSize: '0.85rem', fontWeight: 700 }}
+                        >
+                          {emailLoading ? 'Verifying...' : 'Verify Gmail'}
+                        </button>
+                      </div>
+                      <div style={{ marginTop: '0.4rem', fontSize: '0.75rem', color: '#64748b' }}>
+                        {emailCountdown > 0 ? (
+                          <span>Resend in {emailCountdown}s</span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={handleSendEmailOtp}
+                            style={{ background: 'none', border: 'none', color: 'var(--primary)', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                          >
+                            Resend Gmail OTP
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: '0.95rem', fontWeight: 700, color: '#166534' }}>
+                    {email}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => { setEmailVerified(false); setEmailOtpSent(false); setEmailVerificationToken(''); }}
+                    style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '0.8rem', textDecoration: 'underline', cursor: 'pointer' }}
+                  >
+                    Change Email
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="form-group">
-              <label className="form-label">Password *</label>
-              <input type="password" value={password} onChange={(e) => { setPassword(e.target.value); clearFieldError('password'); }} className="form-input" placeholder="••••••••" />
+              <label className="form-label" style={{ fontWeight: 600 }}>Password (Optional)</label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => { setPassword(e.target.value); clearFieldError('password'); }}
+                className="form-input"
+                placeholder="Optional - Vitlojas login uses secure Phone OTP"
+              />
+              <small style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '0.25rem', display: 'block' }}>
+                Note: All logins across Vitlojas are authenticated exclusively via your registered mobile number OTP.
+              </small>
               {renderFieldError('password')}
             </div>
           </div>
@@ -917,6 +1370,52 @@ export const RegisterPage: React.FC = () => {
           {/* 1, 2, 4. HEALTHCARE PROVIDER FORM (Physiotherapy, Occupational Therapy, Elder Care) */}
           {(selectedType === 'PHYSIOTHERAPY' || selectedType === 'OCCUPATIONAL_THERAPY' || selectedType === 'ELDER_CARE') && (
             <>
+              {/* SECTION: GENDER SELECTION FOR SAFE MATCHING */}
+              <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '14px', marginBottom: '1.5rem', border: '1px solid #e2e8f0' }}>
+                <h4 style={{ fontSize: '1rem', fontWeight: 800, marginBottom: '0.4rem', color: '#0f172a' }}>
+                  👤 Provider Gender
+                </h4>
+                <p style={{ fontSize: '0.825rem', color: '#64748b', marginBottom: '1rem' }}>
+                  Used for safe patient-provider matching during home visit bookings. Only explicitly disclosed genders are eligible for same-gender requests.
+                </p>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '0.75rem' }}>
+                  {[
+                    { id: 'MALE', label: 'Male', icon: '👨‍⚕️' },
+                    { id: 'FEMALE', label: 'Female', icon: '👩‍⚕️' },
+                    { id: 'UNDISCLOSED', label: 'Prefer not to disclose', icon: '🛡️' },
+                  ].map((opt) => (
+                    <label
+                      key={opt.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.6rem',
+                        padding: '0.75rem 1rem',
+                        borderRadius: '10px',
+                        border: providerGender === opt.id ? '2px solid #0284c7' : '1px solid #cbd5e1',
+                        backgroundColor: providerGender === opt.id ? '#f0f9ff' : '#ffffff',
+                        cursor: 'pointer',
+                        fontWeight: providerGender === opt.id ? 700 : 500,
+                        fontSize: '0.875rem',
+                        color: providerGender === opt.id ? '#0369a1' : '#334155',
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      <input
+                        type="radio"
+                        name="providerGender"
+                        value={opt.id}
+                        checked={providerGender === opt.id}
+                        onChange={() => setProviderGender(opt.id as any)}
+                        style={{ display: 'none' }}
+                      />
+                      <span>{opt.icon}</span>
+                      <span>{opt.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
               {/* SECTION: EDUCATION */}
               <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '14px', marginBottom: '1.5rem', border: '1px solid #e2e8f0' }}>
                 <h4 style={{ fontSize: '1rem', fontWeight: 800, marginBottom: '1rem', color: '#0f172a' }}>
@@ -1057,7 +1556,7 @@ export const RegisterPage: React.FC = () => {
                       </label>
                       <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', fontWeight: 700 }}>
                         <input type="radio" name="isNurse" value="no" checked={!isNurse} onChange={() => setIsNurse(false)} />
-                        No (Caregiver / Adult Care Assistant)
+                        No (Caregiver / Elder Care Assistant)
                       </label>
                     </div>
                   </div>

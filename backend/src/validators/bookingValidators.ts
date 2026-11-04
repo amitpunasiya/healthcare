@@ -53,6 +53,15 @@ export const createOnlineBookingSchema = z.object({
       providerId: z.string().trim().max(64).optional(),
       clinicId: z.string().trim().max(64).optional(),
       labId: z.string().trim().max(64).optional(),
+      rebookedFromBookingId: z.string().trim().max(64).optional(),
+      bookingFor: z.enum(['SELF', 'SOMEONE_ELSE']).optional(),
+      patientType: z.enum(['MALE', 'FEMALE', 'CHILD']).optional(),
+      preferredProviderGender: z.enum(['MALE', 'FEMALE', 'NO_PREFERENCE']).optional(),
+      bookingPlan: z.enum(['SINGLE', 'WEEKLY', 'MONTHLY']).optional(),
+      planType: z.enum(['SINGLE', 'WEEKLY', 'MONTHLY']).optional(),
+      scheduledDates: z.array(z.string().regex(dateRegex)).optional(),
+      scheduledVisitsCount: z.number().min(1).max(365).optional(),
+      couponCode: z.string().trim().max(30).optional(),
       notes: z.string().trim().max(500, 'Notes cannot exceed 500 characters').optional(),
       recurringConfig: z
         .object({
@@ -85,6 +94,7 @@ export const createManualBookingSchema = z.object({
       timeSlot: timeSlotSchema,
       serviceAddress: serviceAddressSchema,
       assignedProviderId: z.string().trim().max(64).optional(),
+      providerId: z.string().trim().max(64).optional(),
       notes: z.string().trim().max(500).optional(),
     })
     .strict(),
@@ -126,6 +136,38 @@ export const cancelBookingSchema = z.object({
   body: z
     .object({
       reason: z.string().trim().max(500, 'Cancellation reason cannot exceed 500 characters').optional(),
+      cancellationReason: z.string().trim().max(500, 'Cancellation reason cannot exceed 500 characters').optional(),
+    })
+    .strict(),
+});
+
+export const rescheduleBookingSchema = z.object({
+  params: z
+    .object({
+      id: z.string().trim().regex(/^[0-9a-fA-F]{24}$/, 'Invalid 24-character hexadecimal ID format'),
+    })
+    .strict(),
+  body: z
+    .object({
+      bookingDate: z.string({ required_error: 'New booking date is required' }).regex(dateRegex, 'Booking date must be in YYYY-MM-DD format'),
+      timeSlot: timeSlotSchema,
+      reason: z.string().trim().max(500, 'Reason cannot exceed 500 characters').optional(),
+    })
+    .strict(),
+});
+
+export const pricingQuoteSchema = z.object({
+  body: z
+    .object({
+      serviceId: z.string().trim().min(1).max(64).optional(),
+      serviceCategoryId: z.string().trim().min(1).max(64).optional(),
+      plan: z.enum(['SINGLE', 'WEEKLY', 'MONTHLY']).default('SINGLE'),
+      startDate: z.string().regex(dateRegex).optional(),
+      durationWeeks: z.number().min(1).max(52).optional(),
+      daysOfWeek: z.array(z.number().min(0).max(6)).max(7).optional(),
+      frequency: z.enum(['DAILY', 'WEEKLY']).optional(),
+      scheduledVisitsCount: z.number().min(1).max(365).optional(),
+      couponCode: z.string().trim().max(30).optional(),
     })
     .strict(),
 });

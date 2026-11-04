@@ -13,6 +13,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { Colors } from '../../theme/colors';
 import { Ionicons } from '@expo/vector-icons';
+import { VitlojasLogo } from '../../components/common/VitlojasLogo';
 import {
   getApiBaseUrl,
   getSavedServerTarget,
@@ -20,6 +21,7 @@ import {
   resetServerTargetToDefault,
   testServerConnection,
   getAutoDetectedHost,
+  autoResolveWorkingServerUrl,
 } from '../../api/client';
 
 export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
@@ -37,13 +39,25 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [saveNotice, setSaveNotice] = useState('');
 
+  const [quickFillNotice, setQuickFillNotice] = useState('');
+
   const { login } = useAuth();
 
   useEffect(() => {
     const loadTarget = async () => {
-      const saved = await getSavedServerTarget();
-      setServerTarget(saved);
-      setActiveUrl(getApiBaseUrl());
+      try {
+        const resolvedUrl = await autoResolveWorkingServerUrl();
+        setServerTarget(resolvedUrl.replace(/\/api\/v1\/?$/, ''));
+        setActiveUrl(resolvedUrl);
+        const testRes = await testServerConnection(resolvedUrl);
+        setTestResult(testRes);
+      } catch (e) {
+        const saved = await getSavedServerTarget();
+        setServerTarget(saved);
+        const curr = getApiBaseUrl();
+        setActiveUrl(curr);
+        testServerConnection(curr).then(setTestResult).catch(() => {});
+      }
     };
     loadTarget();
   }, []);
@@ -58,6 +72,19 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
       setTestResult({ ok: false, message: err.message || 'Connection test failed' });
     } finally {
       setTestingConnection(false);
+    }
+  };
+
+  const handleSelectPreset = async (target: string) => {
+    setServerTarget(target);
+    try {
+      const newUrl = await saveServerTarget(target);
+      setActiveUrl(newUrl);
+      setSaveNotice('✓ Server target updated');
+      setTimeout(() => setSaveNotice(''), 3000);
+      handleTestConnection(newUrl);
+    } catch (e) {
+      setTestResult({ ok: false, message: 'Failed to save preset' });
     }
   };
 
@@ -76,16 +103,23 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
 
   const handleResetToAutoDetect = async () => {
     try {
-      const newUrl = await resetServerTargetToDefault();
-      const detected = getAutoDetectedHost();
-      setServerTarget(detected);
+      const newUrl = await autoResolveWorkingServerUrl();
+      setServerTarget(newUrl.replace(/\/api\/v1\/?$/, ''));
       setActiveUrl(newUrl);
-      setSaveNotice('✓ Reset to auto-detected IP!');
+      setSaveNotice('✓ Auto-detected server!');
       setTimeout(() => setSaveNotice(''), 3000);
       handleTestConnection(newUrl);
     } catch (e) {
       setTestResult({ ok: false, message: 'Failed to reset settings' });
     }
+  };
+
+  const handleQuickFill = (targetEmail: string, targetPass: string, label: string) => {
+    setEmail(targetEmail);
+    setPassword(targetPass);
+    setError('');
+    setQuickFillNotice(`✓ Filled ${label} credentials`);
+    setTimeout(() => setQuickFillNotice(''), 3000);
   };
 
   const handleLogin = async () => {
@@ -118,11 +152,7 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         {/* Brand Header */}
         <View style={styles.headerContainer}>
-          <View style={styles.logoBadge}>
-            <Ionicons name="pulse" size={32} color="#ffffff" />
-          </View>
-          <Text style={styles.title}>CarePulse</Text>
-          <Text style={styles.subtitle}>Home Visit Healthcare Mobile Portal</Text>
+          <VitlojasLogo size="lg" theme="dark" subtitle="HOME VISIT HEALTHCARE" />
         </View>
 
         {/* Card Form */}
@@ -136,15 +166,27 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                 <Ionicons name="alert-circle" size={18} color={Colors.danger} />
                 <Text style={styles.errorText}>{error}</Text>
               </View>
-              {error.includes('backend server') || error.includes('Wi-Fi') ? (
+              {error.includes('backend server') ||
+              error.includes('Wi-Fi') ||
+              error.includes('offline') ||
+              error.includes('tunnel') ||
+              error.includes('503') ||
+              error.includes('Gateway') ? (
                 <TouchableOpacity
                   style={styles.fixConnectionBtn}
                   onPress={() => setShowServerConfig(true)}
                 >
                   <Ionicons name="build-outline" size={14} color="#ffffff" />
-                  <Text style={styles.fixConnectionBtnText}>Fix Server IP Settings</Text>
+                  <Text style={styles.fixConnectionBtnText}>Fix Server Connection</Text>
                 </TouchableOpacity>
               ) : null}
+            </View>
+          ) : null}
+
+          {quickFillNotice ? (
+            <View style={styles.quickFillBadge}>
+              <Ionicons name="checkmark-circle" size={14} color={Colors.success} />
+              <Text style={styles.quickFillText}>{quickFillNotice}</Text>
             </View>
           ) : null}
 
@@ -223,11 +265,17 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               <Ionicons
                 name={testResult?.ok ? 'wifi' : 'wifi-outline'}
                 size={16}
-                color={testResult?.ok ? Colors.success : Colors.primary}
+                color={testResult?.ok ? Colors.success : Colors.danger}
               />
               <Text style={styles.serverHeaderText}>
                 Server: <Text style={{ fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace', fontSize: 11 }}>{activeUrl}</Text>
               </Text>
+              <View
+                style={[
+                  styles.statusIndicatorDot,
+                  { backgroundColor: testResult?.ok ? Colors.success : Colors.danger },
+                ]}
+              />
             </View>
             <Ionicons
               name={showServerConfig ? 'chevron-up' : 'chevron-down'}
@@ -239,15 +287,62 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
           {showServerConfig ? (
             <View style={styles.serverContent}>
               <Text style={styles.serverSubtext}>
-                Expo Go connects to backend on port 5000. If your IP changed or you're using mobile data, adjust below:
+                Choose your backend connection. If tested red, make sure the backend is running (`npm run dev` or `npm run dev:tunnel`):
               </Text>
+
+              {/* Preset Quick Switchers */}
+              <View style={styles.presetButtonsRow}>
+                <TouchableOpacity
+                  style={[
+                    styles.presetBtn,
+                    (activeUrl.includes('192.168.29.14') || activeUrl.includes('192.168.1.23')) && styles.presetBtnActive,
+                  ]}
+                  onPress={() => handleSelectPreset('192.168.29.14')}
+                >
+                  <Ionicons name="home-outline" size={12} color={(activeUrl.includes('192.168.29.14') || activeUrl.includes('192.168.1.23')) ? '#fff' : Colors.primary} />
+                  <Text
+                    style={[
+                      styles.presetBtnText,
+                      (activeUrl.includes('192.168.29.14') || activeUrl.includes('192.168.1.23')) && styles.presetBtnTextActive,
+                    ]}
+                  >
+                    Wi-Fi / LAN
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.presetBtn,
+                    activeUrl.includes('loca.lt') && styles.presetBtnActive,
+                  ]}
+                  onPress={() => handleSelectPreset('https://carepulse-api.loca.lt')}
+                >
+                  <Ionicons name="cloud-outline" size={12} color={activeUrl.includes('loca.lt') ? '#fff' : Colors.primary} />
+                  <Text
+                    style={[
+                      styles.presetBtnText,
+                      activeUrl.includes('loca.lt') && styles.presetBtnTextActive,
+                    ]}
+                  >
+                    Cloud Tunnel
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.presetBtn}
+                  onPress={handleResetToAutoDetect}
+                >
+                  <Ionicons name="refresh-outline" size={12} color={Colors.primary} />
+                  <Text style={styles.presetBtnText}>Auto-Detect</Text>
+                </TouchableOpacity>
+              </View>
 
               <View style={styles.serverInputRow}>
                 <TextInput
                   style={styles.serverInput}
                   value={serverTarget}
                   onChangeText={setServerTarget}
-                  placeholder="e.g. 192.168.29.14 or tunnel URL"
+                  placeholder="e.g. 192.168.1.23 or https://..."
                   placeholderTextColor={Colors.textLight}
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -272,7 +367,7 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                   ) : (
                     <>
                       <Ionicons name="flash-outline" size={14} color={Colors.primary} />
-                      <Text style={styles.serverActionBtnText}>Test Connection</Text>
+                      <Text style={styles.serverActionBtnText}>Test Server</Text>
                     </>
                   )}
                 </TouchableOpacity>
@@ -281,8 +376,8 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                   style={styles.serverActionBtn}
                   onPress={handleResetToAutoDetect}
                 >
-                  <Ionicons name="refresh-outline" size={14} color={Colors.textMuted} />
-                  <Text style={[styles.serverActionBtnText, { color: Colors.textMuted }]}>Auto-Detect IP</Text>
+                  <Ionicons name="sparkles-outline" size={14} color={Colors.textMuted} />
+                  <Text style={[styles.serverActionBtnText, { color: Colors.textMuted }]}>Auto Resolve</Text>
                 </TouchableOpacity>
               </View>
 
@@ -316,11 +411,47 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
           ) : null}
         </View>
 
-        {/* Demo hints */}
+        {/* Demo Hints & Quick 1-Tap Fill Credentials */}
         <View style={styles.hintsBox}>
-          <Text style={styles.hintsTitle}>Quick Test Credentials:</Text>
-          <Text style={styles.hintsText}>• Customer: patient@carepulse.in / Pass@123</Text>
-          <Text style={styles.hintsText}>• Provider: provider@carepulse.in / Pass@123</Text>
+          <Text style={styles.hintsTitle}>Quick Test Credentials (Tap to Fill):</Text>
+          <TouchableOpacity
+            style={styles.hintCard}
+            onPress={() => handleQuickFill('patient@vitlojas.com', 'Pass@123', 'Customer')}
+            activeOpacity={0.7}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Ionicons name="person-outline" size={14} color={Colors.primary} />
+              <Text style={styles.hintCardRole}>Customer:</Text>
+              <Text style={styles.hintCardEmail}>patient@vitlojas.com</Text>
+            </View>
+            <Text style={styles.hintCardPass}>Pass@123</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.hintCard}
+            onPress={() => handleQuickFill('provider@vitlojas.com', 'Pass@123', 'Provider')}
+            activeOpacity={0.7}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Ionicons name="medkit-outline" size={14} color={Colors.secondary} />
+              <Text style={styles.hintCardRole}>Provider:</Text>
+              <Text style={styles.hintCardEmail}>provider@vitlojas.com</Text>
+            </View>
+            <Text style={styles.hintCardPass}>Pass@123</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.hintCard}
+            onPress={() => handleQuickFill('amitpunasiya352@gmail.com', 'Pass@123', 'Amit Punasiya')}
+            activeOpacity={0.7}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Ionicons name="shield-checkmark-outline" size={14} color={Colors.success} />
+              <Text style={styles.hintCardRole}>Amit (Provider):</Text>
+              <Text style={styles.hintCardEmail}>amitpunasiya352@gmail.com</Text>
+            </View>
+            <Text style={styles.hintCardPass}>Pass@123</Text>
+          </TouchableOpacity>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -596,5 +727,81 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     textAlign: 'center',
+  },
+  quickFillBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#e6f7ec',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    marginBottom: 12,
+  },
+  quickFillText: {
+    color: '#0d803d',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  statusIndicatorDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    marginLeft: 4,
+  },
+  presetButtonsRow: {
+    flexDirection: 'row',
+    gap: 6,
+    flexWrap: 'wrap',
+  },
+  presetBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 20,
+    backgroundColor: Colors.borderLight,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  presetBtnActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  presetBtnText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.textMain,
+  },
+  presetBtnTextActive: {
+    color: '#ffffff',
+  },
+  hintCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.borderLight,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    marginTop: 6,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  hintCardRole: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.textMain,
+  },
+  hintCardEmail: {
+    fontSize: 11,
+    color: Colors.textMuted,
+  },
+  hintCardPass: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.primary,
+    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
   },
 });

@@ -8,13 +8,49 @@ import ServiceCategory from '../models/ServiceCategory';
 import User from '../models/User';
 import Settlement from '../models/Settlement';
 import Payment from '../models/Payment';
+import CategoryPricingConfig from '../models/CategoryPricingConfig';
+import Coupon from '../models/Coupon';
 import { AuthRequest } from '../middlewares/auth';
-import { BookingSource, BookingStatus, PaymentStatus, UserRole, VerificationStatus } from '../constants/enums';
+import { BookingSource, BookingStatus, PaymentStatus, UserRole, VerificationStatus, BookingPlan } from '../constants/enums';
 import { generateRecurringSessions } from '../services/recurringEngine';
 import { createNotification } from '../services/notificationService';
 import { createEarningLedgerRecord } from './settlementController';
+import {
+  calculateCommission,
+  calculatePlanPricing,
+  resolveBookingPlan,
+  generatePlanSchedule,
+  applyCouponToFinancials,
+} from '../utils/commissionCalculator';
 import { validateIndianAddress } from '../utils/indiaValidation';
 import { calculateHaversineDistance } from '../utils/distance';
+import { sanitizeProviderName, sanitizeCategoryName } from '../utils/nameSanitizer';
+import { resolveProviderPhotoUrl } from '../utils/photoUtils';
+import {
+  isGenderMatchingRequired,
+  normalizePatientGender,
+  isProviderGenderEligible,
+} from '../utils/genderMatching';
+import {
+  emitBookingAccepted,
+  emitBookingStarted,
+  emitBookingCompleted,
+  emitBookingCancelled,
+  emitNewBookingRequest,
+  emitBookingClaimed,
+} from '../services/socketService';
+import {
+  calculateDistanceMeters,
+  formatDistance,
+  isValidCoordinate,
+  isLocationStale,
+} from '../utils/geolocation';
+import {
+  isProviderRestrictedAuthoritative,
+  calculateProviderSettlementStatus,
+  RESTRICTION_REASON,
+} from '../services/cashSettlementService';
+import { sendBookingRequestPushNotifications } from '../services/pushNotificationService';
 
 const generateBookingNumber = () => {
   const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
@@ -66,6 +102,10 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
       providerId,
       clinicId,
       labId,
+      rebookedFromBookingId,
+      bookingFor,
+      patientType,
+      preferredProviderGender,
       serviceCategoryId,
       serviceId,
       serviceMode,
@@ -76,6 +116,17 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
       timeSlot,
       notes,
     } = req.body;
+
+    let validRebookedFromId: any = undefined;
+    let origBooking: any = null;
+    if (rebookedFromBookingId) {
+      try {
+        origBooking = await Booking.findById(rebookedFromBookingId);
+        if (origBooking && origBooking.customerId.toString() === customerId.toString()) {
+          validRebookedFromId = origBooking._id;
+        }
+      } catch (_) {}
+    }
 
     const targetService = await Service.findById(serviceId);
     if (!targetService || !targetService.isActive) {
@@ -113,13 +164,117 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
       });
     }
 
+    // 1. DUPLICATE ACTIVE BOOKING CHECK: Prevent customer from creating multiple simultaneous active requests
+    const existingActiveBooking = await Booking.findOne({
+      customerId,
+      $or: [
+        {
+          status: {
+            $in: [
+              BookingStatus.REQUESTED,
+              BookingStatus.SEARCHING,
+              BookingStatus.ACCEPTED,
+              BookingStatus.IN_PROGRESS,
+              BookingStatus.PAYMENT_PENDING,
+            ],
+          },
+        },
+        {
+          status: BookingStatus.COMPLETED,
+          paymentStatus: { $ne: 'PAID' },
+        },
+      ],
+    })
+      .sort({ createdAt: -1 })
+      .populate('serviceId')
+      .populate('serviceCategoryId')
+      .populate('providerId', 'fullName photo phone qualification experienceYears verificationStatus');
+
+    if (existingActiveBooking) {
+      return res.status(409).json({
+        success: false,
+        alreadyActive: true,
+        message: 'You already have an active service request in progress. Please check your existing request.',
+        booking: existingActiveBooking,
+        activeBookingId: existingActiveBooking._id,
+      });
+    }
+
+    const targetCatDoc = await ServiceCategory.findById(serviceCategoryId);
+    const categorySlug = targetCatDoc?.slug || '';
+    const isLabCategory = categorySlug === 'lab-tests' || targetCatDoc?.name?.toLowerCase().includes('lab');
+
+    // Safe Gender Preference Validation
+    const resolvedBookingFor = bookingFor !== undefined ? bookingFor : origBooking?.bookingFor;
+    const resolvedPatientType = patientType !== undefined ? patientType : origBooking?.patientType;
+    const resolvedPreferredGender = preferredProviderGender !== undefined ? preferredProviderGender : origBooking?.preferredProviderGender;
+
+    let finalBookingFor: 'SELF' | 'SOMEONE_ELSE' | undefined = undefined;
+    if (resolvedBookingFor) {
+      const bFor = String(resolvedBookingFor).trim().toUpperCase();
+      if (['SELF', 'SOMEONE_ELSE'].includes(bFor)) {
+        finalBookingFor = bFor as 'SELF' | 'SOMEONE_ELSE';
+      }
+    }
+
+    const genderValidation = normalizePatientGender(
+      categorySlug,
+      targetCatDoc?.name,
+      resolvedPatientType,
+      resolvedPreferredGender
+    );
+
+    if (!genderValidation.isValid) {
+      return res.status(400).json({
+        success: false,
+        message: genderValidation.message || 'Invalid patient gender selection or provider preference.',
+      });
+    }
+
+    const finalPatientType = genderValidation.patientType;
+    const finalPreferredGender = genderValidation.preferredProviderGender;
+
+    let providerUser: any = null;
+    let targetProvProfile: any = null;
     if (providerId) {
-      const providerUser = await User.findById(providerId);
+      providerUser = await User.findById(providerId);
       if (providerUser && providerUser.isBlocked) {
         return res.status(400).json({
           success: false,
           message: 'The selected provider is currently unavailable.',
         });
+      }
+      targetProvProfile = await ProviderProfile.findOne({ userId: providerId });
+      if (!targetProvProfile || !targetProvProfile.isAvailable) {
+        return res.status(400).json({
+          success: false,
+          message: 'The selected provider is currently not available to receive new bookings.',
+        });
+      }
+
+      // Cash Settlement 24-Hour Restriction Check for directly selected provider
+      const directRestricted = await isProviderRestrictedAuthoritative(providerId);
+      if (directRestricted.isRestricted) {
+        return res.status(400).json({
+          success: false,
+          message: 'The selected provider is currently not available to receive new bookings.',
+        });
+      }
+
+      // Safe Gender Eligibility Check for directly selected provider
+      if (!isLabCategory && finalPreferredGender) {
+        const directEligibility = isProviderGenderEligible({
+          categorySlug,
+          categoryName: targetCatDoc?.name,
+          preferredProviderGender: finalPreferredGender,
+          providerGender: targetProvProfile.gender,
+        });
+        if (!directEligibility.eligible) {
+          return res.status(400).json({
+            success: false,
+            message: directEligibility.reason || 'The selected provider does not match the patient\'s requested gender matching requirements.',
+          });
+        }
       }
     }
 
@@ -130,17 +285,150 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
       homeFee = labId ? 150 : 0;
     }
 
-    const totalAmount = targetService.basePrice + homeFee;
-    const isRecurring = engagementType === 'REGULAR_RECURRING';
+    // Authoritative Server-Side Plan Resolution
+    const requestedPlanRaw = req.body.bookingPlan || req.body.planType || (engagementType === 'REGULAR_RECURRING' ? 'WEEKLY' : 'SINGLE');
+    const resolvedBookingPlan = resolveBookingPlan(requestedPlanRaw);
+
+    // Reject non-single plans for Lab Tests
+    if (isLabCategory && resolvedBookingPlan !== 'SINGLE') {
+      return res.status(400).json({
+        success: false,
+        message: 'Lab Test services are available only for Single Visit bookings.',
+      });
+    }
+
+    // Schedule & Visit Count Resolution
+    let finalScheduledDates: string[] = [];
+    if (Array.isArray(req.body.scheduledDates) && req.body.scheduledDates.length > 0) {
+      finalScheduledDates = Array.from(new Set(req.body.scheduledDates.filter((d: any) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)))).sort() as string[];
+    }
+
+    if (finalScheduledDates.length === 0) {
+      const planDurationWeeks = req.body.recurringConfig?.durationWeeks || (resolvedBookingPlan === 'WEEKLY' ? 1 : 4);
+      const generated = generatePlanSchedule({
+        startDate: bookingDate,
+        plan: resolvedBookingPlan,
+        durationWeeks: planDurationWeeks,
+        daysOfWeek: req.body.recurringConfig?.daysOfWeek,
+        frequency: req.body.recurringConfig?.frequency || 'DAILY',
+      });
+      finalScheduledDates = generated.scheduledDates;
+    }
+
+    const scheduledVisitsCount = resolvedBookingPlan === 'SINGLE' ? 1 : finalScheduledDates.length;
+
+    // Fetch Category-Level Pricing Defaults if present in DB
+    const categoryConfigDoc = await CategoryPricingConfig.findOne({ categoryId: targetService.categoryId });
+    const categoryConfig = categoryConfigDoc ? categoryConfigDoc.toObject() : undefined;
+
+    // Calculate Authoritative Pricing with hierarchy: Service Specific -> Category Default -> System Baseline
+    const planPricing = calculatePlanPricing({
+      category: targetCatDoc?.slug || targetCatDoc?.name,
+      basePrice: targetService.basePrice,
+      plan: resolvedBookingPlan,
+      scheduledVisitsCount,
+      serviceConfig: targetService.toObject(),
+      categoryConfig,
+    });
+
+    // Handle Optional Coupon Application & Financial Allocation
+    let couponDiscount = 0;
+    let couponAllocation: 'CAREPULSE' | 'PROVIDER' | 'PROPORTIONAL' = 'CAREPULSE';
+    let appliedCouponCode: string | undefined = undefined;
+
+    if (req.body.couponCode) {
+      const cCode = String(req.body.couponCode).trim().toUpperCase();
+      const couponDoc = await Coupon.findOne({ code: cCode, isActive: true });
+      if (couponDoc) {
+        const isNotExpired = !couponDoc.expiryDate || new Date() <= new Date(couponDoc.expiryDate);
+        const isStarted = !couponDoc.startDate || new Date() >= new Date(couponDoc.startDate);
+        const hasUsageLeft = !couponDoc.usageLimit || couponDoc.usedCount < couponDoc.usageLimit;
+        const meetsMinAmount = !couponDoc.minBookingAmount || (planPricing.totalPlanPrice >= couponDoc.minBookingAmount);
+        const planAllowed = !couponDoc.applicablePlans || couponDoc.applicablePlans.length === 0 || couponDoc.applicablePlans.includes(resolvedBookingPlan as any);
+
+        // Check per-customer limit
+        let customerAllowed = true;
+        if (customerId && couponDoc.perCustomerLimit && couponDoc.perCustomerLimit > 0) {
+          const userRedemptions = await Booking.countDocuments({
+            customerId,
+            $or: [{ 'pricing.couponCode': cCode }, { 'pricingRules.couponCode': cCode }],
+            status: { $nin: [BookingStatus.CANCELLED, BookingStatus.REJECTED] },
+          });
+          if (userRedemptions >= couponDoc.perCustomerLimit) {
+            customerAllowed = false;
+          }
+        }
+
+        if (isNotExpired && isStarted && hasUsageLeft && meetsMinAmount && planAllowed && customerAllowed) {
+          // Atomic update to prevent race conditions during concurrent redemptions
+          const atomicCoupon = await Coupon.findOneAndUpdate(
+            {
+              _id: couponDoc._id,
+              isActive: true,
+              $or: [
+                { usageLimit: { $exists: false } },
+                { usageLimit: null },
+                { usageLimit: 0 },
+                { $expr: { $lt: ['$usedCount', '$usageLimit'] } },
+              ],
+            },
+            { $inc: { usedCount: 1 } },
+            { new: true }
+          );
+
+          if (atomicCoupon) {
+            const impact = applyCouponToFinancials({
+              customerPrice: planPricing.totalPlanPrice,
+              platformCommission: planPricing.totalPlatformCommission,
+              providerPayout: planPricing.totalProviderEarnings,
+              coupon: atomicCoupon,
+            });
+            couponDiscount = impact.discountAmount;
+            couponAllocation = impact.financialAllocation;
+            appliedCouponCode = atomicCoupon.code;
+            planPricing.totalPlanPrice = impact.finalCustomerPrice;
+            planPricing.totalPlatformCommission = impact.adjustedCommission;
+            planPricing.totalProviderEarnings = impact.adjustedProviderPayout;
+
+            // Synchronize per-visit amounts for Single visits
+            if (scheduledVisitsCount === 1) {
+              planPricing.customerPricePerVisit = impact.finalCustomerPrice;
+              planPricing.platformCommissionPerVisit = impact.adjustedCommission;
+              planPricing.providerEarningPerVisit = impact.adjustedProviderPayout;
+            }
+          }
+        }
+      }
+    }
+
+    const totalAmount = planPricing.totalPlanPrice + homeFee;
+    const isRecurring = resolvedBookingPlan !== 'SINGLE' || engagementType === 'REGULAR_RECURRING';
+
+    const pricingRulesSnapshot = {
+      plan: resolvedBookingPlan,
+      serviceCategory: planPricing.serviceCategory,
+      customerPricePerVisit: planPricing.customerPricePerVisit,
+      platformCommissionPerVisit: planPricing.platformCommissionPerVisit,
+      providerEarningPerVisit: planPricing.providerEarningPerVisit,
+      discountPercent: planPricing.discountPercent,
+      discountAmountPerVisit: planPricing.discountAmountPerVisit,
+      scheduledVisitsCount,
+      totalPlanPrice: totalAmount,
+      totalPlatformCommission: planPricing.totalPlatformCommission,
+      totalProviderEarnings: planPricing.totalProviderEarnings,
+      couponCode: appliedCouponCode,
+      couponDiscount,
+      couponAllocation,
+      pricingVersion: planPricing.pricingVersion || targetService.pricingVersion || 1,
+      startDate: bookingDate,
+      endDate: finalScheduledDates[finalScheduledDates.length - 1] || bookingDate,
+      rulesAppliedAt: new Date(),
+    };
 
     // SERVER-SIDE CATEGORY SELECTIVE DISCOVERY & MATCHING (RAPIDO STYLE)
     let eligibleProviderResponses: Array<{ providerId: any; status: string; distance: number }> = [];
     let nearbyProviderCount = 0;
     let initialStatus = BookingStatus.REQUESTED;
-
-    const targetCatDoc = await ServiceCategory.findById(serviceCategoryId);
-    const categorySlug = targetCatDoc?.slug || '';
-    const isLabCategory = categorySlug === 'lab-tests' || targetCatDoc?.name?.toLowerCase().includes('lab');
 
     if (serviceMode === 'HOME_VISIT') {
       const patientLat = serviceAddress?.latitude;
@@ -194,7 +482,7 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
         }
         initialStatus = nearbyProviderCount > 0 ? BookingStatus.REQUESTED : BookingStatus.NO_PROVIDER_FOUND;
       } else {
-        // INDIVIDUAL HEALTHCARE PROVIDER REQUEST (Physiotherapy, Occupational Therapy, Adult Care)
+        // INDIVIDUAL HEALTHCARE PROVIDER REQUEST (Physiotherapy, Occupational Therapy, Elder Care)
         const verifiedUsers = await User.find({
           role: UserRole.PROVIDER,
           verificationStatus: VerificationStatus.VERIFIED,
@@ -206,11 +494,16 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
         const providerProfiles = await ProviderProfile.find({
           userId: { $in: providerUserIds },
           homeVisitAvailable: true,
+          isAvailable: true,
+          isCashSettlementOverdue: { $ne: true },
         });
 
         const matchingProviders: Array<{ userId: any; distance: number }> = [];
 
         for (const pProfile of providerProfiles) {
+          if (pProfile.isCashSettlementOverdue) {
+            continue;
+          }
           // STRICT CATEGORY OR SERVICE MATCHING
           const catMatch =
             pProfile.category &&
@@ -224,6 +517,18 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
             );
 
           if (catMatch || srvMatch) {
+            // Strict Provider Gender Compatibility Filtering
+            const genderEligible = isProviderGenderEligible({
+              categorySlug,
+              categoryName: targetCatDoc?.name,
+              preferredProviderGender: finalPreferredGender,
+              providerGender: pProfile.gender,
+            });
+
+            if (!genderEligible.eligible) {
+              continue;
+            }
+
             let dist = 1.5;
             if (patientLat && patientLng && pProfile.latitude && pProfile.longitude) {
               dist = calculateHaversineDistance(patientLat, patientLng, pProfile.latitude, pProfile.longitude);
@@ -231,7 +536,7 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
               dist = 2.0;
             }
 
-            if (dist <= 15.0 || !patientLat) {
+            if (dist <= 5.0 || !patientLat) {
               matchingProviders.push({ userId: pProfile.userId, distance: dist });
             }
           }
@@ -249,7 +554,7 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
             },
           ];
           nearbyProviderCount = 1;
-          initialStatus = BookingStatus.REQUESTED;
+          initialStatus = BookingStatus.SEARCHING;
         } else {
           eligibleProviderResponses = matchingProviders.map((mp) => ({
             providerId: mp.userId,
@@ -257,7 +562,7 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
             distance: mp.distance,
           }));
           nearbyProviderCount = matchingProviders.length;
-          initialStatus = nearbyProviderCount > 0 ? BookingStatus.REQUESTED : BookingStatus.NO_PROVIDER_FOUND;
+          initialStatus = nearbyProviderCount > 0 ? BookingStatus.SEARCHING : BookingStatus.NO_PROVIDER_FOUND;
         }
       }
     } else {
@@ -272,18 +577,26 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
       bookingSource: BookingSource.ONLINE,
       createdById: customerId,
       customerId,
+      customerCarePulseId: (customerUser as any)?.carePulseId,
       customerDetails: {
         name: customerProfile?.fullName || (customerUser as any)?.fullName || customerUser?.email?.split('@')[0] || 'Customer',
         phone: customerUser?.phone || '',
         email: customerUser?.email,
       },
       providerId: providerId || undefined,
+      providerCarePulseId: (providerUser as any)?.carePulseId,
       clinicId,
       labId,
       serviceCategoryId,
       serviceId,
+      bookingFor: finalBookingFor,
+      patientType: finalPatientType,
+      preferredProviderGender: finalPreferredGender,
       serviceMode,
-      engagementType: engagementType || 'ONE_TIME',
+      engagementType: engagementType || (resolvedBookingPlan !== 'SINGLE' ? 'REGULAR_RECURRING' : 'ONE_TIME'),
+      bookingPlan: resolvedBookingPlan,
+      planType: resolvedBookingPlan,
+      pricingRules: pricingRulesSnapshot,
 
       isRecurringParent: isRecurring,
       planStatus: isRecurring ? PlanStatus.ACTIVE : undefined,
@@ -291,9 +604,11 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
         ? {
             frequency: recurringConfig?.frequency || 'DAILY',
             startDate: bookingDate,
-            durationWeeks: recurringConfig?.durationWeeks || 2,
+            endDate: finalScheduledDates[finalScheduledDates.length - 1],
+            durationWeeks: recurringConfig?.durationWeeks || (resolvedBookingPlan === 'WEEKLY' ? 1 : 4),
             preferredTimeSlot: timeSlot,
             daysOfWeek: recurringConfig?.daysOfWeek || [],
+            totalSessionsExpected: scheduledVisitsCount,
           }
         : undefined,
 
@@ -301,10 +616,23 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
       bookingDate,
       timeSlot,
       pricing: {
-        baseFee: targetService.basePrice,
+        baseFee: planPricing.customerPricePerVisit,
         homeCollectionFee: homeFee,
-        discountFee: 0,
+        discountFee: planPricing.discountAmountPerVisit * scheduledVisitsCount,
         totalAmount,
+        perVisitPrice: planPricing.customerPricePerVisit,
+        scheduledVisitsCount,
+        discountPercent: planPricing.discountPercent,
+        platformFee: planPricing.totalPlatformCommission,
+        platformCommission: planPricing.totalPlatformCommission,
+        providerAmount: planPricing.totalProviderEarnings,
+        commissionType: (resolvedBookingPlan === 'SINGLE' && (targetCatDoc?.slug?.includes('elder') || targetCatDoc?.slug?.includes('lab'))) ? 'PERCENTAGE' : 'FIXED',
+        commissionRate: planPricing.discountPercent,
+        commissionFixedAmount: planPricing.platformCommissionPerVisit,
+        couponCode: appliedCouponCode,
+        couponDiscount,
+        couponAllocation,
+        pricingVersion: pricingRulesSnapshot.pricingVersion,
       },
       nearbyProviderCount,
       providerResponses: eligibleProviderResponses,
@@ -318,10 +646,11 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
           changedBy: customerId as any,
           timestamp: new Date(),
           notes: isRecurring
-            ? 'Recurring Parent Hiring Plan created'
+            ? `${resolvedBookingPlan === 'WEEKLY' ? 'Weekly' : 'Monthly'} Hiring Plan created with ${scheduledVisitsCount} scheduled visits.`
             : `Service request created. Discovered ${nearbyProviderCount} nearby providers within 5 km. Payment pending until service completion.`,
         },
       ],
+      rebookedFromBookingId: validRebookedFromId,
       notes,
     });
 
@@ -329,11 +658,12 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
     if (isRecurring) {
       sessionEngineResult = await generateRecurringSessions({
         parentBooking: booking,
-        durationWeeks: recurringConfig?.durationWeeks || 2,
+        durationWeeks: recurringConfig?.durationWeeks || (resolvedBookingPlan === 'WEEKLY' ? 1 : 4),
+        specificDates: finalScheduledDates,
       });
     }
 
-    // Broadcast Notifications to Eligible Nearby Providers
+    // Broadcast Notifications & Real-Time Socket Events to Eligible Nearby Providers
     for (const pResp of eligibleProviderResponses) {
       await createNotification(
         pResp.providerId,
@@ -342,6 +672,59 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
         'BOOKING_CREATED',
         booking._id.toString()
       );
+
+      try {
+        const socketPayload = {
+          _id: booking._id.toString(),
+          bookingId: booking._id.toString(),
+          bookingNumber: booking.bookingNumber,
+          serviceCategory: {
+            id: (targetCatDoc as any)?._id?.toString() || serviceCategoryId,
+            name: targetCatDoc?.name || 'Healthcare Service',
+            slug: targetCatDoc?.slug || '',
+          },
+          service: {
+            id: (targetService as any)?._id?.toString() || serviceId,
+            name: targetService?.name || 'Medical Service',
+          },
+          serviceCategoryId: (targetCatDoc as any) || { _id: serviceCategoryId, name: (targetCatDoc as any)?.name || 'Healthcare Category' },
+          serviceId: (targetService as any) || { _id: serviceId, name: (targetService as any)?.name || 'Medical Service' },
+          patientType: finalPatientType || booking.patientType || null,
+          bookingFor: finalBookingFor || booking.bookingFor || 'SELF',
+          customerDetails: booking.customerDetails,
+          serviceAddress: booking.serviceAddress,
+          distanceKm: pResp.distance !== undefined ? pResp.distance : null,
+          pricing: booking.pricing,
+          totalAmount: booking.pricing?.totalAmount || targetService.basePrice,
+          serviceMode: booking.serviceMode,
+          bookingDate: booking.bookingDate,
+          timeSlot: booking.timeSlot,
+          notes: booking.notes || '',
+          status: booking.status,
+          requestedAt: new Date().toISOString(),
+          createdAt: booking.createdAt || new Date().toISOString(),
+        };
+        emitNewBookingRequest(pResp.providerId.toString(), socketPayload);
+      } catch (err) {
+        console.warn('[Socket.IO] Error emitting new booking request:', err);
+      }
+    }
+
+    // Dispatch Instant Mobile Push Notifications to all verified, active, Ready-to-Work providers
+    const eligibleProviderUserIds = eligibleProviderResponses.map((r) => r.providerId);
+    if (eligibleProviderUserIds.length > 0) {
+      const categoryDisplayName = targetCatDoc?.name || 'Healthcare Service';
+      try {
+        sendBookingRequestPushNotifications({
+          booking,
+          categoryName: categoryDisplayName,
+          recipientUserIds: eligibleProviderUserIds,
+        }).catch((err) => {
+          console.warn('[PushNotification] Safe push dispatch warning in booking creation:', err?.message);
+        });
+      } catch (pushErr: any) {
+        console.warn('[PushNotification] Error scheduling booking request push:', pushErr?.message);
+      }
     }
 
     return res.status(201).json({
@@ -364,7 +747,11 @@ export const createManualBooking = async (req: AuthRequest, res: Response, next:
     const {
       customerId,
       customerDetails,
+      customerName,
+      customerPhone,
+      customerEmail,
       providerId,
+      assignedProviderId,
       clinicId,
       labId,
       serviceCategoryId,
@@ -390,10 +777,20 @@ export const createManualBooking = async (req: AuthRequest, res: Response, next:
       }
     }
 
-    if (providerId) {
-      const provUser = await User.findById(providerId);
+    const targetProviderId = providerId || assignedProviderId;
+    if (targetProviderId) {
+      const provUser = await User.findById(targetProviderId);
       if (provUser && provUser.isBlocked) {
         return res.status(400).json({ success: false, message: 'Cannot assign a blocked provider.' });
+      }
+
+      // Cash Settlement 24-Hour Restriction Check for manual assignment
+      const directRestricted = await isProviderRestrictedAuthoritative(targetProviderId);
+      if (directRestricted.isRestricted) {
+        return res.status(400).json({
+          success: false,
+          message: 'The selected provider is currently restricted from receiving new bookings due to overdue platform settlement.',
+        });
       }
     }
 
@@ -525,6 +922,8 @@ export const getProviderBookings = async (req: AuthRequest, res: Response, next:
     }
 
     const providerProfile = await ProviderProfile.findOne({ userId }).lean();
+    const isAvailable = Boolean(providerProfile?.isAvailable);
+    const availabilityStatus = providerProfile?.availabilityStatus || (isAvailable ? 'available' : 'offline');
 
     // Find Lab Tests category ID to exclude lab test requests from individual provider feeds
     const labCatDoc = await ServiceCategory.findOne({ slug: { $in: ['lab-test', 'lab-tests'] } }).lean();
@@ -569,25 +968,47 @@ export const getProviderBookings = async (req: AuthRequest, res: Response, next:
       ];
     }
 
+    // Authoritative Provider Cash Settlement Overdue Restriction Check
+    const provRestriction = await isProviderRestrictedAuthoritative(userId);
+    const isRestricted = provRestriction.isRestricted;
+
+    // Existing / accepted bookings are ALWAYS retained regardless of availability or restriction
+    const orConditions: any[] = [
+      { providerId: userId },
+      { assignedProviderId: userId },
+      {
+        providerResponses: {
+          $elemMatch: {
+            providerId: userId,
+            status: { $in: ['ACCEPTED', 'IN_PROGRESS', 'COMPLETED'] },
+          },
+        },
+      },
+    ];
+
+    // New unassigned / broadcast requests are ONLY shown when provider is Ready to Work (isAvailable: true) AND NOT restricted
+    if (isAvailable && !isRestricted) {
+      orConditions.push({ 'providerResponses.providerId': userId });
+      orConditions.push(unassignedFilter);
+    }
+
     const bookings = await Booking.find({
-      $or: [
-        { providerId: userId },
-        { assignedProviderId: userId },
-        { 'providerResponses.providerId': userId },
-        unassignedFilter,
-      ],
+      $or: orConditions,
     })
       .populate('customerId', 'fullName phone email')
       .populate('serviceCategoryId')
       .populate('serviceId')
       .sort({ createdAt: -1 });
 
-    // Exclude any requests that this provider has declined/rejected so they don't clutter the duty portal
+    // Exclude cancelled bookings and any requests that this provider has declined/rejected
     const activeBookings = bookings.filter((b: any) => {
+      if (b.status === BookingStatus.CANCELLED) {
+        return false;
+      }
       const myResp = b.providerResponses?.find(
         (r: any) => r.providerId?.toString() === userId.toString()
       );
-      if (myResp && myResp.status === 'REJECTED') {
+      if (myResp && (myResp.status === 'REJECTED' || myResp.status === 'CANCELLED')) {
         return false;
       }
       if (b.status === 'REJECTED' && b.providerId?.toString() !== userId.toString()) {
@@ -611,8 +1032,11 @@ export const getProviderBookings = async (req: AuthRequest, res: Response, next:
       const p = paymentMap.get(b._id.toString());
 
       const grossAmount = b.pricing?.totalAmount || 0;
-      const platformFee = s ? s.platformFee : Math.round(grossAmount * 0.2);
-      const netEarning = s ? s.netEarning : (grossAmount - platformFee);
+      const categorySource = b.serviceCategoryId || b.serviceCategory || b.serviceMode;
+      const commCalc = calculateCommission(categorySource, grossAmount);
+
+      const platformFee = s ? (s.platformFee ?? s.platformCommission ?? commCalc.platformCommission) : commCalc.platformCommission;
+      const netEarning = s ? (s.netEarning ?? s.providerAmount ?? commCalc.providerAmount) : (grossAmount - platformFee);
 
       const isCash = s
         ? (s.paymentMethod === 'CASH' || s.paymentMethod === 'CASH_OFFLINE' || (s.platformSettlementStatus && s.platformSettlementStatus !== 'NOT_APPLICABLE'))
@@ -620,13 +1044,27 @@ export const getProviderBookings = async (req: AuthRequest, res: Response, next:
 
       b.paymentMethod = s?.paymentMethod || p?.paymentMethod || (isCash ? 'CASH' : 'ONLINE');
       b.netEarning = netEarning;
+      b.providerAmount = netEarning;
       b.platformFee = platformFee;
+      b.platformCommission = platformFee;
+      b.commissionType = commCalc.commissionType;
+      b.commissionRate = commCalc.commissionRate;
+      b.commissionFixedAmount = commCalc.commissionFixedAmount;
+      b.categoryName = commCalc.categoryName;
       b.platformPayableAmount = s?.platformPayableAmount ?? (isCash ? platformFee : 0);
       b.platformSettlementStatus = s?.platformSettlementStatus ?? (isCash ? 'DUE' : 'NOT_APPLICABLE');
       return b;
     });
 
-    return res.json({ success: true, count: enrichedBookings.length, bookings: enrichedBookings });
+    return res.json({
+      success: true,
+      isAvailable,
+      availabilityStatus,
+      isRestricted,
+      restrictionReason: isRestricted ? RESTRICTION_REASON : null,
+      count: enrichedBookings.length,
+      bookings: enrichedBookings,
+    });
   } catch (error) {
     next(error);
   }
@@ -728,12 +1166,401 @@ export const getBookingById = async (req: AuthRequest, res: Response, next: Next
       delete (bookingObj as any).serviceOtpHash;
     }
 
+    // Attach provider profile with resolved photo and clean public details
+    if (booking.providerId) {
+      const provUserId = (booking.providerId as any)._id || booking.providerId;
+      const provProf = await ProviderProfile.findOne({ userId: provUserId })
+        .select('-selfieDocId -aadhaarDocId -panDocId -degreeDocId -studentIdDocId -experienceCertDocId -labCertDocId -aadhaarNumber -panNumber')
+        .populate('servicesOffered')
+        .lean();
+      if (provProf) {
+        provProf.photo = resolveProviderPhotoUrl(provProf) || undefined;
+        delete (provProf as any).profilePhotoDocId;
+        (bookingObj as any).providerProfile = provProf;
+        if ((bookingObj as any).providerId && typeof (bookingObj as any).providerId === 'object') {
+          (bookingObj as any).providerId.photo = provProf.photo || (bookingObj as any).providerId.photo || undefined;
+          (bookingObj as any).providerId.qualification = provProf.qualification || (bookingObj as any).providerId.qualification;
+          (bookingObj as any).providerId.experienceYears = provProf.experienceYears ?? (bookingObj as any).providerId.experienceYears;
+          (bookingObj as any).providerId.rating = provProf.rating ?? 4.9;
+          (bookingObj as any).providerId.reviewCount = provProf.reviewCount ?? 0;
+          (bookingObj as any).providerId.fullName = sanitizeProviderName(provProf.fullName || (bookingObj as any).providerId.fullName);
+        }
+      }
+    }
+
     let childSessions: any[] = [];
     if (booking.isRecurringParent) {
       childSessions = await Booking.find({ parentBookingId: booking._id }).sort({ bookingDate: 1 });
     }
 
     return res.json({ success: true, booking: bookingObj, childSessions });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Active Booking Query for Both Customer and Provider Roles (Active Booking Persistence until PAID / CANCELLED)
+export const getCustomerActiveBooking = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.id;
+    const userRole = req.user!.role;
+    const isProvider = userRole === UserRole.PROVIDER;
+
+    let activeFilter: any;
+    if (isProvider) {
+      activeFilter = {
+        $or: [
+          { providerId: userId },
+          { assignedProviderId: userId },
+          { 'providerResponses': { $elemMatch: { providerId: userId, status: 'ACCEPTED' } } },
+        ],
+        status: {
+          $nin: [BookingStatus.CANCELLED, BookingStatus.REJECTED, BookingStatus.NO_PROVIDER_FOUND, BookingStatus.PAID],
+        },
+        $and: [
+          {
+            $or: [
+              {
+                status: {
+                  $in: [
+                    BookingStatus.ACCEPTED,
+                    BookingStatus.IN_PROGRESS,
+                    BookingStatus.PAYMENT_PENDING,
+                  ],
+                },
+              },
+              {
+                status: BookingStatus.COMPLETED,
+                paymentStatus: { $ne: 'PAID' },
+              },
+            ],
+          },
+        ],
+      };
+    } else {
+      activeFilter = {
+        customerId: userId,
+        status: {
+          $nin: [BookingStatus.CANCELLED, BookingStatus.REJECTED, BookingStatus.NO_PROVIDER_FOUND, BookingStatus.PAID],
+        },
+        $and: [
+          {
+            $or: [
+              {
+                status: {
+                  $in: [
+                    BookingStatus.SEARCHING,
+                    BookingStatus.REQUESTED,
+                    BookingStatus.ACCEPTED,
+                    BookingStatus.IN_PROGRESS,
+                    BookingStatus.PAYMENT_PENDING,
+                  ],
+                },
+              },
+              {
+                status: BookingStatus.COMPLETED,
+                paymentStatus: { $ne: 'PAID' },
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    // Find the latest active booking that is in an ongoing, non-terminal state
+    const activeBooking = await Booking.findOne(activeFilter)
+      .sort({ createdAt: -1 })
+      .populate('serviceId')
+      .populate('serviceCategoryId')
+      .populate('providerId', 'fullName photo phone qualification experienceYears verificationStatus')
+      .populate('customerId', 'fullName photo phone email');
+
+    // Query for recently rejected request if not active
+    let recentRejected: any = null;
+    if (!isProvider && (!activeBooking || !['ACCEPTED', 'IN_PROGRESS'].includes(activeBooking.status))) {
+      recentRejected = await Booking.findOne({
+        customerId: userId,
+        status: BookingStatus.REJECTED,
+      })
+        .sort({ updatedAt: -1, createdAt: -1 })
+        .populate('serviceId')
+        .populate('serviceCategoryId')
+        .populate('providerId', 'fullName photo phone qualification experienceYears verificationStatus carePulseId')
+        .populate('customerId', 'fullName photo phone email carePulseId');
+    }
+
+    if (!activeBooking) {
+      return res.json({
+        success: true,
+        hasActive: false,
+        booking: null,
+        rejectedBooking: recentRejected || null,
+      });
+    }
+
+    // Dynamic nearby provider count calculation if in SEARCHING / REQUESTED status
+    let nearbyProviderCount = activeBooking.nearbyProviderCount || activeBooking.providerResponses?.length || 0;
+    if ((!nearbyProviderCount || nearbyProviderCount === 0) && (activeBooking.status === BookingStatus.REQUESTED || activeBooking.status === BookingStatus.SEARCHING)) {
+      const verifiedUsers = await User.find({
+        role: UserRole.PROVIDER,
+        verificationStatus: VerificationStatus.VERIFIED,
+        isActive: true,
+        isBlocked: { $ne: true },
+      }).select('_id');
+      const providerUserIds = verifiedUsers.map((u) => u._id);
+      const provProfiles = await ProviderProfile.find({
+        userId: { $in: providerUserIds },
+        homeVisitAvailable: true,
+        isAvailable: true,
+      });
+      const catId = (activeBooking.serviceCategoryId as any)?._id || activeBooking.serviceCategoryId;
+      const srvId = (activeBooking.serviceId as any)?._id || activeBooking.serviceId;
+      const matching = provProfiles.filter((p) => {
+        const catMatch = p.category && (p.category.toString() === catId?.toString() || (p.category as any)?._id?.toString() === catId?.toString());
+        const srvMatch = p.servicesOffered && p.servicesOffered.some((s: any) => s.toString() === srvId?.toString() || s?._id?.toString() === srvId?.toString());
+        return catMatch || srvMatch;
+      });
+      nearbyProviderCount = matching.length;
+    }
+
+    const isCustomer = userRole === UserRole.CUSTOMER || activeBooking.customerId?.toString() === userId || (activeBooking.customerId as any)?._id?.toString() === userId;
+    const isAcceptedOrLater = [BookingStatus.ACCEPTED, BookingStatus.IN_PROGRESS].includes(activeBooking.status as BookingStatus);
+    const serviceOtp = (isCustomer && isAcceptedOrLater) || userRole === UserRole.ADMIN ? activeBooking.serviceOtp : undefined;
+
+    let providerContact: any = null;
+    let customerContact: any = null;
+    let resolvedAssignedProvider: any = activeBooking.providerId;
+
+    if (isAcceptedOrLater) {
+      if (activeBooking.providerId) {
+        const provId = (activeBooking.providerId as any)._id || activeBooking.providerId;
+        const provUser = await User.findById(provId).select('phone carePulseId email');
+        const provProf = await ProviderProfile.findOne({ userId: provId });
+        const resolvedPhoto = provProf ? resolveProviderPhotoUrl(provProf) : null;
+
+        providerContact = {
+          id: provId,
+          name: sanitizeProviderName(provProf?.fullName || (activeBooking.providerId as any)?.fullName || 'Healthcare Specialist'),
+          phone: provUser?.phone || (activeBooking.providerId as any)?.phone || '',
+          photo: resolvedPhoto || (activeBooking.providerId as any)?.photo || null,
+          carePulseId: provUser?.carePulseId || activeBooking.providerCarePulseId || 'CP-PRV',
+          qualification: provProf?.qualification || '',
+          rating: provProf?.rating || 4.9,
+          reviewCount: provProf?.reviewCount || 0,
+        };
+
+        const ap = activeBooking.providerId;
+        const apObj = typeof ap === 'object' && (ap as any).toObject ? (ap as any).toObject() : typeof ap === 'object' ? { ...ap } : { _id: ap };
+        if (provProf) {
+          apObj.photo = resolvedPhoto || apObj.photo || null;
+          apObj.qualification = provProf.qualification || apObj.qualification;
+          apObj.experienceYears = provProf.experienceYears ?? apObj.experienceYears;
+          apObj.rating = provProf.rating ?? 4.9;
+          apObj.reviewCount = provProf.reviewCount ?? 0;
+          apObj.fullName = sanitizeProviderName(provProf.fullName || apObj.fullName);
+        }
+        resolvedAssignedProvider = apObj;
+      }
+
+      if (activeBooking.customerId) {
+        const custId = (activeBooking.customerId as any)._id || activeBooking.customerId;
+        const custUser = await User.findById(custId).select('phone carePulseId email');
+        const custProf = await CustomerProfile.findOne({ userId: custId });
+        customerContact = {
+          id: custId,
+          name: custProf?.fullName || activeBooking.customerDetails?.name || 'Customer',
+          phone: custUser?.phone || activeBooking.customerDetails?.phone || '',
+          photo: null,
+          carePulseId: custUser?.carePulseId || activeBooking.customerCarePulseId || 'CP-CUS',
+          address: activeBooking.serviceAddress,
+        };
+      }
+    }
+
+    return res.json({
+      success: true,
+      hasActive: true,
+      booking: {
+        _id: activeBooking._id,
+        bookingNumber: activeBooking.bookingNumber,
+        status: activeBooking.status,
+        paymentStatus: activeBooking.paymentStatus,
+        serviceMode: activeBooking.serviceMode,
+        serviceId: activeBooking.serviceId,
+        serviceCategoryId: activeBooking.serviceCategoryId,
+        serviceAddress: activeBooking.serviceAddress,
+        bookingDate: activeBooking.bookingDate,
+        timeSlot: activeBooking.timeSlot,
+        pricing: activeBooking.pricing,
+        nearbyProviderCount,
+        assignedProvider: resolvedAssignedProvider,
+        providerCarePulseId: activeBooking.providerCarePulseId,
+        customerCarePulseId: activeBooking.customerCarePulseId,
+        customer: activeBooking.customerId,
+        customerDetails: activeBooking.customerDetails,
+        providerContact,
+        customerContact,
+        liveTracking: isAcceptedOrLater ? activeBooking.liveTracking : undefined,
+        serviceOtp,
+        serviceStartedAt: activeBooking.serviceStartedAt,
+        serviceCompletedAt: activeBooking.serviceCompletedAt,
+        createdAt: activeBooking.createdAt,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Get Customer's Previously Booked Providers for Rebooking (Relevant category, deduplicated, ordered by latest booking)
+export const getPreviouslyBookedProviders = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const customerId = req.user!.id;
+    let { categoryId, serviceId, latitude, longitude, city, excludeProviderIds, preferredProviderGender, patientType } = req.query;
+
+    const excludedSet = new Set<string>();
+    if (excludeProviderIds) {
+      if (Array.isArray(excludeProviderIds)) {
+        excludeProviderIds.forEach((id: any) => excludedSet.add(id.toString()));
+      } else if (typeof excludeProviderIds === 'string') {
+        excludeProviderIds.split(',').forEach((id: string) => {
+          if (id.trim()) excludedSet.add(id.trim());
+        });
+      }
+    }
+
+    // If serviceId is provided without categoryId, resolve categoryId from Service
+    if (serviceId && !categoryId) {
+      const srv = await Service.findById(serviceId).lean();
+      if (srv) {
+        categoryId = srv.categoryId?.toString();
+      }
+    }
+
+    const pastFilter: any = {
+      customerId,
+      status: { $in: [BookingStatus.COMPLETED, BookingStatus.PAID] },
+      $or: [
+        { providerId: { $exists: true, $ne: null } },
+        { assignedProviderId: { $exists: true, $ne: null } },
+      ],
+    };
+
+    if (categoryId) {
+      pastFilter.serviceCategoryId = categoryId;
+    }
+
+    // Sort by latest completed/created booking first
+    const pastBookings = await Booking.find(pastFilter)
+      .sort({ createdAt: -1, bookingDate: -1 })
+      .populate('providerId', 'fullName photo phone verificationStatus isActive isBlocked carePulseId')
+      .populate('assignedProviderId', 'fullName photo phone verificationStatus isActive isBlocked carePulseId')
+      .populate('serviceCategoryId', 'name slug')
+      .populate('serviceId', 'name basePrice durationMinutes')
+      .lean();
+
+    // Deduplicate by provider while keeping the most recent booking first
+    const seenProviderIds = new Set<string>();
+    const providerList: any[] = [];
+
+    const custLat = latitude ? parseFloat(latitude as string) : undefined;
+    const custLng = longitude ? parseFloat(longitude as string) : undefined;
+    const custCity = typeof city === 'string' ? city.trim().toLowerCase() : undefined;
+    const effectivePrefGender = preferredProviderGender || (patientType === 'MALE' ? 'MALE' : patientType === 'FEMALE' ? 'FEMALE' : undefined);
+
+    for (const b of pastBookings) {
+      const provUser = (b.providerId || b.assignedProviderId) as any;
+      if (!provUser) continue;
+      const provUserId = provUser._id?.toString() || provUser.toString();
+
+      if (!provUserId || seenProviderIds.has(provUserId) || excludedSet.has(provUserId)) continue;
+      seenProviderIds.add(provUserId);
+
+      // Verify provider is verified, active and not blocked
+      if (
+        provUser.isBlocked ||
+        !provUser.isActive ||
+        provUser.verificationStatus !== VerificationStatus.VERIFIED
+      ) {
+        continue;
+      }
+
+      // Fetch Provider Profile for extra fields (rating, experience, availability, location, gender)
+      const pProfile = await ProviderProfile.findOne({ userId: provUserId }).lean();
+      if (!pProfile) continue;
+
+      // Exclude providers who are restricted due to overdue platform dues
+      if (pProfile.isCashSettlementOverdue) {
+        continue;
+      }
+
+      // Safe Gender Matching Rule Enforcement for Rebooking Suggestions
+      if (effectivePrefGender && typeof effectivePrefGender === 'string') {
+        const catSlug = (b.serviceCategoryId as any)?.slug || '';
+        const catName = (b.serviceCategoryId as any)?.name || '';
+        const genderEligible = isProviderGenderEligible({
+          categorySlug: catSlug,
+          categoryName: catName,
+          preferredProviderGender: effectivePrefGender as any,
+          providerGender: pProfile.gender,
+        });
+        if (!genderEligible.eligible) continue;
+      }
+
+      // Distance calculation
+      let dist: number | undefined;
+      let isNearby = true;
+      if (custLat && custLng && pProfile.latitude && pProfile.longitude) {
+        dist = Number(calculateHaversineDistance(custLat, custLng, pProfile.latitude, pProfile.longitude).toFixed(1));
+        isNearby = dist <= 5.0;
+      } else if (pProfile.city && custCity) {
+        const cityMatch = pProfile.city.toLowerCase() === custCity;
+        dist = cityMatch ? 2.5 : 8.0;
+        isNearby = dist <= 5.0;
+      } else {
+        dist = 2.5;
+        isNearby = true;
+      }
+
+      providerList.push({
+        providerId: provUserId,
+        profileId: pProfile._id,
+        fullName: sanitizeProviderName(pProfile.fullName || provUser.fullName),
+        photo: resolveProviderPhotoUrl(pProfile) || provUser.photo || null,
+        gender: pProfile.gender || 'UNDISCLOSED',
+        verificationStatus: provUser.verificationStatus,
+        isVerified: true,
+        qualification: pProfile.qualification || 'Certified Specialist',
+        experienceYears: pProfile.experienceYears || 0,
+        experienceText: pProfile.experienceYears ? `${pProfile.experienceYears}+ Yrs Exp` : undefined,
+        rating: pProfile.rating ?? 5.0,
+        reviewCount: pProfile.reviewCount ?? 0,
+        bio: pProfile.bio || '',
+        chargesPerSession: pProfile.chargesPerSession || 500,
+        isAvailable: Boolean(pProfile.isAvailable),
+        availabilityStatus: pProfile.availabilityStatus || (pProfile.isAvailable ? 'available' : 'offline'),
+        distanceKm: dist,
+        distanceText: dist !== undefined ? `${dist} km away` : undefined,
+        isNearby,
+        category: {
+          id: (b.serviceCategoryId as any)?._id || b.serviceCategoryId,
+          name: sanitizeCategoryName((b.serviceCategoryId as any)?.name),
+        },
+        lastService: {
+          id: (b.serviceId as any)?._id || b.serviceId,
+          name: (b.serviceId as any)?.name,
+          basePrice: (b.serviceId as any)?.basePrice,
+        },
+        lastBookingDate: b.bookingDate,
+        lastBookingId: b._id,
+      });
+    }
+
+    return res.json({
+      success: true,
+      count: providerList.length,
+      providers: providerList,
+    });
   } catch (error) {
     next(error);
   }
@@ -770,7 +1597,34 @@ export const getLiveBookingStatus = async (req: AuthRequest, res: Response, next
     const rejectedCount = responses.filter((r: any) => r.status === 'REJECTED').length;
     const waitingCount = responses.filter((r: any) => r.status === 'PENDING').length;
 
-    const serviceOtp = isCustomer || isAdmin ? booking.serviceOtp : undefined;
+    // Real-time nearby provider count calculation
+    let nearbyProviderCount = booking.nearbyProviderCount || responses.length;
+    if ((!nearbyProviderCount || nearbyProviderCount === 0) && (booking.status === BookingStatus.REQUESTED || booking.status === BookingStatus.SEARCHING)) {
+      const verifiedUsers = await User.find({
+        role: UserRole.PROVIDER,
+        verificationStatus: VerificationStatus.VERIFIED,
+        isActive: true,
+        isBlocked: { $ne: true },
+      }).select('_id');
+      const providerUserIds = verifiedUsers.map((u) => u._id);
+      const provProfiles = await ProviderProfile.find({
+        userId: { $in: providerUserIds },
+        homeVisitAvailable: true,
+        isAvailable: true,
+      });
+      const catId = (booking.serviceCategoryId as any)?._id || booking.serviceCategoryId;
+      const srvId = (booking.serviceId as any)?._id || booking.serviceId;
+      const matching = provProfiles.filter((p) => {
+        const catMatch = p.category && (p.category.toString() === catId?.toString() || (p.category as any)?._id?.toString() === catId?.toString());
+        const srvMatch = p.servicesOffered && p.servicesOffered.some((s: any) => s.toString() === srvId?.toString() || s?._id?.toString() === srvId?.toString());
+        return catMatch || srvMatch;
+      });
+      nearbyProviderCount = matching.length;
+    }
+
+    // OTP is only relevant and revealed once a provider has ACCEPTED the request
+    const isAcceptedOrLater = [BookingStatus.ACCEPTED, BookingStatus.IN_PROGRESS].includes(booking.status as BookingStatus);
+    const serviceOtp = (isCustomer && isAcceptedOrLater) || isAdmin ? booking.serviceOtp : undefined;
 
     return res.json({
       success: true,
@@ -782,11 +1636,13 @@ export const getLiveBookingStatus = async (req: AuthRequest, res: Response, next
         serviceMode: booking.serviceMode,
         serviceId: booking.serviceId,
         serviceCategoryId: booking.serviceCategoryId,
+        patientType: booking.patientType,
+        preferredProviderGender: booking.preferredProviderGender,
         serviceAddress: booking.serviceAddress,
         bookingDate: booking.bookingDate,
         timeSlot: booking.timeSlot,
         pricing: booking.pricing,
-        nearbyProviderCount: booking.nearbyProviderCount || responses.length,
+        nearbyProviderCount,
         acceptedCount,
         rejectedCount,
         waitingCount,
@@ -825,6 +1681,50 @@ export const acceptBooking = async (req: AuthRequest, res: Response, next: NextF
 
     if (userRole !== UserRole.ADMIN && user.verificationStatus !== VerificationStatus.VERIFIED) {
       return res.status(403).json({ success: false, message: 'Your account must be VERIFIED by Admin before accepting requests.' });
+    }
+
+    const targetBooking = await Booking.findById(id).populate('serviceCategoryId');
+    if (!targetBooking) {
+      return res.status(404).json({ success: false, message: 'Booking request not found.' });
+    }
+
+    // Safety Against Race Conditions: Check latest provider availability from database
+    if (userRole === UserRole.PROVIDER) {
+      // 1. Authoritative Cash Settlement Overdue Check
+      const restrictionCheck = await isProviderRestrictedAuthoritative(userId);
+      if (restrictionCheck.isRestricted) {
+        return res.status(403).json({
+          success: false,
+          isRestricted: true,
+          message: RESTRICTION_REASON,
+        });
+      }
+
+      const providerProfile = await ProviderProfile.findOne({ userId });
+      if (!providerProfile || !providerProfile.isAvailable) {
+        return res.status(400).json({
+          success: false,
+          message: 'You are currently marked as Not Available. Please turn ON "Ready to Work" before accepting requests.',
+        });
+      }
+
+      // STRICT BACKEND SAME-GENDER ACCEPTANCE ENFORCEMENT
+      const catDoc: any = targetBooking.serviceCategoryId;
+      const catSlug = catDoc?.slug || '';
+      const catName = catDoc?.name || '';
+      const genderCheck = isProviderGenderEligible({
+        categorySlug: catSlug,
+        categoryName: catName,
+        preferredProviderGender: targetBooking.preferredProviderGender,
+        providerGender: providerProfile.gender,
+      });
+
+      if (!genderCheck.eligible) {
+        return res.status(403).json({
+          success: false,
+          message: genderCheck.reason || 'You cannot accept this booking because your profile gender does not match the patient\'s requested provider gender preference.',
+        });
+      }
     }
 
     // Generate ONE fixed 4-digit OTP for this booking
@@ -875,6 +1775,14 @@ export const acceptBooking = async (req: AuthRequest, res: Response, next: NextF
       ];
     }
 
+    if (user?.carePulseId) {
+      booking.providerCarePulseId = user.carePulseId;
+    }
+    booking.liveTracking = {
+      isSharingActive: true,
+      lastActiveAt: new Date(),
+    };
+
     booking.statusHistory.push({
       status: BookingStatus.ACCEPTED,
       changedBy: userId as any,
@@ -884,6 +1792,27 @@ export const acceptBooking = async (req: AuthRequest, res: Response, next: NextF
 
     await booking.save();
     await booking.populate(['customerId', 'serviceCategoryId', 'serviceId']);
+
+    // Real-time socket event emission for instant connected state
+    const providerProfile = await ProviderProfile.findOne({ userId });
+    try {
+      await emitBookingAccepted(booking, user, providerProfile);
+
+      // Notify other dispatched providers that this request has been claimed
+      if (booking.providerResponses && booking.providerResponses.length > 0) {
+        const otherProviderIds = booking.providerResponses
+          .map((r: any) => r.providerId?.toString())
+          .filter((id: string) => id && id !== userId.toString());
+        if (otherProviderIds.length > 0) {
+          emitBookingClaimed(otherProviderIds, {
+            bookingId: booking._id.toString(),
+            acceptedByProviderId: userId.toString(),
+          });
+        }
+      }
+    } catch (e) {
+      console.warn('Socket emit on accept/claim booking failed:', e);
+    }
 
     await createNotification(
       booking.customerId,
@@ -903,7 +1832,7 @@ export const acceptBooking = async (req: AuthRequest, res: Response, next: NextF
 export const rejectBooking = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const { id } = req.params;
-    const { rejectionReason } = req.body;
+    const rejectionReason = req.body.rejectionReason || req.body.reason;
     const userId = req.user!.id;
 
     const booking = await Booking.findById(id);
@@ -936,12 +1865,14 @@ export const rejectBooking = async (req: AuthRequest, res: Response, next: NextF
       updated = true;
     }
 
-    // If this provider was previously assigned, unassign them so another provider can take it
-    if (booking.providerId?.toString() === userId || booking.assignedProviderId?.toString() === userId) {
-      booking.providerId = undefined;
-      booking.assignedProviderId = undefined;
-      booking.status = BookingStatus.REQUESTED;
-    }
+    booking.rejectedAt = new Date();
+    booking.rejectedBy = userId as any;
+    booking.rejectionReason = rejectionReason || 'Provider declined request';
+
+    const isDirectRequest = Boolean(
+      (booking.providerId && booking.providerId.toString() === userId) ||
+      (booking.assignedProviderId && booking.assignedProviderId.toString() === userId)
+    );
 
     // Check if ALL providers rejected
     const responses = booking.providerResponses || [];
@@ -949,17 +1880,51 @@ export const rejectBooking = async (req: AuthRequest, res: Response, next: NextF
       responses.length > 0 &&
       responses.every((r: any) => r.status === 'REJECTED' || r.status === 'CANCELLED');
 
-    if (allRejected) {
-      booking.status = BookingStatus.NO_PROVIDER_FOUND;
+    if (isDirectRequest || allRejected || booking.nearbyProviderCount === 1) {
+      booking.status = BookingStatus.REJECTED;
       booking.statusHistory.push({
-        status: BookingStatus.NO_PROVIDER_FOUND,
+        status: BookingStatus.REJECTED,
         changedBy: userId as any,
         timestamp: new Date(),
-        notes: 'All nearby providers declined the service request.',
+        notes: rejectionReason || 'Provider rejected booking request',
       });
+    } else {
+      // In multi-provider broadcast, unassign this provider so others can respond
+      if (booking.providerId?.toString() === userId || booking.assignedProviderId?.toString() === userId) {
+        booking.providerId = undefined;
+        booking.assignedProviderId = undefined;
+        booking.status = BookingStatus.REQUESTED;
+      }
     }
 
     await booking.save();
+
+    // Broadcast rejection event to socket room if initialized
+    try {
+      const io = (await import('../services/socketService')).getSocketIO();
+      if (io) {
+        io.to(`booking:${id}`).emit('booking:rejected', {
+          bookingId: id,
+          status: BookingStatus.REJECTED,
+          rejectedBy: userId,
+          reason: rejectionReason || 'Provider declined request',
+          timestamp: new Date().toISOString(),
+        });
+      }
+    } catch (_) {}
+
+    // Send customer notification
+    try {
+      const provProfile = await ProviderProfile.findOne({ userId });
+      const provName = provProfile?.fullName || 'Healthcare Specialist';
+      await createNotification(
+        booking.customerId.toString(),
+        'Booking Request Declined',
+        `${provName} has declined your booking request. You can find another available provider or choose from previously booked providers.`,
+        'BOOKING_REJECTED',
+        booking._id.toString()
+      );
+    } catch (_) {}
 
     return res.json({ success: true, message: 'Request rejected', booking });
   } catch (error) {
@@ -1007,6 +1972,10 @@ export const startBooking = async (req: AuthRequest, res: Response, next: NextFu
 
     booking.status = BookingStatus.IN_PROGRESS;
     booking.serviceStartedAt = new Date();
+    if (booking.liveTracking) {
+      booking.liveTracking.isSharingActive = true;
+      booking.liveTracking.lastActiveAt = new Date();
+    }
     booking.statusHistory.push({
       status: BookingStatus.IN_PROGRESS,
       changedBy: userId as any,
@@ -1015,6 +1984,12 @@ export const startBooking = async (req: AuthRequest, res: Response, next: NextFu
     });
 
     await booking.save();
+
+    try {
+      emitBookingStarted(booking._id.toString());
+    } catch (e) {
+      console.warn('Socket emit on start booking failed:', e);
+    }
 
     await createNotification(
       booking.customerId,
@@ -1056,6 +2031,19 @@ export const completeBooking = async (req: AuthRequest, res: Response, next: Nex
         success: false,
         message: `Cannot complete service before starting it. Current status is '${booking.status}'. Required status: IN_PROGRESS.`,
       });
+    }
+
+    // Stop live tracking sharing and clear ephemeral locations
+    if (booking.liveTracking) {
+      booking.liveTracking.isSharingActive = false;
+      booking.liveTracking.providerLocation = undefined;
+      booking.liveTracking.customerLocation = undefined;
+    }
+
+    try {
+      emitBookingCompleted(booking._id.toString());
+    } catch (e) {
+      console.warn('Socket emit on complete booking failed:', e);
     }
 
     if (booking.paymentStatus === 'PAID') {
@@ -1158,11 +2146,11 @@ export const updateBookingStatus = async (req: AuthRequest, res: Response, next:
   }
 };
 
-// Cancel Booking
+// Cancel Booking (Supports Customer cancellation for REQUESTED, SEARCHING, ACCEPTED; Blocks SERVICE_STARTED / IN_PROGRESS)
 export const cancelBooking = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const { id } = req.params;
-    const { cancellationReason } = req.body;
+    const reasonText = (req.body.cancellationReason || req.body.reason || 'User requested cancellation').trim();
     const userId = req.user!.id;
     const userRole = req.user!.role;
 
@@ -1171,30 +2159,370 @@ export const cancelBooking = async (req: AuthRequest, res: Response, next: NextF
       return res.status(404).json({ success: false, message: 'Booking record not found' });
     }
 
-    const isAuthorized =
-      userRole === UserRole.ADMIN ||
-      booking.customerId.toString() === userId ||
-      (booking.providerId && booking.providerId.toString() === userId);
+    const isCustomer = booking.customerId.toString() === userId;
+    const isProvider = Boolean(booking.providerId && booking.providerId.toString() === userId);
+    const isAdmin = userRole === UserRole.ADMIN;
 
-    if (!isAuthorized) {
-      return res.status(403).json({ success: false, message: 'Access denied.' });
+    if (!isCustomer && !isProvider && !isAdmin) {
+      return res.status(403).json({ success: false, message: 'Access denied. You can only cancel your own booking.' });
     }
 
-    if (booking.status === BookingStatus.COMPLETED || booking.status === BookingStatus.PAID) {
-      return res.status(400).json({ success: false, message: 'Cannot cancel a completed/paid booking.' });
+    // Customer Cancellation Policy:
+    // Allowed: REQUESTED, SEARCHING, PENDING, ACCEPTED
+    // NOT Allowed: IN_PROGRESS (SERVICE_STARTED) or COMPLETED / PAID
+    if (isCustomer && !isAdmin) {
+      const allowedCustomerStatuses = [
+        BookingStatus.REQUESTED,
+        BookingStatus.SEARCHING,
+        BookingStatus.PENDING,
+        BookingStatus.ACCEPTED,
+      ];
+
+      if (!allowedCustomerStatuses.includes(booking.status as BookingStatus)) {
+        if (booking.status === BookingStatus.IN_PROGRESS) {
+          return res.status(400).json({
+            success: false,
+            message: 'Cannot cancel an appointment once the service session has started (OTP verified). Please contact support for assistance.',
+          });
+        }
+        if ([BookingStatus.COMPLETED, BookingStatus.PAYMENT_PENDING, BookingStatus.PAID].includes(booking.status as BookingStatus)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Cannot cancel an appointment after the service has been completed.',
+          });
+        }
+        if (booking.status === BookingStatus.CANCELLED) {
+          return res.status(400).json({
+            success: false,
+            message: 'This appointment has already been cancelled.',
+          });
+        }
+        return res.status(400).json({
+          success: false,
+          message: `Cancellation is not permitted for current status '${booking.status}'.`,
+        });
+      }
+    } else {
+      // Admin or Provider cancelling
+      if (booking.status === BookingStatus.COMPLETED || booking.status === BookingStatus.PAID) {
+        return res.status(400).json({ success: false, message: 'Cannot cancel a completed or paid booking.' });
+      }
     }
 
-    booking.status = BookingStatus.CANCELLED;
+    const previousStatus = booking.status;
+    const now = new Date();
+
+    // Atomic update prevents race conditions with concurrent provider acceptance or service start
+    const allowedStatuses = isCustomer && !isAdmin
+      ? [BookingStatus.REQUESTED, BookingStatus.SEARCHING, BookingStatus.PENDING, BookingStatus.ACCEPTED]
+      : [BookingStatus.REQUESTED, BookingStatus.SEARCHING, BookingStatus.PENDING, BookingStatus.ACCEPTED];
+
+    const updatedBooking = await Booking.findOneAndUpdate(
+      {
+        _id: id,
+        status: { $in: allowedStatuses },
+      },
+      {
+        $set: {
+          status: BookingStatus.CANCELLED,
+          cancellationReason: reasonText,
+          cancelledAt: now,
+          cancelledBy: userId as any,
+          cancelledByRole: isCustomer ? 'CUSTOMER' : userRole === UserRole.ADMIN ? 'ADMIN' : 'PROVIDER',
+          'liveTracking.isSharingActive': false,
+        },
+        $push: {
+          statusHistory: {
+            status: BookingStatus.CANCELLED,
+            changedBy: userId as any,
+            timestamp: now,
+            notes: `Cancelled by ${isCustomer ? 'Customer' : userRole} from ${previousStatus}. Reason: ${reasonText}`,
+          },
+        },
+      },
+      { new: true }
+    );
+
+    if (!updatedBooking) {
+      const refreshed = await Booking.findById(id);
+      if (refreshed?.status === BookingStatus.IN_PROGRESS) {
+        return res.status(400).json({
+          success: false,
+          message: 'Cannot cancel an appointment once the service session has started (OTP verified). Please contact support for assistance.',
+        });
+      }
+      if ([BookingStatus.COMPLETED, BookingStatus.PAYMENT_PENDING, BookingStatus.PAID].includes(refreshed?.status as any)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Cannot cancel an appointment after the service has been completed.',
+        });
+      }
+      if (refreshed?.status === BookingStatus.CANCELLED) {
+        return res.status(400).json({
+          success: false,
+          message: 'This appointment has already been cancelled.',
+        });
+      }
+      return res.status(400).json({
+        success: false,
+        message: `Cancellation is not permitted for current status '${refreshed?.status}'.`,
+      });
+    }
+
+    // Cancel all provider responses on this booking
+    if (updatedBooking.providerResponses && updatedBooking.providerResponses.length > 0) {
+      updatedBooking.providerResponses.forEach((resp: any) => {
+        if (resp.status === 'ACCEPTED' || resp.status === 'PENDING') {
+          resp.status = 'CANCELLED';
+        }
+      });
+      await updatedBooking.save();
+    }
+
+    try {
+      const dispatchedProviderIds = (updatedBooking.providerResponses || [])
+        .map((r: any) => r.providerId?.toString())
+        .filter(Boolean);
+      if (updatedBooking.providerId) {
+        dispatchedProviderIds.push(updatedBooking.providerId.toString());
+      }
+      emitBookingCancelled(updatedBooking._id.toString(), reasonText, dispatchedProviderIds);
+    } catch (e) {
+      console.warn('Socket emit on cancel booking failed:', e);
+    }
+
+    // If an assigned provider existed and customer cancelled, notify the provider immediately
+    if (updatedBooking.providerId && isCustomer) {
+      await createNotification(
+        updatedBooking.providerId,
+        'Appointment Cancelled by Customer',
+        `Customer has cancelled appointment #${updatedBooking.bookingNumber}. Reason: ${reasonText}`,
+        'BOOKING_CANCELLED',
+        updatedBooking._id.toString()
+      );
+    }
+
+    // If cancelled by provider or admin, notify the customer
+    if (!isCustomer) {
+      await createNotification(
+        updatedBooking.customerId,
+        'Appointment Cancelled',
+        `Your appointment #${updatedBooking.bookingNumber} was cancelled by ${userRole === UserRole.ADMIN ? 'support' : 'the healthcare specialist'}. Reason: ${reasonText}`,
+        'BOOKING_CANCELLED',
+        updatedBooking._id.toString()
+      );
+    }
+
+    return res.json({
+      success: true,
+      message: 'Appointment cancelled successfully.',
+      booking: updatedBooking,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Reschedule an individual appointment session safely
+ */
+export const rescheduleBooking = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const { id } = req.params;
+    const { bookingDate: newDate, timeSlot: newSlot, reason } = req.body;
+    const userId = req.user!.id;
+    const userRole = req.user!.role;
+
+    const booking = await Booking.findById(id);
+    if (!booking) {
+      return res.status(404).json({ success: false, message: 'Booking record not found' });
+    }
+
+    const isCustomer = booking.customerId.toString() === userId;
+    const isProvider = Boolean(booking.providerId && booking.providerId.toString() === userId);
+    const isAdmin = userRole === UserRole.ADMIN;
+
+    if (!isCustomer && !isProvider && !isAdmin) {
+      return res.status(403).json({ success: false, message: 'Access denied. You can only reschedule your own appointment.' });
+    }
+
+    const reschedulableStatuses = [
+      BookingStatus.REQUESTED,
+      BookingStatus.SEARCHING,
+      BookingStatus.PENDING,
+      BookingStatus.ACCEPTED,
+    ];
+
+    if (!reschedulableStatuses.includes(booking.status as BookingStatus)) {
+      return res.status(400).json({
+        success: false,
+        message: `Cannot reschedule appointment with status '${booking.status}'. Rescheduling is only permitted before service session starts.`,
+      });
+    }
+
+    // Check slot conflict on new slot
+    if (booking.providerId || booking.clinicId || booking.labId) {
+      const conflict = await checkSlotConflict(
+        { providerId: booking.providerId, clinicId: booking.clinicId, labId: booking.labId },
+        newDate,
+        newSlot.startTime,
+        booking._id.toString()
+      );
+      if (conflict) {
+        return res.status(409).json({
+          success: false,
+          message: 'The requested time slot conflicts with an existing booking. Please select another slot.',
+        });
+      }
+    }
+
+    const oldDate = booking.bookingDate;
+    const oldSlot = booking.timeSlot;
+
+    booking.rescheduledFrom = {
+      bookingDate: oldDate,
+      timeSlot: oldSlot,
+      rescheduledAt: new Date(),
+      reason: reason || 'Customer requested rescheduling',
+    };
+    booking.bookingDate = newDate;
+    booking.timeSlot = newSlot;
+
     booking.statusHistory.push({
-      status: BookingStatus.CANCELLED,
+      status: booking.status,
       changedBy: userId as any,
       timestamp: new Date(),
-      notes: `Cancelled. Reason: ${cancellationReason || 'User requested cancellation'}`,
+      notes: `Appointment rescheduled from ${oldDate} (${oldSlot.startTime}-${oldSlot.endTime}) to ${newDate} (${newSlot.startTime}-${newSlot.endTime}). Reason: ${reason || 'Schedule update'}`,
     });
 
     await booking.save();
 
-    return res.json({ success: true, message: 'Booking cancelled successfully', booking });
+    // Notify other party
+    const targetNotifyUser = isCustomer ? booking.providerId : booking.customerId;
+    if (targetNotifyUser) {
+      await createNotification(
+        targetNotifyUser,
+        'Appointment Rescheduled',
+        `Booking #${booking.bookingNumber} has been rescheduled to ${newDate} at ${newSlot.startTime}.`,
+        'BOOKING_UPDATED',
+        booking._id.toString()
+      );
+    }
+
+    return res.json({
+      success: true,
+      message: 'Appointment rescheduled successfully.',
+      booking,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Get Authoritative Server-Side Pricing Quote & Schedule
+ */
+export const getPricingQuote = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const {
+      serviceId,
+      serviceCategoryId,
+      plan: planInput = 'SINGLE',
+      startDate = new Date().toISOString().slice(0, 10),
+      durationWeeks,
+      daysOfWeek,
+      frequency,
+      scheduledVisitsCount: visitsInput,
+      couponCode,
+    } = { ...req.query, ...req.body };
+
+    let categoryIdentifier = serviceCategoryId || '';
+    let basePrice = 450;
+    let targetServiceDoc: any = null;
+
+    if (serviceId) {
+      targetServiceDoc = await Service.findById(serviceId).populate('categoryId');
+      if (targetServiceDoc) {
+        basePrice = targetServiceDoc.basePrice;
+        categoryIdentifier = (targetServiceDoc.categoryId as any)?.slug || (targetServiceDoc.categoryId as any)?.name || categoryIdentifier;
+      }
+    } else if (serviceCategoryId) {
+      const cat = await ServiceCategory.findById(serviceCategoryId);
+      if (cat) {
+        categoryIdentifier = cat.slug || cat.name;
+        if (cat.slug.includes('physio')) basePrice = 450;
+        else if (cat.slug.includes('occupat')) basePrice = 550;
+        else if (cat.slug.includes('elder')) basePrice = 1100;
+        else if (cat.slug.includes('lab')) basePrice = 1000;
+      }
+    }
+
+    const resolvedPlan = resolveBookingPlan(planInput);
+
+    let finalDates: string[] = [];
+    if (Array.isArray(req.body?.scheduledDates) && req.body.scheduledDates.length > 0) {
+      finalDates = req.body.scheduledDates;
+    } else {
+      const gen = generatePlanSchedule({
+        startDate: String(startDate),
+        plan: resolvedPlan,
+        durationWeeks: Number(durationWeeks) || (resolvedPlan === 'WEEKLY' ? 1 : 4),
+        daysOfWeek,
+        frequency,
+      });
+      finalDates = gen.scheduledDates;
+    }
+
+    const count = visitsInput ? Number(visitsInput) : finalDates.length;
+
+    let categoryConfig: any = undefined;
+    if (targetServiceDoc?.categoryId) {
+      const catCfgDoc = await CategoryPricingConfig.findOne({ categoryId: (targetServiceDoc.categoryId as any)._id || targetServiceDoc.categoryId });
+      if (catCfgDoc) categoryConfig = catCfgDoc.toObject();
+    }
+
+    const quote = calculatePlanPricing({
+      category: categoryIdentifier,
+      basePrice,
+      plan: resolvedPlan,
+      scheduledVisitsCount: count,
+      serviceConfig: targetServiceDoc ? targetServiceDoc.toObject() : undefined,
+      categoryConfig,
+    });
+
+    // Check optional coupon
+    let couponImpact = null;
+    if (couponCode) {
+      const cCode = String(couponCode).trim().toUpperCase();
+      const couponDoc = await Coupon.findOne({ code: cCode, isActive: true });
+      if (couponDoc) {
+        const isNotExpired = !couponDoc.expiryDate || new Date() <= new Date(couponDoc.expiryDate);
+        const isStarted = !couponDoc.startDate || new Date() >= new Date(couponDoc.startDate);
+        const hasUsageLeft = !couponDoc.usageLimit || couponDoc.usedCount < couponDoc.usageLimit;
+        const meetsMinAmount = !couponDoc.minBookingAmount || (quote.totalPlanPrice >= couponDoc.minBookingAmount);
+        const planAllowed = !couponDoc.applicablePlans || couponDoc.applicablePlans.length === 0 || couponDoc.applicablePlans.includes(resolvedPlan as any);
+
+        if (isNotExpired && isStarted && hasUsageLeft && meetsMinAmount && planAllowed) {
+          couponImpact = applyCouponToFinancials({
+            customerPrice: quote.totalPlanPrice,
+            platformCommission: quote.totalPlatformCommission,
+            providerPayout: quote.totalProviderEarnings,
+            coupon: couponDoc,
+          });
+        }
+      }
+    }
+
+    return res.json({
+      success: true,
+      quote: {
+        ...quote,
+        scheduledDates: finalDates,
+        startDate: finalDates[0] || startDate,
+        endDate: finalDates[finalDates.length - 1] || startDate,
+        couponImpact,
+      },
+    });
   } catch (error) {
     next(error);
   }
@@ -1299,18 +2627,43 @@ export const getProviderAnalytics = async (req: AuthRequest, res: Response, next
       paymentMap.set(p.bookingId.toString(), p);
     });
 
+    // Plan Breakdown Tracking
+    const planBreakdown = {
+      SINGLE: { totalBookings: 0, completedVisits: 0, upcomingVisits: 0, totalEarnings: 0, platformCommission: 0 },
+      WEEKLY: { totalBookings: 0, completedVisits: 0, upcomingVisits: 0, totalEarnings: 0, platformCommission: 0 },
+      MONTHLY: { totalBookings: 0, completedVisits: 0, upcomingVisits: 0, totalEarnings: 0, platformCommission: 0 },
+    };
+
+    let totalUpcomingVisits = 0;
+
     // Helper: Calculate gross, platform fee & net earning for a booking
     const getBookingEarningDetails = (b: any) => {
-      const grossAmount = b.pricing?.totalAmount || 0;
+      const plan = resolveBookingPlan(b.bookingPlan || b.planType || b.pricingRules?.plan || 'SINGLE');
+      const perVisitGross = b.pricing?.perVisitPrice || b.pricingRules?.customerPricePerVisit || b.pricing?.totalAmount || 0;
+      const grossAmount = perVisitGross;
       const settlement = settlementMap.get(b._id.toString());
       const payment = paymentMap.get(b._id.toString());
       
-      const platformFee = settlement ? settlement.platformFee : Math.round(grossAmount * 0.2);
-      const netEarning = settlement ? settlement.netEarning : (grossAmount - platformFee);
+      const categorySource = b.serviceCategoryId || b.serviceCategory || b.serviceMode;
+      const commCalc = calculateCommission(categorySource, grossAmount, plan);
+
+      const platformFee = settlement
+        ? (settlement.platformFee ?? settlement.platformCommission ?? commCalc.platformCommission)
+        : (b.pricing?.platformCommission !== undefined && b.pricing?.platformCommission > 0 && !b.isRecurringParent
+            ? b.pricing.platformCommission
+            : commCalc.platformCommission);
+      const netEarning = settlement
+        ? (settlement.netEarning ?? settlement.providerAmount ?? commCalc.providerAmount)
+        : (b.pricing?.providerAmount !== undefined && b.pricing?.providerAmount > 0 && !b.isRecurringParent
+            ? b.pricing.providerAmount
+            : (grossAmount - platformFee));
 
       // Earning eligibility check: Must be COMPLETED or PAID, and paymentStatus must be PAID
       const isEligible = (b.status === BookingStatus.COMPLETED || b.status === BookingStatus.PAID) && 
                          (b.paymentStatus === PaymentStatus.PAID || b.status === BookingStatus.PAID);
+
+      const isUpcoming = [BookingStatus.REQUESTED, BookingStatus.SEARCHING, BookingStatus.PENDING, BookingStatus.ACCEPTED, BookingStatus.IN_PROGRESS].includes(b.status as any);
+      const isCancelled = b.status === BookingStatus.CANCELLED || b.status === BookingStatus.REJECTED || b.status === BookingStatus.NO_SHOW;
 
       const isCash = settlement
         ? (settlement.paymentMethod === 'CASH' || settlement.paymentMethod === 'CASH_OFFLINE' || (settlement.platformSettlementStatus && settlement.platformSettlementStatus !== 'NOT_APPLICABLE'))
@@ -1322,9 +2675,20 @@ export const getProviderAnalytics = async (req: AuthRequest, res: Response, next
 
       return {
         grossAmount,
+        perVisitGross,
         platformFee,
+        platformCommission: platformFee,
         netEarning: isEligible ? netEarning : 0,
+        providerAmount: isEligible ? netEarning : 0,
+        providerEarningApplicable: netEarning,
+        commissionType: commCalc.commissionType,
+        commissionRate: commCalc.commissionRate,
+        commissionFixedAmount: commCalc.commissionFixedAmount,
+        categoryName: commCalc.categoryName,
+        plan,
         isEligible,
+        isUpcoming,
+        isCancelled,
         isCash,
         cashCollected,
         platformPayable,
@@ -1352,11 +2716,27 @@ export const getProviderAnalytics = async (req: AuthRequest, res: Response, next
     let cashBookingsCount = 0;
 
     bookings.forEach((b: any) => {
-      const { netEarning, isEligible, isCash, cashCollected, platformPayable, platformStatus } = getBookingEarningDetails(b);
+      const { netEarning, isEligible, isUpcoming, isCash, cashCollected, platformPayable, platformStatus, plan, platformFee } = getBookingEarningDetails(b);
       const bDate = b.bookingDate;
 
       const isCompleted = b.status === BookingStatus.COMPLETED || b.status === BookingStatus.PAID;
       const isCancelled = b.status === BookingStatus.CANCELLED || b.status === BookingStatus.REJECTED;
+
+      // Track by plan
+      if (planBreakdown[plan]) {
+        planBreakdown[plan].totalBookings++;
+        if (isCompleted && isEligible) {
+          planBreakdown[plan].completedVisits++;
+          planBreakdown[plan].totalEarnings += netEarning;
+          planBreakdown[plan].platformCommission += platformFee;
+        } else if (isUpcoming) {
+          planBreakdown[plan].upcomingVisits++;
+        }
+      }
+
+      if (isUpcoming) {
+        totalUpcomingVisits++;
+      }
 
       if (isCompleted && isEligible) {
         completedBookingsCount++;
@@ -1440,6 +2820,7 @@ export const getProviderAnalytics = async (req: AuthRequest, res: Response, next
 
     let rangeTotalBookings = filteredBookings.length;
     let rangeCompletedBookings = 0;
+    let rangeUpcomingBookings = 0;
     let rangeCancelledBookings = 0;
     let rangeTotalEarnings = 0;
     let rangeTotalGross = 0;
@@ -1448,12 +2829,27 @@ export const getProviderAnalytics = async (req: AuthRequest, res: Response, next
     let rangePlatformFeeDue = 0;
 
     const filteredBookingsDetails = filteredBookings.map((b: any) => {
-      const { grossAmount, platformFee, netEarning, isEligible, isCash, cashCollected, platformPayable, platformStatus } = getBookingEarningDetails(b);
+      const {
+        grossAmount,
+        perVisitGross,
+        platformFee,
+        netEarning,
+        providerEarningApplicable,
+        isEligible,
+        isUpcoming,
+        isCancelled: wasCancelled,
+        isCash,
+        cashCollected,
+        platformPayable,
+        platformStatus,
+        plan,
+      } = getBookingEarningDetails(b);
 
-      const isCompleted = b.status === BookingStatus.COMPLETED || b.status === BookingStatus.PAID;
-      const isCancelled = b.status === BookingStatus.CANCELLED || b.status === BookingStatus.REJECTED;
+      const isCompleted = (b.status === BookingStatus.COMPLETED || b.status === BookingStatus.PAID) && isEligible;
+      const isCancelled = b.status === BookingStatus.CANCELLED || b.status === BookingStatus.REJECTED || b.status === BookingStatus.NO_SHOW;
+      const outstandingPayment = (b.status === BookingStatus.COMPLETED || b.status === BookingStatus.PAYMENT_PENDING) && b.paymentStatus !== PaymentStatus.PAID;
 
-      if (isCompleted && isEligible) {
+      if (isCompleted) {
         rangeCompletedBookings++;
         rangeTotalEarnings += netEarning;
         rangeTotalGross += grossAmount;
@@ -1464,6 +2860,8 @@ export const getProviderAnalytics = async (req: AuthRequest, res: Response, next
             rangePlatformFeeDue += platformPayable;
           }
         }
+      } else if (isUpcoming) {
+        rangeUpcomingBookings++;
       }
       if (isCancelled) {
         rangeCancelledBookings++;
@@ -1485,10 +2883,21 @@ export const getProviderAnalytics = async (req: AuthRequest, res: Response, next
         timeSlot: b.timeSlot,
         status: b.status,
         paymentStatus: b.paymentStatus || 'PENDING',
+        bookingPlan: plan,
+        planType: plan,
+        isRecurringParent: Boolean(b.isRecurringParent),
+        parentBookingId: b.parentBookingId,
         grossAmount,
+        customerAmountPerVisit: perVisitGross,
         platformFee,
+        commissionPerVisit: platformFee,
         netEarning: isEligible ? netEarning : 0,
+        providerEarningsPerVisit: isEligible ? netEarning : providerEarningApplicable,
         isEligible,
+        isCompleted,
+        isUpcoming,
+        isCancelled,
+        outstandingPayment,
         isCash,
         cashCollected,
         platformPayableAmount: platformPayable,
@@ -1557,6 +2966,9 @@ export const getProviderAnalytics = async (req: AuthRequest, res: Response, next
       });
     }
 
+    // Retrieve authoritative cash settlement status for provider summary
+    const statusSummary = await calculateProviderSettlementStatus(userId);
+
     return res.json({
       success: true,
       summary: {
@@ -1570,18 +2982,29 @@ export const getProviderAnalytics = async (req: AuthRequest, res: Response, next
         thisMonthBookings,
         completedBookingsCount,
         cancelledBookingsCount,
-        totalCashCollected,
-        totalPlatformAmountDue,
-        platformAmountDue: totalPlatformAmountDue,
+        totalCashCollected: statusSummary.totalCashCollected || totalCashCollected,
+        totalPlatformAmountDue: statusSummary.totalPlatformDue,
+        platformAmountDue: statusSummary.totalPlatformDue,
         totalPlatformAmountPaid,
         cashBookingsCount,
+        overdueAmount: statusSummary.overdueAmount,
+        overdueCount: statusSummary.overdueCount,
+        earliestDeadline: statusSummary.earliestDeadline,
+        totalUpcomingVisits,
+        planBreakdown,
+        remainingSeconds: statusSummary.remainingSeconds,
+        isRestricted: statusSummary.isRestricted,
+        paymentStatus: statusSummary.paymentStatus,
+        restrictionReason: statusSummary.restrictionReason,
       },
+      planBreakdown,
       filteredAnalytics: {
         filterLabel,
         filterStart,
         filterEnd,
         totalBookings: rangeTotalBookings,
         completedBookings: rangeCompletedBookings,
+        upcomingBookings: rangeUpcomingBookings,
         cancelledBookings: rangeCancelledBookings,
         totalEarnings: rangeTotalEarnings,
         totalGross: rangeTotalGross,
@@ -1594,11 +3017,286 @@ export const getProviderAnalytics = async (req: AuthRequest, res: Response, next
       monthlyBreakdown,
       todayEarnings,
       completedCount: rangeCompletedBookings || completedBookingsCount,
-      platformAmountDue: totalPlatformAmountDue,
-      totalPlatformAmountDue,
+      upcomingCount: rangeUpcomingBookings || totalUpcomingVisits,
+      platformAmountDue: statusSummary.totalPlatformDue,
+      totalPlatformAmountDue: statusSummary.totalPlatformDue,
+      overdueAmount: statusSummary.overdueAmount,
+      isRestricted: statusSummary.isRestricted,
+      restrictionReason: statusSummary.restrictionReason,
+      earliestDeadline: statusSummary.earliestDeadline,
+      remainingSeconds: statusSummary.remainingSeconds,
+      paymentStatus: statusSummary.paymentStatus,
       totalEarnings,
     });
   } catch (error) {
     next(error);
   }
 };
+
+/**
+ * GET /api/v1/bookings/:id/contact
+ * Securely shares contact & profile details (phone number, name, photo, CarePulse ID)
+ * Strictly accessible ONLY by customer & provider of this booking, and ONLY when ACCEPTED or IN_PROGRESS.
+ */
+export const getBookingContact = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const { id } = req.params;
+    const userId = req.user!.id;
+    const userRole = req.user!.role;
+
+    const booking = await Booking.findById(id);
+    if (!booking) {
+      return res.status(404).json({ success: false, message: 'Booking not found' });
+    }
+
+    const isCustomer = booking.customerId.toString() === userId;
+    const isProvider = Boolean(booking.providerId && booking.providerId.toString() === userId);
+    const isAdmin = userRole === UserRole.ADMIN;
+
+    if (!isCustomer && !isProvider && !isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied: You are not authorized to view contact details for this booking.',
+      });
+    }
+
+    // Contact sharing is strictly permitted ONLY during ACCEPTED or IN_PROGRESS
+    const isContactActive = [BookingStatus.ACCEPTED, BookingStatus.IN_PROGRESS].includes(
+      booking.status as BookingStatus
+    );
+
+    if (!isContactActive && !isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: `Contact details are not accessible for booking status: '${booking.status}'. Contact is only shared when booking is ACCEPTED or IN_PROGRESS.`,
+      });
+    }
+
+    if (isCustomer || (isAdmin && req.query.target === 'provider')) {
+      // Customer viewing Provider's contact
+      if (!booking.providerId) {
+        return res.status(404).json({ success: false, message: 'No provider assigned to this booking yet.' });
+      }
+
+      const provUser = await User.findById(booking.providerId).select('phone carePulseId email');
+      const provProf = await ProviderProfile.findOne({ userId: booking.providerId });
+
+      return res.json({
+        success: true,
+        bookingId: booking._id,
+        status: booking.status,
+        contact: {
+          role: UserRole.PROVIDER,
+          name: provProf?.fullName || 'Assigned Healthcare Specialist',
+          phone: provUser?.phone || '',
+          photo: provProf?.photo || null,
+          carePulseId: provUser?.carePulseId || booking.providerCarePulseId || 'CP-PRV',
+          qualification: provProf?.qualification || 'Specialist',
+          experienceYears: provProf?.experienceYears || 0,
+          rating: provProf?.rating || 4.9,
+          reviewCount: provProf?.reviewCount || 0,
+        },
+      });
+    } else {
+      // Provider viewing Customer's contact
+      const custUser = await User.findById(booking.customerId).select('phone carePulseId email');
+      const custProf = await CustomerProfile.findOne({ userId: booking.customerId });
+
+      return res.json({
+        success: true,
+        bookingId: booking._id,
+        status: booking.status,
+        contact: {
+          role: UserRole.CUSTOMER,
+          name: custProf?.fullName || booking.customerDetails?.name || 'Customer',
+          phone: custUser?.phone || booking.customerDetails?.phone || '',
+          photo: null,
+          carePulseId: custUser?.carePulseId || booking.customerCarePulseId || 'CP-CUS',
+          address: booking.serviceAddress,
+        },
+      });
+    }
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/v1/bookings/:id/location
+ * Updates live GPS coordinates for provider or customer.
+ * Recalculates live distance and broadcasts through Socket.IO.
+ */
+export const updateBookingLocation = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const { id } = req.params;
+    const { latitude, longitude, accuracy, heading, speed } = req.body;
+    const userId = req.user!.id;
+    const userRole = req.user!.role;
+
+    const lat = Number(latitude);
+    const lng = Number(longitude);
+
+    if (!isValidCoordinate(lat, lng)) {
+      return res.status(400).json({ success: false, message: 'Invalid GPS coordinates provided' });
+    }
+
+    const booking = await Booking.findById(id);
+    if (!booking) {
+      return res.status(404).json({ success: false, message: 'Booking not found' });
+    }
+
+    const isCustomer = booking.customerId.toString() === userId;
+    const isProvider = Boolean(booking.providerId && booking.providerId.toString() === userId);
+    const isAdmin = userRole === UserRole.ADMIN;
+
+    if (!isCustomer && !isProvider && !isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied: You are not authorized for this booking location update.',
+      });
+    }
+
+    // Live tracking is strictly active ONLY during ACCEPTED or IN_PROGRESS
+    if (![BookingStatus.ACCEPTED, BookingStatus.IN_PROGRESS].includes(booking.status as BookingStatus) && !isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: `Live location sharing is not allowed for booking status: '${booking.status}'.`,
+      });
+    }
+
+    const now = new Date();
+    const coordObj = {
+      latitude: lat,
+      longitude: lng,
+      accuracy: accuracy ? Number(accuracy) : undefined,
+      heading: heading ? Number(heading) : undefined,
+      speed: speed ? Number(speed) : undefined,
+      updatedAt: now,
+    };
+
+    if (!booking.liveTracking) {
+      booking.liveTracking = { isSharingActive: true };
+    }
+    booking.liveTracking.isSharingActive = true;
+    booking.liveTracking.lastActiveAt = now;
+
+    let distanceMeters = 0;
+
+    if (isProvider) {
+      booking.liveTracking.providerLocation = coordObj;
+      const targetLat = booking.liveTracking.customerLocation?.latitude ?? booking.serviceAddress?.latitude;
+      const targetLng = booking.liveTracking.customerLocation?.longitude ?? booking.serviceAddress?.longitude;
+      if (targetLat !== undefined && targetLng !== undefined) {
+        distanceMeters = calculateDistanceMeters(lat, lng, targetLat, targetLng);
+        booking.liveTracking.distanceMeters = distanceMeters;
+        booking.liveTracking.distanceFormatted = formatDistance(distanceMeters);
+      }
+    } else if (isCustomer) {
+      booking.liveTracking.customerLocation = coordObj;
+      const targetLat = booking.liveTracking.providerLocation?.latitude;
+      const targetLng = booking.liveTracking.providerLocation?.longitude;
+      if (targetLat !== undefined && targetLng !== undefined) {
+        distanceMeters = calculateDistanceMeters(lat, lng, targetLat, targetLng);
+        booking.liveTracking.distanceMeters = distanceMeters;
+        booking.liveTracking.distanceFormatted = formatDistance(distanceMeters);
+      }
+    }
+
+    await booking.save();
+
+    const distanceFormatted = booking.liveTracking.distanceFormatted || formatDistance(distanceMeters);
+
+    // Broadcast update to Socket.IO room if initialized
+    const io = (await import('../services/socketService')).getSocketIO();
+    if (io) {
+      io.to(`booking:${id}`).emit('location:update', {
+        bookingId: id,
+        userId,
+        role: userRole,
+        latitude: lat,
+        longitude: lng,
+        accuracy,
+        heading,
+        speed,
+        distanceMeters,
+        distanceFormatted,
+        timestamp: now.toISOString(),
+      });
+    }
+
+    return res.json({
+      success: true,
+      distanceMeters,
+      distanceFormatted,
+      liveTracking: booking.liveTracking,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/v1/bookings/:id/live-location
+ * Retrieves latest live GPS coordinates of the other participant and calculated distance.
+ */
+export const getBookingLiveLocation = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const { id } = req.params;
+    const userId = req.user!.id;
+    const userRole = req.user!.role;
+
+    const booking = await Booking.findById(id);
+    if (!booking) {
+      return res.status(404).json({ success: false, message: 'Booking not found' });
+    }
+
+    const isCustomer = booking.customerId.toString() === userId;
+    const isProvider = Boolean(booking.providerId && booking.providerId.toString() === userId);
+    const isAdmin = userRole === UserRole.ADMIN;
+
+    if (!isCustomer && !isProvider && !isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied: You are not authorized for this booking live location.',
+      });
+    }
+
+    const isTrackingActive = [BookingStatus.ACCEPTED, BookingStatus.IN_PROGRESS].includes(
+      booking.status as BookingStatus
+    );
+
+    if (!isTrackingActive && !isAdmin) {
+      return res.status(403).json({
+        success: false,
+        isSharingActive: false,
+        message: `Live location is not accessible for booking status: '${booking.status}'.`,
+      });
+    }
+
+    const tracking = booking.liveTracking;
+    const otherRole = isCustomer ? UserRole.PROVIDER : UserRole.CUSTOMER;
+    const otherLocation = isCustomer ? tracking?.providerLocation : tracking?.customerLocation;
+    const myLocation = isCustomer ? tracking?.customerLocation : tracking?.providerLocation;
+
+    const lastUpdate = otherLocation?.updatedAt || tracking?.lastActiveAt;
+    const isStale = lastUpdate ? isLocationStale(lastUpdate, 120) : true;
+
+    return res.json({
+      success: true,
+      bookingId: booking._id,
+      status: booking.status,
+      isSharingActive: tracking?.isSharingActive ?? true,
+      otherRole,
+      otherLocation: otherLocation || null,
+      myLocation: myLocation || null,
+      destinationAddress: booking.serviceAddress || null,
+      distanceMeters: tracking?.distanceMeters ?? null,
+      distanceFormatted: tracking?.distanceFormatted ?? null,
+      isStale,
+      lastActiveAt: lastUpdate || null,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+

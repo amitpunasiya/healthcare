@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import adminApi from '../api/adminClient';
-import { Activity, Lock, Mail, AlertCircle } from 'lucide-react';
+import { Lock, Mail, AlertCircle } from 'lucide-react';
+import { VitlojasLogo } from '../components/VitlojasLogo';
 
 interface AdminLoginPageProps {
   onLoginSuccess: (token: string, user: any) => void;
 }
 
 export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onLoginSuccess }) => {
-  const [email, setEmail] = useState('admin@healthcare.com');
+  const [email, setEmail] = useState('admin@vitlojas.com');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -62,20 +63,11 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onLoginSuccess }
       }}>
         {/* Header */}
         <div style={{ textAlign: 'center', marginBottom: '2rem' }}>
-          <div style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: '56px',
-            height: '56px',
-            borderRadius: '12px',
-            backgroundColor: '#0284c7',
-            marginBottom: '1rem'
-          }}>
-            <Activity size={32} color="white" />
+          <div style={{ display: 'inline-block', marginBottom: '1.25rem' }}>
+            <VitlojasLogo size="lg" theme="dark" variant="icon" />
           </div>
-          <h1 style={{ color: 'white', fontSize: '1.5rem', fontWeight: 800, margin: 0 }}>
-            CarePulse Admin
+          <h1 style={{ color: 'white', fontSize: '1.65rem', fontWeight: 900, margin: 0, letterSpacing: '-0.01em' }}>
+            Vit<span style={{ color: '#EFF76E' }}>lojas</span> <span style={{ color: '#94a3b8', fontWeight: 600 }}>Admin</span>
           </h1>
           <p style={{ color: '#94a3b8', fontSize: '0.875rem', marginTop: '0.5rem' }}>
             System Command Center Authentication
@@ -114,7 +106,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onLoginSuccess }
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@healthcare.com"
+                placeholder="admin@vitlojas.com"
                 style={{
                   width: '100%',
                   padding: '0.75rem 0.75rem 0.75rem 2.5rem',
@@ -161,15 +153,16 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onLoginSuccess }
             style={{
               width: '100%',
               padding: '0.85rem',
-              backgroundColor: '#0284c7',
-              color: 'white',
+              backgroundColor: '#EFF76E',
+              color: '#0f172a',
               border: 'none',
               borderRadius: '8px',
-              fontWeight: 700,
+              fontWeight: 800,
               fontSize: '0.95rem',
               cursor: loading ? 'not-allowed' : 'pointer',
               opacity: loading ? 0.7 : 1,
-              transition: 'all 0.2s ease'
+              transition: 'all 0.2s ease',
+              boxShadow: '0 4px 14px rgba(239, 247, 110, 0.3)'
             }}
           >
             {loading ? 'Authenticating...' : 'Sign In to Admin Portal'}

@@ -1,9 +1,8 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  FlatList,
   TouchableOpacity,
   RefreshControl,
   ActivityIndicator,
@@ -12,16 +11,23 @@ import {
   TextInput,
   Linking,
   ScrollView,
+  Switch,
+  Image,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../../context/AuthContext';
 import { Colors } from '../../theme/colors';
-import api from '../../api/client';
+import api, { getApiBaseUrl } from '../../api/client';
 import { Booking } from '../../types';
 import { Ionicons } from '@expo/vector-icons';
+import { ProviderHeader } from '../../components/provider/ProviderHeader';
+import { SlideToComplete } from '../../components/provider/SlideToComplete';
+import { LiveTrackingMap } from '../../components/common/LiveTrackingMap';
+import { useLiveLocationTracking } from '../../hooks/useLiveLocationTracking';
 
 export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { user, refreshUser } = useAuth();
+  const { user, token, refreshUser } = useAuth();
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [analytics, setAnalytics] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -31,34 +37,175 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
   );
   const [rejectionReason, setRejectionReason] = useState<string | null>(null);
 
-  // Modals state
+  // Active Ongoing Booking (Persistence until PAID or CANCELLED)
+  const [activeBooking, setActiveBooking] = useState<any | null>(null);
+
+  const liveTracking = useLiveLocationTracking({
+    bookingId: activeBooking?._id || '',
+    userRole: 'PROVIDER',
+    initialStatus: activeBooking?.status || '',
+    enabled: Boolean(activeBooking && ['ACCEPTED', 'IN_PROGRESS'].includes(activeBooking.status)),
+  });
+
+  // Ready to Work Availability State
+  const [isAvailable, setIsAvailable] = useState<boolean>(false);
+  const [availabilityUpdating, setAvailabilityUpdating] = useState<boolean>(false);
+  const [availabilityFeedback, setAvailabilityFeedback] = useState<string | null>(null);
+
+  // Instant Popup Alert System for New Requests
+  const notifiedRequestIdsRef = useRef<Set<string>>(new Set());
+  const [popupQueue, setPopupQueue] = useState<Booking[]>([]);
+  const [activePopupRequest, setActivePopupRequest] = useState<Booking | null>(null);
+  const [acceptingId, setAcceptingId] = useState<string | null>(null);
+  const [rejectingId, setRejectingId] = useState<string | null>(null);
+
+  // Helper Modals
   const [otpModalVisible, setOtpModalVisible] = useState(false);
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
   const [otpCode, setOtpCode] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
-
-  // Interactive Click Modals
   const [payDueModalVisible, setPayDueModalVisible] = useState(false);
-  const [earningsModalVisible, setEarningsModalVisible] = useState(false);
   const [selectedDetailBooking, setSelectedDetailBooking] = useState<any | null>(null);
   const [customTxnRef, setCustomTxnRef] = useState('');
 
-  const loadProviderData = async () => {
+  // Address & Google Maps Helpers
+  const getFullAddressLines = (addr?: any) => {
+    if (!addr) return { houseBuilding: '', streetArea: '', landmark: '', cityStatePin: 'Address not specified', fullAddress: 'Indore' };
+    if (typeof addr === 'string') {
+      return { houseBuilding: '', streetArea: addr, landmark: '', cityStatePin: '', fullAddress: addr };
+    }
+    const houseBuilding = [addr.houseNumber, addr.flatNumber, addr.buildingName].filter(Boolean).join(', ');
+    const streetArea = [addr.street, addr.area, addr.addressLine1, addr.addressLine2]
+      .filter(Boolean)
+      .filter((v: any, i: any, a: any) => a.indexOf(v) === i)
+      .join(', ');
+    const landmark = addr.landmark ? `Landmark: ${addr.landmark}` : '';
+    const cityStatePin = [addr.city, addr.state, addr.pincode].filter(Boolean).join(' - ') || addr.city || '';
+    const fullAddress = [houseBuilding, streetArea, landmark, cityStatePin].filter(Boolean).join(', ') || addr.city || 'Indore';
+    return { houseBuilding, streetArea, landmark, cityStatePin, fullAddress };
+  };
+
+  const openGoogleMaps = (addr?: any) => {
+    if (!addr) {
+      Alert.alert('Unavailable', 'Address not found.');
+      return;
+    }
+    const lat = addr.latitude;
+    const lng = addr.longitude;
+    if (lat && lng) {
+      Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`);
+      return;
+    }
+    const fullText = [
+      addr.houseNumber,
+      addr.flatNumber,
+      addr.buildingName,
+      addr.street,
+      addr.area,
+      addr.addressLine1,
+      addr.landmark,
+      addr.city,
+      addr.state,
+      addr.pincode,
+    ].filter(Boolean).join(', ') || addr.addressLine1 || addr.city || '';
+
+    if (!fullText) {
+      Alert.alert('Unavailable', 'Address coordinates and text not found.');
+      return;
+    }
+    Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(fullText)}`);
+  };
+
+  // Restore cached availability on mount
+  useEffect(() => {
+    const restoreCachedAvailability = async () => {
+      if (user?.id) {
+        try {
+          const cached = await AsyncStorage.getItem(`@carepulse_provider_availability_${user.id}`);
+          if (cached !== null) {
+            setIsAvailable(cached === 'true');
+          }
+        } catch (e) {
+          console.log('Failed to restore cached availability:', e);
+        }
+      }
+    };
+    restoreCachedAvailability();
+  }, [user?.id]);
+
+  // Main Data Loader
+  const loadProviderData = useCallback(async () => {
     try {
-      const [bRes, aRes] = await Promise.all([
+      const [bRes, aRes, availRes, actRes] = await Promise.all([
         api.get('/bookings/provider'),
-        api.get('/bookings/provider/analytics?range=today'),
+        api.get('/bookings/provider/analytics?range=today').catch(() => ({ data: { success: false } })),
+        api.get('/provider/availability').catch(() => null),
+        api.get('/bookings/active').catch(() => ({ data: { success: false } })),
       ]);
-      if (bRes.data.success) {
-        setBookings(bRes.data.bookings || []);
+
+      let currentAvail = isAvailable;
+      if (availRes?.data?.success && availRes.data.isAvailable !== undefined) {
+        currentAvail = Boolean(availRes.data.isAvailable);
+        setIsAvailable(currentAvail);
+        if (user?.id) {
+          AsyncStorage.setItem(`@carepulse_provider_availability_${user.id}`, String(currentAvail));
+        }
+      }
+
+      if (actRes?.data?.success && actRes.data.hasActive && actRes.data.booking) {
+        setActiveBooking(actRes.data.booking);
+      } else {
+        setActiveBooking(null);
+      }
+
+      if (bRes.data?.success) {
+        const fetchedBookings: Booking[] = bRes.data.bookings || [];
+        setBookings(fetchedBookings);
+
+        // If actRes didn't return an active booking, check if fetchedBookings has one
+        if (!actRes?.data?.hasActive) {
+          const found = fetchedBookings.find((b: any) =>
+            ['ACCEPTED', 'IN_PROGRESS', 'PAYMENT_PENDING'].includes(b.status) ||
+            (b.status === 'COMPLETED' && b.paymentStatus !== 'PAID')
+          );
+          if (found) {
+            setActiveBooking(found);
+          }
+        }
+
         if (bRes.data.verificationStatus) {
           setVerificationStatus(bRes.data.verificationStatus);
         }
         if (bRes.data.rejectionReason) {
           setRejectionReason(bRes.data.rejectionReason);
         }
+
+        // Detect new actionable incoming requests for Popup Alert
+        const incomingRequests = fetchedBookings.filter(
+          (b: any) => b.status === 'REQUESTED' || b.status === 'SEARCHING' || b.status === 'PENDING'
+        );
+
+        if (currentAvail) {
+          const unhandled = incomingRequests.filter(
+            (b: any) => !notifiedRequestIdsRef.current.has(b._id)
+          );
+
+          if (unhandled.length > 0) {
+            unhandled.forEach((b: any) => notifiedRequestIdsRef.current.add(b._id));
+            setPopupQueue((prevQueue) => {
+              const existingIds = new Set(prevQueue.map((q) => q._id));
+              const freshItems = unhandled.filter((b) => !existingIds.has(b._id));
+              return [...prevQueue, ...freshItems];
+            });
+          }
+        } else {
+          // If Ready to Work is OFF, clear popup & queue
+          setActivePopupRequest(null);
+          setPopupQueue([]);
+        }
       }
-      if (aRes.data.success) {
+
+      if (aRes?.data?.success) {
         setAnalytics(aRes.data);
       }
     } catch (err) {
@@ -67,7 +214,78 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
       setLoading(false);
       setRefreshing(false);
     }
+  }, [isAvailable, user?.id]);
+
+  // Revalidate whenever Provider Home screen is focused or mounts
+  useFocusEffect(
+    useCallback(() => {
+      loadProviderData();
+      const interval = setInterval(async () => {
+        try {
+          const act = await api.get('/bookings/active');
+          if (act.data?.success) {
+            if (act.data.hasActive && act.data.booking) {
+              setActiveBooking(act.data.booking);
+            } else {
+              setActiveBooking(null);
+            }
+          }
+        } catch (e) {}
+      }, 5000);
+      return () => clearInterval(interval);
+    }, [loadProviderData])
+  );
+
+  // Dedicated Start OTP Verification (Commences Service)
+  const handleVerifyOtpAndStart = async () => {
+    const bId = selectedBookingId || activeBooking?._id;
+    if (!bId) return;
+    if (!otpCode.trim() || otpCode.trim().length !== 4) {
+      Alert.alert('Invalid OTP', 'Please enter the 4-digit start OTP provided by the patient.');
+      return;
+    }
+    setActionLoading(true);
+    try {
+      const res = await api.patch(`/bookings/${bId}/start`, { otp: otpCode.trim() });
+      if (res.data?.success) {
+        Alert.alert('Service Started', 'Service session started! You can now commence treatment.');
+        setOtpModalVisible(false);
+        setOtpCode('');
+        setSelectedBookingId(null);
+        await loadProviderData();
+      } else {
+        throw new Error(res.data?.message || 'Failed to start service');
+      }
+    } catch (err: any) {
+      Alert.alert('Verification Failed', err.response?.data?.message || err.message || 'Incorrect OTP code');
+    } finally {
+      setActionLoading(false);
+    }
   };
+
+  // Sequentially serve next popup request from queue
+  useEffect(() => {
+    if (!activePopupRequest && popupQueue.length > 0 && isAvailable) {
+      const [nextReq, ...remaining] = popupQueue;
+      setActivePopupRequest(nextReq);
+      setPopupQueue(remaining);
+    }
+  }, [activePopupRequest, popupQueue, isAvailable]);
+
+  // Polling mechanism every 8 seconds for real-time background request detection
+  useEffect(() => {
+    loadProviderData();
+    const interval = setInterval(() => {
+      loadProviderData();
+    }, 8000);
+    return () => clearInterval(interval);
+  }, [loadProviderData]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadProviderData();
+    }, [loadProviderData])
+  );
 
   useEffect(() => {
     if (user?.verificationStatus) {
@@ -75,111 +293,142 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
     }
   }, [user?.verificationStatus]);
 
-  useFocusEffect(
-    useCallback(() => {
-      loadProviderData();
-    }, [])
-  );
-
-  useEffect(() => {
+  const onRefresh = () => {
+    setRefreshing(true);
     loadProviderData();
-    const interval = setInterval(loadProviderData, 15000);
-    return () => clearInterval(interval);
-  }, []);
+  };
 
-  const handleAccept = async (id: string) => {
-    setActionLoading(true);
+  // Toggle Ready to Work Availability
+  const handleToggleAvailability = async (newVal: boolean) => {
+    setAvailabilityUpdating(true);
+    const prevVal = isAvailable;
+    setIsAvailable(newVal);
+
+    try {
+      const res = await api.patch('/provider/availability', { isAvailable: newVal });
+      if (res.data?.success) {
+        const confirmedVal = res.data.isAvailable ?? newVal;
+        setIsAvailable(confirmedVal);
+        if (user?.id) {
+          await AsyncStorage.setItem(
+            `@carepulse_provider_availability_${user.id}`,
+            String(confirmedVal)
+          );
+        }
+        if (!confirmedVal) {
+          // Dismiss popup if switched off
+          setActivePopupRequest(null);
+          setPopupQueue([]);
+        }
+        const msg = confirmedVal
+          ? 'You are now ready to receive new bookings.'
+          : 'You are now offline. No new requests will be sent.';
+        setAvailabilityFeedback(msg);
+        setTimeout(() => setAvailabilityFeedback(null), 3500);
+        await loadProviderData();
+      } else {
+        throw new Error(res.data?.message || 'Unable to update availability');
+      }
+    } catch (err: any) {
+      setIsAvailable(prevVal);
+      Alert.alert(
+        'Availability Error',
+        err.response?.data?.message || 'Unable to update availability. Please try again.'
+      );
+    } finally {
+      setAvailabilityUpdating(false);
+    }
+  };
+
+  // Accept Booking Request (from Popup or from Screen Card)
+  const handleAcceptRequest = async (booking: any, fromPopup = false) => {
+    const id = booking._id;
+    setAcceptingId(id);
+
     try {
       const res = await api.patch(`/bookings/${id}/accept`);
-      if (res.data.success) {
-        Alert.alert('Visit Accepted', 'You have accepted this home visit assignment.');
-        loadProviderData();
+      if (res.data?.success) {
+        if (fromPopup) {
+          setActivePopupRequest(null);
+        }
+        setBookings((prev) =>
+          prev.map((b) => (b._id === id ? { ...b, status: 'ACCEPTED' } : b))
+        );
+        Alert.alert('Visit Accepted! 🎉', 'You have accepted this home visit assignment.');
+        await loadProviderData();
+      } else {
+        Alert.alert('Action Failed', res.data?.message || 'Could not accept booking');
       }
     } catch (err: any) {
-      Alert.alert('Action Failed', err.response?.data?.message || 'Could not accept booking');
+      Alert.alert(
+        'Accept Failed',
+        err.response?.data?.message || 'Could not accept booking request'
+      );
     } finally {
-      setActionLoading(false);
+      setAcceptingId(null);
     }
   };
 
-  const handleReject = async (id: string) => {
-    Alert.alert('Decline Request', 'Are you sure you want to decline this home visit request?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Decline',
-        style: 'destructive',
-        onPress: async () => {
-          setActionLoading(true);
-          try {
-            const res = await api.patch(`/bookings/${id}/reject`, {
-              rejectionReason: 'Provider unavailable at requested time',
-            });
-            if (res.data.success) {
-              // Immediately remove from list so it disappears instantly
-              setBookings((prev) => prev.filter((b) => b._id !== id));
-              loadProviderData();
+  // Reject Booking Request (with confirmation)
+  const handleRejectRequest = (booking: any, fromPopup = false) => {
+    const id = booking._id;
+    Alert.alert(
+      'Decline Booking Request?',
+      'Are you sure you want to decline this home visit request?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Decline',
+          style: 'destructive',
+          onPress: async () => {
+            setRejectingId(id);
+            try {
+              const res = await api.patch(`/bookings/${id}/reject`, {
+                rejectionReason: 'Provider unavailable at requested time',
+              });
+              if (res.data?.success) {
+                if (fromPopup) {
+                  setActivePopupRequest(null);
+                }
+                setBookings((prev) => prev.filter((b) => b._id !== id));
+                await loadProviderData();
+              }
+            } catch (err: any) {
+              Alert.alert('Decline Failed', err.response?.data?.message || 'Could not decline booking');
+            } finally {
+              setRejectingId(null);
             }
-          } catch (err: any) {
-            Alert.alert('Failed', err.response?.data?.message || 'Could not decline booking');
-          } finally {
-            setActionLoading(false);
-          }
+          },
         },
-      },
-    ]);
+      ]
+    );
   };
 
-  const openOtpModal = (id: string) => {
-    setSelectedBookingId(id);
-    setOtpCode('');
-    setOtpModalVisible(true);
-  };
 
-  const handleVerifyOtpAndStart = async () => {
-    if (!otpCode.trim() || otpCode.length < 4) {
-      Alert.alert('Invalid Code', 'Please enter the 6-digit start OTP provided by patient.');
-      return;
-    }
+  // Confirm Platform Due Payment
+  const handleConfirmPayDue = async () => {
     setActionLoading(true);
     try {
-      const res = await api.patch(`/bookings/${selectedBookingId}/start`, {
-        otp: otpCode.trim(),
+      const ref = customTxnRef.trim() || `UPI-CASH-${Date.now()}`;
+      const res = await api.post('/settlements/pay-platform-fee', {
+        txnReference: ref,
       });
-      if (res.data.success) {
-        Alert.alert('Visit Started! ⏱️', 'The session is now IN PROGRESS.');
-        setOtpModalVisible(false);
+      if (res.data?.success) {
+        Alert.alert('Payment Successful! 🎉', res.data.message || 'Platform fee cleared.');
+        setPayDueModalVisible(false);
+        setCustomTxnRef('');
         loadProviderData();
+      } else {
+        Alert.alert('Payment Error', res.data?.message || 'Could not process platform fee payment.');
       }
     } catch (err: any) {
-      Alert.alert('Verification Failed', err.response?.data?.message || 'Invalid start OTP');
+      Alert.alert('Payment Failed', err.response?.data?.message || 'Failed to pay platform fee.');
     } finally {
       setActionLoading(false);
     }
   };
 
-  const handleComplete = async (id: string) => {
-    Alert.alert('Complete Visit', 'Confirm that the healthcare service was completed?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Yes, Complete',
-        onPress: async () => {
-          setActionLoading(true);
-          try {
-            const res = await api.patch(`/bookings/${id}/complete`);
-            if (res.data.success) {
-              Alert.alert('Visit Completed! ✅', 'Earnings have been credited to your summary.');
-              loadProviderData();
-            }
-          } catch (err: any) {
-            Alert.alert('Failed', err.response?.data?.message || 'Could not complete visit');
-          } finally {
-            setActionLoading(false);
-          }
-        },
-      },
-    ]);
-  };
-
+  // Helper extraction for Summary Data
   const summary = analytics?.summary || analytics || {};
   const filtered = analytics?.filteredAnalytics || {};
 
@@ -189,13 +438,6 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
     analytics?.todayEarnings ??
     0;
 
-  const completedCount =
-    filtered.completedBookings ??
-    summary.completedBookingsCount ??
-    summary.completedCount ??
-    analytics?.completedCount ??
-    0;
-
   const platformDue =
     summary.totalPlatformAmountDue ??
     summary.platformAmountDue ??
@@ -203,118 +445,63 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
     analytics?.platformAmountDue ??
     0;
 
-  const handlePayPlatformFee = () => {
-    setPayDueModalVisible(true);
-  };
+  // ONLY NEW REQUESTS that require provider action (REQUESTED, SEARCHING, PENDING)
+  const newRequests = bookings.filter(
+    (b: any) => b.status === 'REQUESTED' || b.status === 'SEARCHING' || b.status === 'PENDING'
+  );
+  const pendingRequestsCount = newRequests.length;
 
-  const handleConfirmPayDue = async () => {
-    setActionLoading(true);
-    try {
-      const ref = customTxnRef.trim() || `UPI-CASH-${Date.now()}`;
-      const res = await api.post('/settlements/pay-platform-fee', {
-        txnReference: ref,
-      });
-      if (res.data.success) {
-        Alert.alert('Payment Successful! 🎉', res.data.message || `₹${platformDue} platform due cleared.`);
-        setPayDueModalVisible(false);
-        setCustomTxnRef('');
-        loadProviderData();
-      } else {
-        Alert.alert('Payment Error', res.data.message || 'Could not process platform fee payment.');
-      }
-    } catch (err: any) {
-      Alert.alert('Payment Failed', err.response?.data?.message || 'Failed to pay platform fee.');
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const isPending =
+  const isPendingVerification =
     verificationStatus === 'PENDING_VERIFICATION' ||
     user?.verificationStatus === 'PENDING_VERIFICATION';
   const isRejected =
     verificationStatus === 'REJECTED' || user?.verificationStatus === 'REJECTED';
 
-  if (isPending) {
+  const selfieDocId =
+    user?.profile?.selfieDocId?._id ||
+    (typeof user?.profile?.selfieDocId === 'string' ? user?.profile?.selfieDocId : null);
+  const selfieUri =
+    selfieDocId && token ? `${getApiBaseUrl()}/documents/view/${selfieDocId}` : null;
+
+  // Unverified Screen
+  if (isPendingVerification) {
     return (
       <View style={styles.container}>
-        <View style={styles.headerBar}>
-          <View>
-            <Text style={styles.headerTitle}>Staff Duty Portal</Text>
-            <Text style={styles.staffName}>{user?.fullName || 'Healthcare Staff'} 🇮🇳</Text>
-          </View>
-          <TouchableOpacity
-            style={styles.refreshBtn}
-            onPress={async () => {
-              setRefreshing(true);
-              await refreshUser?.();
-              await loadProviderData();
-              setRefreshing(false);
-            }}
-          >
-            {refreshing ? (
-              <ActivityIndicator size="small" color={Colors.primary} />
-            ) : (
-              <Ionicons name="refresh" size={20} color={Colors.primary} />
-            )}
-          </TouchableOpacity>
-        </View>
-
+        <ProviderHeader
+          title="Vitlojas Specialist"
+          subtitle={`Duty Portal • ${user?.fullName || 'Staff'}`}
+          navigation={navigation}
+          currentRoute="ProviderHome"
+          onRefreshTrigger={loadProviderData}
+        />
         <ScrollView contentContainerStyle={styles.pendingContainer} showsVerticalScrollIndicator={false}>
           <View style={styles.pendingCard}>
             <View style={styles.pendingIconCircle}>
               <Ionicons name="hourglass-outline" size={44} color="#d97706" />
             </View>
-
             <View style={styles.pendingStatusPill}>
               <Ionicons name="time" size={13} color="#b45309" />
               <Text style={styles.pendingStatusPillText}>PENDING ADMIN APPROVAL</Text>
             </View>
-
             <Text style={styles.pendingTitle}>Account Under Verification</Text>
             <Text style={styles.pendingSubtitleHindi}>सत्यापन प्रक्रियाधीन है (प्रतीक्षा करें)</Text>
-
             <Text style={styles.pendingDesc}>
-              नमस्ते <Text style={{ fontWeight: '800', color: Colors.textMain }}>{user?.fullName || 'Staff'}</Text>, आपके प्रोफ़ाइल और दस्तावेज़ (Aadhaar, PAN, Degree) CarePulse Admin टीम को समीक्षा के लिए प्राप्त हो गए हैं।
+              नमस्ते <Text style={{ fontWeight: '800', color: Colors.textMain }}>{user?.fullName || 'Staff'}</Text>, आपके प्रोफ़ाइल और दस्तावेज़ Admin समीक्षा के लिए प्राप्त हो गए हैं।
             </Text>
-
-            <View style={styles.pendingTimelineBox}>
-              <View style={styles.timelineItem}>
-                <Ionicons name="checkmark-circle" size={20} color={Colors.success} />
+            {selfieUri ? (
+              <View style={styles.pendingSelfieRow}>
+                <Image
+                  source={{ uri: selfieUri, headers: { Authorization: `Bearer ${token}` } }}
+                  style={styles.pendingSelfieThumb}
+                  resizeMode="cover"
+                />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.timelineItemTitle}>Profile & Credentials Submitted</Text>
-                  <Text style={styles.timelineItemDesc}>Contact details, category & qualifications</Text>
+                  <Text style={styles.pendingSelfieTitle}>Provider Live Selfie</Text>
+                  <Text style={styles.pendingSelfieDesc}>Front camera selfie attached & secured</Text>
                 </View>
+                <Ionicons name="shield-checkmark" size={20} color={Colors.success} />
               </View>
-
-              <View style={styles.timelineLine} />
-
-              <View style={styles.timelineItem}>
-                <Ionicons name="checkmark-circle" size={20} color={Colors.success} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.timelineItemTitle}>Documents Uploaded</Text>
-                  <Text style={styles.timelineItemDesc}>Verification files received by Admin</Text>
-                </View>
-              </View>
-
-              <View style={styles.timelineLine} />
-
-              <View style={styles.timelineItem}>
-                <Ionicons name="time" size={20} color="#d97706" />
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.timelineItemTitle, { color: '#b45309' }]}>Admin Review (In Progress)</Text>
-                  <Text style={styles.timelineItemDesc}>Approval usually completed within 24 hours</Text>
-                </View>
-              </View>
-            </View>
-
-            <View style={styles.pendingNoticeCard}>
-              <Ionicons name="information-circle" size={18} color={Colors.primary} />
-              <Text style={styles.pendingNoticeText}>
-                एडमिन द्वारा प्रोफ़ाइल सत्यापन (VERIFIED) होने के बाद यह ड्यूटी पोर्टल सक्रिय हो जाएगा और आप विज़िट स्वीकार कर सकेंगे।
-              </Text>
-            </View>
-
+            ) : null}
             <TouchableOpacity
               style={styles.checkStatusBtn}
               onPress={async () => {
@@ -322,11 +509,6 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
                 await refreshUser?.();
                 await loadProviderData();
                 setActionLoading(false);
-                if (user?.verificationStatus === 'VERIFIED') {
-                  Alert.alert('Congratulations! 🎉', 'Your account has been VERIFIED by Admin! Duty portal is now active.');
-                } else {
-                  Alert.alert('Verification in Progress ⏳', 'Your profile is currently under review by our Admin team.');
-                }
               }}
               disabled={actionLoading}
               activeOpacity={0.8}
@@ -340,44 +522,32 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
                 </>
               )}
             </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.contactSupportBtn}
-              onPress={() => Linking.openURL('tel:8120966578')}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="call-outline" size={16} color={Colors.primary} />
-              <Text style={styles.contactSupportText}>Contact Admin Support (8120966578)</Text>
-            </TouchableOpacity>
           </View>
         </ScrollView>
       </View>
     );
   }
 
+  // Rejected Screen
   if (isRejected) {
     return (
       <View style={styles.container}>
-        <View style={styles.headerBar}>
-          <View>
-            <Text style={styles.headerTitle}>Staff Duty Portal</Text>
-            <Text style={styles.staffName}>{user?.fullName || 'Healthcare Staff'} 🇮🇳</Text>
-          </View>
-        </View>
-
+        <ProviderHeader
+          title="Vitlojas Specialist"
+          subtitle={`Duty Portal • ${user?.fullName || 'Staff'}`}
+          navigation={navigation}
+          currentRoute="ProviderHome"
+          onRefreshTrigger={loadProviderData}
+        />
         <View style={[styles.pendingContainer, { justifyContent: 'center' }]}>
           <View style={[styles.pendingCard, { borderColor: '#fca5a5' }]}>
             <View style={[styles.pendingIconCircle, { backgroundColor: '#fee2e2' }]}>
               <Ionicons name="close-circle" size={48} color={Colors.danger} />
             </View>
-
             <Text style={[styles.pendingTitle, { color: Colors.danger }]}>Application Rejected</Text>
-            <Text style={styles.pendingSubtitleHindi}>सत्यापन अस्वीकृत किया गया</Text>
-
             <Text style={styles.pendingDesc}>
-              {rejectionReason || user?.rejectionReason || 'Your uploaded documents or credentials did not meet verification criteria.'}
+              {rejectionReason || user?.rejectionReason || 'Your uploaded documents did not meet verification criteria.'}
             </Text>
-
             <TouchableOpacity
               style={[styles.checkStatusBtn, { backgroundColor: Colors.danger }]}
               onPress={() => Linking.openURL('tel:8120966578')}
@@ -391,322 +561,760 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
     );
   }
 
+  // Active Popup Helper Details
+  const activeServiceTitle = activePopupRequest
+    ? (typeof activePopupRequest.serviceId === 'object' && activePopupRequest.serviceId?.name) ||
+      (typeof activePopupRequest.serviceCategoryId === 'object' && activePopupRequest.serviceCategoryId?.name) ||
+      activePopupRequest.serviceCategory ||
+      'Home Healthcare Visit'
+    : '';
+
+  const activePatientName = activePopupRequest
+    ? (typeof activePopupRequest.customerId === 'object' && activePopupRequest.customerId?.fullName) ||
+      activePopupRequest.customerDetails?.name ||
+      activePopupRequest.customerName ||
+      'Patient'
+    : 'Patient';
+
+  const activePatientPhone = activePopupRequest
+    ? (typeof activePopupRequest.customerId === 'object' && activePopupRequest.customerId?.phone) ||
+      activePopupRequest.customerDetails?.phone ||
+      activePopupRequest.customerPhone ||
+      ''
+    : '';
+
+  const activeDistanceText = activePopupRequest
+    ? (activePopupRequest as any).distanceKm
+      ? `${(activePopupRequest as any).distanceKm} km away`
+      : activePopupRequest.serviceAddress?.city || activePopupRequest.address?.city || 'Within City Limit (2-3 km)'
+    : '2.5 km away';
+
+  const activeDateTimeText = activePopupRequest
+    ? `${activePopupRequest.bookingDate ? new Date(activePopupRequest.bookingDate).toDateString() : 'Today'} • ${activePopupRequest.timeSlot?.startTime || 'Preferred Slot'}`
+    : 'Today • Scheduled Slot';
+
+  const activeAmount = activePopupRequest
+    ? activePopupRequest.pricing?.totalAmount ?? activePopupRequest.totalAmount ?? 450
+    : 450;
+
   return (
     <View style={styles.container}>
-      {/* Top Header */}
-      <View style={styles.headerBar}>
-        <View>
-          <Text style={styles.headerTitle}>Staff Duty Portal</Text>
-          <Text style={styles.staffName}>{user?.fullName || 'Healthcare Staff'} 🇮🇳</Text>
-        </View>
-        <TouchableOpacity
-          style={styles.refreshBtn}
-          onPress={() => {
-            setRefreshing(true);
-            loadProviderData();
-          }}
-        >
-          <Ionicons name="refresh" size={20} color={Colors.primary} />
-        </TouchableOpacity>
-      </View>
+      {/* 1. Header Bar with ☰ Hamburger Menu & Badge */}
+      <ProviderHeader
+        title="Vitlojas Specialist"
+        subtitle={`Duty Portal • ${user?.fullName || 'Provider'}`}
+        navigation={navigation}
+        currentRoute="ProviderHome"
+        onRefreshTrigger={loadProviderData}
+      />
 
-      {/* Analytics Summary - Clickable Cards */}
-      <View style={styles.statsContainer}>
-        <TouchableOpacity
-          style={styles.statCard}
-          activeOpacity={0.7}
-          onPress={() => setEarningsModalVisible(true)}
-        >
-          <Text style={styles.statLabel}>Today's Net</Text>
-          <Text style={styles.statValue}>₹{todayNet}</Text>
-          <Text style={styles.statCardHint}>Tap details ›</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.statCard}
-          activeOpacity={0.7}
-          onPress={() =>
-            Alert.alert(
-              'Completed Visits',
-              `You have successfully completed ${completedCount} visit(s) today.`
-            )
-          }
-        >
-          <Text style={styles.statLabel}>Completed</Text>
-          <Text style={styles.statValue}>{completedCount}</Text>
-          <Text style={styles.statCardHint}>Total today ›</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.statCard, platformDue > 0 && styles.statCardDue]}
-          activeOpacity={0.7}
-          onPress={() => setPayDueModalVisible(true)}
-        >
-          <Text style={styles.statLabel}>Platform Due</Text>
-          <Text
-            style={[
-              styles.statValue,
-              { color: platformDue > 0 ? Colors.danger : Colors.success },
-            ]}
+      {/* 2. ENTIRE HOME DASHBOARD IS SCROLLABLE (Smooth Up & Down Scrolling) */}
+      <ScrollView
+        style={styles.scrollArea}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[Colors.primary]} />
+        }
+      >
+        {/* OVERDUE RESTRICTION WARNING BANNER */}
+        {(analytics?.summary?.isRestricted || analytics?.isRestricted) && (
+          <View
+            style={{
+              backgroundColor: '#fef2f2',
+              borderColor: '#ef4444',
+              borderWidth: 1.5,
+              borderRadius: 12,
+              padding: 14,
+              marginBottom: 14,
+            }}
           >
-            ₹{platformDue}
-          </Text>
-          <Text style={[styles.statCardHint, platformDue > 0 && styles.statCardHintDue]}>
-            {platformDue > 0 ? 'Pay now ›' : 'All clear ✓'}
-          </Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Platform Due Action Banner */}
-      {platformDue > 0 && (
-        <TouchableOpacity
-          style={styles.dueAlertCard}
-          activeOpacity={0.8}
-          onPress={() => setPayDueModalVisible(true)}
-        >
-          <View style={styles.dueAlertIconBox}>
-            <Ionicons name="cash-outline" size={22} color="#ffffff" />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.dueAlertTitle}>Platform Due: ₹{platformDue}</Text>
-            <Text style={styles.dueAlertSubtitle}>
-              Cash collected from patient. Tap to pay 20% platform commission.
-            </Text>
-          </View>
-          <View style={styles.payPlatformBtn}>
-            <Text style={styles.payPlatformBtnText}>Pay Due</Text>
-          </View>
-        </TouchableOpacity>
-      )}
-
-      <Text style={styles.sectionHeader}>Assigned Patient Requests</Text>
-
-      {loading ? (
-        <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} />
-      ) : (
-        <FlatList
-          data={bookings}
-          keyExtractor={(b) => b._id}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={() => {
-                setRefreshing(true);
-                loadProviderData();
-              }}
-            />
-          }
-          contentContainerStyle={styles.listContent}
-          ListEmptyComponent={
-            <View style={styles.emptyContainer}>
-              <Ionicons name="checkmark-done-circle" size={48} color={Colors.success} />
-              <Text style={styles.emptyTitle}>All Caught Up!</Text>
-              <Text style={styles.emptySubtitle}>
-                No pending home visit requests assigned to you right now.
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+              <Ionicons name="alert-circle" size={22} color="#dc2626" />
+              <Text style={{ fontWeight: '800', color: '#991b1b', fontSize: 14 }}>
+                Account Restricted (Requests Paused)
               </Text>
             </View>
-          }
-          renderItem={({ item }) => {
-            const isAssigned = item.status === 'SEARCHING' || item.status === 'REQUESTED';
-            const isAccepted = item.status === 'ACCEPTED';
-            const isInProgress = item.status === 'IN_PROGRESS';
+            <Text style={{ color: '#b91c1c', fontSize: 12, lineHeight: 18, marginBottom: 10 }}>
+              {analytics?.summary?.restrictionReason ||
+                analytics?.restrictionReason ||
+                'Your platform cash settlement is overdue. Pay the outstanding amount to receive new booking requests again.'}
+            </Text>
+            <TouchableOpacity
+              onPress={() => setPayDueModalVisible(true)}
+              style={{
+                backgroundColor: '#dc2626',
+                paddingVertical: 8,
+                paddingHorizontal: 14,
+                borderRadius: 8,
+                alignSelf: 'flex-start',
+              }}
+            >
+              <Text style={{ color: 'white', fontWeight: '800', fontSize: 12 }}>
+                Pay Overdue Due (₹{analytics?.summary?.totalPlatformAmountDue || platformDue})
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
-            const patientName =
-              (typeof item.customerId === 'object' && item.customerId?.fullName) ||
-              item.customerDetails?.name ||
-              item.customerName ||
-              'Patient Visit';
-            const patientPhone =
-              (typeof item.customerId === 'object' && item.customerId?.phone) ||
-              item.customerDetails?.phone ||
-              item.customerPhone ||
-              'N/A';
-            const serviceTitle =
-              (typeof item.serviceId === 'object' && item.serviceId?.name) ||
-              (typeof item.serviceCategoryId === 'object' && item.serviceCategoryId?.name) ||
-              item.serviceCategory ||
-              'Home Healthcare Visit';
-            const addressLine =
-              item.serviceAddress?.addressLine1 ||
-              item.address?.addressLine1 ||
-              'Home Visit Location';
-            const city = item.serviceAddress?.city || item.address?.city || 'Indore';
-            const pincode = item.serviceAddress?.pincode || item.address?.pincode || '';
-            const fullAddress = pincode ? `${addressLine}, ${city} (${pincode})` : `${addressLine}, ${city}`;
-            const isCash = item.paymentMethod === 'CASH' || item.paymentMethod === 'CASH_OFFLINE';
-            const grossAmount = item.pricing?.totalAmount ?? item.totalAmount ?? 450;
-            const netEarning = item.netEarning ?? (isCash ? Math.round(grossAmount * 0.8) : grossAmount);
-            const platformFee = item.platformPayableAmount ?? item.platformFee ?? Math.round(grossAmount * 0.2);
-            const platformStatus = item.platformSettlementStatus;
-
-            return (
+        {/* APPROACHING 24H DEADLINE WARNING BANNER */}
+        {!(analytics?.summary?.isRestricted || analytics?.isRestricted) &&
+          platformDue > 0 &&
+          (analytics?.summary?.earliestDeadline || analytics?.earliestDeadline) && (
+            <View
+              style={{
+                backgroundColor: '#fffbeb',
+                borderColor: '#fde68a',
+                borderWidth: 1,
+                borderRadius: 12,
+                padding: 12,
+                marginBottom: 14,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 }}>
+                  <Ionicons name="time" size={16} color="#d97706" />
+                  <Text style={{ fontWeight: '700', color: '#92400e', fontSize: 13 }}>
+                    24-Hour Settlement Active
+                  </Text>
+                </View>
+                <Text style={{ color: '#b45309', fontSize: 11 }}>
+                  Pay ₹{platformDue} within 24 hours of cash collection to stay eligible.
+                </Text>
+              </View>
               <TouchableOpacity
-                style={styles.bookingCard}
-                activeOpacity={0.9}
-                onPress={() => setSelectedDetailBooking(item)}
+                onPress={() => setPayDueModalVisible(true)}
+                style={{
+                  backgroundColor: '#d97706',
+                  paddingVertical: 6,
+                  paddingHorizontal: 10,
+                  borderRadius: 6,
+                }}
               >
-                <View style={styles.cardTop}>
-                  <Text style={styles.bookingNo}>
-                    #{item.bookingNumber || item._id.slice(-6).toUpperCase()}
-                  </Text>
-                  <View style={styles.statusPill}>
-                    <Text style={styles.statusPillText}>{item.status}</Text>
-                  </View>
-                </View>
-
-                {/* Service Title */}
-                <Text style={styles.serviceTitle}>{serviceTitle}</Text>
-
-                {/* Patient Information */}
-                <View style={styles.infoRow}>
-                  <Ionicons name="person" size={14} color={Colors.primary} />
-                  <Text style={styles.patientNameText}>
-                    {patientName} {patientPhone !== 'N/A' ? `• ${patientPhone}` : ''}
-                  </Text>
-                </View>
-
-                {/* Address & Location */}
-                <View style={styles.infoRow}>
-                  <Ionicons name="location" size={14} color={Colors.primary} />
-                  <Text style={styles.infoText} numberOfLines={2}>
-                    {fullAddress}
-                  </Text>
-                </View>
-
-                {/* Booking Date and Slot */}
-                <View style={styles.infoRow}>
-                  <Ionicons name="time-outline" size={14} color={Colors.textMuted} />
-                  <Text style={styles.infoText}>
-                    {new Date(item.bookingDate).toDateString()} • {item.timeSlot?.startTime || 'Day'} {item.timeSlot?.endTime ? `- ${item.timeSlot.endTime}` : ''}
-                  </Text>
-                </View>
-
-                {/* Notes if any */}
-                {item.notes ? (
-                  <View style={styles.infoRow}>
-                    <Ionicons name="document-text-outline" size={14} color={Colors.textMuted} />
-                    <Text style={styles.infoText}>Notes: {item.notes}</Text>
-                  </View>
-                ) : null}
-
-                {/* Order Amount & Payment Status */}
-                <View style={styles.earningRow}>
-                  <Text style={styles.cardPayable}>
-                    Order Amount: <Text style={{ color: Colors.primary, fontWeight: '800' }}>₹{grossAmount}</Text>
-                  </Text>
-                  {isCash && (
-                    <View
-                      style={[
-                        styles.cashBadge,
-                        { backgroundColor: platformStatus === 'PAID' ? Colors.successLight : '#fee2e2' },
-                      ]}
-                    >
-                      <Ionicons
-                        name={platformStatus === 'PAID' ? 'checkmark-circle' : 'cash-outline'}
-                        size={12}
-                        color={platformStatus === 'PAID' ? Colors.success : Colors.danger}
-                      />
-                      <Text
-                        style={{
-                          fontSize: 11,
-                          fontWeight: '700',
-                          color: platformStatus === 'PAID' ? Colors.success : Colors.danger,
-                        }}
-                      >
-                        {platformStatus === 'PAID' ? 'Cash Paid (Fee Cleared)' : `Cash Paid (Due: ₹${platformFee})`}
-                      </Text>
-                    </View>
-                  )}
-                </View>
-
-                {/* Tap to view details hint */}
-                <Text style={styles.tapCardHint}>Tap for visit details & map ›</Text>
-
-                {/* Actions */}
-                <View style={styles.actionRow}>
-                  {isAssigned && (
-                    <>
-                      <TouchableOpacity
-                        style={styles.acceptBtn}
-                        onPress={() => handleAccept(item._id)}
-                        disabled={actionLoading}
-                      >
-                        <Text style={styles.btnTextWhite}>Accept Visit</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.rejectBtn}
-                        onPress={() => handleReject(item._id)}
-                        disabled={actionLoading}
-                      >
-                        <Text style={styles.rejectBtnText}>Decline</Text>
-                      </TouchableOpacity>
-                    </>
-                  )}
-
-                  {isAccepted && (
-                    <TouchableOpacity
-                      style={styles.startBtn}
-                      onPress={() => openOtpModal(item._id)}
-                      disabled={actionLoading}
-                    >
-                      <Ionicons name="key-outline" size={16} color="#ffffff" />
-                      <Text style={styles.btnTextWhite}>Verify OTP & Start Visit</Text>
-                    </TouchableOpacity>
-                  )}
-
-                  {isInProgress && (
-                    <TouchableOpacity
-                      style={styles.completeBtn}
-                      onPress={() => handleComplete(item._id)}
-                      disabled={actionLoading}
-                    >
-                      <Ionicons name="checkmark-circle-outline" size={18} color="#ffffff" />
-                      <Text style={styles.btnTextWhite}>Complete Service</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
+                <Text style={{ color: 'white', fontWeight: '700', fontSize: 11 }}>Pay Due</Text>
               </TouchableOpacity>
-            );
-          }}
-        />
-      )}
+            </View>
+          )}
 
-      {/* OTP Modal */}
-      <Modal visible={otpModalVisible} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Enter Start OTP</Text>
-            <Text style={styles.modalDesc}>
-              Ask the patient for the 6-digit OTP displayed on their screen to start the service.
+        {/* ACTIVE BOOKING CARD (PERSISTENT UNTIL PAID OR CANCELLED) */}
+        {activeBooking && (
+          <View style={styles.providerActiveCard}>
+            <View style={styles.providerActiveHeader}>
+              <View style={styles.activePillLive}>
+                <View style={styles.activePillLiveDot} />
+                <Text style={styles.activePillLiveText}>ACTIVE BOOKING</Text>
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View
+                  style={[
+                    styles.activeStatusBadge,
+                    activeBooking.status === 'ACCEPTED' && { backgroundColor: '#dcfce7' },
+                    activeBooking.status === 'IN_PROGRESS' && { backgroundColor: '#e0f2fe' },
+                    activeBooking.status === 'PAYMENT_PENDING' && { backgroundColor: '#ffedd5' },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.activeStatusBadgeText,
+                      activeBooking.status === 'ACCEPTED' && { color: '#16a34a' },
+                      activeBooking.status === 'IN_PROGRESS' && { color: '#0284c7' },
+                      activeBooking.status === 'PAYMENT_PENDING' && { color: '#ea580c' },
+                    ]}
+                  >
+                    {activeBooking.status === 'ACCEPTED'
+                      ? 'Ready to Start'
+                      : activeBooking.status === 'IN_PROGRESS'
+                      ? 'Service in Progress'
+                      : 'Payment Pending'}
+                  </Text>
+                </View>
+
+                {/* Direct Details Navigation */}
+                <TouchableOpacity
+                  onPress={() => {
+                    navigation.navigate('ProviderBookingDetails', {
+                      bookingId: activeBooking._id,
+                    });
+                  }}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  activeOpacity={0.7}
+                  style={styles.activeCardDetailsBtn}
+                >
+                  <Ionicons name="chevron-forward" size={16} color={Colors.primary} />
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {/* Service & Patient Row */}
+            <Text style={styles.providerActiveServiceTitle}>
+              {activeBooking.serviceId?.name || activeBooking.serviceCategoryId?.name || 'Healthcare Visit'}
             </Text>
 
-            <TextInput
-              style={styles.otpInput}
-              placeholder="123456"
-              placeholderTextColor={Colors.textLight}
-              value={otpCode}
-              onChangeText={setOtpCode}
-              keyboardType="numeric"
-              maxLength={6}
-              autoFocus
-            />
+            {/* Live Real-time Tracking Map & Contact Card */}
+            {['ACCEPTED', 'IN_PROGRESS'].includes(activeBooking.status) && (
+              <LiveTrackingMap
+                userRole="PROVIDER"
+                bookingId={activeBooking._id}
+                bookingStatus={activeBooking.status}
+                providerLocation={liveTracking.myLocation}
+                customerLocation={liveTracking.otherLocation}
+                destinationAddress={activeBooking.serviceAddress || activeBooking.address}
+                distanceFormatted={liveTracking.distanceFormatted}
+                distanceMeters={liveTracking.distanceMeters}
+                connectionStatus={liveTracking.connectionStatus}
+                lastUpdatedAt={liveTracking.lastUpdatedAt}
+                isStale={liveTracking.isStale}
+                contactName={
+                  liveTracking.contact?.name ||
+                  activeBooking.customerContact?.name ||
+                  activeBooking.customer?.fullName ||
+                  activeBooking.customerDetails?.name ||
+                  'Patient'
+                }
+                contactPhone={
+                  liveTracking.contact?.phone ||
+                  activeBooking.customerContact?.phone ||
+                  activeBooking.customer?.phone ||
+                  activeBooking.customerDetails?.phone
+                }
+                contactCarePulseId={
+                  liveTracking.contact?.carePulseId ||
+                  activeBooking.customerContact?.carePulseId ||
+                  activeBooking.customerCarePulseId
+                }
+                locationPermissionDenied={liveTracking.permissionDenied}
+                onRequestPermission={liveTracking.requestPermission}
+              />
+            )}
 
-            <View style={styles.modalBtnRow}>
+            <View style={styles.providerActivePatientRow}>
+              <Ionicons name="person" size={15} color={Colors.primary} />
+              <Text style={styles.providerActivePatientText}>
+                Patient: {activeBooking.customer?.fullName || activeBooking.customerDetails?.name || 'Patient'}
+                {(activeBooking.customer?.phone || activeBooking.customerDetails?.phone)
+                  ? ` (${activeBooking.customer?.phone || activeBooking.customerDetails?.phone})`
+                  : ''}
+              </Text>
+            </View>
+
+            {/* Complete Structured Address */}
+            <View style={styles.providerActiveAddressBox}>
+              <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+                <Ionicons name="location-sharp" size={18} color={Colors.primary} style={{ marginTop: 2, marginRight: 6 }} />
+                <View style={{ flex: 1 }}>
+                  {(() => {
+                    const addr = activeBooking.serviceAddress || activeBooking.address;
+                    const { houseBuilding, streetArea, landmark, cityStatePin } = getFullAddressLines(addr);
+                    return (
+                      <>
+                        {houseBuilding ? <Text style={styles.addressLineText}>{houseBuilding}</Text> : null}
+                        {streetArea ? <Text style={styles.addressLineText}>{streetArea}</Text> : null}
+                        {landmark ? <Text style={styles.addressSubText}>{landmark}</Text> : null}
+                        <Text style={styles.addressBoldText}>{cityStatePin}</Text>
+                      </>
+                    );
+                  })()}
+                </View>
+              </View>
+
+              {/* View on Google Maps Button with real Lat/Lng */}
               <TouchableOpacity
-                style={styles.modalCancelBtn}
-                onPress={() => setOtpModalVisible(false)}
+                style={styles.googleMapsBtn}
+                onPress={() => openGoogleMaps(activeBooking.serviceAddress || activeBooking.address)}
+                activeOpacity={0.8}
               >
-                <Text style={styles.modalCancelText}>Cancel</Text>
+                <Ionicons name="navigate" size={15} color="#ffffff" />
+                <Text style={styles.googleMapsBtnText}>📍 View on Google Maps</Text>
               </TouchableOpacity>
+            </View>
+
+            {/* Date, Time & Amount Row */}
+            <View style={styles.providerActiveMetaRow}>
+              <View style={styles.metaCol}>
+                <Ionicons name="calendar-outline" size={14} color={Colors.textMuted} />
+                <Text style={styles.metaColText}>
+                  {activeBooking.bookingDate ? new Date(activeBooking.bookingDate).toDateString() : 'Today'}
+                  {activeBooking.timeSlot?.startTime ? ` • ${activeBooking.timeSlot.startTime}` : ''}
+                </Text>
+              </View>
+              <Text style={styles.providerActiveAmountText}>
+                ₹{activeBooking.pricing?.totalAmount || activeBooking.totalAmount || 450}
+              </Text>
+            </View>
+
+            {/* Contextual Action on Active Card */}
+            {activeBooking.status === 'ACCEPTED' && (
               <TouchableOpacity
-                style={styles.modalConfirmBtn}
-                onPress={handleVerifyOtpAndStart}
-                disabled={actionLoading}
+                style={styles.cardStartDutyBtn}
+                onPress={() => {
+                  setSelectedBookingId(activeBooking._id);
+                  setOtpCode('');
+                  setOtpModalVisible(true);
+                }}
+                activeOpacity={0.85}
               >
-                {actionLoading ? (
-                  <ActivityIndicator color="#ffffff" />
+                <Ionicons name="play-circle" size={18} color="#ffffff" />
+                <Text style={styles.cardStartDutyBtnText}>Start Service (Enter Patient OTP)</Text>
+              </TouchableOpacity>
+            )}
+
+            {activeBooking.status === 'IN_PROGRESS' && (
+              <View style={{ marginTop: 8 }}>
+                <SlideToComplete
+                  onComplete={async () => {
+                    setActionLoading(true);
+                    try {
+                      const res = await api.patch(`/bookings/${activeBooking._id}/complete`);
+                      if (res.data?.success) {
+                        Alert.alert('Service Completed', 'Session completed! Post-service payment is now due from the patient.');
+                        await loadProviderData();
+                      } else {
+                        Alert.alert('Error', res.data?.message || 'Could not complete service');
+                      }
+                    } catch (err: any) {
+                      Alert.alert('Error', err.response?.data?.message || 'Failed to complete service');
+                    } finally {
+                      setActionLoading(false);
+                    }
+                  }}
+                  loading={actionLoading}
+                  label="Slide or Tap to Complete"
+                  completedLabel="Service Completed ✓"
+                />
+              </View>
+            )}
+
+            {activeBooking.status === 'PAYMENT_PENDING' && (
+              <View style={styles.cardPaymentPendingNote}>
+                <Ionicons name="time-outline" size={16} color="#ea580c" />
+                <Text style={styles.cardPaymentPendingText}>
+                  Service session complete. Awaiting patient payment of ₹{activeBooking.pricing?.totalAmount || activeBooking.totalAmount || 450}.
+                </Text>
+              </View>
+            )}
+          </View>
+        )}
+
+        {/* Prominent Ready to Work Card */}
+        <View style={styles.availabilityCard}>
+          <View style={styles.availabilityMainRow}>
+            <View style={styles.availabilityTextContainer}>
+              <Text style={styles.availabilityCardTitle}>READY TO WORK</Text>
+              <View style={styles.availabilityStatusRow}>
+                <Text style={styles.availabilityStatusDot}>{isAvailable ? '🟢' : '⚪'}</Text>
+                <Text
+                  style={[
+                    styles.availabilityStatusHeadline,
+                    { color: isAvailable ? '#16a34a' : '#64748b' },
+                  ]}
+                >
+                  {isAvailable ? 'Ready to Work' : 'Not Available'}
+                </Text>
+              </View>
+              <Text style={styles.availabilityStatusSubtitle}>
+                {isAvailable
+                  ? 'Receiving new patient booking requests'
+                  : 'Offline — New booking alerts paused'}
+              </Text>
+            </View>
+
+            <View style={styles.availabilityToggleContainer}>
+              {availabilityUpdating ? (
+                <ActivityIndicator size="small" color={Colors.primary} style={{ marginHorizontal: 12 }} />
+              ) : (
+                <Switch
+                  value={isAvailable}
+                  onValueChange={handleToggleAvailability}
+                  trackColor={{ false: '#e2e8f0', true: '#86efac' }}
+                  thumbColor={isAvailable ? '#16a34a' : '#94a3b8'}
+                  ios_backgroundColor="#e2e8f0"
+                  style={{ transform: [{ scaleX: 1.15 }, { scaleY: 1.15 }] }}
+                />
+              )}
+              <Text
+                style={[
+                  styles.toggleStateLabel,
+                  { color: isAvailable ? '#16a34a' : '#64748b' },
+                ]}
+              >
+                {isAvailable ? 'ON' : 'OFF'}
+              </Text>
+            </View>
+          </View>
+
+          {availabilityFeedback ? (
+            <View
+              style={[
+                styles.feedbackBanner,
+                isAvailable ? styles.feedbackBannerOn : styles.feedbackBannerOff,
+              ]}
+            >
+              <Ionicons
+                name={isAvailable ? 'checkmark-circle' : 'information-circle'}
+                size={14}
+                color={isAvailable ? '#15803d' : '#475569'}
+              />
+              <Text
+                style={[
+                  styles.feedbackBannerText,
+                  { color: isAvailable ? '#15803d' : '#475569' },
+                ]}
+              >
+                {availabilityFeedback}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+
+        {/* 3. THREE SUMMARY BOXES — VERY SMALL & COMPACT IN ONE ROW (~70-80px Height) */}
+        <View style={styles.miniSummaryRow}>
+          {/* Box 1: Today's Earnings */}
+          <TouchableOpacity
+            style={styles.miniSummaryBox}
+            activeOpacity={0.7}
+            onPress={() => navigation.navigate('ProviderEarnings')}
+          >
+            <View style={styles.miniSummaryTop}>
+              <Text style={styles.miniSummaryEmoji}>💰</Text>
+              <Text style={styles.miniSummaryTitle} numberOfLines={1}>Today</Text>
+            </View>
+            <Text style={[styles.miniSummaryValue, { color: '#059669' }]} numberOfLines={1}>
+              ₹{todayNet}
+            </Text>
+          </TouchableOpacity>
+
+          {/* Box 2: Pending Requests */}
+          <TouchableOpacity
+            style={styles.miniSummaryBox}
+            activeOpacity={0.7}
+            onPress={() => navigation.navigate('ProviderPendingBookings')}
+          >
+            <View style={styles.miniSummaryTop}>
+              <Text style={styles.miniSummaryEmoji}>⏳</Text>
+              <Text style={styles.miniSummaryTitle} numberOfLines={1}>Pending</Text>
+            </View>
+            <Text style={[styles.miniSummaryValue, { color: '#d97706' }]} numberOfLines={1}>
+              {pendingRequestsCount}
+            </Text>
+          </TouchableOpacity>
+
+          {/* Box 3: Due Platform Fee */}
+          <TouchableOpacity
+            style={styles.miniSummaryBox}
+            activeOpacity={0.7}
+            onPress={() => {
+              if (platformDue > 0) setPayDueModalVisible(true);
+              else navigation.navigate('ProviderEarnings');
+            }}
+          >
+            <View style={styles.miniSummaryTop}>
+              <Text style={styles.miniSummaryEmoji}>💳</Text>
+              <Text style={styles.miniSummaryTitle} numberOfLines={1}>Due</Text>
+            </View>
+            <Text
+              style={[
+                styles.miniSummaryValue,
+                { color: platformDue > 0 ? '#dc2626' : Colors.textMain },
+              ]}
+              numberOfLines={1}
+            >
+              ₹{platformDue}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* 4. SECTION: NEW BOOKING REQUESTS (ONLY ACTIONABLE REQUESTS) */}
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionHeaderTitle}>New Booking Requests</Text>
+          {newRequests.length > 0 && (
+            <View style={styles.requestCountBadge}>
+              <Text style={styles.requestCountBadgeText}>{newRequests.length} New</Text>
+            </View>
+          )}
+        </View>
+
+        {loading ? (
+          <ActivityIndicator color={Colors.primary} style={{ marginTop: 24 }} />
+        ) : newRequests.length === 0 ? (
+          /* Clean Empty State */
+          <View style={styles.emptyRequestsCard}>
+            <View style={styles.emptyIconCircle}>
+              <Ionicons
+                name={isAvailable ? 'radio-outline' : 'moon-outline'}
+                size={32}
+                color={isAvailable ? Colors.primary : Colors.textLight}
+              />
+            </View>
+            <Text style={styles.emptyRequestsTitle}>No new booking requests</Text>
+            <Text style={styles.emptyRequestsSubtitle}>
+              {isAvailable
+                ? "You're online. You will be alerted instantly when a new patient request arrives."
+                : "Ready to Work is OFF. Turn ON above to start receiving new patient visits."}
+            </Text>
+          </View>
+        ) : (
+          /* List of Actionable New Request Cards */
+          <View style={styles.requestsListContainer}>
+            {newRequests.map((item) => {
+              const patientName =
+                (typeof item.customerId === 'object' && item.customerId?.fullName) ||
+                item.customerDetails?.name ||
+                item.customerName ||
+                'Patient';
+              const patientPhone =
+                (typeof item.customerId === 'object' && item.customerId?.phone) ||
+                item.customerDetails?.phone ||
+                item.customerPhone ||
+                '';
+              const serviceTitle =
+                (typeof item.serviceId === 'object' && item.serviceId?.name) ||
+                (typeof item.serviceCategoryId === 'object' && item.serviceCategoryId?.name) ||
+                item.serviceCategory ||
+                'Home Healthcare Visit';
+              const addressLine =
+                item.serviceAddress?.addressLine1 ||
+                item.address?.addressLine1 ||
+                'Indore';
+              const city = item.serviceAddress?.city || item.address?.city || '';
+              const fullAddress = city ? `${addressLine}, ${city}` : addressLine;
+              const distanceDisplay = (item as any).distanceKm
+                ? `📍 ${(item as any).distanceKm} km • ${fullAddress}`
+                : `📍 ${fullAddress}`;
+              const grossAmount = item.pricing?.totalAmount ?? item.totalAmount ?? 450;
+              const dateDisplay = `${item.bookingDate ? new Date(item.bookingDate).toDateString() : 'Today'} • ${item.timeSlot?.startTime || 'Day'}`;
+
+              const isAcceptingThis = acceptingId === item._id;
+              const isRejectingThis = rejectingId === item._id;
+
+              return (
+                <View key={item._id} style={styles.requestCard}>
+                  {/* Card Header */}
+                  <View style={styles.requestCardHeader}>
+                    <View style={{ flex: 1, paddingRight: 8 }}>
+                      <Text style={styles.requestServiceTitle} numberOfLines={1}>
+                        {serviceTitle}
+                      </Text>
+                      <Text style={styles.requestPatientText} numberOfLines={1}>
+                        Patient: {patientName} {patientPhone ? `(${patientPhone})` : ''}
+                      </Text>
+                    </View>
+                    <View style={styles.requestAmountPill}>
+                      <Text style={styles.requestAmountText}>₹{grossAmount}</Text>
+                    </View>
+                  </View>
+
+                  {/* Location & Time info */}
+                  <View style={styles.requestInfoRow}>
+                    <Ionicons name="location-sharp" size={14} color={Colors.primary} />
+                    <Text style={styles.requestInfoText} numberOfLines={1}>
+                      {distanceDisplay}
+                    </Text>
+                  </View>
+
+                  <View style={styles.requestInfoRow}>
+                    <Ionicons name="calendar-sharp" size={14} color={Colors.textMuted} />
+                    <Text style={styles.requestInfoText} numberOfLines={1}>
+                      {dateDisplay}
+                    </Text>
+                  </View>
+
+                  {/* Accept / Reject Buttons */}
+                  <View style={styles.requestActionRow}>
+                    <TouchableOpacity
+                      style={styles.cardRejectBtn}
+                      onPress={() => handleRejectRequest(item, false)}
+                      disabled={isAcceptingThis || isRejectingThis}
+                      activeOpacity={0.7}
+                    >
+                      {isRejectingThis ? (
+                        <ActivityIndicator size="small" color={Colors.textMuted} />
+                      ) : (
+                        <Text style={styles.cardRejectBtnText}>Reject</Text>
+                      )}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.cardAcceptBtn}
+                      onPress={() => handleAcceptRequest(item, false)}
+                      disabled={isAcceptingThis || isRejectingThis}
+                      activeOpacity={0.8}
+                    >
+                      {isAcceptingThis ? (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <ActivityIndicator size="small" color="#ffffff" />
+                          <Text style={styles.cardAcceptBtnText}>Accepting...</Text>
+                        </View>
+                      ) : (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <Ionicons name="checkmark-circle" size={16} color="#ffffff" />
+                          <Text style={styles.cardAcceptBtnText}>Accept</Text>
+                        </View>
+                      )}
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        )}
+
+        <View style={{ height: 30 }} />
+      </ScrollView>
+
+      {/* 5. INSTANT POPUP MODAL FOR NEW BOOKING REQUESTS */}
+      <Modal
+        visible={!!activePopupRequest && isAvailable}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setActivePopupRequest(null)}
+      >
+        <View style={styles.popupOverlay}>
+          <View style={styles.popupCard}>
+            {/* Header with Cut / Close (X) button */}
+            <View style={styles.popupHeaderRow}>
+              <View style={styles.popupBellCircle}>
+                <Ionicons name="notifications" size={22} color="#ffffff" />
+              </View>
+              <View style={{ flex: 1, marginLeft: 10 }}>
+                <Text style={styles.popupBadge}>NEW ASSIGNMENT</Text>
+                <Text style={styles.popupTitle}>New Booking Request</Text>
+              </View>
+
+              {/* CUT / CLOSE BUTTON - Safely dismiss without rejecting */}
+              <TouchableOpacity
+                style={styles.popupCloseBtn}
+                onPress={() => {
+                  setActivePopupRequest(null);
+                }}
+                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="close" size={22} color="#64748b" />
+              </TouchableOpacity>
+            </View>
+
+            {/* Request Content Box */}
+            <View style={styles.popupContentBox}>
+              <Text style={styles.popupServiceText} numberOfLines={2}>
+                {activeServiceTitle}
+              </Text>
+              <Text style={styles.popupPatientName}>
+                Patient: {activePatientName} {activePatientPhone ? `(${activePatientPhone})` : ''}
+              </Text>
+
+              {/* Patient Notes/Symptoms if provided */}
+              {(activePopupRequest?.notes || (activePopupRequest as any)?.patientNotes) ? (
+                <View style={styles.popupNotesBox}>
+                  <Ionicons name="document-text" size={13} color="#0284c7" />
+                  <Text style={styles.popupNotesText} numberOfLines={2}>
+                    {activePopupRequest?.notes || (activePopupRequest as any)?.patientNotes}
+                  </Text>
+                </View>
+              ) : null}
+
+              {/* Full Structured Address Section */}
+              <View style={styles.popupAddressBox}>
+                <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+                  <Ionicons name="location-sharp" size={16} color={Colors.primary} style={{ marginTop: 2, marginRight: 6 }} />
+                  <View style={{ flex: 1 }}>
+                    {(() => {
+                      const addr = activePopupRequest?.serviceAddress || (activePopupRequest as any)?.address;
+                      const { houseBuilding, streetArea, landmark, cityStatePin, fullAddress } = getFullAddressLines(addr);
+                      const displayLine = houseBuilding || streetArea || fullAddress || 'Indore';
+                      const subLine = houseBuilding && streetArea ? streetArea : '';
+                      return (
+                        <>
+                          <Text style={styles.popupAddressLine}>{displayLine}</Text>
+                          {subLine ? <Text style={styles.popupAddressLine}>{subLine}</Text> : null}
+                          {landmark ? <Text style={styles.popupAddressSub}>{landmark}</Text> : null}
+                          <Text style={styles.popupAddressBold}>{cityStatePin}</Text>
+                        </>
+                      );
+                    })()}
+                  </View>
+                </View>
+
+                {/* View on Google Maps Button with REAL latitude & longitude */}
+                <TouchableOpacity
+                  style={styles.popupGoogleMapsBtn}
+                  onPress={() => openGoogleMaps(activePopupRequest?.serviceAddress || (activePopupRequest as any)?.address)}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="navigate" size={13} color="#ffffff" />
+                  <Text style={styles.popupGoogleMapsBtnText}>📍 View on Google Maps</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.popupMetaRow}>
+                <Ionicons name="time" size={14} color={Colors.primary} />
+                <Text style={styles.popupMetaText} numberOfLines={1}>
+                  {activeDateTimeText}
+                </Text>
+              </View>
+
+              <View style={styles.popupPriceRow}>
+                <Text style={styles.popupPriceLabel}>Booking Amount:</Text>
+                <Text style={styles.popupPriceValue}>₹{activeAmount}</Text>
+              </View>
+            </View>
+
+            {/* View Full Details Action (Allows seeing all details without rejecting) */}
+            <TouchableOpacity
+              style={styles.popupViewDetailsBtn}
+              onPress={() => {
+                const bId = activePopupRequest?._id;
+                setActivePopupRequest(null);
+                if (bId) {
+                  navigation.navigate('ProviderBookingDetails', { bookingId: bId });
+                }
+              }}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="eye-outline" size={16} color={Colors.primary} />
+              <Text style={styles.popupViewDetailsBtnText}>View Full Details & Location</Text>
+              <Ionicons name="chevron-forward" size={16} color={Colors.primary} />
+            </TouchableOpacity>
+
+            {/* Action Buttons */}
+            <View style={styles.popupBtnRow}>
+              <TouchableOpacity
+                style={styles.popupRejectBtn}
+                onPress={() => handleRejectRequest(activePopupRequest, true)}
+                disabled={
+                  acceptingId === activePopupRequest?._id ||
+                  rejectingId === activePopupRequest?._id
+                }
+                activeOpacity={0.7}
+              >
+                {rejectingId === activePopupRequest?._id ? (
+                  <ActivityIndicator color={Colors.textMuted} size="small" />
                 ) : (
-                  <Text style={styles.btnTextWhite}>Verify & Start</Text>
+                  <Text style={styles.popupRejectText}>Reject</Text>
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.popupAcceptBtn}
+                onPress={() => handleAcceptRequest(activePopupRequest, true)}
+                disabled={
+                  acceptingId === activePopupRequest?._id ||
+                  rejectingId === activePopupRequest?._id
+                }
+                activeOpacity={0.8}
+              >
+                {acceptingId === activePopupRequest?._id ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <ActivityIndicator color="#ffffff" size="small" />
+                    <Text style={styles.popupAcceptText}>Accepting...</Text>
+                  </View>
+                ) : (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Ionicons name="checkmark-circle" size={18} color="#ffffff" />
+                    <Text style={styles.popupAcceptText}>Accept</Text>
+                  </View>
                 )}
               </TouchableOpacity>
             </View>
@@ -714,7 +1322,7 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
         </View>
       </Modal>
 
-      {/* Pay Platform Due Modal */}
+      {/* 6. Pay Platform Due Modal */}
       <Modal visible={payDueModalVisible} transparent animationType="slide">
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
@@ -724,7 +1332,7 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.modalTitle}>Clear Platform Due</Text>
-                <Text style={styles.modalSubtitle}>Pay 20% platform share for cash collected</Text>
+                <Text style={styles.modalSubtitle}>Pay platform commission share for cash visits</Text>
               </View>
               <TouchableOpacity onPress={() => setPayDueModalVisible(false)}>
                 <Ionicons name="close-circle" size={24} color={Colors.textMuted} />
@@ -739,10 +1347,7 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
             <View style={styles.upiInfoCard}>
               <Text style={styles.upiInfoTitle}>Payment Instructions:</Text>
               <Text style={styles.upiInfoDesc}>
-                1. Transfer ₹{platformDue} via UPI to <Text style={{ fontWeight: '800', color: Colors.primary }}>healthcare.pay@upi</Text>
-              </Text>
-              <Text style={styles.upiInfoDesc}>
-                2. Enter your UPI transaction reference below and confirm.
+                Transfer ₹{platformDue} via UPI to <Text style={{ fontWeight: '800', color: Colors.primary }}>vitlojas.pay@upi</Text>
               </Text>
             </View>
 
@@ -779,211 +1384,45 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
         </View>
       </Modal>
 
-      {/* Today's Net Earnings Modal */}
-      <Modal visible={earningsModalVisible} transparent animationType="slide">
+      {/* 7. Start Visit OTP Modal */}
+      <Modal visible={otpModalVisible} transparent animationType="slide">
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
-            <View style={styles.modalHeaderRow}>
-              <View style={[styles.dueBadgeIcon, { backgroundColor: Colors.secondaryLight }]}>
-                <Ionicons name="trending-up-outline" size={24} color={Colors.secondary} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.modalTitle}>Today's Net Summary</Text>
-                <Text style={styles.modalSubtitle}>Breakdown of completed visits</Text>
-              </View>
-              <TouchableOpacity onPress={() => setEarningsModalVisible(false)}>
-                <Ionicons name="close-circle" size={24} color={Colors.textMuted} />
+            <Text style={styles.modalTitle}>Enter Start OTP</Text>
+            <Text style={styles.modalDesc}>
+              Ask the patient for the 4-digit start OTP shown on their Vitlojas app to commence treatment.
+            </Text>
+
+            <TextInput
+              style={styles.otpInput}
+              placeholder="1234"
+              placeholderTextColor={Colors.textLight}
+              value={otpCode}
+              onChangeText={setOtpCode}
+              keyboardType="numeric"
+              maxLength={4}
+              autoFocus
+            />
+
+            <View style={styles.modalBtnRow}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setOtpModalVisible(false)}
+              >
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.modalConfirmBtn}
+                onPress={handleVerifyOtpAndStart}
+                disabled={actionLoading}
+              >
+                {actionLoading ? (
+                  <ActivityIndicator color="#ffffff" />
+                ) : (
+                  <Text style={styles.btnTextWhite}>Verify & Start</Text>
+                )}
               </TouchableOpacity>
             </View>
-
-            <View style={styles.breakdownTable}>
-              <View style={styles.breakdownRow}>
-                <Text style={styles.breakdownLabel}>Completed Visits</Text>
-                <Text style={styles.breakdownValBold}>{completedCount}</Text>
-              </View>
-              <View style={styles.breakdownRow}>
-                <Text style={styles.breakdownLabel}>Gross Bookings Value</Text>
-                <Text style={styles.breakdownVal}>₹{todayNet + platformDue}</Text>
-              </View>
-              <View style={styles.breakdownRow}>
-                <Text style={[styles.breakdownLabel, { color: Colors.danger }]}>Platform Commission (20%)</Text>
-                <Text style={[styles.breakdownVal, { color: Colors.danger }]}>- ₹{platformDue}</Text>
-              </View>
-              <View style={[styles.breakdownRow, styles.breakdownTotalRow]}>
-                <Text style={styles.breakdownTotalLabel}>Your Net Earning</Text>
-                <Text style={styles.breakdownTotalVal}>₹{todayNet}</Text>
-              </View>
-            </View>
-
-            <TouchableOpacity
-              style={[styles.modalConfirmBtn, { width: '100%', marginTop: 16 }]}
-              onPress={() => setEarningsModalVisible(false)}
-            >
-              <Text style={styles.btnTextWhite}>Close</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Booking Details Modal */}
-      <Modal visible={!!selectedDetailBooking} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalCard, { maxHeight: '88%' }]}>
-            <ScrollView showsVerticalScrollIndicator={false}>
-              {selectedDetailBooking && (
-                <>
-                  <View style={styles.modalHeaderRow}>
-                    <View style={{ flex: 1, paddingRight: 8 }}>
-                      <Text style={styles.bookingNo}>
-                        #{selectedDetailBooking.bookingNumber || selectedDetailBooking._id?.slice(-6)?.toUpperCase()}
-                      </Text>
-                      <Text style={styles.modalTitle}>
-                        {(typeof selectedDetailBooking.serviceId === 'object' && selectedDetailBooking.serviceId?.name) ||
-                          (typeof selectedDetailBooking.serviceCategoryId === 'object' && selectedDetailBooking.serviceCategoryId?.name) ||
-                          selectedDetailBooking.serviceCategory ||
-                          'Home Healthcare Visit'}
-                      </Text>
-                    </View>
-                    <TouchableOpacity onPress={() => setSelectedDetailBooking(null)}>
-                      <Ionicons name="close-circle" size={26} color={Colors.textMuted} />
-                    </TouchableOpacity>
-                  </View>
-
-                  {/* Patient Info with Call button */}
-                  <View style={styles.detailSection}>
-                    <Text style={styles.detailSectionTitle}>Patient Information</Text>
-                    <View style={styles.detailRow}>
-                      <Ionicons name="person-outline" size={16} color={Colors.primary} />
-                      <Text style={styles.detailTextBold}>
-                        {(typeof selectedDetailBooking.customerId === 'object' && selectedDetailBooking.customerId?.fullName) ||
-                          selectedDetailBooking.customerDetails?.name ||
-                          selectedDetailBooking.customerName ||
-                          'Patient'}
-                      </Text>
-                    </View>
-                    {((typeof selectedDetailBooking.customerId === 'object' && selectedDetailBooking.customerId?.phone) ||
-                      selectedDetailBooking.customerDetails?.phone ||
-                      selectedDetailBooking.customerPhone) && (
-                      <TouchableOpacity
-                        style={styles.callPatientBtn}
-                        onPress={() => {
-                          const ph =
-                            (typeof selectedDetailBooking.customerId === 'object' && selectedDetailBooking.customerId?.phone) ||
-                            selectedDetailBooking.customerDetails?.phone ||
-                            selectedDetailBooking.customerPhone;
-                          if (ph) Linking.openURL(`tel:${ph}`);
-                        }}
-                      >
-                        <Ionicons name="call" size={15} color="#ffffff" />
-                        <Text style={styles.btnTextWhite}>
-                          Call {(typeof selectedDetailBooking.customerId === 'object' && selectedDetailBooking.customerId?.phone) ||
-                            selectedDetailBooking.customerDetails?.phone ||
-                            selectedDetailBooking.customerPhone}
-                        </Text>
-                      </TouchableOpacity>
-                    )}
-                  </View>
-
-                  {/* Address with Map button */}
-                  <View style={styles.detailSection}>
-                    <Text style={styles.detailSectionTitle}>Visit Address</Text>
-                    <View style={styles.detailRow}>
-                      <Ionicons name="location-outline" size={16} color={Colors.primary} />
-                      <Text style={styles.detailText}>
-                        {selectedDetailBooking.serviceAddress?.addressLine1 || selectedDetailBooking.address?.addressLine1 || 'Indore'},{' '}
-                        {selectedDetailBooking.serviceAddress?.city || selectedDetailBooking.address?.city || 'Indore'}
-                        {selectedDetailBooking.serviceAddress?.pincode || selectedDetailBooking.address?.pincode ? ` (${selectedDetailBooking.serviceAddress?.pincode || selectedDetailBooking.address?.pincode})` : ''}
-                      </Text>
-                    </View>
-                    <TouchableOpacity
-                      style={styles.mapBtn}
-                      onPress={() => {
-                        const addr = `${selectedDetailBooking.serviceAddress?.addressLine1 || selectedDetailBooking.address?.addressLine1 || ''} ${selectedDetailBooking.serviceAddress?.city || selectedDetailBooking.address?.city || ''}`;
-                        Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`);
-                      }}
-                    >
-                      <Ionicons name="navigate-outline" size={15} color={Colors.primary} />
-                      <Text style={styles.mapBtnText}>Open in Google Maps</Text>
-                    </TouchableOpacity>
-                  </View>
-
-                  {/* Schedule */}
-                  <View style={styles.detailSection}>
-                    <Text style={styles.detailSectionTitle}>Schedule Time</Text>
-                    <View style={styles.detailRow}>
-                      <Ionicons name="calendar-outline" size={16} color={Colors.primary} />
-                      <Text style={styles.detailText}>
-                        {new Date(selectedDetailBooking.bookingDate).toDateString()} • {selectedDetailBooking.timeSlot?.startTime || 'Day'} {selectedDetailBooking.timeSlot?.endTime ? `- ${selectedDetailBooking.timeSlot.endTime}` : ''}
-                      </Text>
-                    </View>
-                  </View>
-
-                  {/* Notes if any */}
-                  {selectedDetailBooking.notes ? (
-                    <View style={styles.detailSection}>
-                      <Text style={styles.detailSectionTitle}>Patient Notes</Text>
-                      <Text style={styles.detailNotesText}>{selectedDetailBooking.notes}</Text>
-                    </View>
-                  ) : null}
-
-                  {/* Payment Breakdown */}
-                  <View style={styles.detailSection}>
-                    <Text style={styles.detailSectionTitle}>Payment & Commission</Text>
-                    <View style={styles.breakdownTable}>
-                      <View style={styles.breakdownRow}>
-                        <Text style={styles.breakdownLabel}>Total Fee</Text>
-                        <Text style={styles.breakdownValBold}>
-                          ₹{selectedDetailBooking.pricing?.totalAmount ?? selectedDetailBooking.totalAmount ?? 450}
-                        </Text>
-                      </View>
-                      <View style={styles.breakdownRow}>
-                        <Text style={styles.breakdownLabel}>Payment Method</Text>
-                        <Text style={styles.breakdownValBold}>
-                          {selectedDetailBooking.paymentMethod === 'CASH' || selectedDetailBooking.paymentMethod === 'CASH_OFFLINE'
-                            ? '💵 Cash on Visit'
-                            : '💳 Online Prepaid'}
-                        </Text>
-                      </View>
-                      <View style={styles.breakdownRow}>
-                        <Text style={[styles.breakdownLabel, { color: Colors.danger }]}>Platform Fee (20%)</Text>
-                        <Text style={[styles.breakdownVal, { color: Colors.danger }]}>
-                          ₹{selectedDetailBooking.platformPayableAmount ?? selectedDetailBooking.platformFee ?? 90}
-                          {selectedDetailBooking.platformSettlementStatus === 'PAID' ? ' (Cleared)' : ' (Due)'}
-                        </Text>
-                      </View>
-                      <View style={[styles.breakdownRow, styles.breakdownTotalRow]}>
-                        <Text style={styles.breakdownTotalLabel}>Your Net Earning</Text>
-                        <Text style={styles.breakdownTotalVal}>
-                          ₹{selectedDetailBooking.netEarning ?? 360}
-                        </Text>
-                      </View>
-                    </View>
-                  </View>
-
-                  {/* If Due, Quick Button to Pay */}
-                  {(selectedDetailBooking.paymentMethod === 'CASH' || selectedDetailBooking.paymentMethod === 'CASH_OFFLINE') &&
-                    selectedDetailBooking.platformSettlementStatus !== 'PAID' && (
-                      <TouchableOpacity
-                        style={styles.payDueDirectBtn}
-                        onPress={() => {
-                          setSelectedDetailBooking(null);
-                          setPayDueModalVisible(true);
-                        }}
-                      >
-                        <Ionicons name="wallet-outline" size={16} color="#ffffff" />
-                        <Text style={styles.btnTextWhite}>Pay Platform Due Now (₹{selectedDetailBooking.platformPayableAmount ?? selectedDetailBooking.platformFee ?? 90})</Text>
-                      </TouchableOpacity>
-                    )}
-
-                  <TouchableOpacity
-                    style={[styles.modalCancelBtn, { marginTop: 14 }]}
-                    onPress={() => setSelectedDetailBooking(null)}
-                  >
-                    <Text style={styles.modalCancelText}>Close Details</Text>
-                  </TouchableOpacity>
-                </>
-              )}
-            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -996,203 +1435,525 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: Colors.background,
   },
-  headerBar: {
+  scrollArea: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingBottom: 40,
+  },
+
+  // Ready to Work Availability Card
+  availabilityCard: {
+    backgroundColor: Colors.surface,
+    marginHorizontal: 16,
+    marginTop: 12,
+    marginBottom: 8,
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  availabilityMainRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingTop: 50,
-    paddingBottom: 16,
-    backgroundColor: Colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
   },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: Colors.textMain,
+  availabilityTextContainer: {
+    flex: 1,
+    paddingRight: 8,
   },
-  staffName: {
-    fontSize: 13,
-    color: Colors.primary,
+  availabilityCardTitle: {
+    fontSize: 11,
     fontWeight: '700',
-    marginTop: 2,
+    color: Colors.textMuted,
+    letterSpacing: 0.6,
+    marginBottom: 2,
   },
-  refreshBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: Colors.primaryLight,
+  availabilityStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 2,
+  },
+  availabilityStatusDot: {
+    fontSize: 13,
+  },
+  availabilityStatusHeadline: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  availabilityStatusSubtitle: {
+    fontSize: 11,
+    color: Colors.textMuted,
+  },
+  availabilityToggleContainer: {
     alignItems: 'center',
     justifyContent: 'center',
+    paddingLeft: 4,
   },
-  statsContainer: {
+  toggleStateLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    marginTop: 3,
+  },
+  feedbackBanner: {
     flexDirection: 'row',
-    padding: 16,
-    gap: 10,
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
   },
-  statCard: {
+  feedbackBannerOn: {
+    backgroundColor: '#ecfdf5',
+    borderWidth: 1,
+    borderColor: '#a7f3d0',
+  },
+  feedbackBannerOff: {
+    backgroundColor: '#f1f5f9',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+  },
+  feedbackBannerText: {
+    fontSize: 11,
+    fontWeight: '700',
     flex: 1,
+  },
+
+  // THREE VERY SMALL & COMPACT SUMMARY BOXES (~70-80px Height)
+  miniSummaryRow: {
+    flexDirection: 'row',
+    marginHorizontal: 16,
+    marginTop: 4,
+    marginBottom: 12,
+    gap: 8,
+  },
+  miniSummaryBox: {
+    flex: 1,
+    height: 74,
     backgroundColor: Colors.surface,
-    padding: 14,
     borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    justifyContent: 'center',
     borderWidth: 1,
     borderColor: Colors.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.03,
+    shadowRadius: 3,
+    elevation: 1,
   },
-  statLabel: {
+  miniSummaryTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginBottom: 3,
+  },
+  miniSummaryEmoji: {
+    fontSize: 13,
+  },
+  miniSummaryTitle: {
     fontSize: 11,
     fontWeight: '700',
     color: Colors.textMuted,
   },
-  statValue: {
-    fontSize: 17,
+  miniSummaryValue: {
+    fontSize: 18,
     fontWeight: '900',
     color: Colors.textMain,
+  },
+
+  // Section Header: New Booking Requests
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginHorizontal: 16,
+    marginBottom: 10,
     marginTop: 4,
   },
-  sectionHeader: {
+  sectionHeaderTitle: {
     fontSize: 15,
     fontWeight: '800',
     color: Colors.textMain,
-    marginHorizontal: 16,
-    marginBottom: 8,
   },
-  listContent: {
-    padding: 16,
-    paddingTop: 4,
-    gap: 12,
-  },
-  bookingCard: {
-    backgroundColor: Colors.surface,
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  cardTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  bookingNo: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: Colors.textMuted,
-  },
-  statusPill: {
+  requestCountBadge: {
     backgroundColor: Colors.primaryLight,
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 6,
+    borderRadius: 12,
   },
-  statusPillText: {
-    color: Colors.primary,
+  requestCountBadgeText: {
+    fontSize: 11,
     fontWeight: '800',
-    fontSize: 10,
+    color: Colors.primary,
   },
-  serviceTitle: {
-    fontSize: 16,
+
+  // Empty State
+  emptyRequestsCard: {
+    backgroundColor: Colors.surface,
+    marginHorizontal: 16,
+    borderRadius: 16,
+    padding: 24,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderStyle: 'dashed',
+    marginTop: 4,
+  },
+  emptyIconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: Colors.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  emptyRequestsTitle: {
+    fontSize: 15,
     fontWeight: '800',
     color: Colors.textMain,
     marginBottom: 4,
   },
-  patientNameText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: Colors.textMain,
-    flex: 1,
+  emptyRequestsSubtitle: {
+    fontSize: 12,
+    color: Colors.textMuted,
+    textAlign: 'center',
+    lineHeight: 18,
+    paddingHorizontal: 12,
   },
-  patientName: {
-    fontSize: 16,
+
+  // New Request Cards List
+  requestsListContainer: {
+    marginHorizontal: 16,
+    gap: 12,
+  },
+  requestCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 5,
+    elevation: 2,
+  },
+  requestCardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 8,
+  },
+  requestServiceTitle: {
+    fontSize: 15,
     fontWeight: '800',
     color: Colors.textMain,
-    marginBottom: 6,
+    marginBottom: 2,
   },
-  infoRow: {
+  requestPatientText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.primary,
+  },
+  requestAmountPill: {
+    backgroundColor: '#ecfdf5',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#a7f3d0',
+  },
+  requestAmountText: {
+    fontSize: 15,
+    fontWeight: '900',
+    color: '#065f46',
+  },
+  requestInfoRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginBottom: 4,
+    marginTop: 4,
   },
-  infoText: {
+  requestInfoText: {
     fontSize: 12,
     color: Colors.textMuted,
     flex: 1,
   },
-  cardPayable: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: Colors.textMain,
-    marginTop: 6,
-  },
-  actionRow: {
+  requestActionRow: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 12,
+    marginTop: 14,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#f1f5f9',
   },
-  acceptBtn: {
-    flex: 1,
-    backgroundColor: Colors.primary,
-    paddingVertical: 10,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  rejectBtn: {
-    paddingVertical: 10,
-    paddingHorizontal: 16,
+  cardRejectBtn: {
+    paddingVertical: 9,
+    paddingHorizontal: 18,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: Colors.border,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  rejectBtnText: {
+  cardRejectBtnText: {
     color: Colors.textMuted,
     fontWeight: '700',
     fontSize: 13,
   },
-  startBtn: {
+  cardAcceptBtn: {
     flex: 1,
-    backgroundColor: Colors.accent,
-    paddingVertical: 10,
+    backgroundColor: Colors.primary,
+    paddingVertical: 9,
     borderRadius: 10,
     alignItems: 'center',
-    flexDirection: 'row',
     justifyContent: 'center',
-    gap: 6,
   },
-  completeBtn: {
-    flex: 1,
-    backgroundColor: Colors.success,
-    paddingVertical: 10,
-    borderRadius: 10,
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  btnTextWhite: {
+  cardAcceptBtnText: {
     color: '#ffffff',
-    fontSize: 13,
     fontWeight: '800',
+    fontSize: 13,
   },
-  emptyContainer: {
+
+  // Instant Popup Modal Styles
+  popupOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    justifyContent: 'center',
     alignItems: 'center',
-    padding: 30,
-    marginTop: 30,
+    padding: 20,
   },
-  emptyTitle: {
+  popupCard: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: Colors.surface,
+    borderRadius: 22,
+    padding: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.15,
+    shadowRadius: 10,
+    elevation: 8,
+  },
+  popupHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  popupBellCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: Colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  popupBadge: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: Colors.primary,
+    letterSpacing: 0.8,
+  },
+  popupTitle: {
     fontSize: 17,
+    fontWeight: '900',
+    color: Colors.textMain,
+  },
+  popupContentBox: {
+    backgroundColor: '#f8fafc',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    marginBottom: 16,
+  },
+  popupServiceText: {
+    fontSize: 16,
     fontWeight: '800',
     color: Colors.textMain,
-    marginTop: 10,
+    marginBottom: 4,
   },
-  emptySubtitle: {
+  popupPatientName: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.primary,
+    marginBottom: 10,
+  },
+  popupMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 6,
+  },
+  popupMetaText: {
+    fontSize: 12,
+    color: Colors.textMuted,
+    flex: 1,
+  },
+  popupPriceRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#e2e8f0',
+  },
+  popupPriceLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.textMuted,
+  },
+  popupPriceValue: {
+    fontSize: 20,
+    fontWeight: '900',
+    color: '#059669',
+  },
+  popupBtnRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  popupRejectBtn: {
+    paddingVertical: 12,
+    paddingHorizontal: 20,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  popupRejectText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.textMuted,
+  },
+  popupAcceptBtn: {
+    flex: 1,
+    backgroundColor: Colors.primary,
+    paddingVertical: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  popupAcceptText: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#ffffff',
+  },
+
+  // Verification & Pending States
+  pendingContainer: {
+    padding: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  pendingCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: 20,
+    padding: 24,
+    width: '100%',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#fde68a',
+  },
+  pendingIconCircle: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: '#fef3c7',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+  },
+  pendingStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#fef3c7',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    marginBottom: 8,
+  },
+  pendingStatusPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#b45309',
+  },
+  pendingTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: Colors.textMain,
+    textAlign: 'center',
+  },
+  pendingSubtitleHindi: {
+    fontSize: 12,
+    color: '#b45309',
+    fontWeight: '700',
+    marginTop: 2,
+    marginBottom: 10,
+  },
+  pendingDesc: {
     fontSize: 13,
     color: Colors.textMuted,
     textAlign: 'center',
-    marginTop: 4,
+    lineHeight: 18,
+    marginBottom: 16,
   },
+  pendingSelfieRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#f8fafc',
+    padding: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    width: '100%',
+    marginBottom: 16,
+  },
+  pendingSelfieThumb: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+  },
+  pendingSelfieTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.textMain,
+  },
+  pendingSelfieDesc: {
+    fontSize: 10,
+    color: Colors.textMuted,
+  },
+  checkStatusBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: Colors.primary,
+    paddingVertical: 12,
+    paddingHorizontal: 20,
+    borderRadius: 12,
+    width: '100%',
+  },
+  btnTextWhite: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+
+  // Modals generic
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.5)',
@@ -1204,200 +1965,74 @@ const styles = StyleSheet.create({
     width: '100%',
     backgroundColor: Colors.surface,
     borderRadius: 20,
-    padding: 24,
+    padding: 22,
+  },
+  modalHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 14,
   },
   modalTitle: {
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '800',
     color: Colors.textMain,
-    marginBottom: 6,
+  },
+  modalSubtitle: {
+    fontSize: 11,
+    color: Colors.textMuted,
   },
   modalDesc: {
     fontSize: 13,
     color: Colors.textMuted,
     marginBottom: 16,
   },
-  otpInput: {
-    backgroundColor: Colors.borderLight,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 12,
-    height: 52,
-    fontSize: 22,
-    fontWeight: '800',
-    textAlign: 'center',
-    letterSpacing: 6,
-    color: Colors.textMain,
-    marginBottom: 20,
-  },
-  modalBtnRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  modalCancelBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 12,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  modalCancelText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: Colors.textMuted,
-  },
-  modalConfirmBtn: {
-    flex: 1,
-    backgroundColor: Colors.primary,
-    paddingVertical: 12,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  dueAlertCard: {
-    marginHorizontal: 16,
-    marginTop: 12,
-    backgroundColor: '#fff1f2',
-    borderWidth: 1,
-    borderColor: '#fecdd3',
-    borderRadius: 14,
-    padding: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    shadowColor: Colors.danger,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  dueAlertIconBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
-    backgroundColor: Colors.danger,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dueAlertTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#9f1239',
-  },
-  dueAlertSubtitle: {
-    fontSize: 11,
-    color: '#881337',
-    marginTop: 2,
-    lineHeight: 15,
-  },
-  payPlatformBtn: {
-    backgroundColor: Colors.danger,
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  payPlatformBtnText: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  earningRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginTop: 4,
-  },
-  cashBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  statCardDue: {
-    borderColor: '#fca5a5',
-    backgroundColor: '#fff5f5',
-  },
-  statCardHint: {
-    fontSize: 10,
-    color: Colors.primary,
-    fontWeight: '700',
-    marginTop: 4,
-  },
-  statCardHintDue: {
-    color: Colors.danger,
-  },
-  tapCardHint: {
-    fontSize: 11,
-    color: Colors.primary,
-    fontWeight: '700',
-    textAlign: 'right',
-    marginTop: 8,
-    marginBottom: 2,
-  },
-  modalHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 16,
-  },
-  modalSubtitle: {
-    fontSize: 12,
-    color: Colors.textMuted,
-    marginTop: 2,
-  },
   dueBadgeIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
+    width: 40,
+    height: 40,
+    borderRadius: 10,
     backgroundColor: '#fee2e2',
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
   },
   dueAmountBox: {
-    backgroundColor: '#fef2f2',
-    borderWidth: 1,
-    borderColor: '#fca5a5',
-    borderRadius: 12,
+    backgroundColor: '#fff1f2',
     padding: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#fecdd3',
     alignItems: 'center',
     marginBottom: 14,
   },
   dueAmountLabel: {
-    fontSize: 12,
-    color: '#991b1b',
+    fontSize: 11,
     fontWeight: '700',
+    color: '#9f1239',
   },
   dueAmountValue: {
-    fontSize: 28,
-    color: '#b91c1c',
+    fontSize: 26,
     fontWeight: '900',
-    marginTop: 4,
+    color: '#9f1239',
+    marginTop: 2,
   },
   upiInfoCard: {
     backgroundColor: '#f8fafc',
+    padding: 12,
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: Colors.border,
-    borderRadius: 12,
-    padding: 12,
     marginBottom: 14,
   },
   upiInfoTitle: {
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '700',
     color: Colors.textMain,
     marginBottom: 4,
   },
   upiInfoDesc: {
     fontSize: 12,
     color: Colors.textMuted,
-    lineHeight: 18,
+    lineHeight: 16,
   },
   inputLabel: {
     fontSize: 12,
@@ -1406,265 +2041,316 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   textInput: {
-    backgroundColor: Colors.borderLight,
+    backgroundColor: '#f8fafc',
     borderWidth: 1,
     borderColor: Colors.border,
     borderRadius: 10,
     paddingHorizontal: 12,
-    height: 44,
-    fontSize: 14,
+    paddingVertical: 10,
+    fontSize: 13,
     color: Colors.textMain,
     marginBottom: 16,
   },
-  breakdownTable: {
-    backgroundColor: Colors.borderLight,
-    borderRadius: 12,
-    padding: 12,
-    gap: 8,
+  modalBtnRow: {
+    flexDirection: 'row',
+    gap: 12,
   },
-  breakdownRow: {
+  modalCancelBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 12,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  modalCancelText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.textMuted,
+  },
+  modalConfirmBtn: {
+    flex: 1,
+    backgroundColor: Colors.primary,
+    paddingVertical: 11,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  otpInput: {
+    backgroundColor: Colors.borderLight,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 12,
+    height: 50,
+    fontSize: 22,
+    fontWeight: '800',
+    textAlign: 'center',
+    letterSpacing: 6,
+    color: Colors.textMain,
+    marginBottom: 18,
+  },
+
+  // Active Ongoing Booking Card (Provider Home)
+  providerActiveCard: {
+    backgroundColor: Colors.surface,
+    marginHorizontal: 16,
+    marginTop: 12,
+    marginBottom: 8,
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 2,
+    borderColor: '#38bdf8',
+    elevation: 4,
+    shadowColor: '#0284c7',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.15,
+    shadowRadius: 8,
+  },
+  providerActiveHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-  },
-  breakdownLabel: {
-    fontSize: 13,
-    color: Colors.textMuted,
-  },
-  breakdownVal: {
-    fontSize: 13,
-    color: Colors.textMain,
-    fontWeight: '600',
-  },
-  breakdownValBold: {
-    fontSize: 14,
-    color: Colors.textMain,
-    fontWeight: '800',
-  },
-  breakdownTotalRow: {
-    borderTopWidth: 1,
-    borderTopColor: Colors.border,
-    paddingTop: 8,
-    marginTop: 4,
-  },
-  breakdownTotalLabel: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: Colors.textMain,
-  },
-  breakdownTotalVal: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: Colors.secondary,
-  },
-  detailSection: {
-    marginTop: 14,
-    borderTopWidth: 1,
-    borderTopColor: Colors.border,
-    paddingTop: 10,
-  },
-  detailSectionTitle: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: Colors.textMuted,
-    textTransform: 'uppercase',
-    marginBottom: 6,
-  },
-  detailRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  detailText: {
-    fontSize: 13,
-    color: Colors.textMain,
-    flex: 1,
-    lineHeight: 18,
-  },
-  detailTextBold: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: Colors.textMain,
-    flex: 1,
-  },
-  detailNotesText: {
-    fontSize: 13,
-    color: Colors.textMain,
-    backgroundColor: Colors.borderLight,
-    padding: 8,
-    borderRadius: 8,
-    fontStyle: 'italic',
-  },
-  callPatientBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: Colors.primary,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-    marginTop: 8,
-  },
-  mapBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: Colors.primaryLight,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-    marginTop: 8,
-  },
-  mapBtnText: {
-    color: Colors.primary,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  payDueDirectBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: Colors.danger,
-    paddingVertical: 12,
-    borderRadius: 10,
-    marginTop: 14,
-  },
-  pendingContainer: {
-    padding: 16,
-    paddingTop: 24,
-    paddingBottom: 40,
-  },
-  pendingCard: {
-    backgroundColor: Colors.surface,
-    borderRadius: 20,
-    padding: 20,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#fde68a',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 10,
-    elevation: 3,
-  },
-  pendingIconCircle: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: '#fef3c7',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 14,
-  },
-  pendingStatusPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#fef3c7',
-    borderWidth: 1,
-    borderColor: '#fde68a',
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 20,
     marginBottom: 10,
   },
-  pendingStatusPillText: {
-    fontSize: 10,
+  activePillLive: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#0f172a',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  activePillLiveDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#22c55e',
+    marginRight: 6,
+  },
+  activePillLiveText: {
+    color: '#ffffff',
+    fontSize: 11,
     fontWeight: '800',
-    color: '#b45309',
-    letterSpacing: 0.5,
+    letterSpacing: 0.6,
   },
-  pendingTitle: {
-    fontSize: 19,
-    fontWeight: '900',
+  activeStatusBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 10,
+  },
+  activeStatusBadgeText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  activeCardDetailsBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#f1f5f9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  providerActiveServiceTitle: {
+    fontSize: 18,
+    fontWeight: '800',
     color: Colors.textMain,
-    textAlign: 'center',
+    marginBottom: 6,
   },
-  pendingSubtitleHindi: {
+  providerActivePatientRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 10,
+  },
+  providerActivePatientText: {
     fontSize: 13,
     fontWeight: '700',
     color: Colors.textMuted,
-    textAlign: 'center',
-    marginTop: 2,
-    marginBottom: 12,
   },
-  pendingDesc: {
-    fontSize: 13,
-    color: Colors.textMuted,
-    textAlign: 'center',
-    lineHeight: 19,
-    marginBottom: 16,
-  },
-  pendingTimelineBox: {
-    width: '100%',
-    backgroundColor: Colors.borderLight,
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 16,
-  },
-  timelineItem: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-  },
-  timelineItemTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: Colors.textMain,
-  },
-  timelineItemDesc: {
-    fontSize: 11,
-    color: Colors.textMuted,
-    marginTop: 1,
-  },
-  timelineLine: {
-    width: 2,
-    height: 14,
-    backgroundColor: Colors.border,
-    marginLeft: 9,
-    marginVertical: 3,
-  },
-  pendingNoticeCard: {
-    width: '100%',
-    flexDirection: 'row',
-    gap: 8,
-    backgroundColor: Colors.primaryLight,
-    padding: 12,
+  providerActiveAddressBox: {
+    backgroundColor: '#f8fafc',
     borderRadius: 12,
-    marginBottom: 18,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    marginBottom: 10,
   },
-  pendingNoticeText: {
-    fontSize: 11,
+  addressLineText: {
+    fontSize: 13,
+    color: Colors.textMain,
+    fontWeight: '600',
+    lineHeight: 18,
+  },
+  addressSubText: {
+    fontSize: 12,
+    color: '#64748b',
+    fontStyle: 'italic',
+    marginTop: 2,
+  },
+  addressBoldText: {
+    fontSize: 13,
+    fontWeight: '700',
     color: Colors.primary,
-    flex: 1,
-    lineHeight: 16,
+    marginTop: 2,
+  },
+  googleMapsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#0284c7',
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    marginTop: 8,
+    gap: 6,
+  },
+  googleMapsBtnText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  providerActiveMetaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: '#f1f5f9',
+  },
+  metaCol: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  metaColText: {
+    fontSize: 12,
+    color: Colors.textMuted,
     fontWeight: '600',
   },
-  checkStatusBtn: {
-    width: '100%',
+  providerActiveAmountText: {
+    fontSize: 17,
+    fontWeight: '900',
+    color: Colors.primary,
+  },
+  cardStartDutyBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
     backgroundColor: Colors.primary,
-    paddingVertical: 13,
+    paddingVertical: 12,
     borderRadius: 12,
+    marginTop: 12,
+    gap: 6,
+  },
+  cardStartDutyBtnText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  cardPaymentPendingNote: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#fff7ed',
+    borderWidth: 1,
+    borderColor: '#fed7aa',
+    borderRadius: 10,
+    padding: 10,
+    marginTop: 10,
+    gap: 8,
+  },
+  cardPaymentPendingText: {
+    fontSize: 12,
+    color: '#9a3412',
+    fontWeight: '700',
+    flex: 1,
+    lineHeight: 16,
+  },
+
+  // Popup Address Box Styles
+  popupAddressBox: {
+    backgroundColor: '#f8fafc',
+    borderRadius: 12,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
     marginBottom: 8,
   },
-  contactSupportBtn: {
-    width: '100%',
+  popupAddressLine: {
+    fontSize: 13,
+    color: Colors.textMain,
+    fontWeight: '600',
+    lineHeight: 17,
+  },
+  popupAddressSub: {
+    fontSize: 12,
+    color: '#64748b',
+    fontStyle: 'italic',
+    marginTop: 1,
+  },
+  popupAddressBold: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.primary,
+    marginTop: 1,
+  },
+  popupGoogleMapsBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 8,
+    backgroundColor: '#0284c7',
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    marginTop: 6,
+    gap: 5,
   },
-  contactSupportText: {
-    fontSize: 12,
-    color: Colors.primary,
+  popupGoogleMapsBtnText: {
+    color: '#ffffff',
+    fontSize: 11,
     fontWeight: '700',
+  },
+  popupCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#f1f5f9',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 6,
+  },
+  popupNotesBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#f0f9ff',
+    borderWidth: 1,
+    borderColor: '#bae6fd',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    marginBottom: 8,
+  },
+  popupNotesText: {
+    fontSize: 12,
+    color: '#0369a1',
+    fontWeight: '600',
+    flex: 1,
+  },
+  popupViewDetailsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#eff6ff',
+    borderWidth: 1.5,
+    borderColor: '#bfdbfe',
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    marginBottom: 12,
+    gap: 6,
+  },
+  popupViewDetailsBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: Colors.primary,
   },
 });

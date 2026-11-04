@@ -4,8 +4,11 @@ export interface INotification extends Document {
   userId: mongoose.Types.ObjectId;
   title: string;
   message: string;
-  type: string; // BOOKING_CREATED, BOOKING_ACCEPTED, BOOKING_REJECTED, BOOKING_STARTED, BOOKING_COMPLETED, BOOKING_CANCELLED
+  type: string; // BOOKING_CREATED, BOOKING_ACCEPTED, ..., ADMIN_BROADCAST, SYSTEM_ALERT
   bookingId?: mongoose.Types.ObjectId;
+  actionLabel?: string;
+  actionUrl?: string;
+  broadcastId?: mongoose.Types.ObjectId;
   read: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -18,6 +21,9 @@ const NotificationSchema: Schema = new Schema(
     message: { type: String, required: true },
     type: { type: String, required: true },
     bookingId: { type: Schema.Types.ObjectId, ref: 'Booking' },
+    actionLabel: { type: String, trim: true },
+    actionUrl: { type: String, trim: true },
+    broadcastId: { type: Schema.Types.ObjectId, ref: 'AdminBroadcast', index: true },
     read: { type: Boolean, default: false },
   },
   { timestamps: true }

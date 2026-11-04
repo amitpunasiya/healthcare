@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import { ProviderProfile } from '../types';
+import { formatProviderName, formatCategoryName } from '../utils/nameUtils';
 import { CheckCircle2, ShieldCheck, Clock, MapPin, Award, Calendar, ArrowRight } from 'lucide-react';
 
 export const ProviderProfilePage: React.FC = () => {
@@ -40,17 +41,17 @@ export const ProviderProfilePage: React.FC = () => {
       <div className="card" style={{ padding: '2.5rem', marginBottom: '2rem' }}>
         <div style={{ display: 'flex', gap: '2rem', flexWrap: 'wrap', alignItems: 'center' }}>
           <div style={{ width: '100px', height: '100px', borderRadius: '50%', background: 'linear-gradient(135deg, #0284c7 0%, #0d9488 100%)', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '2.5rem', fontWeight: 800, flexShrink: 0 }}>
-            {provider.fullName.charAt(0)}
+            {formatProviderName(provider.fullName).charAt(0)}
           </div>
 
           <div style={{ flex: 1 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem' }}>
-              <h1 style={{ fontSize: '1.75rem', fontWeight: 800, color: 'var(--text-main)' }}>{provider.fullName}</h1>
+              <h1 style={{ fontSize: '1.75rem', fontWeight: 800, color: 'var(--text-main)' }}>{formatProviderName(provider.fullName)}</h1>
               <ShieldCheck size={24} color="#10b981" />
             </div>
 
             <p style={{ color: 'var(--primary)', fontWeight: 700, fontSize: '1.05rem', marginBottom: '0.4rem' }}>
-              {provider.category?.name} Specialist
+              {formatCategoryName(provider.category?.name)} Specialist
             </p>
 
             <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', fontSize: '0.9rem', color: 'var(--text-muted)' }}>

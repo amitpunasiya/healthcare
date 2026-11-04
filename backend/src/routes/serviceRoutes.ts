@@ -7,6 +7,9 @@ import {
   createService,
   updateService,
   toggleServiceStatus,
+  getCategoryPricingConfigs,
+  updateCategoryPricingConfig,
+  getPricingAuditLogs,
 } from '../controllers/serviceController';
 import { authenticateToken, authorizeRoles } from '../middlewares/auth';
 import { validateRequest } from '../middlewares/validate';
@@ -16,6 +19,7 @@ import {
   createServiceSchema,
   updateServiceSchema,
   getCategoryBySlugSchema,
+  updateCategoryPricingSchema,
 } from '../validators/serviceValidators';
 import { mongoIdParamSchema } from '../validators/bookingValidators';
 
@@ -25,6 +29,13 @@ const router = Router();
 router.get('/categories', getCategories);
 router.get('/categories/:slug', validateRequest(getCategoryBySlugSchema), getCategoryBySlug);
 router.get('/', getServices);
+
+// Admin Category Defaults & Pricing Config routes
+router.get('/category-pricing', authenticateToken, authorizeRoles(UserRole.ADMIN), getCategoryPricingConfigs);
+router.put('/category-pricing/:categoryId', authenticateToken, authorizeRoles(UserRole.ADMIN), validateRequest(updateCategoryPricingSchema), updateCategoryPricingConfig);
+
+// Admin Audit Logs route
+router.get('/audit-logs', authenticateToken, authorizeRoles(UserRole.ADMIN), getPricingAuditLogs);
 
 // Admin dynamic service management routes
 router.post('/categories', authenticateToken, authorizeRoles(UserRole.ADMIN), validateRequest(createCategorySchema), createCategory);

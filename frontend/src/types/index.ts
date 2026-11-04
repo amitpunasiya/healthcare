@@ -28,8 +28,15 @@ export interface Address {
   isDefault?: boolean;
 }
 
+export interface EmergencyContact {
+  name?: string;
+  relationship?: string;
+  phone?: string;
+}
+
 export interface User {
   id: string;
+  carePulseId?: string;
   email: string;
   phone: string;
   role: UserRole;
@@ -37,9 +44,46 @@ export interface User {
   rejectionReason?: string;
   isGuest?: boolean;
   fullName?: string;
+  photo?: string;
   clinicName?: string;
   labName?: string;
+  createdAt?: string;
+  preferences?: {
+    notifications?: {
+      email?: boolean;
+      sms?: boolean;
+      push?: boolean;
+    };
+    language?: string;
+    theme?: string;
+  };
   profile?: any;
+}
+
+export interface Complaint {
+  _id: string;
+  complaintNumber: string;
+  category: string;
+  subject: string;
+  description: string;
+  status: 'OPEN' | 'UNDER_REVIEW' | 'INVESTIGATING' | 'RESOLVED' | 'REJECTED' | 'CLOSED';
+  priority?: string;
+  bookingId?: any;
+  reportedUserId?: any;
+  resolutionNotes?: string;
+  createdAt: string;
+}
+
+export interface NotificationItem {
+  _id: string;
+  userId: string;
+  title: string;
+  message: string;
+  type: string;
+  bookingId?: string;
+  read?: boolean;
+  isRead?: boolean;
+  createdAt: string;
 }
 
 export interface ServiceCategory {
@@ -82,11 +126,19 @@ export interface ProviderProfile {
   chargesPerSession: number;
   homeVisitAvailable: boolean;
   clinicVisitAvailable: boolean;
+  gender?: 'MALE' | 'FEMALE' | 'UNDISCLOSED';
   serviceLocations: string[];
   city?: string;
   latitude?: number;
   longitude?: number;
   workingHours: { day: string; available: boolean; startTime: string; endTime: string }[];
+  rating?: number;
+  reviewCount?: number;
+  isAvailable?: boolean;
+  availabilityStatus?: string;
+  distanceKm?: number;
+  distanceText?: string;
+  experienceText?: string;
 }
 
 export interface ClinicProfile {
@@ -141,12 +193,17 @@ export interface Booking {
     email?: string;
   };
   providerId?: any;
+  assignedProvider?: any;
   clinicId?: any;
   labId?: any;
   serviceCategoryId: ServiceCategory;
   serviceId: Service;
   serviceMode: ServiceMode;
   engagementType: EngagementType;
+
+  bookingFor?: 'SELF' | 'SOMEONE_ELSE';
+  patientType?: 'MALE' | 'FEMALE' | 'CHILD';
+  preferredProviderGender?: 'MALE' | 'FEMALE' | 'NO_PREFERENCE';
 
   isRecurringParent?: boolean;
   parentBookingId?: string;
@@ -177,6 +234,21 @@ export interface Booking {
   status: BookingStatus;
   statusHistory: { status: BookingStatus; changedBy: string; timestamp: string; notes?: string }[];
   rejectionReason?: string;
+  bookingPlan?: 'SINGLE' | 'WEEKLY' | 'MONTHLY';
+  pricingRules?: {
+    bookingPlan: 'SINGLE' | 'WEEKLY' | 'MONTHLY';
+    basePrice: number;
+    discountPercent: number;
+    perVisitCustomerPrice: number;
+    perVisitCommission: number;
+    perVisitProviderEarning: number;
+    cancellationPolicy?: string;
+    reschedulePolicy?: string;
+  };
+  perVisitPrice?: number;
+  scheduledVisitsCount?: number;
+  discountPercent?: number;
+  rescheduledFrom?: string;
   visitType?: string;
   bookingType?: string;
   totalPrice?: number;
@@ -185,6 +257,14 @@ export interface Booking {
   scheduledTime?: string;
   address?: { street?: string; city?: string; state?: string; zipCode?: string; pincode?: string };
   notes?: string;
+  rebookedFromBookingId?: string;
+  serviceOtp?: string;
+  rejectedAt?: string;
+  rejectedBy?: any;
+  cancelledAt?: string;
+  cancelledBy?: any;
+  cancelledByRole?: 'CUSTOMER' | 'PROVIDER' | 'ADMIN';
+  cancellationReason?: string;
   createdAt: string;
 }
 
@@ -249,5 +329,39 @@ export interface SettlementRecord {
   status: SettlementStatus;
   settledAt?: string;
   settlementReference?: string;
+  paymentMethod?: string;
+  platformSettlementStatus?: string;
+  cashCollectedByProvider?: number;
+  platformPayableAmount?: number;
+  cashRecordedAt?: string;
+  paymentDeadline?: string;
   createdAt: string;
+}
+
+export type DocumentStatus = 'NOT_UPLOADED' | 'UPLOADED' | 'UNDER_REVIEW' | 'VERIFIED' | 'REJECTED';
+export type DocumentType =
+  | 'AADHAAR'
+  | 'PAN'
+  | 'STUDENT_ID'
+  | 'DEGREE'
+  | 'EXPERIENCE_CERT'
+  | 'LAB_CERT'
+  | 'OWNER_AADHAAR'
+  | 'OWNER_PAN'
+  | 'DMLT_CERT'
+  | 'NURSING_DEGREE'
+  | 'NURSING_REG'
+  | 'PROFILE_PHOTO'
+  | 'SELFIE';
+
+export interface ProviderDocumentItem {
+  _id: string;
+  documentType: DocumentType;
+  originalName: string;
+  mimeType: string;
+  fileSize: number;
+  status: DocumentStatus;
+  rejectionReason?: string;
+  uploadedAt: string;
+  viewUrl?: string;
 }

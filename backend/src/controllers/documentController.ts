@@ -1,4 +1,4 @@
-import { Response, NextFunction } from 'express';
+import { Request, Response, NextFunction } from 'express';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
@@ -119,6 +119,29 @@ export const uploadDocument = async (req: AuthRequest, res: Response, next: Next
       uploadedAt: new Date(),
     });
 
+    // If uploaded by an authenticated provider, sync the document reference in ProviderProfile
+    if (userId) {
+      try {
+        const ProviderProfile = (await import('../models/ProviderProfile')).default;
+        const docFieldMap: Record<string, string> = {
+          AADHAAR: 'aadhaarDocId',
+          PAN: 'panDocId',
+          STUDENT_ID: 'studentIdDocId',
+          DEGREE: 'degreeDocId',
+          EXPERIENCE_CERT: 'experienceCertDocId',
+          LAB_CERT: 'labCertDocId',
+          PROFILE_PHOTO: 'profilePhotoDocId',
+          SELFIE: 'selfieDocId',
+        };
+        const targetField = docFieldMap[documentType];
+        if (targetField) {
+          await ProviderProfile.updateOne({ userId }, { $set: { [targetField]: docRecord._id } });
+        }
+      } catch (syncErr) {
+        console.warn('Could not sync provider profile doc reference:', syncErr);
+      }
+    }
+
     return res.status(201).json({
       success: true,
       message: 'Document uploaded and verified successfully.',
@@ -205,3 +228,66 @@ export const viewDocument = async (req: AuthRequest, res: Response, next: NextFu
     next(error);
   }
 };
+
+// View public provider profile photo (Strict privacy: Only PROFILE_PHOTO or SELFIE types allowed)
+export const viewProfilePhoto = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { docId } = req.params;
+
+    // 1. Validate Mongo ObjectId format
+    if (!mongoose.Types.ObjectId.isValid(docId)) {
+      return res.status(400).json({ success: false, message: 'Invalid document ID format' });
+    }
+
+    const docRecord = await DocumentModel.findById(docId);
+    if (!docRecord) {
+      return res.status(404).json({ success: false, message: 'Profile photo record not found' });
+    }
+
+    // 2. PRIVACY & SECURITY ENFORCEMENT:
+    // Strictly ONLY PROFILE_PHOTO and SELFIE document types can be displayed publicly.
+    // Any request for AADHAAR, PAN, DEGREE, CERTIFICATE or internal records is strictly blocked!
+    if (
+      docRecord.documentType !== DocumentType.PROFILE_PHOTO &&
+      docRecord.documentType !== DocumentType.SELFIE
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access Denied: Private verification documents cannot be viewed as profile photos.',
+      });
+    }
+
+    // 3. Path Traversal Protection
+    const resolvedPath = path.resolve(docRecord.filePath);
+    if (!resolvedPath.startsWith(UPLOAD_DIR)) {
+      return res.status(403).json({ success: false, message: 'Access Denied: Path traversal detected' });
+    }
+
+    if (!fs.existsSync(resolvedPath)) {
+      return res.status(404).json({ success: false, message: 'Photo file not found on disk' });
+    }
+
+    const SAFE_MIME_TYPES: Record<string, string> = {
+      'image/jpeg': 'image/jpeg',
+      'image/png': 'image/png',
+      'image/webp': 'image/webp',
+    };
+
+    const contentType = SAFE_MIME_TYPES[docRecord.mimeType] || 'image/jpeg';
+    const safeFilename = path.basename(docRecord.originalName).replace(/[^a-zA-Z0-9._-]/g, '_');
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox;");
+    res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Content-Disposition', `inline; filename="${safeFilename}"`);
+
+    const fileStream = fs.createReadStream(resolvedPath);
+    fileStream.on('error', (err) => next(err));
+    fileStream.pipe(res);
+  } catch (error) {
+    next(error);
+  }
+};
+

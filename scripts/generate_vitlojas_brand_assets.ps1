@@ -115,12 +115,10 @@ $svgLogoLight = @'
 
 # Save SVGs across frontend, admin, and mobile
 Set-Content -Path "$brandDir\frontend\public\favicon.svg" -Value $svgIcon -Force
-Set-Content -Path "$brandDir\frontend\public\vitlojas-icon.svg" -Value $svgIcon -Force
 Set-Content -Path "$brandDir\frontend\public\vitlojas-logo-dark.svg" -Value $svgLogoDark -Force
 Set-Content -Path "$brandDir\frontend\public\vitlojas-logo-light.svg" -Value $svgLogoLight -Force
 
 Set-Content -Path "$brandDir\admin\public\favicon.svg" -Value $svgIcon -Force
-Set-Content -Path "$brandDir\admin\public\vitlojas-icon.svg" -Value $svgIcon -Force
 Set-Content -Path "$brandDir\admin\public\vitlojas-logo-dark.svg" -Value $svgLogoDark -Force
 Set-Content -Path "$brandDir\admin\public\vitlojas-logo-light.svg" -Value $svgLogoLight -Force
 

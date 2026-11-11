@@ -8,7 +8,7 @@ import activeTunnelConfig from './active_tunnel.json';
 export const FALLBACK_SERVER_IP = process.env.EXPO_PUBLIC_SERVER_IP || '192.168.29.14';
 
 // Cloud tunnel URL accessible anywhere (4G / 5G / Wi-Fi)
-export const CLOUD_TUNNEL_URL = activeTunnelConfig?.url || 'https://carepulse-api.loca.lt';
+export const CLOUD_TUNNEL_URL = activeTunnelConfig?.url || 'https://vitlojas-api.loca.lt';
 
 /**
  * Automatically extracts the Metro bundler host IP that Expo Go used to load the app.

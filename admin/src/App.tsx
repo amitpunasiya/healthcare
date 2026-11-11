@@ -173,8 +173,8 @@ export const App: React.FC = () => {
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <VitlojasLogo size="sm" variant="icon" theme="light" />
               <div style={{ display: 'flex', alignItems: 'baseline', fontSize: '1rem', fontWeight: 900 }}>
-                <span style={{ color: '#0f172a' }}>VIT</span>
-                <span style={{ color: '#ca8a04' }}>LOJAS</span>
+                <span style={{ color: '#0f172a' }}>VITL</span>
+                <span style={{ color: '#ca8a04' }}>OJAS</span>
                 <span style={{ fontSize: '0.7rem', color: '#64748b', marginLeft: '4px', fontWeight: 700 }}>ADMIN</span>
               </div>
             </div>
@@ -196,8 +196,8 @@ export const App: React.FC = () => {
               <VitlojasLogo size="sm" variant="icon" theme="dark" />
               <div>
                 <div style={{ display: 'flex', alignItems: 'baseline', fontSize: '1.1rem', fontWeight: 900 }}>
-                  <span style={{ color: '#ffffff' }}>VIT</span>
-                  <span style={{ color: '#EFF76E', textShadow: '0 0 10px rgba(239, 247, 110, 0.4)' }}>LOJAS</span>
+                  <span style={{ color: '#ffffff' }}>VITL</span>
+                  <span style={{ color: '#EFF76E', textShadow: '0 0 10px rgba(239, 247, 110, 0.4)' }}>OJAS</span>
                 </div>
                 <span style={{ fontSize: '0.65rem', display: 'block', color: '#ccff00', fontWeight: 800, letterSpacing: '0.1em' }}>ADMIN COMMAND CENTER</span>
               </div>

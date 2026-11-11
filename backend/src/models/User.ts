@@ -36,6 +36,8 @@ export interface IUser extends Document {
   carePulseId?: string;
   isLegacyAccount?: boolean;
   requiresVerification?: boolean;
+  isDeleted?: boolean;
+  deletedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -93,6 +95,8 @@ const UserSchema: Schema = new Schema(
     passwordHash: { type: String, default: null },
     resetPasswordTokenHash: { type: String, default: null },
     resetPasswordExpires: { type: Date, default: null },
+    isDeleted: { type: Boolean, default: false, index: true },
+    deletedAt: { type: Date, default: null },
     referralCode: { type: String, unique: true, sparse: true, index: true, uppercase: true, trim: true },
     referredBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
   },

@@ -23,7 +23,6 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [password, setPassword] = useState('');
   const [referralCode, setReferralCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -261,16 +260,17 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
   };
 
   const handleRegister = async () => {
-    if (!fullName.trim() || !email.trim() || !phone.trim() || !password) {
-      setError('Please fill in all required fields (Name, Email, Phone, Password).');
+    if (!fullName.trim() || !email.trim() || !phone.trim()) {
+      setError('Please fill in all required fields (Name, Gmail, Phone).');
       return;
     }
-    if (phone.length < 10) {
+    const gmailRegex = /^[a-zA-Z0-9._%+-]+@(gmail|googlemail)\.com$/i;
+    if (!gmailRegex.test(email.trim())) {
+      setError('Only valid Gmail addresses (@gmail.com) are accepted.');
+      return;
+    }
+    if (phone.trim().length < 10) {
       setError('Please enter a valid 10-digit mobile number.');
-      return;
-    }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters long.');
       return;
     }
 
@@ -298,7 +298,6 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
         fullName: fullName.trim(),
         email: email.trim().toLowerCase(),
         phone: phone.trim(),
-        password,
         role,
       };
 
@@ -352,18 +351,9 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
         Alert.alert(
           role === 'PROVIDER' ? 'Healthcare Staff Registered! 🩺' : 'Registration Successful! 🎉',
           role === 'PROVIDER'
-            ? 'Your staff account and documents have been submitted. Logging you into Staff Duty Portal...'
-            : 'Welcome to Vitlojas! Logging you in...',
-          [
-            {
-              text: 'Continue',
-              onPress: async () => {
-                await login(email, password);
-              },
-            },
-          ]
+            ? 'Your staff account and documents have been submitted.'
+            : 'Welcome to Vitlojas!'
         );
-        await login(email, password);
       } else {
         setError(res.message || 'Registration failed');
       }
@@ -468,20 +458,6 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
             />
           </View>
 
-          {/* Password */}
-          <Text style={styles.inputLabel}>Password</Text>
-          <View style={styles.inputWrapper}>
-            <Ionicons name="lock-closed-outline" size={20} color={Colors.textMuted} style={styles.inputIcon} />
-            <TextInput
-              style={styles.input}
-              placeholder="••••••••"
-              placeholderTextColor={Colors.textLight}
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-              autoCapitalize="none"
-            />
-          </View>
 
           {/* Referral / Invite Code (Optional) */}
           <Text style={styles.inputLabel}>Referral / Invite Code (Optional)</Text>

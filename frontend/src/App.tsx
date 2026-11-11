@@ -42,6 +42,8 @@ import { ProviderSettingsPage } from './pages/ProviderSettingsPage';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { PWAInstallBanner } from './components/PWAInstallBanner';
+import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
+import { DeleteAccountPage } from './pages/DeleteAccountPage';
 
 export const App: React.FC = () => {
   return (
@@ -72,6 +74,10 @@ export const App: React.FC = () => {
               <Route path="/auth/forgot-password" element={<ForgotPasswordPage />} />
               <Route path="/auth/reset-password/:token" element={<ResetPasswordPage />} />
               <Route path="/auth/reset-password" element={<ResetPasswordPage />} />
+              <Route path="/privacy" element={<PrivacyPolicyPage />} />
+              <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+              <Route path="/delete-account" element={<DeleteAccountPage />} />
+              <Route path="/account-deletion" element={<DeleteAccountPage />} />
 
               {/* Authenticated Generic Routes */}
               <Route

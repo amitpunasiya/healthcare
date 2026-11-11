@@ -69,7 +69,7 @@ $svgLogoDark = @'
   
   <!-- Wordmark "VITLOJAS" -->
   <text x="86" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-weight="900" font-size="28" letter-spacing="1.5" fill="#FFFFFF">
-    VIT<tspan fill="#CCFF00">LOJAS</tspan>
+    VITL<tspan fill="#CCFF00">OJAS</tspan>
   </text>
   <text x="88" y="58" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-weight="600" font-size="9" letter-spacing="3" fill="#94A3B8">
     HEALTHCARE MARKETPLACE
@@ -105,7 +105,7 @@ $svgLogoLight = @'
   
   <!-- Wordmark "VITLOJAS" -->
   <text x="86" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-weight="900" font-size="28" letter-spacing="1.5" fill="#0B0F17">
-    VIT<tspan fill="#65A30D">LOJAS</tspan>
+    VITL<tspan fill="#65A30D">OJAS</tspan>
   </text>
   <text x="88" y="58" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-weight="600" font-size="9" letter-spacing="3" fill="#64748B">
     HEALTHCARE MARKETPLACE

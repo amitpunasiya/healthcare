@@ -38,8 +38,8 @@ export const VitlojasLogo: React.FC<VitlojasLogoProps> = ({
       {variant === 'full' && (
         <View style={styles.textContainer}>
           <View style={styles.titleRow}>
-            <Text style={[styles.title, { fontSize: dimensions.title, color: textColor }]}>Vit</Text>
-            <Text style={[styles.title, { fontSize: dimensions.title, color: '#EFF76E' }]}>lojas</Text>
+            <Text style={[styles.title, { fontSize: dimensions.title, color: textColor }]}>Vitl</Text>
+            <Text style={[styles.title, { fontSize: dimensions.title, color: '#EFF76E' }]}>ojas</Text>
           </View>
           {subtitle ? (
             <Text style={[styles.subtitle, { fontSize: dimensions.sub, color: subtextColor }]}>

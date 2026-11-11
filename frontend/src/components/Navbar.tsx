@@ -247,8 +247,8 @@ export const Navbar: React.FC = () => {
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                 <div style={{ display: 'flex', alignItems: 'baseline', fontSize: '1.35rem', fontWeight: 900, letterSpacing: '-0.02em', lineHeight: 1 }}>
-                  <span style={{ color: '#0f172a' }}>Vit</span>
-                  <span style={{ color: '#ca8a04', textShadow: '0 0 1px rgba(0,0,0,0.2)' }}>lojas</span>
+                  <span style={{ color: '#0f172a' }}>Vitl</span>
+                  <span style={{ color: '#ca8a04', textShadow: '0 0 1px rgba(0,0,0,0.2)' }}>ojas</span>
                 </div>
                 {(user?.role === 'PROVIDER' || location.pathname.startsWith('/provider')) && (
                   <span

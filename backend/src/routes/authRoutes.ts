@@ -18,6 +18,9 @@ import {
   changePassword,
   updateCustomerProfile,
   deactivateAccount,
+  deleteAccount,
+  requestPublicAccountDeletion,
+  confirmPublicAccountDeletion,
 } from '../controllers/authController';
 import { authenticateToken } from '../middlewares/auth';
 import { validateRequest } from '../middlewares/validate';
@@ -65,6 +68,13 @@ router.get('/me', authenticateToken, getMe);
 router.put('/customer-profile', authenticateToken, updateCustomerProfile);
 router.patch('/customer-profile', authenticateToken, updateCustomerProfile);
 router.post('/deactivate-account', authenticateToken, deactivateAccount);
+router.post('/delete-account', authenticateToken, deleteAccount);
+router.delete('/delete-account', authenticateToken, deleteAccount);
+
+// Public Account Deletion Webpage Endpoints (Google Play Compliance)
+router.post('/public-deletion-request', authIpRateLimiter, requestPublicAccountDeletion);
+router.post('/public-deletion-confirm', authIpRateLimiter, confirmPublicAccountDeletion);
+
 router.post('/verify-self', authenticateToken, verifySelf);
 
 export default router;

@@ -516,7 +516,6 @@ export type RegistrationType = 'PATIENT' | 'PHYSIOTHERAPY' | 'OCCUPATIONAL_THERA
 export const RegisterPage: React.FC = () => {
   const [selectedType, setSelectedType] = useState<RegistrationType>('PATIENT');
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
   const [fullName, setFullName] = useState('');
   const [providerGender, setProviderGender] = useState<'MALE' | 'FEMALE' | 'UNDISCLOSED'>('UNDISCLOSED');
@@ -579,12 +578,10 @@ export const RegisterPage: React.FC = () => {
     login,
     sendRegisterPhoneOtp,
     verifyRegisterPhoneOtp,
-    sendRegisterEmailOtp,
-    verifyRegisterEmailOtp,
   } = useAuth();
   const navigate = useNavigate();
 
-  // Dual Verification State
+  // SMS Phone OTP Verification State
   const [phoneOtp, setPhoneOtp] = useState('');
   const [phoneOtpSent, setPhoneOtpSent] = useState(false);
   const [phoneVerified, setPhoneVerified] = useState(false);
@@ -594,26 +591,11 @@ export const RegisterPage: React.FC = () => {
   const [phoneCountdown, setPhoneCountdown] = useState(0);
   const [phoneError, setPhoneError] = useState('');
 
-  const [emailOtp, setEmailOtp] = useState('');
-  const [emailOtpSent, setEmailOtpSent] = useState(false);
-  const [emailVerified, setEmailVerified] = useState(false);
-  const [emailVerificationToken, setEmailVerificationToken] = useState('');
-  const [emailDevOtp, setEmailDevOtp] = useState<string | null>(null);
-  const [emailLoading, setEmailLoading] = useState(false);
-  const [emailCountdown, setEmailCountdown] = useState(0);
-  const [emailError, setEmailError] = useState('');
-
   useEffect(() => {
     let timer: any;
     if (phoneCountdown > 0) timer = setTimeout(() => setPhoneCountdown(phoneCountdown - 1), 1000);
     return () => clearTimeout(timer);
   }, [phoneCountdown]);
-
-  useEffect(() => {
-    let timer: any;
-    if (emailCountdown > 0) timer = setTimeout(() => setEmailCountdown(emailCountdown - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [emailCountdown]);
 
   const handleSendPhoneOtp = async () => {
     setPhoneError('');
@@ -663,50 +645,6 @@ export const RegisterPage: React.FC = () => {
     }
   };
 
-  const handleSendEmailOtp = async () => {
-    setEmailError('');
-    const gmailRegex = /^[a-zA-Z0-9._%+-]+@(gmail|googlemail)\.com$/i;
-    if (!email || !gmailRegex.test(email.trim())) {
-      setEmailError('Gmail ID is mandatory. Only valid Gmail addresses (@gmail.com) are accepted.');
-      return;
-    }
-
-    setEmailLoading(true);
-    setEmailDevOtp(null);
-    try {
-      const res = await sendRegisterEmailOtp(email.trim().toLowerCase());
-      if (res.success) {
-        setEmailOtpSent(true);
-        setEmailCountdown(30);
-        if (res.devOtp) setEmailDevOtp(res.devOtp);
-      }
-    } catch (err: any) {
-      setEmailError(err.response?.data?.message || 'Failed to send Gmail OTP. This Gmail ID might already be registered.');
-    } finally {
-      setEmailLoading(false);
-    }
-  };
-
-  const handleVerifyEmailOtp = async () => {
-    setEmailError('');
-    if (!emailOtp || emailOtp.trim().length < 4) {
-      setEmailError('Enter the 6-digit OTP sent to your Gmail inbox.');
-      return;
-    }
-
-    setEmailLoading(true);
-    try {
-      const res = await verifyRegisterEmailOtp(email.trim().toLowerCase(), emailOtp.trim());
-      if (res.success) {
-        setEmailVerified(true);
-        setEmailVerificationToken(res.emailVerificationToken);
-      }
-    } catch (err: any) {
-      setEmailError(err.response?.data?.message || 'Invalid or expired Gmail OTP.');
-    } finally {
-      setEmailLoading(false);
-    }
-  };
 
   // Load Categories on mount
   useEffect(() => {
@@ -725,7 +663,6 @@ export const RegisterPage: React.FC = () => {
 
   const resetFormFields = (newType: RegistrationType) => {
     setEmail('');
-    setPassword('');
     setPhone('');
     setFullName('');
     setCollegeName('');
@@ -769,12 +706,6 @@ export const RegisterPage: React.FC = () => {
     setPhoneVerificationToken('');
     setPhoneDevOtp(null);
     setPhoneError('');
-    setEmailOtp('');
-    setEmailOtpSent(false);
-    setEmailVerified(false);
-    setEmailVerificationToken('');
-    setEmailDevOtp(null);
-    setEmailError('');
 
     if (newType === 'PHYSIOTHERAPY') setCourseName('B.P.T (Bachelor of Physiotherapy)');
     else if (newType === 'OCCUPATIONAL_THERAPY') setCourseName('B.O.T (Bachelor of Occupational Therapy)');
@@ -822,8 +753,6 @@ export const RegisterPage: React.FC = () => {
     const gmailRegex = /^[a-zA-Z0-9._%+-]+@(gmail|googlemail)\.com$/i;
     if (!email || !email.trim() || !gmailRegex.test(email.trim())) {
       errors.email = 'Gmail ID is mandatory. Only valid Gmail addresses (@gmail.com) are accepted';
-    } else if (!emailVerified) {
-      errors.email = 'Gmail ID must be verified via OTP before registration';
     }
 
     const indianPhoneRegex = /^[6-9]\d{9}$/;
@@ -875,12 +804,7 @@ export const RegisterPage: React.FC = () => {
     setErrorMsg('');
 
     if (!phoneVerified) {
-      setErrorMsg('Mobile number must be verified via Phone OTP before registration.');
-      return;
-    }
-
-    if (!emailVerified) {
-      setErrorMsg('Gmail ID must be verified via OTP before registration.');
+      setErrorMsg('Mobile number must be verified via Phone SMS OTP before registration.');
       return;
     }
 
@@ -899,13 +823,10 @@ export const RegisterPage: React.FC = () => {
       if (selectedType === 'PATIENT') {
         payload = {
           email: cleanEmail,
-          password,
           phone: cleanNumber,
           fullName: fullName.trim(),
           phoneVerificationToken,
-          emailVerificationToken,
           phoneOtp,
-          emailOtp,
         };
       } else if (selectedType === 'PHYSIOTHERAPY' || selectedType === 'OCCUPATIONAL_THERAPY' || selectedType === 'ELDER_CARE') {
         endpoint = '/auth/register/provider';
@@ -923,7 +844,6 @@ export const RegisterPage: React.FC = () => {
 
         payload = {
           email: cleanEmail,
-          password,
           fullName: fullName.trim(),
           phone: cleanNumber,
           category: matchedCategory?._id || categories[0]?._id,
@@ -958,15 +878,12 @@ export const RegisterPage: React.FC = () => {
           clinicVisitAvailable: true,
           gender: providerGender,
           phoneVerificationToken,
-          emailVerificationToken,
           phoneOtp,
-          emailOtp,
         };
       } else if (selectedType === 'LAB_TEST') {
         endpoint = '/auth/register/lab';
         payload = {
           email: cleanEmail,
-          password,
           labName: labName.trim(),
           labCertNumber: labCertNumber.trim(),
           labCertDocId,
@@ -987,9 +904,7 @@ export const RegisterPage: React.FC = () => {
           labVisitAvailable: true,
           homeCollectionFee: 150,
           phoneVerificationToken,
-          emailVerificationToken,
           phoneOtp,
-          emailOtp,
         };
       }
 
@@ -1227,144 +1142,29 @@ export const RegisterPage: React.FC = () => {
               )}
             </div>
 
-            {/* FIELD 2: MANDATORY GMAIL ID & OTP VERIFICATION */}
-            <div style={{
-              backgroundColor: emailVerified ? '#f0fdf4' : '#ffffff',
-              border: emailVerified ? '1px solid #86efac' : '1px solid #cbd5e1',
-              borderRadius: '12px',
-              padding: '1.1rem',
-              marginBottom: '1.25rem'
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
-                <label className="form-label" style={{ fontWeight: 700, margin: 0, color: '#0f172a' }}>
-                  ✉️ Gmail ID (Mandatory) *
-                </label>
-                {emailVerified && (
-                  <span style={{ backgroundColor: '#dcfce7', color: '#15803d', fontSize: '0.75rem', fontWeight: 800, padding: '0.25rem 0.6rem', borderRadius: '20px', border: '1px solid #bbf7d0' }}>
-                    ✓ Gmail Verified
-                  </span>
-                )}
-              </div>
-
-              {!emailVerified ? (
-                <>
-                  <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                    <input
-                      type="email"
-                      value={email}
-                      disabled={emailLoading || emailOtpSent}
-                      onChange={(e) => {
-                        setEmail(e.target.value);
-                        clearFieldError('email');
-                      }}
-                      className="form-input"
-                      placeholder="yourname@gmail.com"
-                      style={{ flex: 1 }}
-                    />
-                    {!emailOtpSent ? (
-                      <button
-                        type="button"
-                        onClick={handleSendEmailOtp}
-                        disabled={emailLoading || !email.includes('@')}
-                        className="btn btn-secondary"
-                        style={{ padding: '0.65rem 1rem', fontSize: '0.85rem', fontWeight: 700, whiteSpace: 'nowrap' }}
-                      >
-                        {emailLoading ? 'Sending...' : 'Send OTP'}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => { setEmailOtpSent(false); setEmailOtp(''); setEmailDevOtp(null); }}
-                        style={{ background: 'none', border: 'none', color: 'var(--primary)', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}
-                      >
-                        Change
-                      </button>
-                    )}
-                  </div>
-                  <small style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '0.25rem', display: 'block' }}>
-                    Only personal Google Gmail addresses (@gmail.com) are accepted.
-                  </small>
-                  {renderFieldError('email')}
-                  {emailError && (
-                    <div style={{ color: '#dc2626', fontSize: '0.8rem', marginTop: '0.4rem', fontWeight: 600 }}>
-                      ⚠️ {emailError}
-                    </div>
-                  )}
-
-                  {emailDevOtp && (
-                    <div style={{ backgroundColor: '#ecfdf5', color: '#065f46', padding: '0.4rem 0.75rem', borderRadius: '6px', fontSize: '0.8rem', marginTop: '0.5rem' }}>
-                      🔑 Test Gmail OTP: <strong>{emailDevOtp}</strong>
-                    </div>
-                  )}
-
-                  {emailOtpSent && (
-                    <div style={{ marginTop: '0.75rem', padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-                      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                        <input
-                          type="text"
-                          maxLength={6}
-                          value={emailOtp}
-                          onChange={(e) => setEmailOtp(e.target.value.replace(/\D/g, ''))}
-                          placeholder="Enter 6-digit Gmail OTP"
-                          className="form-input"
-                          style={{ flex: 1, letterSpacing: '4px', fontWeight: 700, textAlign: 'center' }}
-                        />
-                        <button
-                          type="button"
-                          onClick={handleVerifyEmailOtp}
-                          disabled={emailLoading || emailOtp.length < 4}
-                          className="btn btn-primary"
-                          style={{ padding: '0.65rem 1.1rem', fontSize: '0.85rem', fontWeight: 700 }}
-                        >
-                          {emailLoading ? 'Verifying...' : 'Verify Gmail'}
-                        </button>
-                      </div>
-                      <div style={{ marginTop: '0.4rem', fontSize: '0.75rem', color: '#64748b' }}>
-                        {emailCountdown > 0 ? (
-                          <span>Resend in {emailCountdown}s</span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={handleSendEmailOtp}
-                            style={{ background: 'none', border: 'none', color: 'var(--primary)', fontWeight: 700, cursor: 'pointer', padding: 0 }}
-                          >
-                            Resend Gmail OTP
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.95rem', fontWeight: 700, color: '#166534' }}>
-                    {email}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => { setEmailVerified(false); setEmailOtpSent(false); setEmailVerificationToken(''); }}
-                    style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '0.8rem', textDecoration: 'underline', cursor: 'pointer' }}
-                  >
-                    Change Email
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="form-group">
-              <label className="form-label" style={{ fontWeight: 600 }}>Password (Optional)</label>
+            {/* FIELD 2: MANDATORY GMAIL ADDRESS (COLLECTED & STORED, NO OTP) */}
+            <div className="form-group" style={{ marginBottom: '1.25rem' }}>
+              <label className="form-label" style={{ fontWeight: 700, marginBottom: '0.4rem', color: '#0f172a' }}>
+                ✉️ Gmail Address (Mandatory) <span style={{ color: '#ef4444' }}>*</span>
+              </label>
               <input
-                type="password"
-                value={password}
-                onChange={(e) => { setPassword(e.target.value); clearFieldError('password'); }}
+                type="email"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  clearFieldError('email');
+                }}
                 className="form-input"
-                placeholder="Optional - Vitlojas login uses secure Phone OTP"
+                placeholder="yourname@gmail.com"
+                required
               />
               <small style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '0.25rem', display: 'block' }}>
-                Note: All logins across Vitlojas are authenticated exclusively via your registered mobile number OTP.
+                Only valid personal Google Gmail addresses (@gmail.com) are accepted. Stored in your profile for booking updates — verification OTP is never sent to email.
               </small>
-              {renderFieldError('password')}
+              {renderFieldError('email')}
             </div>
+
+
           </div>
 
           {/* 1, 2, 4. HEALTHCARE PROVIDER FORM (Physiotherapy, Occupational Therapy, Elder Care) */}

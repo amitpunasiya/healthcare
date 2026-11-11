@@ -12,13 +12,14 @@ import ClinicProfile from '../models/ClinicProfile';
 import LabProfile from '../models/LabProfile';
 import ServiceCategory from '../models/ServiceCategory';
 import Invite from '../models/Invite';
+import Booking from '../models/Booking';
+import DeviceToken from '../models/DeviceToken';
 import { recordAuthFailure, recordAuthSuccess } from '../middlewares/rateLimiter';
 import { AuthRequest } from '../middlewares/auth';
 import { hashPassword, verifyPassword } from '../utils/passwordSecurity';
 import { getNextCarePulseId } from '../utils/carePulseIdGenerator';
 import AuthOtp from '../models/AuthOtp';
 import { sendPhoneLoginOtp, sendPhoneRegistrationOtp } from '../services/smsService';
-import { sendGmailVerificationOtp } from '../services/emailService';
 
 // Helpers
 export const cleanPhoneNumber = (raw: string): string => {
@@ -108,14 +109,10 @@ const completeLoginSuccess = async (targetUser: any, res: Response) => {
 
 const checkVerificationStatus = async (
   phone: string,
-  email: string,
   phoneVerificationToken?: string,
-  emailVerificationToken?: string,
-  phoneOtp?: string,
-  emailOtp?: string
-): Promise<{ phoneVerified: boolean; emailVerified: boolean; verified: boolean; message: string }> => {
+  phoneOtp?: string
+): Promise<{ phoneVerified: boolean; verified: boolean; message: string }> => {
   let phoneVerified = false;
-  let emailVerified = false;
 
   if (phoneVerificationToken) {
     const pRecord = await AuthOtp.findOne({
@@ -138,36 +135,12 @@ const checkVerificationStatus = async (
     }
   }
 
-  if (emailVerificationToken) {
-    const eRecord = await AuthOtp.findOne({
-      identifier: email.toLowerCase(),
-      verificationToken: emailVerificationToken,
-      purpose: 'EMAIL_REGISTRATION',
-      verified: true,
-    });
-    if (eRecord) emailVerified = true;
-  }
+  const verified = phoneVerified;
+  const message = phoneVerified
+    ? ''
+    : 'Mobile number must be verified via Phone SMS OTP before completing registration.';
 
-  if (!emailVerified && emailOtp) {
-    const eRecord = await AuthOtp.findOne({
-      identifier: email.toLowerCase(),
-      purpose: 'EMAIL_REGISTRATION',
-    });
-    if (eRecord) {
-      const { isValid } = await verifyPassword(emailOtp.trim(), eRecord.otpHash);
-      if (isValid) emailVerified = true;
-    }
-  }
-
-  const verified = Boolean(phoneVerified && emailVerified);
-  let message = '';
-  if (!phoneVerified) {
-    message = 'Mobile number must be verified via Phone OTP before completing registration.';
-  } else if (!emailVerified) {
-    message = 'Gmail ID must be verified via OTP before completing registration.';
-  }
-
-  return { phoneVerified, emailVerified, verified, message };
+  return { phoneVerified, verified, message };
 };
 
 export const sendLoginOtp = async (req: Request, res: Response, next: NextFunction) => {
@@ -539,114 +512,18 @@ export const verifyRegisterPhoneOtp = async (req: Request, res: Response, next: 
   }
 };
 
-export const sendRegisterEmailOtp = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const { email } = req.body;
-    if (!email || !isGmailAddress(email)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Gmail ID is mandatory. Only valid Gmail addresses (@gmail.com) are accepted for registration.',
-      });
-    }
-
-    const cEmail = email.trim().toLowerCase();
-
-    // MANDATORY GLOBAL UNIQUENESS CHECK
-    const existing = await User.findOne({ email: cEmail });
-    if (existing) {
-      return res.status(400).json({
-        success: false,
-        message: 'This Gmail ID is already registered across the platform. One Gmail ID = One account. Please log in using your registered mobile number.',
-      });
-    }
-
-    // Cooldown check (60 seconds)
-    const cooldown = await checkResendCooldown(cEmail, 'EMAIL_REGISTRATION');
-    if (!cooldown.allowed) {
-      return res.status(429).json({
-        success: false,
-        message: `Please wait ${cooldown.waitSeconds} seconds before requesting a new Gmail OTP.`,
-        waitSeconds: cooldown.waitSeconds,
-      });
-    }
-
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const otpHash = await hashPassword(otp);
-
-    await AuthOtp.deleteMany({ identifier: cEmail, purpose: 'EMAIL_REGISTRATION' });
-    await AuthOtp.create({
-      identifier: cEmail,
-      otpHash,
-      purpose: 'EMAIL_REGISTRATION',
-      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
-      attempts: 0,
-      lastSentAt: new Date(),
-    });
-
-    await sendGmailVerificationOtp(cEmail, otp);
-
-    return res.json({
-      success: true,
-      message: 'Gmail verification OTP sent successfully.',
-      devOtp: process.env.NODE_ENV !== 'production' ? otp : undefined,
-    });
-  } catch (err) {
-    next(err);
-  }
+export const sendRegisterEmailOtp = async (req: Request, res: Response) => {
+  return res.status(400).json({
+    success: false,
+    message: 'Gmail OTP verification is disabled. OTP is sent exclusively to your registered mobile number via SMS. Please enter your Gmail ID and verify your mobile number via SMS OTP.',
+  });
 };
 
-export const verifyRegisterEmailOtp = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const { email, otp } = req.body;
-    if (!email || !otp) {
-      return res.status(400).json({ success: false, message: 'Both Gmail ID and OTP are required.' });
-    }
-
-    const cEmail = email.trim().toLowerCase();
-    const record = await AuthOtp.findOne({ identifier: cEmail, purpose: 'EMAIL_REGISTRATION' });
-    if (!record) {
-      return res.status(400).json({ success: false, message: 'Gmail verification OTP expired or not found. Please request a new OTP.' });
-    }
-
-    if (record.expiresAt && record.expiresAt < new Date()) {
-      await AuthOtp.deleteOne({ _id: record._id });
-      return res.status(400).json({ success: false, message: 'Gmail verification OTP has expired. Please request a new OTP.' });
-    }
-
-    if (record.attempts >= MAX_OTP_ATTEMPTS) {
-      await AuthOtp.deleteOne({ _id: record._id });
-      return res.status(429).json({ success: false, message: 'Maximum verification attempts exceeded. Please request a new OTP.' });
-    }
-
-    const { isValid } = await verifyPassword(String(otp).trim(), record.otpHash);
-    if (!isValid) {
-      record.attempts += 1;
-      const remainingAttempts = MAX_OTP_ATTEMPTS - record.attempts;
-      if (remainingAttempts <= 0) {
-        await AuthOtp.deleteOne({ _id: record._id });
-        return res.status(429).json({ success: false, message: 'Maximum verification attempts exceeded. This OTP has been invalidated. Please request a new OTP.' });
-      }
-      await record.save();
-      return res.status(400).json({
-        success: false,
-        message: `Invalid Gmail OTP. ${remainingAttempts} attempt${remainingAttempts === 1 ? '' : 's'} remaining.`,
-        remainingAttempts,
-      });
-    }
-
-    const emailVerificationToken = 'ev_' + crypto.randomBytes(24).toString('hex');
-    record.verified = true;
-    record.verificationToken = emailVerificationToken;
-    await record.save();
-
-    return res.json({
-      success: true,
-      message: 'Gmail ID verified successfully!',
-      emailVerificationToken,
-    });
-  } catch (err) {
-    next(err);
-  }
+export const verifyRegisterEmailOtp = async (req: Request, res: Response) => {
+  return res.status(400).json({
+    success: false,
+    message: 'Gmail OTP verification is not required. Registration is authenticated exclusively via SMS OTP sent to your registered mobile number.',
+  });
 };
 
 const generateToken = (userId: string, role: UserRole, email: string) => {
@@ -690,14 +567,11 @@ export const registerCustomer = async (req: Request, res: Response, next: NextFu
       });
     }
 
-    // MANDATORY DUAL VERIFICATION CHECK
+    // MANDATORY SMS PHONE OTP VERIFICATION CHECK
     const verificationCheck = await checkVerificationStatus(
       cPhone,
-      cEmail,
       phoneVerificationToken,
-      emailVerificationToken,
-      phoneOtp,
-      emailOtp
+      phoneOtp
     );
     if (!verificationCheck.verified) {
       return res.status(400).json({
@@ -718,14 +592,12 @@ export const registerCustomer = async (req: Request, res: Response, next: NextFu
     }
 
     const carePulseId = await getNextCarePulseId(UserRole.CUSTOMER);
-    const passwordHash = password ? await hashPassword(password) : await hashPassword(crypto.randomBytes(16).toString('hex'));
     const user = await User.create({
       carePulseId,
       email: cEmail,
-      passwordHash,
       phone: cPhone,
       isPhoneVerified: true,
-      isEmailVerified: true,
+      isEmailVerified: false,
       role: UserRole.CUSTOMER,
       verificationStatus: VerificationStatus.NOT_REQUIRED,
       isGuest: false,
@@ -841,14 +713,11 @@ export const registerProvider = async (req: Request, res: Response, next: NextFu
       });
     }
 
-    // MANDATORY DUAL VERIFICATION CHECK
+    // MANDATORY SMS PHONE OTP VERIFICATION CHECK
     const verificationCheck = await checkVerificationStatus(
       cPhone,
-      cEmail,
       phoneVerificationToken,
-      emailVerificationToken,
-      phoneOtp,
-      emailOtp
+      phoneOtp
     );
     if (!verificationCheck.verified) {
       return res.status(400).json({
@@ -914,14 +783,12 @@ export const registerProvider = async (req: Request, res: Response, next: NextFu
     }
 
     const carePulseId = await getNextCarePulseId(UserRole.PROVIDER);
-    const passwordHash = password ? await hashPassword(password) : await hashPassword(crypto.randomBytes(16).toString('hex'));
     const user = await User.create({
       carePulseId,
       email: cEmail,
-      passwordHash,
       phone: cPhone,
       isPhoneVerified: true,
-      isEmailVerified: true,
+      isEmailVerified: false,
       role: UserRole.PROVIDER,
       verificationStatus: VerificationStatus.PENDING_VERIFICATION,
       isGuest: false,
@@ -1094,14 +961,11 @@ export const registerClinic = async (req: Request, res: Response, next: NextFunc
       });
     }
 
-    // MANDATORY DUAL VERIFICATION CHECK
+    // MANDATORY SMS PHONE OTP VERIFICATION CHECK
     const verificationCheck = await checkVerificationStatus(
       cPhone,
-      cEmail,
       phoneVerificationToken,
-      emailVerificationToken,
-      phoneOtp,
-      emailOtp
+      phoneOtp
     );
     if (!verificationCheck.verified) {
       return res.status(400).json({
@@ -1111,14 +975,12 @@ export const registerClinic = async (req: Request, res: Response, next: NextFunc
     }
 
     const carePulseId = await getNextCarePulseId(UserRole.CLINIC);
-    const passwordHash = password ? await hashPassword(password) : await hashPassword(crypto.randomBytes(16).toString('hex'));
     const user = await User.create({
       carePulseId,
       email: cEmail,
-      passwordHash,
       phone: cPhone,
       isPhoneVerified: true,
-      isEmailVerified: true,
+      isEmailVerified: false,
       role: UserRole.CLINIC,
       verificationStatus: VerificationStatus.PENDING_VERIFICATION,
       isGuest: false,
@@ -1256,14 +1118,11 @@ export const registerLab = async (req: Request, res: Response, next: NextFunctio
       });
     }
 
-    // MANDATORY DUAL VERIFICATION CHECK
+    // MANDATORY SMS PHONE OTP VERIFICATION CHECK
     const verificationCheck = await checkVerificationStatus(
       cPhone,
-      cEmail,
       phoneVerificationToken,
-      emailVerificationToken,
-      phoneOtp,
-      emailOtp
+      phoneOtp
     );
     if (!verificationCheck.verified) {
       return res.status(400).json({
@@ -1273,14 +1132,12 @@ export const registerLab = async (req: Request, res: Response, next: NextFunctio
     }
 
     const carePulseId = await getNextCarePulseId(UserRole.LAB);
-    const passwordHash = password ? await hashPassword(password) : await hashPassword(crypto.randomBytes(16).toString('hex'));
     const user = await User.create({
       carePulseId,
       email: cEmail,
-      passwordHash,
       phone: cPhone,
       isPhoneVerified: true,
-      isEmailVerified: true,
+      isEmailVerified: false,
       role: UserRole.LAB,
       verificationStatus: VerificationStatus.PENDING_VERIFICATION,
       isGuest: false,
@@ -1718,6 +1575,239 @@ export const updateCustomerProfile = async (req: AuthRequest, res: Response, nex
       },
     });
   } catch (error) {
+    next(error);
+  }
+};
+
+export const deleteAccountInternal = async (userId: string | mongoose.Types.ObjectId): Promise<{ referenceId: string }> => {
+  const user = await User.findById(userId);
+  if (!user) {
+    throw new Error('User account not found');
+  }
+
+  // 1. Guard: Check for ongoing active bookings
+  const activeBookings = await Booking.countDocuments({
+    $or: [{ customerId: userId }, { providerId: userId }],
+    status: { $in: ['PENDING', 'CONFIRMED', 'ACCEPTED', 'IN_PROGRESS'] },
+  });
+
+  if (activeBookings > 0) {
+    throw new Error(
+      'Cannot delete account while an active service booking is in progress. Please complete or cancel all active appointments first.'
+    );
+  }
+
+  // 2. Remove all push notification device tokens
+  await DeviceToken.deleteMany({ userId });
+
+  // 3. Purge one-time authentication records
+  await AuthOtp.deleteMany({ identifier: { $in: [user.phone, user.email].filter(Boolean) } });
+
+  // 4. Anonymize personal profile data
+  await CustomerProfile.findOneAndUpdate(
+    { userId },
+    {
+      fullName: 'Deleted User',
+      photo: null,
+      addresses: [],
+      emergencyContact: '',
+      emergencyContactDetails: null,
+    }
+  );
+
+  await ProviderProfile.findOneAndUpdate(
+    { userId },
+    {
+      isAvailable: false,
+      bio: 'Account Closed',
+      photo: null,
+      selfieDocId: null,
+      idProofDocId: null,
+      qualificationDocId: null,
+    }
+  );
+
+  await ClinicProfile.findOneAndUpdate({ userId }, { clinicName: 'Closed Facility', phone: '', address: '' });
+  await LabProfile.findOneAndUpdate({ userId }, { labName: 'Closed Facility', phone: '', address: '' });
+
+  // 5. Permanently scramble and tombstone User record (Financial ledger preserved strictly for statutory tax/GST audit compliance)
+  const tombstone = `del_${Date.now()}_${user._id.toString().slice(-6)}`;
+  user.email = `${tombstone}@deleted.vitlojas.com`;
+  user.phone = `del_${Date.now()}`;
+  user.isPhoneVerified = false;
+  user.isEmailVerified = false;
+  user.isActive = false;
+  user.isBlocked = true;
+  user.isDeleted = true;
+  user.deletedAt = new Date();
+  user.blockedReason = 'Account and personal identifying data permanently deleted upon user request';
+  user.passwordHash = undefined;
+  user.resetPasswordTokenHash = undefined;
+  user.resetPasswordExpires = undefined;
+  await user.save();
+
+  return { referenceId: `VTL-DEL-${Date.now().toString(36).toUpperCase()}` };
+};
+
+export const deleteAccount = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.id;
+    const { referenceId } = await deleteAccountInternal(userId);
+
+    return res.json({
+      success: true,
+      referenceId,
+      message: 'Your Vitlojas account and associated personal data have been permanently deleted.',
+    });
+  } catch (error: any) {
+    if (error.message && error.message.includes('active service booking')) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+    next(error);
+  }
+};
+
+export const requestPublicAccountDeletion = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { identifier } = req.body;
+    if (!identifier || typeof identifier !== 'string' || !identifier.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Registered mobile number or email address is required.',
+      });
+    }
+
+    const cleanInput = identifier.trim().toLowerCase();
+    const cleanPhone = cleanPhoneNumber(cleanInput);
+
+    const targetUser = await User.findOne({
+      $or: [
+        { phone: cleanPhone },
+        { email: cleanInput },
+      ],
+      isDeleted: { $ne: true },
+    });
+
+    if (!targetUser) {
+      // Return neutral success message to prevent user enumeration attacks
+      return res.json({
+        success: true,
+        message: 'If an active account exists with the provided contact information, a verification code has been dispatched.',
+      });
+    }
+
+    // Generate 6-digit OTP
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const otpHash = await hashPassword(otp);
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+
+    const targetIdentifier = cleanPhone || targetUser.phone || targetUser.email;
+
+    await AuthOtp.deleteMany({ identifier: targetIdentifier, purpose: 'ACCOUNT_DELETION' });
+    await AuthOtp.create({
+      identifier: targetIdentifier,
+      otpHash,
+      purpose: 'ACCOUNT_DELETION',
+      expiresAt,
+      lastSentAt: new Date(),
+    });
+
+    if (cleanPhone || targetUser.phone) {
+      await sendPhoneLoginOtp(cleanPhone || targetUser.phone!, otp);
+    } else {
+      return res.status(400).json({
+        success: false,
+        message: 'A registered mobile number is required to receive the deletion verification OTP via SMS.',
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: 'A 6-digit deletion verification code has been dispatched to your registered contact.',
+      target: targetIdentifier.length === 10 ? `+91 ******${targetIdentifier.slice(-4)}` : maskEmail(targetIdentifier),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const confirmPublicAccountDeletion = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { identifier, otp, reason } = req.body;
+
+    if (!identifier || !otp) {
+      return res.status(400).json({
+        success: false,
+        message: 'Both registered contact and verification code are required.',
+      });
+    }
+
+    const cleanInput = String(identifier).trim().toLowerCase();
+    const cleanPhone = cleanPhoneNumber(cleanInput);
+    const targetIdentifier = cleanPhone || cleanInput;
+
+    const otpRecord = await AuthOtp.findOne({
+      identifier: targetIdentifier,
+      purpose: 'ACCOUNT_DELETION',
+    });
+
+    if (!otpRecord) {
+      return res.status(400).json({
+        success: false,
+        message: 'No pending deletion request found or verification code expired. Please request a new code.',
+      });
+    }
+
+    if (new Date() > otpRecord.expiresAt) {
+      await AuthOtp.deleteOne({ _id: otpRecord._id });
+      return res.status(400).json({
+        success: false,
+        message: 'Verification code has expired. Please request a new code.',
+      });
+    }
+
+    const { isValid } = await verifyPassword(String(otp).trim(), otpRecord.otpHash);
+    if (!isValid) {
+      otpRecord.attempts = (otpRecord.attempts || 0) + 1;
+      await otpRecord.save();
+      if (otpRecord.attempts >= 5) {
+        await AuthOtp.deleteOne({ _id: otpRecord._id });
+        return res.status(400).json({
+          success: false,
+          message: 'Too many incorrect attempts. Deletion request invalidated.',
+        });
+      }
+      return res.status(400).json({
+        success: false,
+        message: 'Incorrect verification code. Please try again.',
+      });
+    }
+
+    const targetUser = await User.findOne({
+      $or: [{ phone: cleanPhone }, { email: cleanInput }],
+      isDeleted: { $ne: true },
+    });
+
+    if (!targetUser) {
+      await AuthOtp.deleteOne({ _id: otpRecord._id });
+      return res.status(404).json({
+        success: false,
+        message: 'Target user account not found or already deleted.',
+      });
+    }
+
+    const { referenceId } = await deleteAccountInternal(targetUser._id);
+    await AuthOtp.deleteOne({ _id: otpRecord._id });
+
+    return res.json({
+      success: true,
+      referenceId,
+      message: 'Your Vitlojas account and associated personal data have been permanently deleted.',
+    });
+  } catch (error: any) {
+    if (error.message && error.message.includes('active service booking')) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
     next(error);
   }
 };

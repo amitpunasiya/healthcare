@@ -49,8 +49,12 @@ export const Footer: React.FC = () => {
         </div>
       </div>
 
-      <div className="container" style={{ borderTop: '1px solid #1e293b', paddingTop: '1.25rem', textAlign: 'center', fontSize: '0.8rem' }}>
-        <p>&copy; {new Date().getFullYear()} Vitlojas Healthcare Services Marketplace. Production-Ready Mobile Architecture.</p>
+      <div className="container" style={{ borderTop: '1px solid #1e293b', paddingTop: '1.25rem', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', fontSize: '0.8rem' }}>
+        <p style={{ margin: 0 }}>&copy; {new Date().getFullYear()} Vitlojas Healthcare Services Marketplace. All Rights Reserved.</p>
+        <div style={{ display: 'flex', gap: '1.25rem', alignItems: 'center' }}>
+          <a href="/privacy" style={{ color: '#94a3b8', textDecoration: 'none' }}>Privacy Policy</a>
+          <a href="/delete-account" style={{ color: '#f87171', textDecoration: 'none' }}>Delete Account</a>
+        </div>
       </div>
     </footer>
   );

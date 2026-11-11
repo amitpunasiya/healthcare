@@ -67,7 +67,7 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onLoginSuccess }
             <VitlojasLogo size="lg" theme="dark" variant="icon" />
           </div>
           <h1 style={{ color: 'white', fontSize: '1.65rem', fontWeight: 900, margin: 0, letterSpacing: '-0.01em' }}>
-            Vit<span style={{ color: '#EFF76E' }}>lojas</span> <span style={{ color: '#94a3b8', fontWeight: 600 }}>Admin</span>
+            Vitl<span style={{ color: '#EFF76E' }}>ojas</span> <span style={{ color: '#94a3b8', fontWeight: 600 }}>Admin</span>
           </h1>
           <p style={{ color: '#94a3b8', fontSize: '0.875rem', marginTop: '0.5rem' }}>
             System Command Center Authentication

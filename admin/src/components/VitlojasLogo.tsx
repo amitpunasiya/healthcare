@@ -66,9 +66,9 @@ export const VitlojasLogo: React.FC<VitlojasLogoProps> = ({
               alignItems: 'baseline',
             }}
           >
-            <span>Vit</span>
+            <span>Vitl</span>
             <span style={{ color: '#EFF76E', textShadow: '0 0 14px rgba(239, 247, 110, 0.4)' }}>
-              lojas
+              ojas
             </span>
           </div>
           <span

@@ -90,3 +90,4 @@ Scan the terminal QR code using **Expo Go** on your physical device.
 ## 📄 License & Proprietary Rights
 
 Copyright © 2026 Vitlojas Healthcare Marketplace. All Rights Reserved.
+

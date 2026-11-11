@@ -97,7 +97,7 @@ export const registerCustomerSchema = z.object({
     .object({
       email: safeGmailSchema,
       phone: safePhoneSchema,
-      password: safePasswordSchema.optional(),
+      password: z.string().optional(),
       fullName: safeNameSchema,
       gender: z.enum(['MALE', 'FEMALE', 'OTHER', 'Male', 'Female', 'Other']).optional(),
       dob: z
@@ -118,7 +118,7 @@ export const registerProviderSchema = z.object({
     .object({
       email: safeGmailSchema,
       phone: safePhoneSchema,
-      password: safePasswordSchema.optional(),
+      password: z.string().optional(),
       fullName: safeNameSchema,
       phoneVerificationToken: z.string().optional(),
       emailVerificationToken: z.string().optional(),
@@ -208,7 +208,7 @@ export const registerClinicSchema = z.object({
     .object({
       email: safeGmailSchema,
       phone: safePhoneSchema,
-      password: safePasswordSchema.optional(),
+      password: z.string().optional(),
       phoneVerificationToken: z.string().optional(),
       emailVerificationToken: z.string().optional(),
       phoneOtp: z.string().optional(),
@@ -237,7 +237,7 @@ export const registerLabSchema = z.object({
     .object({
       email: safeGmailSchema,
       phone: safePhoneSchema,
-      password: safePasswordSchema.optional(),
+      password: z.string().optional(),
       phoneVerificationToken: z.string().optional(),
       emailVerificationToken: z.string().optional(),
       phoneOtp: z.string().optional(),

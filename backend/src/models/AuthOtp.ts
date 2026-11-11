@@ -1,6 +1,6 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
-export type OtpPurpose = 'PHONE_LOGIN' | 'PHONE_REGISTRATION' | 'EMAIL_REGISTRATION' | 'ACCOUNT_SELECTION';
+export type OtpPurpose = 'PHONE_LOGIN' | 'PHONE_REGISTRATION' | 'EMAIL_REGISTRATION' | 'ACCOUNT_SELECTION' | 'ACCOUNT_DELETION';
 
 export interface IAuthOtp extends Document {
   identifier: string; // Sanitized 10-digit phone or lowercase gmail
@@ -21,7 +21,7 @@ const AuthOtpSchema: Schema = new Schema(
     purpose: {
       type: String,
       required: true,
-      enum: ['PHONE_LOGIN', 'PHONE_REGISTRATION', 'EMAIL_REGISTRATION', 'ACCOUNT_SELECTION'],
+      enum: ['PHONE_LOGIN', 'PHONE_REGISTRATION', 'EMAIL_REGISTRATION', 'ACCOUNT_SELECTION', 'ACCOUNT_DELETION'],
       index: true,
     },
     expiresAt: { type: Date, required: true, index: { expires: 0 } }, // MongoDB TTL auto-cleanup

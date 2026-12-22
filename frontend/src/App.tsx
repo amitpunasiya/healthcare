@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
@@ -15,7 +15,9 @@ import { BookingSuccessPage } from './pages/BookingSuccessPage';
 import { BookingLiveStatusPage } from './pages/BookingLiveStatusPage';
 import { MyBookingsPage } from './pages/MyBookingsPage';
 import { BookingDetailsPage } from './pages/BookingDetailsPage';
-import { LoginPage, RegisterPage, ForgotPasswordPage, ResetPasswordPage, ChangePasswordPage } from './pages/AuthPages';
+import { CartPage } from './pages/CartPage';
+import { MyLabReportsPage } from './pages/MyLabReportsPage';
+import { LoginPage, RegisterPage, ForgotPasswordPage, ResetPasswordPage } from './pages/AuthPages';
 import { CustomerDashboard } from './pages/CustomerDashboard';
 import { CustomerProfilePage } from './pages/CustomerProfilePage';
 import { CustomerCurrentBookingsPage } from './pages/CustomerCurrentBookingsPage';
@@ -31,6 +33,7 @@ import { LabDashboard } from './pages/LabDashboard';
 import { ProviderBookingsPage } from './pages/ProviderBookingsPage';
 import { ClinicBookingsPage } from './pages/ClinicBookingsPage';
 import { LabBookingsPage } from './pages/LabBookingsPage';
+import { LabEmployeePortal } from './pages/LabEmployeePortal';
 import { CustomerPaymentsPage } from './pages/CustomerPaymentsPage';
 import { ProviderEarningsPage } from './pages/ProviderEarningsPage';
 import { ProviderMyProfilePage } from './pages/ProviderMyProfilePage';
@@ -39,11 +42,61 @@ import { ProviderHelpSupportPage } from './pages/ProviderHelpSupportPage';
 import { ProviderSafetyPage } from './pages/ProviderSafetyPage';
 import { ProviderNotificationsPage } from './pages/ProviderNotificationsPage';
 import { ProviderSettingsPage } from './pages/ProviderSettingsPage';
+import { RegistrationCompletionDashboard } from './pages/RegistrationCompletionDashboard';
+import { CustomerProfileMenuPage } from './pages/CustomerProfileMenuPage';
+import { ProviderProfileMenuPage } from './pages/ProviderProfileMenuPage';
+import { LabOwnerProfileMenuPage } from './pages/LabOwnerProfileMenuPage';
+import { LabOwnerProfilePage } from './pages/LabOwnerProfilePage';
+import { ProviderTeamPage } from './pages/ProviderTeamPage';
+import { EmployeeProfileMenuPage } from './pages/EmployeeProfileMenuPage';
+import { EmployeeProfilePage } from './pages/EmployeeProfilePage';
+import { MyRatingsPage } from './pages/MyRatingsPage';
+import { ReferEarnPage } from './pages/ReferEarnPage';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
+import { PoliciesPage } from './pages/PoliciesPage';
 import { DeleteAccountPage } from './pages/DeleteAccountPage';
+import { useAuth } from './context/AuthContext';
+
+const RoleHomeRoute: React.FC = () => {
+  const { user, token, loading } = useAuth();
+  if (loading && token) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '65vh', gap: '1rem' }}>
+        <div style={{ width: '40px', height: '40px', border: '3px solid #e2e8f0', borderTopColor: '#0284c7', borderRadius: '50%', animation: 'vitlojas-spin 0.8s linear infinite' }} />
+        <p style={{ color: '#64748b', fontSize: '0.9rem', fontWeight: 600 }}>Loading your Vitlojas workspace...</p>
+        <style>{`@keyframes vitlojas-spin { to { transform: rotate(360deg); } }`}</style>
+      </div>
+    );
+  }
+  const role = String(user?.role || '').toUpperCase().trim();
+  if (token && user) {
+    if (role === 'PROVIDER') return <Navigate to="/provider/dashboard" replace />;
+    if (role === 'LAB') return <Navigate to="/lab/dashboard" replace />;
+    if (role === 'LAB_EMPLOYEE') return <Navigate to="/employee/portal" replace />;
+    if (role === 'CLINIC') return <Navigate to="/clinic/dashboard" replace />;
+  }
+  return <HomePage />;
+};
+
+const RoleProfileRedirect: React.FC = () => {
+  const { user } = useAuth();
+  const role = String(user?.role || '').toUpperCase().trim();
+  if (role === 'PROVIDER') return <ProviderMyProfilePage />;
+  if (role === 'LAB') return <LabDashboard />;
+  if (role === 'LAB_EMPLOYEE') return <LabEmployeePortal />;
+  if (role === 'CLINIC') return <ClinicDashboard />;
+  return <CustomerProfilePage />;
+};
+
+const RoleSettingsRedirect: React.FC = () => {
+  const { user } = useAuth();
+  const role = String(user?.role || '').toUpperCase().trim();
+  if (role === 'PROVIDER' || role === 'LAB' || role === 'LAB_EMPLOYEE') return <ProviderSettingsPage />;
+  return <CustomerSettingsPage />;
+};
 
 export const App: React.FC = () => {
   return (
@@ -54,8 +107,8 @@ export const App: React.FC = () => {
           <PWAInstallBanner />
           <main className="main-content">
             <Routes>
-              {/* Public Routes */}
-              <Route path="/" element={<HomePage />} />
+              {/* Public & Role-Aware Entry Route */}
+              <Route path="/" element={<RoleHomeRoute />} />
               <Route path="/services" element={<ServicesPage />} />
               <Route path="/services/:categorySlug" element={<ServiceDetailsPage />} />
               <Route path="/providers" element={<ProvidersPage />} />
@@ -64,6 +117,22 @@ export const App: React.FC = () => {
               <Route path="/clinics/:clinicId" element={<ClinicProfilePage />} />
               <Route path="/labs" element={<LabsPage />} />
               <Route path="/labs/:labId" element={<LabProfilePage />} />
+              <Route
+                path="/cart"
+                element={
+                  <ProtectedRoute allowedRoles={['CUSTOMER', 'PROVIDER', 'LAB', 'LAB_EMPLOYEE', 'CLINIC', 'ADMIN']}>
+                    <CartPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/my-reports"
+                element={
+                  <ProtectedRoute allowedRoles={['CUSTOMER', 'PROVIDER', 'LAB', 'LAB_EMPLOYEE', 'CLINIC', 'ADMIN']}>
+                    <MyLabReportsPage />
+                  </ProtectedRoute>
+                }
+              />
               <Route path="/book" element={<BookingWizardPage />} />
               <Route path="/book/*" element={<BookingWizardPage />} />
               <Route path="/book/:serviceId" element={<BookingWizardPage />} />
@@ -79,12 +148,12 @@ export const App: React.FC = () => {
               <Route path="/delete-account" element={<DeleteAccountPage />} />
               <Route path="/account-deletion" element={<DeleteAccountPage />} />
 
-              {/* Authenticated Generic Routes */}
+              {/* Authenticated Generic Routes - Deprecated Change Password Redirects to OTP-Secured Settings */}
               <Route
                 path="/auth/change-password"
                 element={
                   <ProtectedRoute>
-                    <ChangePasswordPage />
+                    <Navigate to="/settings" replace />
                   </ProtectedRoute>
                 }
               />
@@ -92,7 +161,7 @@ export const App: React.FC = () => {
                 path="/change-password"
                 element={
                   <ProtectedRoute>
-                    <ChangePasswordPage />
+                    <Navigate to="/settings" replace />
                   </ProtectedRoute>
                 }
               />
@@ -127,6 +196,46 @@ export const App: React.FC = () => {
                 element={
                   <ProtectedRoute allowedRoles={['CUSTOMER', 'ADMIN']}>
                     <CustomerProfilePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/customer/menu"
+                element={
+                  <ProtectedRoute allowedRoles={['CUSTOMER', 'ADMIN']}>
+                    <CustomerProfileMenuPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/customer/ratings"
+                element={
+                  <ProtectedRoute allowedRoles={['CUSTOMER', 'ADMIN']}>
+                    <MyRatingsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/refer-earn"
+                element={
+                  <ProtectedRoute allowedRoles={['CUSTOMER', 'ADMIN']}>
+                    <ReferEarnPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/profile"
+                element={
+                  <ProtectedRoute>
+                    <RoleProfileRedirect />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/settings"
+                element={
+                  <ProtectedRoute>
+                    <RoleSettingsRedirect />
                   </ProtectedRoute>
                 }
               />
@@ -195,18 +304,18 @@ export const App: React.FC = () => {
                 }
               />
               <Route
-                path="/notifications"
+                path="/customer/policies"
                 element={
                   <ProtectedRoute allowedRoles={['CUSTOMER', 'ADMIN']}>
-                    <NotificationsPage />
+                    <PoliciesPage audience="PATIENT" />
                   </ProtectedRoute>
                 }
               />
               <Route
-                path="/settings"
+                path="/notifications"
                 element={
                   <ProtectedRoute allowedRoles={['CUSTOMER', 'ADMIN']}>
-                    <CustomerSettingsPage />
+                    <NotificationsPage />
                   </ProtectedRoute>
                 }
               />
@@ -301,10 +410,58 @@ export const App: React.FC = () => {
                 }
               />
               <Route
+                path="/provider/policies"
+                element={
+                  <ProtectedRoute allowedRoles={['PROVIDER', 'ADMIN']}>
+                    <PoliciesPage audience="PROVIDER" />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
                 path="/provider/settings"
                 element={
                   <ProtectedRoute allowedRoles={['PROVIDER', 'ADMIN']}>
                     <ProviderSettingsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/provider/complete-registration"
+                element={
+                  <ProtectedRoute allowedRoles={['PROVIDER', 'ADMIN']}>
+                    <RegistrationCompletionDashboard />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/provider/registration-dashboard"
+                element={
+                  <ProtectedRoute allowedRoles={['PROVIDER', 'ADMIN']}>
+                    <RegistrationCompletionDashboard />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/provider/menu"
+                element={
+                  <ProtectedRoute allowedRoles={['PROVIDER', 'ADMIN']}>
+                    <ProviderProfileMenuPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/provider/ratings"
+                element={
+                  <ProtectedRoute allowedRoles={['PROVIDER', 'ADMIN']}>
+                    <MyRatingsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/provider/team"
+                element={
+                  <ProtectedRoute allowedRoles={['PROVIDER', 'CLINIC', 'ADMIN']}>
+                    <ProviderTeamPage />
                   </ProtectedRoute>
                 }
               />
@@ -337,10 +494,124 @@ export const App: React.FC = () => {
                 }
               />
               <Route
+                path="/lab/menu"
+                element={
+                  <ProtectedRoute allowedRoles={['LAB', 'ADMIN']}>
+                    <LabOwnerProfileMenuPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/lab/profile"
+                element={
+                  <ProtectedRoute allowedRoles={['LAB', 'ADMIN']}>
+                    <LabOwnerProfilePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
                 path="/lab/bookings"
                 element={
                   <ProtectedRoute allowedRoles={['LAB', 'ADMIN']}>
                     <LabBookingsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/lab/ratings"
+                element={
+                  <ProtectedRoute allowedRoles={['LAB', 'ADMIN']}>
+                    <MyRatingsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/lab/help-support"
+                element={
+                  <ProtectedRoute allowedRoles={['LAB', 'ADMIN']}>
+                    <ProviderHelpSupportPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/lab/notifications"
+                element={
+                  <ProtectedRoute allowedRoles={['LAB', 'ADMIN']}>
+                    <ProviderNotificationsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/lab/complaints"
+                element={
+                  <ProtectedRoute allowedRoles={['LAB', 'ADMIN']}>
+                    <ProviderComplaintsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/lab/settings"
+                element={
+                  <ProtectedRoute allowedRoles={['LAB', 'ADMIN']}>
+                    <ProviderSettingsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/lab/policies"
+                element={
+                  <ProtectedRoute allowedRoles={['LAB', 'ADMIN']}>
+                    <PoliciesPage audience="LAB" />
+                  </ProtectedRoute>
+                }
+              />
+
+              {/* Lab Employee Protected Routes */}
+              <Route
+                path="/employee/portal"
+                element={
+                  <ProtectedRoute allowedRoles={['LAB_EMPLOYEE', 'LAB', 'ADMIN']}>
+                    <LabEmployeePortal />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/employee/menu"
+                element={
+                  <ProtectedRoute allowedRoles={['LAB_EMPLOYEE', 'ADMIN']}>
+                    <EmployeeProfileMenuPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/employee/profile"
+                element={
+                  <ProtectedRoute allowedRoles={['LAB_EMPLOYEE', 'ADMIN']}>
+                    <EmployeeProfilePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/employee/notifications"
+                element={
+                  <ProtectedRoute allowedRoles={['LAB_EMPLOYEE', 'ADMIN']}>
+                    <ProviderNotificationsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/employee/help-support"
+                element={
+                  <ProtectedRoute allowedRoles={['LAB_EMPLOYEE', 'ADMIN']}>
+                    <ProviderHelpSupportPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/employee/safety"
+                element={
+                  <ProtectedRoute allowedRoles={['LAB_EMPLOYEE', 'ADMIN']}>
+                    <ProviderSafetyPage />
                   </ProtectedRoute>
                 }
               />

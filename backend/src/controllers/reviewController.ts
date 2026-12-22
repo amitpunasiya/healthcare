@@ -191,3 +191,66 @@ export const getProviderReviews = async (req: any, res: Response, next: NextFunc
     next(error);
   }
 };
+
+/**
+ * GET /api/v1/reviews/my-reviews
+ * Role-specific ratings & reviews for the authenticated user:
+ * - CUSTOMER: reviews submitted by this customer
+ * - PROVIDER: reviews received by this provider
+ */
+export const getMyReviews = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.id;
+    const role = req.user!.role;
+
+    if (role === UserRole.PROVIDER || role === UserRole.LAB) {
+      const [profile, reviews] = await Promise.all([
+        role === UserRole.PROVIDER
+          ? ProviderProfile.findOne({ userId }).select('rating reviewCount fullName').lean()
+          : Promise.resolve(null),
+        Review.find({ providerId: userId })
+          .populate('bookingId', 'bookingNumber bookingDate serviceId')
+          .sort({ createdAt: -1 })
+          .limit(50)
+          .lean(),
+      ]);
+
+      const totalReviews = profile?.reviewCount ?? reviews.length;
+      const averageRating =
+        profile?.rating ??
+        (reviews.length > 0
+          ? Number((reviews.reduce((sum, r) => sum + (r.rating || 0), 0) / reviews.length).toFixed(1))
+          : 5.0);
+
+      return res.json({
+        success: true,
+        role: role === UserRole.LAB ? 'LAB' : 'PROVIDER',
+        averageRating,
+        totalReviews,
+        reviews,
+      });
+    }
+
+    // Customer reviews submitted
+    const reviews = await Review.find({ customerId: userId })
+      .populate('bookingId', 'bookingNumber bookingDate serviceId')
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .lean();
+
+    const averageRating =
+      reviews.length > 0
+        ? Number((reviews.reduce((sum, r) => sum + (r.rating || 0), 0) / reviews.length).toFixed(1))
+        : 0;
+
+    return res.json({
+      success: true,
+      role: 'CUSTOMER',
+      averageRating,
+      totalReviews: reviews.length,
+      reviews,
+    });
+  } catch (error) {
+    next(error);
+  }
+};

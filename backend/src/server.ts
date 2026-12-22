@@ -7,7 +7,7 @@ import { initSocketServer } from './services/socketService';
 import { errorHandler } from './middlewares/errorHandler';
 import { seedDefaultServices } from './controllers/serviceController';
 import { seedDefaultAdmin } from './utils/seedAdmin';
-import { seedDemoAccounts } from './scripts/seedDemoAccounts';
+import { seedDefaultPolicies } from './services/policySeedService';
 
 import authRoutes from './routes/authRoutes';
 import serviceRoutes from './routes/serviceRoutes';
@@ -29,6 +29,12 @@ import reviewRoutes from './routes/reviewRoutes';
 import supportRoutes from './routes/supportRoutes';
 import inviteRoutes from './routes/inviteRoutes';
 import couponRoutes from './routes/couponRoutes';
+import cartRoutes from './routes/cartRoutes';
+import diagnosticOwnerRoutes from './routes/diagnosticOwnerRoutes';
+import diagnosticEmployeeRoutes from './routes/diagnosticEmployeeRoutes';
+import reportRoutes from './routes/reportRoutes';
+import pricingRoutes from './routes/pricingRoutes';
+import policyRoutes from './routes/policyRoutes';
 import { publicRateLimiter, authenticatedRateLimiter } from './middlewares/rateLimiter';
 import { runCashDeadlineSweeper } from './services/cashSettlementService';
 
@@ -37,26 +43,33 @@ const app = express();
 // Trust proxy for reverse proxies / load balancers to correctly determine client IP
 app.set('trust proxy', 1);
 
-// Middlewares: Support localhost and any local network IP / mobile phone
+// Middlewares: Production-grade CORS policy
 app.use(
   cors({
     origin: (origin, callback) => {
       // Allow requests with no origin (mobile native apps, curl, etc.)
       if (!origin) return callback(null, true);
 
-      // Allow configured origins or any local network IP (192.168.x, 10.x, 172.x, localhost)
-      if (
-        process.env.NODE_ENV !== 'production' ||
-        env.CORS_ORIGIN.includes(origin) ||
-        /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:\d+)?$/.test(origin)
-      ) {
+      // Check if origin is explicitly whitelisted in CORS_ORIGIN
+      if (env.CORS_ORIGIN.includes(origin)) {
         return callback(null, true);
       }
 
-      // In development fallback, allow origin to prevent mobile network blocking
-      return callback(null, true);
+      // In non-production mode, permit local development hosts & private LAN IPs (Expo/mobile testing)
+      if (process.env.NODE_ENV !== 'production') {
+        const isLocalNetwork = /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:\d+)?$/.test(origin);
+        if (isLocalNetwork) {
+          return callback(null, true);
+        }
+      }
+
+      // Reject unauthorized external origins
+      return callback(new Error('CORS origin denied. Unauthorized access blocked.'));
     },
     credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin', 'x-razorpay-signature'],
+    optionsSuccessStatus: 204,
   })
 );
 app.use(
@@ -70,6 +83,9 @@ app.use(express.urlencoded({ extended: true }));
 
 // API Health Check (Moderate public rate limiting)
 app.get('/api/health', publicRateLimiter, (req, res) => {
+  res.json({ status: 'ok', message: 'Healthcare Marketplace API operational', timestamp: new Date() });
+});
+app.get('/api/v1/health', publicRateLimiter, (req, res) => {
   res.json({ status: 'ok', message: 'Healthcare Marketplace API operational', timestamp: new Date() });
 });
 
@@ -98,6 +114,12 @@ app.use('/api/v1/reviews', reviewRoutes);
 app.use('/api/v1/support', supportRoutes);
 app.use('/api/v1/invites', inviteRoutes);
 app.use('/api/v1/coupons', couponRoutes);
+app.use('/api/v1/cart', authenticatedRateLimiter, cartRoutes);
+app.use('/api/v1/owner', authenticatedRateLimiter, diagnosticOwnerRoutes);
+app.use('/api/v1/employee', authenticatedRateLimiter, diagnosticEmployeeRoutes);
+app.use('/api/v1/reports', authenticatedRateLimiter, reportRoutes);
+app.use('/api/v1/pricing', pricingRoutes);
+app.use('/api/v1/policies', authenticatedRateLimiter, policyRoutes);
 app.use('/api/v1/webhooks', webhookRoutes);
 
 // Unmatched route 404 handler - prevents default HTML error leaking Express framework details
@@ -131,7 +153,7 @@ const startServer = async () => {
   await connectDB();
   await seedDefaultServices();
   await seedDefaultAdmin();
-  await seedDemoAccounts();
+  await seedDefaultPolicies();
 
   const httpServer = http.createServer(app);
   initSocketServer(httpServer);
@@ -140,8 +162,8 @@ const startServer = async () => {
   await runCashDeadlineSweeper();
   setInterval(runCashDeadlineSweeper, 60 * 1000);
 
-  httpServer.listen(env.PORT, () => {
-    console.log(`[Server] Healthcare API with Socket.IO running on port ${env.PORT} in ${env.NODE_ENV} mode`);
+  httpServer.listen(Number(env.PORT), '0.0.0.0', () => {
+    console.log(`[Server] Healthcare API with Socket.IO running on http://0.0.0.0:${env.PORT} in ${env.NODE_ENV} mode`);
   });
 };
 // Start server instance

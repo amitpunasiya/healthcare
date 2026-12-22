@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -12,6 +12,7 @@ import {
   Alert,
   Platform,
 } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { Colors } from '../../theme/colors';
@@ -25,13 +26,20 @@ interface FAQItem {
   answer: string;
 }
 
-const FAQ_DATA: FAQItem[] = [
+interface ChatSessionPreview {
+  _id: string;
+  title: string;
+  lastMessageAt?: string;
+  messageCount?: number;
+}
+
+const CUSTOMER_FAQ_DATA: FAQItem[] = [
   {
     id: 'pay-1',
     category: 'Payment Help',
     question: 'When do I need to pay for the service?',
     answer:
-      'CarePulse follows a strict policy: payment is requested ONLY after the provider successfully completes the home visit. You can pay via UPI, Card, Net Banking or Cash on Delivery.',
+      'Vitlojas follows a strict policy: payment is requested ONLY after the provider successfully completes the home visit. You can pay via UPI, Card, Net Banking or Cash on Delivery.',
   },
   {
     id: 'pay-2',
@@ -45,7 +53,7 @@ const FAQ_DATA: FAQItem[] = [
     category: 'Booking Help',
     question: 'How does provider matching work?',
     answer:
-      'CarePulse automatically finds verified healthcare professionals within a 5 km radius of your address. Once assigned, you can view provider credentials and estimated arrival time.',
+      'Vitlojas automatically finds verified healthcare professionals within a 5 km radius of your address. Once assigned, you can view provider credentials and estimated arrival time.',
   },
   {
     id: 'book-2',
@@ -66,7 +74,7 @@ const FAQ_DATA: FAQItem[] = [
     category: 'Account Help',
     question: 'How is provider verification conducted?',
     answer:
-      'All CarePulse healthcare specialists undergo government ID verification, professional license & qualification cross-checks, and mandatory live selfie matching before platform approval.',
+      'All Vitlojas healthcare specialists undergo government ID verification, professional license & qualification cross-checks, and mandatory live selfie matching before platform approval.',
   },
   {
     id: 'loc-1',
@@ -78,9 +86,54 @@ const FAQ_DATA: FAQItem[] = [
   {
     id: 'safe-1',
     category: 'Safety & Security',
-    question: 'What safety precautions does CarePulse take?',
+    question: 'What safety precautions does Vitlojas take?',
     answer:
       'All visits are strictly mapped and monitored. In case of emergency or misconduct, use our Report feature or dial 112 immediately. We enforce zero tolerance against harassment.',
+  },
+];
+
+const PROVIDER_FAQ_DATA: FAQItem[] = [
+  {
+    id: 'prov-reg-1',
+    category: 'Registration & Verification',
+    question: 'How do I complete registration or re-upload rejected documents?',
+    answer:
+      'Open "Registration Progress" or "Documents & Verification" from your Provider Profile Menu to see completion %, missing fields, or any rejected documents and re-upload them directly.',
+  },
+  {
+    id: 'prov-avail-1',
+    category: 'Booking Help',
+    question: 'Why am I not receiving new booking requests?',
+    answer:
+      'Ensure your ONLINE / Ready to Work toggle on the Provider Dashboard is switched ON, your verification status is VERIFIED, and you have no overdue cash settlement dues.',
+  },
+  {
+    id: 'prov-otp-1',
+    category: 'Booking Help',
+    question: 'How does the 4-digit Start OTP work?',
+    answer:
+      'Ask the patient for their 4-digit Start OTP upon arriving at their home and enter it in the active booking card to officially begin the session. No completion OTP is required.',
+  },
+  {
+    id: 'prov-earn-1',
+    category: 'Payment Help',
+    question: 'How do earnings, payouts, and 24-hour cash settlements work?',
+    answer:
+      'Online payments are credited automatically to your bank account after platform fee deduction. For Cash-on-Delivery visits, settle the 10% platform fee within 24 hours from Payments & Earnings to avoid account restrictions.',
+  },
+  {
+    id: 'prov-bank-1',
+    category: 'Account Help',
+    question: 'How do I update my Bank Details or UPI ID?',
+    answer:
+      'Open "Bank Details" or "My Profile & Professional Details" in your Provider Profile Menu to update your account number, IFSC code, and UPI ID securely.',
+  },
+  {
+    id: 'prov-safe-1',
+    category: 'Safety & Security',
+    question: 'What should I do if I face misconduct or an unsafe visit?',
+    answer:
+      'Your safety comes first. Leave the location immediately, dial 112 in an emergency, and submit a priority report via "Report a Customer" in Help & Support.',
   },
 ];
 
@@ -92,11 +145,13 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [expandedFaqId, setExpandedFaqId] = useState<string | null>(null);
 
-  // Call Support state
+  // Call Support & Chatbot History state
   const [supportPhone, setSupportPhone] = useState<string>('+918120966578');
   const [callModalVisible, setCallModalVisible] = useState(false);
   const [loadingConfig, setLoadingConfig] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
+  const [chatSessions, setChatSessions] = useState<ChatSessionPreview[]>([]);
+  const [loadingSessions, setLoadingSessions] = useState(false);
 
   const handleCopyId = async () => {
     if (!user?.carePulseId) return;
@@ -116,6 +171,26 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
   useEffect(() => {
     fetchSupportConfig();
   }, []);
+
+  const fetchChatSessions = useCallback(async () => {
+    try {
+      setLoadingSessions(true);
+      const res = await api.get('/support/chat/sessions');
+      if (res.data?.success && Array.isArray(res.data.sessions)) {
+        setChatSessions(res.data.sessions);
+      }
+    } catch {
+      // silent fallback
+    } finally {
+      setLoadingSessions(false);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchChatSessions();
+    }, [fetchChatSessions])
+  );
 
   const fetchSupportConfig = async () => {
     try {
@@ -148,16 +223,12 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
       });
   };
 
-  const categories = [
-    'ALL',
-    'Payment Help',
-    'Booking Help',
-    'Account Help',
-    'Location Help',
-    'Safety & Security',
-  ];
+  const activeFaqData = isProvider ? PROVIDER_FAQ_DATA : CUSTOMER_FAQ_DATA;
+  const categories = isProvider
+    ? ['ALL', 'Registration & Verification', 'Booking Help', 'Payment Help', 'Account Help', 'Safety & Security']
+    : ['ALL', 'Payment Help', 'Booking Help', 'Account Help', 'Location Help', 'Safety & Security'];
 
-  const filteredFaqs = FAQ_DATA.filter((faq) => {
+  const filteredFaqs = activeFaqData.filter((faq) => {
     const matchesCategory = selectedCategory === 'ALL' || faq.category === selectedCategory;
     const matchesQuery =
       searchQuery.trim() === '' ||
@@ -180,7 +251,9 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
         </TouchableOpacity>
         <View style={styles.headerTitleWrap}>
           <Text style={styles.headerTitle}>Help & Support</Text>
-          <Text style={styles.headerSubtitle}>24x7 CarePulse Resolution Center</Text>
+          <Text style={styles.headerSubtitle}>
+            {isProvider ? '24x7 Vitlojas Partner Support' : '24x7 Vitlojas Resolution Center'}
+          </Text>
         </View>
         <TouchableOpacity
           style={styles.myTicketsIconBtn}
@@ -254,8 +327,10 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
             <View style={[styles.gridIconWrap, { backgroundColor: '#3b82f6' }]}>
               <Ionicons name="chatbubbles" size={24} color="#ffffff" />
             </View>
-            <Text style={styles.gridCardTitle}>Ask CarePulse Bot</Text>
-            <Text style={styles.gridCardSub}>Instant answers & active booking help</Text>
+            <Text style={styles.gridCardTitle}>Ask Vitlojas AI Bot</Text>
+            <Text style={styles.gridCardSub}>
+              {isProvider ? 'Registration, bookings & earnings help' : 'Instant answers & active booking help'}
+            </Text>
           </TouchableOpacity>
 
           {/* Call Support */}
@@ -304,6 +379,62 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
           </TouchableOpacity>
         </View>
 
+        {/* AI Support Chat & Previous Chat History */}
+        <View style={styles.chatHistoryCard}>
+          <View style={styles.chatHistoryHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.chatHistoryTitle}>Vitlojas AI Support Chat</Text>
+              <Text style={styles.chatHistorySub}>
+                Start a new conversation or resume your previous chats
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.newChatPillBtn}
+              onPress={() => navigation.navigate('SupportChat', { initialPrompt: '' })}
+            >
+              <Ionicons name="add" size={15} color="#ffffff" />
+              <Text style={styles.newChatPillText}>Start New Chat</Text>
+            </TouchableOpacity>
+          </View>
+
+          {loadingSessions ? (
+            <ActivityIndicator size="small" color={Colors.primary} style={{ marginVertical: 10 }} />
+          ) : chatSessions.length === 0 ? (
+            <Text style={styles.chatHistoryEmpty}>
+              No previous chats yet. Tap "Start New Chat" for instant assistance.
+            </Text>
+          ) : (
+            <View style={styles.chatSessionList}>
+              {chatSessions.slice(0, 4).map((sess) => (
+                <TouchableOpacity
+                  key={sess._id}
+                  style={styles.chatSessionRow}
+                  onPress={() => navigation.navigate('SupportChat', { sessionId: sess._id })}
+                >
+                  <View style={styles.chatSessionIcon}>
+                    <Ionicons name="chatbubble-ellipses-outline" size={16} color={Colors.primary} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.chatSessionTitle} numberOfLines={1}>
+                      {sess.title || 'Vitlojas Support Chat'}
+                    </Text>
+                    <Text style={styles.chatSessionMeta}>
+                      {sess.messageCount || 0} messages •{' '}
+                      {sess.lastMessageAt
+                        ? new Date(sess.lastMessageAt).toLocaleDateString('en-IN', {
+                            day: 'numeric',
+                            month: 'short',
+                          })
+                        : 'Recent'}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={16} color={Colors.textLight} />
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+        </View>
+
         {/* Safety & Emergency Notice Banner */}
         <View style={styles.emergencyBanner}>
           <Ionicons name="shield-checkmark" size={20} color="#0284c7" />
@@ -321,25 +452,27 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
           </TouchableOpacity>
         </View>
 
-        {/* Share & Invite Banner */}
-        <TouchableOpacity
-          style={styles.shareBanner}
-          activeOpacity={0.85}
-          onPress={() => navigation.navigate('ShareInvite')}
-        >
-          <View style={styles.shareBannerIconWrap}>
-            <Ionicons name="gift" size={24} color="#16a34a" />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.shareBannerTitle}>Invite Friends to CarePulse</Text>
-            <Text style={styles.shareBannerSub}>
-              Share verified home healthcare visits with your family & friends
-            </Text>
-          </View>
-          <View style={styles.shareBannerBtn}>
-            <Text style={styles.shareBannerBtnText}>Share</Text>
-          </View>
-        </TouchableOpacity>
+        {/* Share & Invite Banner (Customer Only) */}
+        {!isProvider && (
+          <TouchableOpacity
+            style={styles.shareBanner}
+            activeOpacity={0.85}
+            onPress={() => navigation.navigate('ShareInvite')}
+          >
+            <View style={styles.shareBannerIconWrap}>
+              <Ionicons name="gift" size={24} color="#16a34a" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.shareBannerTitle}>Invite Friends to Vitlojas</Text>
+              <Text style={styles.shareBannerSub}>
+                Share verified home healthcare visits with your family & friends
+              </Text>
+            </View>
+            <View style={styles.shareBannerBtn}>
+              <Text style={styles.shareBannerBtnText}>Share</Text>
+            </View>
+          </TouchableOpacity>
+        )}
 
         {/* Categories Chips */}
         <Text style={styles.sectionHeading}>Browse Help Topics</Text>
@@ -376,14 +509,14 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
               <Ionicons name="help-circle-outline" size={44} color={Colors.textLight} />
               <Text style={styles.emptyFaqTitle}>No matching answers found</Text>
               <Text style={styles.emptyFaqSub}>
-                Try asking our CarePulse AI Bot or report an issue directly.
+                Try asking our Vitlojas AI Bot or report an issue directly.
               </Text>
               <TouchableOpacity
                 style={styles.askBotBtn}
                 onPress={() => navigation.navigate('SupportChat', { initialPrompt: searchQuery })}
               >
                 <Ionicons name="chatbubble-ellipses" size={18} color="#ffffff" />
-                <Text style={styles.askBotBtnText}>Ask CarePulse Assistant</Text>
+                <Text style={styles.askBotBtnText}>Ask Vitlojas Assistant</Text>
               </TouchableOpacity>
             </View>
           ) : (
@@ -1006,5 +1139,80 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 14,
     fontWeight: '700',
+  },
+  chatHistoryCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  chatHistoryHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 10,
+  },
+  chatHistoryTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: Colors.textMain,
+  },
+  chatHistorySub: {
+    fontSize: 11,
+    color: Colors.textMuted,
+    marginTop: 2,
+  },
+  newChatPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 18,
+  },
+  newChatPillText: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  chatHistoryEmpty: {
+    fontSize: 12,
+    color: Colors.textMuted,
+    paddingVertical: 4,
+  },
+  chatSessionList: {
+    borderTopWidth: 1,
+    borderTopColor: '#f1f5f9',
+    paddingTop: 6,
+  },
+  chatSessionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 9,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+  },
+  chatSessionIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#eff6ff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chatSessionTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.textMain,
+  },
+  chatSessionMeta: {
+    fontSize: 11,
+    color: Colors.textMuted,
+    marginTop: 2,
   },
 });

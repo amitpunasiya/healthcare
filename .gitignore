@@ -10,9 +10,13 @@
 **/.env
 **/.env.*
 !.env.example
+!.env.*.example
 !**/.env.example
+!**/.env.*.example
 !.env.template
+!.env.*.template
 !**/.env.template
+!**/.env.*.template
 
 # CERTIFICATES & KEYS
 *.pem
@@ -83,6 +87,8 @@ backups/
 *.dump
 *.sql
 *.sqlite
+!services/*/prisma/migrations/**/*.sql
+infra/migrations/.etl-checkpoint.json
 
 # LOCAL DEV, TUNNELS & TRANSIENT SCRIPTS
 active_tunnel.json

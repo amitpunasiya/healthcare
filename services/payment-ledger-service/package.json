@@ -1,0 +1,33 @@
+{
+  "name": "@vitlojas/payment-ledger-service",
+  "version": "1.0.0",
+  "private": true,
+  "main": "dist/server.js",
+  "scripts": {
+    "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate deploy",
+    "build": "prisma generate && tsc",
+    "start": "node dist/server.js",
+    "test": "ts-node tests/paymentLedgerService.test.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.5.0",
+    "@vitlojas/shared-messaging": "file:../../packages/shared-messaging",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "jsonwebtoken": "^9.0.2",
+    "redis": "^4.7.0",
+    "uuid": "^11.1.0"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/jsonwebtoken": "^9.0.6",
+    "@types/node": "^20.14.2",
+    "@types/uuid": "^10.0.0",
+    "prisma": "^6.5.0",
+    "ts-node": "^10.9.2",
+    "ts-node-dev": "^2.0.0",
+    "typescript": "^5.4.5"
+  }
+}

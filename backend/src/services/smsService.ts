@@ -41,3 +41,8 @@ export const sendPhoneRegistrationOtp = async (phone: string, otp: string): Prom
   const message = `Your Vitlojas phone verification OTP is: ${otp}. Valid for 10 minutes. Do not share this OTP with anyone.`;
   return sendSms({ to: phone, message, otp });
 };
+
+export const sendPhoneChangeOtp = async (phone: string, otp: string): Promise<boolean> => {
+  const message = `Your Vitlojas mobile number change verification OTP is: ${otp}. Valid for 10 minutes. Do not share this OTP with anyone.`;
+  return sendSms({ to: phone, message, otp });
+};

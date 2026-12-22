@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, Image, StyleSheet } from 'react-native';
+import { Colors } from '../../theme/colors';
 
 interface VitlojasLogoProps {
   size?: 'sm' | 'md' | 'lg' | 'xl';
@@ -11,21 +12,21 @@ interface VitlojasLogoProps {
 export const VitlojasLogo: React.FC<VitlojasLogoProps> = ({
   size = 'md',
   variant = 'full',
-  theme = 'dark',
-  subtitle = 'HEALTHCARE MARKETPLACE',
+  theme = 'light',
+  subtitle = 'Your Health, Our Care.',
 }) => {
   const dimensions = {
-    sm: { box: 32, radius: 8, title: 16, sub: 9 },
-    md: { box: 44, radius: 11, title: 20, sub: 10 },
-    lg: { box: 64, radius: 16, title: 28, sub: 11 },
-    xl: { box: 80, radius: 20, title: 34, sub: 12 },
+    sm: { box: 32, radius: 8, title: 18, sub: 9, gap: 8 },
+    md: { box: 44, radius: 11, title: 23, sub: 10.5, gap: 10 },
+    lg: { box: 62, radius: 15, title: 30, sub: 12.5, gap: 12 },
+    xl: { box: 78, radius: 19, title: 36, sub: 14, gap: 14 },
   }[size];
 
-  const textColor = theme === 'dark' ? '#FFFFFF' : '#0B0F17';
-  const subtextColor = theme === 'dark' ? '#94A3B8' : '#64748B';
+  const primaryBrandColor = theme === 'dark' ? '#FFFFFF' : '#0F172A';
+  const taglineColor = theme === 'dark' ? '#38BDF8' : Colors.primary;
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { gap: dimensions.gap }]}>
       <Image
         source={require('../../../assets/icon.png')}
         style={{
@@ -37,12 +38,28 @@ export const VitlojasLogo: React.FC<VitlojasLogoProps> = ({
       />
       {variant === 'full' && (
         <View style={styles.textContainer}>
-          <View style={styles.titleRow}>
-            <Text style={[styles.title, { fontSize: dimensions.title, color: textColor }]}>Vitl</Text>
-            <Text style={[styles.title, { fontSize: dimensions.title, color: '#EFF76E' }]}>ojas</Text>
-          </View>
+          <Text
+            style={[
+              styles.title,
+              {
+                fontSize: dimensions.title,
+                color: primaryBrandColor,
+                lineHeight: dimensions.title + 2,
+              },
+            ]}
+          >
+            VITLOJAS
+          </Text>
           {subtitle ? (
-            <Text style={[styles.subtitle, { fontSize: dimensions.sub, color: subtextColor }]}>
+            <Text
+              style={[
+                styles.subtitle,
+                {
+                  fontSize: dimensions.sub,
+                  color: taglineColor,
+                },
+              ]}
+            >
               {subtitle}
             </Text>
           ) : null}
@@ -56,24 +73,18 @@ const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
   },
   textContainer: {
     justifyContent: 'center',
   },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-  },
   title: {
     fontWeight: '900',
-    letterSpacing: 1.2,
-  },
-  subtitle: {
-    fontWeight: '700',
-    letterSpacing: 2,
-    marginTop: 2,
+    letterSpacing: 0.6,
     textTransform: 'uppercase',
   },
+  subtitle: {
+    fontWeight: '800',
+    letterSpacing: 0.2,
+    marginTop: 1,
+  },
 });
-

@@ -6,6 +6,7 @@ import {
   createCategory,
   createService,
   updateService,
+  bulkUpdateVisitCharges,
   toggleServiceStatus,
   getCategoryPricingConfigs,
   updateCategoryPricingConfig,
@@ -38,6 +39,7 @@ router.put('/category-pricing/:categoryId', authenticateToken, authorizeRoles(Us
 router.get('/audit-logs', authenticateToken, authorizeRoles(UserRole.ADMIN), getPricingAuditLogs);
 
 // Admin dynamic service management routes
+router.post('/bulk-visit-charges', authenticateToken, authorizeRoles(UserRole.ADMIN), bulkUpdateVisitCharges);
 router.post('/categories', authenticateToken, authorizeRoles(UserRole.ADMIN), validateRequest(createCategorySchema), createCategory);
 router.post('/', authenticateToken, authorizeRoles(UserRole.ADMIN), validateRequest(createServiceSchema), createService);
 router.put('/:id', authenticateToken, authorizeRoles(UserRole.ADMIN), validateRequest(updateServiceSchema), updateService);

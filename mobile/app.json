@@ -5,8 +5,15 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
+    "icon": "./assets/icon.png",
     "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
       "backgroundColor": "#0b0f17"
+    },
+    "androidStatusBar": {
+      "barStyle": "dark-content",
+      "backgroundColor": "#f8fafc"
     },
     "ios": {
       "supportsTablet": true,
@@ -14,7 +21,10 @@
       "infoPlist": {
         "UIBackgroundModes": [
           "remote-notification"
-        ]
+        ],
+        "NSLocationWhenInUseUsageDescription": "Vitlojas uses your location to discover verified healthcare providers and diagnostic labs within 5 km and confirm home visit addresses.",
+        "NSCameraUsageDescription": "Vitlojas needs camera access so providers and patients can capture identity or verification photos.",
+        "NSPhotoLibraryUsageDescription": "Vitlojas needs photo library access to upload qualification documents, KYC proofs, and profile pictures."
       }
     },
     "android": {
@@ -44,6 +54,8 @@
           "sounds": []
         }
       ],
+      "expo-location",
+      "expo-image-picker",
       "expo-asset",
       "expo-status-bar"
     ],

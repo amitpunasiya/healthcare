@@ -276,7 +276,7 @@ export const registerLabSchema = z.object({
         });
       }
 
-      const effectiveContactPerson = (data.contactPerson || data.fullName || '').trim();
+      const effectiveContactPerson = (data.contactPerson || data.fullName || data.ownerFullName || '').trim();
       if (!effectiveContactPerson) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -402,4 +402,21 @@ export const changePasswordSchema = z.object({
       newPassword: safePasswordSchema,
     })
     .strict(),
+});
+
+export const changePhoneSendOtpSchema = z.object({
+  body: z
+    .object({
+      newPhone: safePhoneSchema,
+    })
+    .passthrough(),
+});
+
+export const changePhoneVerifyOtpSchema = z.object({
+  body: z
+    .object({
+      newPhone: safePhoneSchema,
+      otp: z.string().trim().regex(/^\d{4,6}$/, 'OTP must be 4 to 6 numeric digits'),
+    })
+    .passthrough(),
 });

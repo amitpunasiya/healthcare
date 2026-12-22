@@ -10,355 +10,490 @@ import {
   Platform,
   ScrollView,
   Alert,
-  Image,
 } from 'react-native';
-import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../../context/AuthContext';
 import { Colors } from '../../theme/colors';
 import { Ionicons } from '@expo/vector-icons';
+import { VitlojasLogo } from '../../components/common/VitlojasLogo';
+import { ProfilePhotoUploader } from '../../components/common/ProfilePhotoUploader';
+import { DocumentUploader } from '../../components/common/DocumentUploader';
+import { extractIndianMobileDigits, isTenDigitMobile } from '../../utils/phoneUtils';
 import api from '../../api/client';
+import { translations, LanguageCode } from '../../constants/translations';
+
+type RegistrationRole = 'CUSTOMER' | 'PROVIDER' | 'LAB';
+type ProviderCategorySlug = 'physiotherapy' | 'occupational-therapy' | 'elder-care';
+type CourseStatus = 'COMPLETED' | 'CURRENTLY_STUDYING';
+type ExperienceType = 'FRESHER' | 'MONTHS' | 'YEARS';
+
+interface WorkplaceEntry {
+  facilityName: string;
+  fromYear: string;
+  toYear: string;
+  certificateDocId?: string;
+  certificateUri?: string;
+}
 
 export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const [role, setRole] = useState<'CUSTOMER' | 'PROVIDER'>('CUSTOMER');
+  // Current Wizard Step: 1 = Basic/Phone, 2 = Professional/Lab, 3 = KYC/Docs, 4 = Review
+  const [currentStep, setCurrentStep] = useState(1);
+
+  // Common Basic Information
+  const [role, setRole] = useState<RegistrationRole>('PROVIDER');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [providerGender, setProviderGender] = useState<'MALE' | 'FEMALE' | 'UNDISCLOSED'>('UNDISCLOSED');
   const [referralCode, setReferralCode] = useState('');
+
+  // SMS Phone OTP Verification
+  const [phoneOtp, setPhoneOtp] = useState('');
+  const [phoneOtpSent, setPhoneOtpSent] = useState(false);
+  const [phoneVerified, setPhoneVerified] = useState(false);
+  const [phoneVerificationToken, setPhoneVerificationToken] = useState('');
+  const [phoneDevOtp, setPhoneDevOtp] = useState<string | null>(null);
+  const [sendingPhoneOtp, setSendingPhoneOtp] = useState(false);
+  const [verifyingPhoneOtp, setVerifyingPhoneOtp] = useState(false);
+  const [phoneCountdown, setPhoneCountdown] = useState(0);
+
+  // Provider Specific Information
+  const [providerCategory, setProviderCategory] = useState<ProviderCategorySlug>('physiotherapy');
+  const [qualification, setQualification] = useState('BPT');
+  const [collegeName, setCollegeName] = useState('');
+  const [courseName, setCourseName] = useState('Bachelor of Physiotherapy (BPT)');
+  const [startYear, setStartYear] = useState('2020');
+  const [completionYear, setCompletionYear] = useState('2024');
+  const [courseStatus, setCourseStatus] = useState<CourseStatus>('COMPLETED');
+  const [studentIdNumber, setStudentIdNumber] = useState('');
+
+  // Provider Photo / Selfie
+  const [profilePhotoDocId, setProfilePhotoDocId] = useState<string | null>(null);
+  const [profilePhotoUri, setProfilePhotoUri] = useState<string | null>(null);
+
+  // Provider Documents
+  const [degreeDocId, setDegreeDocId] = useState<string | null>(null);
+  const [studentIdDocId, setStudentIdDocId] = useState<string | null>(null);
+  const [aadhaarDocId, setAadhaarDocId] = useState<string | null>(null);
+  const [panDocId, setPanDocId] = useState<string | null>(null);
+  const [aadhaarNumber, setAadhaarNumber] = useState('');
+  const [panNumber, setPanNumber] = useState('');
+  const [chargesPerSession, setChargesPerSession] = useState('500');
+  const [city, setCity] = useState('Indore');
+
+  // Experience
+  const [experienceType, setExperienceType] = useState<ExperienceType>('YEARS');
+  const [experienceValue, setExperienceValue] = useState('2');
+  const [workplaces, setWorkplaces] = useState<WorkplaceEntry[]>([]);
+
+  // Elder Care Nurse specific fields
+  const [isNurse, setIsNurse] = useState(false);
+  const [nursingQualification, setNursingQualification] = useState('');
+  const [nursingRegistrationNumber, setNursingRegistrationNumber] = useState('');
+  const [nursingDegreeDocId, setNursingDegreeDocId] = useState<string | null>(null);
+  const [nursingRegDocId, setNursingRegDocId] = useState<string | null>(null);
+
+  // Lab Specific Information
+  const [labName, setLabName] = useState('');
+  const [labCertNumber, setLabCertNumber] = useState('');
+  const [labCertDocId, setLabCertDocId] = useState<string | null>(null);
+  const [labAddressLine1, setLabAddressLine1] = useState('');
+  const [labCity, setLabCity] = useState('Indore');
+  const [labDistrict, setLabDistrict] = useState('Indore');
+  const [labState, setLabState] = useState('Madhya Pradesh');
+  const [labPincode, setLabPincode] = useState('452001');
+  const [ownerFullName, setOwnerFullName] = useState('');
+  const [ownerAadhaarDocId, setOwnerAadhaarDocId] = useState<string | null>(null);
+  const [ownerPanDocId, setOwnerPanDocId] = useState<string | null>(null);
+  const [dmltQualification, setDmltQualification] = useState('DMLT');
+  const [dmltCertNumber, setDmltCertNumber] = useState('');
+  const [dmltCertDocId, setDmltCertDocId] = useState<string | null>(null);
+
+  // Bank Details State
+  const [accountHolderName, setAccountHolderName] = useState('');
+  const [accountNumber, setAccountNumber] = useState('');
+  const [ifscCode, setIfscCode] = useState('');
+  const [bankName, setBankName] = useState('');
+
+  // Localization Language
+  const [lang, setLang] = useState<LanguageCode>('en');
+  const t = translations[lang];
+
+  // UI state
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // Provider Specific States
-  const [categories, setCategories] = useState<any[]>([
-    { _id: '6aa27c8e4291a7ffae1f9572', name: 'Physiotherapy' },
-    { _id: '6aa27c8e4291a7ffae1f9575', name: 'Occupational Therapy' },
-    { _id: '6aa27c8f4291a7ffae1f957b', name: 'Elder Care' },
-    { _id: 'nursing-care', name: 'Lab / Home Care' },
-  ]);
-  const [selectedCategory, setSelectedCategory] = useState('6aa27c8e4291a7ffae1f9572');
-  const [qualification, setQualification] = useState('BPT');
-  const [experienceYears, setExperienceYears] = useState('2');
-  const [chargesPerSession, setChargesPerSession] = useState('500');
-  const [city, setCity] = useState('Indore');
-  const [collegeName, setCollegeName] = useState('');
-  const [providerGender, setProviderGender] = useState<'MALE' | 'FEMALE' | 'UNDISCLOSED'>('UNDISCLOSED');
-
-  // Documents & Verification States
-  const [uploadedDocs, setUploadedDocs] = useState<{
-    [key: string]: { docId: string; name: string; uri: string };
-  }>({});
-  const [uploadingDoc, setUploadingDoc] = useState<string | null>(null);
-  const [aadhaarNumber, setAadhaarNumber] = useState('');
-  const [panNumber, setPanNumber] = useState('');
-
-  const { register, login } = useAuth();
+  const { register, sendRegisterPhoneOtp, verifyRegisterPhoneOtp } = useAuth();
 
   useEffect(() => {
-    const fetchCategories = async () => {
-      try {
-        const res = await api.get('/services/categories');
-        if (res.data?.success && Array.isArray(res.data.categories) && res.data.categories.length > 0) {
-          setCategories(res.data.categories);
-          setSelectedCategory(res.data.categories[0]._id);
+    if (phoneCountdown <= 0) return;
+    const timer = setTimeout(() => setPhoneCountdown((c) => c - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [phoneCountdown]);
+
+  // Update default course name when category changes
+  useEffect(() => {
+    if (providerCategory === 'physiotherapy') {
+      setQualification('BPT');
+      setCourseName('Bachelor of Physiotherapy (BPT)');
+    } else if (providerCategory === 'occupational-therapy') {
+      setQualification('BOT');
+      setCourseName('Bachelor of Occupational Therapy (BOT)');
+    } else if (providerCategory === 'elder-care') {
+      setQualification('Elder Care Specialist');
+      setCourseName('Elderly Care & Geriatric Health');
+    }
+  }, [providerCategory]);
+
+  const handlePhoneChange = (val: string) => {
+    const digits = extractIndianMobileDigits(val);
+    setPhone(digits);
+    setPhoneVerified(false);
+    setPhoneVerificationToken('');
+    setPhoneOtpSent(false);
+    setError('');
+  };
+
+  const handleSendPhoneOtp = async () => {
+    const cleanPhone = extractIndianMobileDigits(phone);
+    if (!isTenDigitMobile(cleanPhone)) {
+      setError('Please enter a valid 10-digit Indian mobile number.');
+      return;
+    }
+    setError('');
+    setSendingPhoneOtp(true);
+    setPhoneDevOtp(null);
+    try {
+      const res = await sendRegisterPhoneOtp(cleanPhone);
+      if (res.success) {
+        setPhoneOtpSent(true);
+        setPhoneCountdown(60);
+        if (__DEV__ && res.devOtp) {
+          setPhoneDevOtp(res.devOtp);
         }
-      } catch (err) {
-        console.log('Using default categories for registration fallback');
-      }
-    };
-    fetchCategories();
-  }, []);
-
-  const pickAndUploadDocument = async (docType: string) => {
-    try {
-      const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permissionResult.granted) {
-        Alert.alert('Permission Required', 'Please allow gallery access to upload documents.');
-        return;
-      }
-
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: docType === 'SELFIE' || docType === 'PROFILE_PHOTO',
-        aspect: docType === 'SELFIE' || docType === 'PROFILE_PHOTO' ? [1, 1] : undefined,
-        quality: 0.8,
-      });
-
-      if (result.canceled || !result.assets || result.assets.length === 0) {
-        return;
-      }
-
-      const asset = result.assets[0];
-      const filename = asset.fileName || `${docType.toLowerCase()}_${Date.now()}.jpg`;
-      const mimeType = asset.mimeType || 'image/jpeg';
-      const ext = (filename.split('.').pop() || '').toLowerCase();
-      if (docType === 'SELFIE' && !['jpg', 'jpeg', 'png'].includes(ext) && !mimeType.startsWith('image/')) {
-        Alert.alert('Invalid Format', 'Only JPG, JPEG, and PNG image formats are allowed for selfie.');
-        return;
-      }
-
-      await performUpload(docType, asset.uri, filename, mimeType);
-    } catch (err: any) {
-      console.log('Pick error:', err);
-      Alert.alert('Selection Failed', 'Could not select document image.');
-    }
-  };
-
-  const takeSelfiePhoto = async () => {
-    try {
-      const permissionResult = await ImagePicker.requestCameraPermissionsAsync();
-      if (!permissionResult.granted) {
-        Alert.alert(
-          'Permission Required',
-          'Camera permission is required to take a selfie. You can also choose a photo from your gallery.'
-        );
-        return;
-      }
-
-      const result = await ImagePicker.launchCameraAsync({
-        cameraType: ImagePicker.CameraType.front,
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.8,
-      });
-
-      if (result.canceled || !result.assets || result.assets.length === 0) {
-        return;
-      }
-
-      const asset = result.assets[0];
-      const filename = asset.fileName || `selfie_${Date.now()}.jpg`;
-      const mimeType = asset.mimeType || 'image/jpeg';
-      const ext = (filename.split('.').pop() || '').toLowerCase();
-      if (!['jpg', 'jpeg', 'png'].includes(ext) && !mimeType.startsWith('image/')) {
-        Alert.alert('Invalid Format', 'Only JPG, JPEG, and PNG image formats are allowed for selfie.');
-        return;
-      }
-
-      await performUpload('SELFIE', asset.uri, filename, mimeType);
-    } catch (err: any) {
-      console.log('Camera error:', err);
-      Alert.alert('Camera Error', 'Could not capture selfie photo.');
-    }
-  };
-
-  const pickSelfieFromGallery = async () => {
-    try {
-      const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permissionResult.granted) {
-        Alert.alert(
-          'Permission Required',
-          'Camera permission is required to take a selfie. You can also choose a photo from your gallery.'
-        );
-        return;
-      }
-
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.8,
-      });
-
-      if (result.canceled || !result.assets || result.assets.length === 0) {
-        return;
-      }
-
-      const asset = result.assets[0];
-      const filename = asset.fileName || `selfie_${Date.now()}.jpg`;
-      const mimeType = asset.mimeType || 'image/jpeg';
-      const ext = (filename.split('.').pop() || '').toLowerCase();
-      if (!['jpg', 'jpeg', 'png'].includes(ext) && !mimeType.startsWith('image/')) {
-        Alert.alert('Invalid Format', 'Only JPG, JPEG, and PNG image formats are allowed for selfie.');
-        return;
-      }
-
-      await performUpload('SELFIE', asset.uri, filename, mimeType);
-    } catch (err: any) {
-      console.log('Gallery pick error:', err);
-      Alert.alert('Selection Failed', 'Could not select photo from gallery.');
-    }
-  };
-
-  const performUpload = async (docType: string, uri: string, filename: string, mimeType: string) => {
-    setUploadingDoc(docType);
-    try {
-      const formData = new FormData();
-      formData.append('document', {
-        uri,
-        name: filename,
-        type: mimeType,
-      } as any);
-      formData.append('documentType', docType);
-
-      const res = await api.post('/documents/upload', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
-
-      if (res.data?.success && res.data.document) {
-        setUploadedDocs((prev) => ({
-          ...prev,
-          [docType]: {
-            docId: res.data.document.docId,
-            name: res.data.document.originalName || filename,
-            uri,
-          },
-        }));
-        Alert.alert('Document Attached! ✅', `${docType.replace(/_/g, ' ')} has been uploaded successfully.`);
       } else {
-        Alert.alert('Upload Failed', res.data?.message || 'Could not verify document upload.');
+        setError(res.message || 'Failed to send SMS OTP.');
       }
-    } catch (err: any) {
-      console.log('Upload error:', err);
-      Alert.alert('Upload Error', err.response?.data?.message || 'Failed to upload document. Please ensure file is under 10MB.');
     } finally {
-      setUploadingDoc(null);
+      setSendingPhoneOtp(false);
     }
   };
 
-  const removeDoc = (docType: string) => {
-    setUploadedDocs((prev) => {
-      const copy = { ...prev };
-      delete copy[docType];
-      return copy;
-    });
+  const handleVerifyPhoneOtp = async () => {
+    const cleanPhone = extractIndianMobileDigits(phone);
+    const cleanOtp = phoneOtp.replace(/\D/g, '');
+    if (cleanOtp.length !== 6) {
+      setError('Please enter the 6-digit OTP received via SMS.');
+      return;
+    }
+    setError('');
+    setVerifyingPhoneOtp(true);
+    try {
+      const res = await verifyRegisterPhoneOtp(cleanPhone, cleanOtp);
+      if (res.success && res.phoneVerificationToken) {
+        setPhoneVerified(true);
+        setPhoneVerificationToken(res.phoneVerificationToken);
+        setError('');
+      } else {
+        setError(res.message || 'Invalid or expired OTP.');
+      }
+    } finally {
+      setVerifyingPhoneOtp(false);
+    }
   };
 
-  const renderDocUploadButton = (docType: string, label: string) => {
-    const isUploaded = !!uploadedDocs[docType];
-    const isUploading = uploadingDoc === docType;
-
-    if (isUploaded) {
-      return (
-        <View style={styles.docPreviewRow}>
-          <Ionicons name="document-text" size={18} color={Colors.success} />
-          <Text style={styles.docFileName} numberOfLines={1}>
-            {uploadedDocs[docType].name}
-          </Text>
-          <TouchableOpacity onPress={() => removeDoc(docType)} style={styles.removeDocBtn}>
-            <Ionicons name="close-circle" size={20} color={Colors.danger} />
-          </TouchableOpacity>
-        </View>
-      );
-    }
-
-    return (
-      <TouchableOpacity
-        style={styles.uploadDocSingleBtn}
-        onPress={() => pickAndUploadDocument(docType)}
-        disabled={isUploading}
-        activeOpacity={0.7}
-      >
-        {isUploading ? (
-          <ActivityIndicator size="small" color={Colors.primary} />
-        ) : (
-          <>
-            <Ionicons name="cloud-upload-outline" size={16} color={Colors.primary} />
-            <Text style={styles.uploadDocBtnText}>Upload {label}</Text>
-          </>
-        )}
-      </TouchableOpacity>
-    );
+  // Add workplace entry
+  const handleAddWorkplace = () => {
+    setWorkplaces([
+      ...workplaces,
+      {
+        facilityName: '',
+        fromYear: (new Date().getFullYear() - 2).toString(),
+        toYear: new Date().getFullYear().toString(),
+      },
+    ]);
   };
 
-  const handleRegister = async () => {
-    if (!fullName.trim() || !email.trim() || !phone.trim()) {
-      setError('Please fill in all required fields (Name, Gmail, Phone).');
-      return;
-    }
-    const gmailRegex = /^[a-zA-Z0-9._%+-]+@(gmail|googlemail)\.com$/i;
-    if (!gmailRegex.test(email.trim())) {
-      setError('Only valid Gmail addresses (@gmail.com) are accepted.');
-      return;
-    }
-    if (phone.trim().length < 10) {
-      setError('Please enter a valid 10-digit mobile number.');
-      return;
-    }
+  const handleUpdateWorkplace = (index: number, field: keyof WorkplaceEntry, value: string) => {
+    const updated = [...workplaces];
+    updated[index] = { ...updated[index], [field]: value };
+    setWorkplaces(updated);
+  };
 
+  const handleRemoveWorkplace = (index: number) => {
+    setWorkplaces(workplaces.filter((_, i) => i !== index));
+  };
+
+  // Step 1 Validation (Basic & Mobile OTP)
+  const validateStep1 = (): boolean => {
+    setError('');
+    if (!fullName.trim()) {
+      setError('Full name is mandatory.');
+      return false;
+    }
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
+      setError('Gmail ID is mandatory.');
+      return false;
+    }
+    if (!cleanEmail.endsWith('@gmail.com') || !/^[a-zA-Z0-9._%+-]+@gmail\.com$/.test(cleanEmail)) {
+      setError('Registration is restricted to valid Gmail IDs (@gmail.com).');
+      return false;
+    }
+    if (!phoneVerified) {
+      setError('Please verify your mobile number with SMS OTP before proceeding.');
+      return false;
+    }
+    return true;
+  };
+
+  // Step 2 Validation (Professional Details / Lab Info)
+  const validateStep2 = (): boolean => {
+    setError('');
     if (role === 'PROVIDER') {
-      if (!qualification.trim()) {
-        setError('Please specify your qualification / degree.');
-        return;
+      if (!profilePhotoDocId) {
+        setError('Provider Profile Photo / Selfie is mandatory. Please capture or upload your photo.');
+        return false;
       }
-      const selfieDoc = uploadedDocs['SELFIE'] || uploadedDocs['PROFILE_PHOTO'];
-      if (!selfieDoc?.docId) {
-        setError('Please upload your selfie before submitting provider registration.');
-        Alert.alert(
-          'Provider Selfie Required 📸',
-          'Please upload your selfie before submitting provider registration.'
-        );
-        return;
+      if (!qualification.trim()) {
+        setError('Professional qualification is mandatory.');
+        return false;
+      }
+      if (!collegeName.trim()) {
+        setError('College / Institute Name is mandatory.');
+        return false;
+      }
+      if (!courseName.trim()) {
+        setError('Course / Degree name is mandatory.');
+        return false;
+      }
+      if (courseStatus === 'CURRENTLY_STUDYING' && !studentIdNumber.trim()) {
+        setError('Student ID / Enrollment Number is mandatory for studying providers.');
+        return false;
+      }
+      if (isNurse) {
+        if (!nursingQualification.trim()) {
+          setError('Nursing qualification is mandatory.');
+          return false;
+        }
+        if (!nursingRegistrationNumber.trim()) {
+          setError('Nursing Council Registration Number is mandatory.');
+          return false;
+        }
+      }
+    } else if (role === 'LAB') {
+      if (!labName.trim()) {
+        setError('Diagnostic Laboratory Name is mandatory.');
+        return false;
+      }
+      if (!labCertNumber.trim()) {
+        setError('Laboratory Registration / License Number is mandatory.');
+        return false;
+      }
+      if (!labAddressLine1.trim()) {
+        setError('Laboratory Address is mandatory.');
+        return false;
+      }
+      if (!ownerFullName.trim()) {
+        setError('Lab Owner Full Name is mandatory.');
+        return false;
+      }
+      if (!dmltQualification.trim()) {
+        setError('Lab Technician / DMLT Qualification is mandatory.');
+        return false;
+      }
+      if (!dmltCertNumber.trim()) {
+        setError('DMLT Certificate Number is mandatory.');
+        return false;
       }
     }
+    return true;
+  };
 
+  // Step 3 Validation (Documents & KYC)
+  const validateStep3 = (): boolean => {
+    setError('');
+    if (role === 'PROVIDER') {
+      if (courseStatus === 'COMPLETED' && !degreeDocId) {
+        setError('Degree / Diploma certificate document is mandatory.');
+        return false;
+      }
+      if (courseStatus === 'CURRENTLY_STUDYING' && !studentIdDocId) {
+        setError('Student ID Card document is mandatory.');
+        return false;
+      }
+      if (aadhaarNumber.trim().length !== 12) {
+        setError('Please enter a valid 12-digit Aadhaar Number.');
+        return false;
+      }
+      if (!aadhaarDocId) {
+        setError('Aadhaar Card document upload is mandatory.');
+        return false;
+      }
+      const cleanPan = panNumber.trim().toUpperCase();
+      if (!/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(cleanPan)) {
+        setError('Please enter a valid 10-character PAN Number (e.g. ABCDE1234F).');
+        return false;
+      }
+      if (!panDocId) {
+        setError('PAN Card document upload is mandatory.');
+        return false;
+      }
+      if (isNurse && (!nursingDegreeDocId || !nursingRegDocId)) {
+        setError('Nursing Degree and Council Registration documents are mandatory.');
+        return false;
+      }
+    } else if (role === 'LAB') {
+      if (!labCertDocId) {
+        setError('Laboratory License / Certificate document is mandatory.');
+        return false;
+      }
+      if (!ownerAadhaarDocId) {
+        setError('Lab Owner Aadhaar document is mandatory.');
+        return false;
+      }
+      if (!ownerPanDocId) {
+        setError('Lab Owner PAN document is mandatory.');
+        return false;
+      }
+      if (!dmltCertDocId) {
+        setError('DMLT Certificate document is mandatory.');
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const handleNextStep = () => {
+    if (currentStep === 1) {
+      if (role === 'CUSTOMER') {
+        // Customer only needs Step 1
+        handleFinalSubmit();
+        return;
+      }
+      if (validateStep1()) {
+        setCurrentStep(2);
+      }
+    } else if (currentStep === 2) {
+      if (validateStep2()) {
+        setCurrentStep(3);
+      }
+    } else if (currentStep === 3) {
+      if (validateStep3()) {
+        setCurrentStep(4);
+      }
+    }
+  };
+
+  const handlePreviousStep = () => {
+    setError('');
+    setCurrentStep((prev) => Math.max(1, prev - 1));
+  };
+
+  const handleFinalSubmit = async () => {
     setError('');
     setLoading(true);
 
     try {
       let payload: any = {
+        role,
         fullName: fullName.trim(),
         email: email.trim().toLowerCase(),
-        phone: phone.trim(),
-        role,
+        phone: extractIndianMobileDigits(phone),
+        phoneVerificationToken,
+        referralCode: referralCode.trim() || undefined,
       };
 
-      if (referralCode.trim()) {
-        payload.referralCode = referralCode.trim().toUpperCase();
-      }
-
       if (role === 'PROVIDER') {
-        const expNum = parseInt(experienceYears, 10) || 1;
-        const chargesNum = parseInt(chargesPerSession, 10) || 500;
-        const selfieDoc = uploadedDocs['SELFIE'] || uploadedDocs['PROFILE_PHOTO'];
+        const cleanWorkplaces = workplaces
+          .filter((w) => w.facilityName.trim())
+          .map((w) => ({
+            facilityName: w.facilityName.trim(),
+            fromYear: Number(w.fromYear) || 2020,
+            toYear: Number(w.toYear) || 2024,
+            certificateDocId: w.certificateDocId || undefined,
+          }));
 
         payload = {
           ...payload,
-          category: selectedCategory,
-          qualification: qualification.trim() || 'Certified Healthcare Specialist',
-          experienceYears: expNum,
-          experienceType: expNum === 0 ? 'FRESHER' : 'YEARS',
-          experienceValue: expNum,
-          chargesPerSession: chargesNum,
-          city: city.trim() || 'Indore',
-          serviceLocations: [city.trim() || 'Indore'],
-          collegeName: collegeName.trim() || 'Medical College',
-          education: {
-            collegeName: collegeName.trim() || 'Medical College',
-            courseName: qualification.trim() || 'Healthcare Degree',
-            startYear: 2020,
-            completionYear: 2024,
-            courseStatus: 'COMPLETED',
-          },
-          homeVisitAvailable: true,
-          clinicVisitAvailable: false,
-          // Documents and ID numbers
-          selfieDocId: selfieDoc?.docId,
-          selfie: selfieDoc?.docId,
-          profilePhotoDocId: selfieDoc?.docId,
-          aadhaarDocId: uploadedDocs['AADHAAR']?.docId,
-          panDocId: uploadedDocs['PAN']?.docId,
-          degreeDocId: uploadedDocs['DEGREE']?.docId,
-          studentIdDocId: uploadedDocs['STUDENT_ID']?.docId,
-          experienceCertDocId: uploadedDocs['EXPERIENCE_CERT']?.docId,
-          labCertDocId: uploadedDocs['LAB_CERT']?.docId,
-          aadhaarNumber: aadhaarNumber.trim(),
-          panNumber: panNumber.trim().toUpperCase(),
+          category: providerCategory,
           gender: providerGender,
+          qualification: qualification.trim(),
+          profilePhotoDocId,
+          selfieDocId: profilePhotoDocId,
+          education: {
+            collegeName: collegeName.trim(),
+            courseName: courseName.trim(),
+            startYear: Number(startYear) || 2020,
+            completionYear: courseStatus === 'COMPLETED' ? Number(completionYear) || 2024 : undefined,
+            courseStatus,
+            studentIdNumber: courseStatus === 'CURRENTLY_STUDYING' ? studentIdNumber.trim() : undefined,
+          },
+          degreeDocId: courseStatus === 'COMPLETED' ? degreeDocId : undefined,
+          studentIdDocId: courseStatus === 'CURRENTLY_STUDYING' ? studentIdDocId : undefined,
+          experienceType,
+          experienceValue: Number(experienceValue) || 1,
+          experienceYears: Number(experienceValue) || 1,
+          experienceWorkplaces: cleanWorkplaces,
+          aadhaarNumber: aadhaarNumber.trim(),
+          aadhaarDocId,
+          panNumber: panNumber.trim().toUpperCase(),
+          panDocId,
+          chargesPerSession: Number(chargesPerSession) || 500,
+          city: city.trim() || 'Indore',
+          isNurse: providerCategory === 'elder-care' && Boolean(isNurse),
+          nursingDetails:
+            providerCategory === 'elder-care' && isNurse
+              ? {
+                  qualification: nursingQualification.trim(),
+                  registrationNumber: nursingRegistrationNumber.trim(),
+                }
+              : undefined,
+          nursingDegreeDocId: providerCategory === 'elder-care' && isNurse ? nursingDegreeDocId : undefined,
+          nursingRegDocId: providerCategory === 'elder-care' && isNurse ? nursingRegDocId : undefined,
+          bankDetails: {
+            accountHolderName: accountHolderName.trim() || fullName.trim(),
+            accountNumber: accountNumber.trim(),
+            ifscCode: ifscCode.trim().toUpperCase(),
+            bankName: bankName.trim(),
+            isSubmitted: Boolean(accountNumber.trim()),
+          },
+        };
+      } else if (role === 'LAB') {
+        payload = {
+          ...payload,
+          labName: labName.trim(),
+          labCertNumber: labCertNumber.trim(),
+          labCertDocId,
+          addressLine1: labAddressLine1.trim(),
+          city: labCity.trim(),
+          district: labDistrict.trim(),
+          state: labState.trim(),
+          pincode: labPincode.trim(),
+          ownerFullName: ownerFullName.trim(),
+          ownerPhotoDocId: profilePhotoDocId || undefined,
+          profilePhotoDocId: profilePhotoDocId || undefined,
+          ownerAadhaarDocId,
+          ownerPanDocId,
+          dmltQualification: dmltQualification.trim(),
+          dmltCertNumber: dmltCertNumber.trim(),
+          dmltCertDocId,
         };
       }
 
       const res = await register(payload);
       if (res.success) {
         Alert.alert(
-          role === 'PROVIDER' ? 'Healthcare Staff Registered! 🩺' : 'Registration Successful! 🎉',
-          role === 'PROVIDER'
-            ? 'Your staff account and documents have been submitted.'
-            : 'Welcome to Vitlojas!'
+          'Registration Successful!',
+          role === 'CUSTOMER'
+            ? 'Your account is ready. Welcome to Vitlojas!'
+            : 'Your application has been submitted for admin verification. You will be notified once approved.',
+          [{ text: 'OK', onPress: () => navigation.navigate('Login') }]
         );
       } else {
-        setError(res.message || 'Registration failed');
+        setError(res.message || 'Registration failed. Please try again.');
       }
     } catch (err: any) {
-      setError('An error occurred during registration.');
+      setError(err.message || 'Registration failed. Please check your network connection.');
     } finally {
       setLoading(false);
     }
@@ -366,46 +501,1075 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-        <View style={styles.card}>
-          <Text style={styles.formTitle}>Create Vitlojas Account</Text>
-          <Text style={styles.formSubtitle}>Join India's trusted home healthcare network</Text>
+        {/* Language Switcher Pill */}
+        <View style={{ alignItems: 'flex-end', marginBottom: 8, paddingHorizontal: 4 }}>
+          <TouchableOpacity
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 4,
+              paddingVertical: 5,
+              paddingHorizontal: 10,
+              backgroundColor: '#ffffff',
+              borderRadius: 8,
+              borderWidth: 1,
+              borderColor: '#cbd5e1',
+            }}
+            onPress={() => setLang(lang === 'en' ? 'hi' : 'en')}
+          >
+            <Ionicons name="language" size={14} color={Colors.primary} />
+            <Text style={{ fontSize: 11, fontWeight: '700', color: Colors.primary }}>
+              {lang === 'en' ? 'हिंदी में बदलें (Hindi)' : 'Switch to English'}
+            </Text>
+          </TouchableOpacity>
+        </View>
 
-          {/* Role selector tab */}
-          <Text style={styles.inputLabel}>I want to join as</Text>
-          <View style={styles.roleSelector}>
-            <TouchableOpacity
-              style={[styles.roleBtn, role === 'CUSTOMER' && styles.roleBtnActive]}
-              onPress={() => setRole('CUSTOMER')}
-            >
-              <Ionicons
-                name="person-outline"
-                size={18}
-                color={role === 'CUSTOMER' ? '#ffffff' : Colors.textMuted}
-              />
-              <Text style={[styles.roleBtnText, role === 'CUSTOMER' && styles.roleBtnTextActive]}>
-                Patient / Customer
-              </Text>
-            </TouchableOpacity>
+        {/* Header Logo */}
+        <View style={styles.logoContainer}>
+          <VitlojasLogo size="md" variant="full" theme="light" subtitle={t.appTagline} />
+        </View>
 
-            <TouchableOpacity
-              style={[styles.roleBtn, role === 'PROVIDER' && styles.roleBtnActive]}
-              onPress={() => setRole('PROVIDER')}
-            >
-              <Ionicons
-                name="medkit-outline"
-                size={18}
-                color={role === 'PROVIDER' ? '#ffffff' : Colors.textMuted}
-              />
-              <Text style={[styles.roleBtnText, role === 'PROVIDER' && styles.roleBtnTextActive]}>
-                Healthcare Staff
-              </Text>
-            </TouchableOpacity>
+        {/* Wizard Step Progress Bar (Providers & Labs) */}
+        {role !== 'CUSTOMER' && (
+          <View style={styles.stepperContainer}>
+            {[
+              { num: 1, label: t.stepAccount },
+              { num: 2, label: t.stepDetails },
+              { num: 3, label: t.stepDocuments },
+              { num: 4, label: t.stepReview },
+            ].map((step, idx) => (
+              <React.Fragment key={step.num}>
+                <View style={styles.stepItem}>
+                  <View
+                    style={[
+                      styles.stepCircle,
+                      currentStep === step.num && styles.stepCircleActive,
+                      currentStep > step.num && styles.stepCircleCompleted,
+                    ]}
+                  >
+                    {currentStep > step.num ? (
+                      <Ionicons name="checkmark" size={14} color="#ffffff" />
+                    ) : (
+                      <Text
+                        style={[
+                          styles.stepNumText,
+                          currentStep === step.num && styles.stepNumTextActive,
+                        ]}
+                      >
+                        {step.num}
+                      </Text>
+                    )}
+                  </View>
+                  <Text
+                    style={[
+                      styles.stepLabel,
+                      currentStep === step.num && styles.stepLabelActive,
+                    ]}
+                  >
+                    {step.label}
+                  </Text>
+                </View>
+                {idx < 3 && (
+                  <View
+                    style={[
+                      styles.stepConnector,
+                      currentStep > step.num && styles.stepConnectorActive,
+                    ]}
+                  />
+                )}
+              </React.Fragment>
+            ))}
           </View>
+        )}
 
+        {/* Main Card */}
+        <View style={styles.card}>
+          {/* STEP 1: Basic Info & Mobile SMS OTP */}
+          {currentStep === 1 && (
+            <>
+              <Text style={styles.sectionTitle}>Create Vitlojas Account</Text>
+              <Text style={styles.sectionSubtitle}>
+                Instant passwordless registration using mobile SMS OTP verification
+              </Text>
+
+              {/* Role Selection Tabs */}
+              <Text style={styles.inputLabel}>I want to register as:</Text>
+              <View style={styles.roleTabsRow}>
+                <TouchableOpacity
+                  style={[styles.roleTab, role === 'PROVIDER' && styles.roleTabActive]}
+                  onPress={() => setRole('PROVIDER')}
+                >
+                  <Ionicons
+                    name="medkit"
+                    size={16}
+                    color={role === 'PROVIDER' ? '#ffffff' : Colors.textMain}
+                  />
+                  <Text style={[styles.roleTabText, role === 'PROVIDER' && styles.roleTabTextActive]}>
+                    Specialist
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.roleTab, role === 'CUSTOMER' && styles.roleTabActive]}
+                  onPress={() => setRole('CUSTOMER')}
+                >
+                  <Ionicons
+                    name="person"
+                    size={16}
+                    color={role === 'CUSTOMER' ? '#ffffff' : Colors.textMain}
+                  />
+                  <Text style={[styles.roleTabText, role === 'CUSTOMER' && styles.roleTabTextActive]}>
+                    Patient
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.roleTab, role === 'LAB' && styles.roleTabActive]}
+                  onPress={() => setRole('LAB')}
+                >
+                  <Ionicons
+                    name="flask"
+                    size={16}
+                    color={role === 'LAB' ? '#ffffff' : Colors.textMain}
+                  />
+                  <Text style={[styles.roleTabText, role === 'LAB' && styles.roleTabTextActive]}>
+                    Diagnostic Lab
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Full Name */}
+              <Text style={styles.inputLabel}>
+                Full Name <Text style={styles.star}>*</Text>
+              </Text>
+              <View style={styles.inputWrapper}>
+                <Ionicons name="person-outline" size={18} color={Colors.textMuted} />
+                <TextInput
+                  style={styles.textInput}
+                  placeholder="Dr. / Specialist / Full Name"
+                  placeholderTextColor={Colors.textLight}
+                  value={fullName}
+                  onChangeText={setFullName}
+                  autoCapitalize="words"
+                />
+              </View>
+
+              {/* Gmail ID */}
+              <Text style={styles.inputLabel}>
+                Gmail ID <Text style={styles.star}>*</Text>
+              </Text>
+              <View style={styles.inputWrapper}>
+                <Ionicons name="mail-outline" size={18} color={Colors.textMuted} />
+                <TextInput
+                  style={styles.textInput}
+                  placeholder="yourname@gmail.com"
+                  placeholderTextColor={Colors.textLight}
+                  value={email}
+                  onChangeText={setEmail}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                />
+              </View>
+              <Text style={styles.captionHint}>
+                Registration is restricted to genuine Gmail accounts (@gmail.com).
+              </Text>
+
+              {/* Gender (Provider Only) */}
+              {role === 'PROVIDER' && (
+                <>
+                  <Text style={styles.inputLabel}>
+                    Gender <Text style={styles.star}>*</Text>
+                  </Text>
+                  <View style={styles.genderRow}>
+                    {(['MALE', 'FEMALE', 'UNDISCLOSED'] as const).map((g) => (
+                      <TouchableOpacity
+                        key={g}
+                        style={[
+                          styles.genderOption,
+                          providerGender === g && styles.genderOptionActive,
+                        ]}
+                        onPress={() => setProviderGender(g)}
+                      >
+                        <Text
+                          style={[
+                            styles.genderOptionText,
+                            providerGender === g && styles.genderOptionTextActive,
+                          ]}
+                        >
+                          {g === 'MALE' ? 'Male' : g === 'FEMALE' ? 'Female' : 'Other'}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </>
+              )}
+
+              {/* Mobile Number & SMS OTP */}
+              <Text style={styles.inputLabel}>
+                Mobile Number (+91) <Text style={styles.star}>*</Text>
+              </Text>
+              <View style={styles.phoneInputRow}>
+                <View style={styles.phonePrefixBox}>
+                  <Text style={styles.phonePrefixText}>+91</Text>
+                </View>
+                <TextInput
+                  style={styles.phoneInputField}
+                  placeholder="10-digit mobile number"
+                  placeholderTextColor={Colors.textLight}
+                  keyboardType="phone-pad"
+                  maxLength={10}
+                  value={phone}
+                  onChangeText={handlePhoneChange}
+                  editable={!phoneVerified}
+                />
+                {!phoneVerified ? (
+                  <TouchableOpacity
+                    style={[
+                      styles.sendOtpBtn,
+                      (sendingPhoneOtp || phone.length !== 10) && styles.disabledBtn,
+                    ]}
+                    onPress={handleSendPhoneOtp}
+                    disabled={sendingPhoneOtp || phone.length !== 10}
+                  >
+                    {sendingPhoneOtp ? (
+                      <ActivityIndicator size="small" color="#ffffff" />
+                    ) : (
+                      <Text style={styles.sendOtpBtnText}>
+                        {phoneOtpSent ? 'Resend' : 'Send OTP'}
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+                ) : (
+                  <View style={styles.verifiedBadge}>
+                    <Ionicons name="checkmark-circle" size={16} color="#059669" />
+                    <Text style={styles.verifiedBadgeText}>Verified</Text>
+                  </View>
+                )}
+              </View>
+
+              {/* OTP Input Field */}
+              {phoneOtpSent && !phoneVerified && (
+                <View style={styles.otpSection}>
+                  {__DEV__ && phoneDevOtp && (
+                    <View style={styles.devOtpBanner}>
+                      <Ionicons name="key-outline" size={16} color="#065f46" />
+                      <Text style={styles.devOtpText}>Dev OTP: {phoneDevOtp}</Text>
+                    </View>
+                  )}
+                  <Text style={styles.inputLabel}>Enter 6-Digit SMS OTP</Text>
+                  <View style={styles.otpVerifyRow}>
+                    <TextInput
+                      style={styles.otpInputField}
+                      placeholder="• • • • • •"
+                      placeholderTextColor={Colors.textLight}
+                      keyboardType="number-pad"
+                      maxLength={6}
+                      value={phoneOtp}
+                      onChangeText={setPhoneOtp}
+                    />
+                    <TouchableOpacity
+                      style={[
+                        styles.verifyOtpBtn,
+                        (verifyingPhoneOtp || phoneOtp.length !== 6) && styles.disabledBtn,
+                      ]}
+                      onPress={handleVerifyPhoneOtp}
+                      disabled={verifyingPhoneOtp || phoneOtp.length !== 6}
+                    >
+                      {verifyingPhoneOtp ? (
+                        <ActivityIndicator size="small" color="#ffffff" />
+                      ) : (
+                        <Text style={styles.verifyOtpBtnText}>Verify</Text>
+                      )}
+                    </TouchableOpacity>
+                  </View>
+                  {phoneCountdown > 0 ? (
+                    <Text style={styles.countdownCaption}>
+                      Resend OTP in {phoneCountdown}s
+                    </Text>
+                  ) : null}
+                </View>
+              )}
+
+              {/* Optional Referral Code */}
+              <Text style={styles.inputLabel}>Referral Code (Optional)</Text>
+              <View style={styles.inputWrapper}>
+                <Ionicons name="gift-outline" size={18} color={Colors.textMuted} />
+                <TextInput
+                  style={styles.textInput}
+                  placeholder="Invite / Referral Code"
+                  placeholderTextColor={Colors.textLight}
+                  value={referralCode}
+                  onChangeText={(v) => setReferralCode(v.toUpperCase())}
+                  autoCapitalize="characters"
+                />
+              </View>
+            </>
+          )}
+
+          {/* STEP 2: Professional Details / Profile Photo (Provider & Lab) */}
+          {currentStep === 2 && (
+            <>
+              {role === 'PROVIDER' ? (
+                <>
+                  <Text style={styles.sectionTitle}>Professional Profile</Text>
+                  <Text style={styles.sectionSubtitle}>
+                    Upload your profile photo and enter your medical specialization
+                  </Text>
+
+                  {/* MANDATORY PROFILE PHOTO / SELFIE SYSTEM */}
+                  <ProfilePhotoUploader
+                    label="Specialist Profile Photo / Selfie"
+                    sublabel="Take a selfie using the camera or choose from your gallery (Mandatory, 1:1 square)"
+                    required
+                    docId={profilePhotoDocId || undefined}
+                    initialUri={profilePhotoUri || undefined}
+                    onPhotoUploaded={(docId, uri) => {
+                      setProfilePhotoDocId(docId);
+                      setProfilePhotoUri(uri);
+                      setError('');
+                    }}
+                    onPhotoRemoved={() => {
+                      setProfilePhotoDocId(null);
+                      setProfilePhotoUri(null);
+                    }}
+                  />
+
+                  {/* Category Selection */}
+                  <Text style={styles.inputLabel}>
+                    Healthcare Category <Text style={styles.star}>*</Text>
+                  </Text>
+                  <View style={styles.categoryPillsRow}>
+                    {[
+                      { slug: 'physiotherapy', label: 'Physiotherapy', icon: 'fitness-outline' },
+                      { slug: 'occupational-therapy', label: 'Occupational Therapy', icon: 'hand-left-outline' },
+                      { slug: 'elder-care', label: 'Elder Care', icon: 'heart-outline' },
+                    ].map((cat) => (
+                      <TouchableOpacity
+                        key={cat.slug}
+                        style={[
+                          styles.categoryPill,
+                          providerCategory === cat.slug && styles.categoryPillActive,
+                        ]}
+                        onPress={() => setProviderCategory(cat.slug as ProviderCategorySlug)}
+                      >
+                        <Ionicons
+                          name={cat.icon as any}
+                          size={14}
+                          color={providerCategory === cat.slug ? '#ffffff' : Colors.textMain}
+                        />
+                        <Text
+                          style={[
+                            styles.categoryPillText,
+                            providerCategory === cat.slug && styles.categoryPillTextActive,
+                          ]}
+                        >
+                          {cat.label}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+
+                  {/* Qualification */}
+                  <Text style={styles.inputLabel}>
+                    Primary Qualification <Text style={styles.star}>*</Text>
+                  </Text>
+                  <View style={styles.inputWrapper}>
+                    <Ionicons name="school-outline" size={18} color={Colors.textMuted} />
+                    <TextInput
+                      style={styles.textInput}
+                      placeholder={providerCategory === 'elder-care' ? 'Elder Care Specialist / GDA / BSc' : 'BPT / MPT / BOT / MOT'}
+                      placeholderTextColor={Colors.textLight}
+                      value={qualification}
+                      onChangeText={setQualification}
+                    />
+                  </View>
+
+                  {/* Course Status */}
+                  <Text style={styles.inputLabel}>Course Status</Text>
+                  <View style={styles.courseStatusRow}>
+                    <TouchableOpacity
+                      style={[
+                        styles.courseStatusBtn,
+                        courseStatus === 'COMPLETED' && styles.courseStatusBtnActive,
+                      ]}
+                      onPress={() => setCourseStatus('COMPLETED')}
+                    >
+                      <Text
+                        style={[
+                          styles.courseStatusBtnText,
+                          courseStatus === 'COMPLETED' && styles.courseStatusBtnTextActive,
+                        ]}
+                      >
+                        Completed Degree
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[
+                        styles.courseStatusBtn,
+                        courseStatus === 'CURRENTLY_STUDYING' && styles.courseStatusBtnActive,
+                      ]}
+                      onPress={() => setCourseStatus('CURRENTLY_STUDYING')}
+                    >
+                      <Text
+                        style={[
+                          styles.courseStatusBtnText,
+                          courseStatus === 'CURRENTLY_STUDYING' && styles.courseStatusBtnTextActive,
+                        ]}
+                      >
+                        Currently Studying
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* College Name */}
+                  <Text style={styles.inputLabel}>
+                    College / Institute Name <Text style={styles.star}>*</Text>
+                  </Text>
+                  <View style={styles.inputWrapper}>
+                    <Ionicons name="business-outline" size={18} color={Colors.textMuted} />
+                    <TextInput
+                      style={styles.textInput}
+                      placeholder="e.g. MGM Medical College, Indore"
+                      placeholderTextColor={Colors.textLight}
+                      value={collegeName}
+                      onChangeText={setCollegeName}
+                    />
+                  </View>
+
+                  {/* Course / Degree Name */}
+                  <Text style={styles.inputLabel}>
+                    Course / Degree Name <Text style={styles.star}>*</Text>
+                  </Text>
+                  <View style={styles.inputWrapper}>
+                    <Ionicons name="ribbon-outline" size={18} color={Colors.textMuted} />
+                    <TextInput
+                      style={styles.textInput}
+                      placeholder="e.g. Bachelor of Physiotherapy"
+                      placeholderTextColor={Colors.textLight}
+                      value={courseName}
+                      onChangeText={setCourseName}
+                    />
+                  </View>
+
+                  {/* Years Row */}
+                  <View style={styles.multiColRow}>
+                    <View style={styles.colHalf}>
+                      <Text style={styles.inputLabel}>Start Year</Text>
+                      <View style={styles.inputWrapper}>
+                        <TextInput
+                          style={styles.textInput}
+                          placeholder="2020"
+                          placeholderTextColor={Colors.textLight}
+                          keyboardType="number-pad"
+                          maxLength={4}
+                          value={startYear}
+                          onChangeText={setStartYear}
+                        />
+                      </View>
+                    </View>
+
+                    {courseStatus === 'COMPLETED' ? (
+                      <View style={styles.colHalf}>
+                        <Text style={styles.inputLabel}>Completion Year</Text>
+                        <View style={styles.inputWrapper}>
+                          <TextInput
+                            style={styles.textInput}
+                            placeholder="2024"
+                            placeholderTextColor={Colors.textLight}
+                            keyboardType="number-pad"
+                            maxLength={4}
+                            value={completionYear}
+                            onChangeText={setCompletionYear}
+                          />
+                        </View>
+                      </View>
+                    ) : (
+                      <View style={styles.colHalf}>
+                        <Text style={styles.inputLabel}>
+                          Student ID / Enrollment <Text style={styles.star}>*</Text>
+                        </Text>
+                        <View style={styles.inputWrapper}>
+                          <TextInput
+                            style={styles.textInput}
+                            placeholder="Roll / Student ID"
+                            placeholderTextColor={Colors.textLight}
+                            value={studentIdNumber}
+                            onChangeText={setStudentIdNumber}
+                          />
+                        </View>
+                      </View>
+                    )}
+                  </View>
+
+                  {/* Experience Section */}
+                  <Text style={styles.inputLabel}>Experience Type</Text>
+                  <View style={styles.expTypeRow}>
+                    {(['YEARS', 'MONTHS', 'FRESHER'] as const).map((t) => (
+                      <TouchableOpacity
+                        key={t}
+                        style={[styles.expTypeBtn, experienceType === t && styles.expTypeBtnActive]}
+                        onPress={() => setExperienceType(t)}
+                      >
+                        <Text
+                          style={[
+                            styles.expTypeBtnText,
+                            experienceType === t && styles.expTypeBtnTextActive,
+                          ]}
+                        >
+                          {t === 'YEARS' ? 'Years' : t === 'MONTHS' ? 'Months' : 'Fresher'}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+
+                  {experienceType !== 'FRESHER' && (
+                    <>
+                      <Text style={styles.inputLabel}>
+                        Total Experience ({experienceType === 'YEARS' ? 'Years' : 'Months'})
+                      </Text>
+                      <View style={styles.inputWrapper}>
+                        <Ionicons name="time-outline" size={18} color={Colors.textMuted} />
+                        <TextInput
+                          style={styles.textInput}
+                          placeholder="e.g. 3"
+                          placeholderTextColor={Colors.textLight}
+                          keyboardType="number-pad"
+                          value={experienceValue}
+                          onChangeText={setExperienceValue}
+                        />
+                      </View>
+
+                      {/* Workplaces */}
+                      <View style={styles.workplaceHeaderRow}>
+                        <Text style={styles.inputLabel}>Past Workplaces / Clinics</Text>
+                        <TouchableOpacity style={styles.addWorkplaceBtn} onPress={handleAddWorkplace}>
+                          <Ionicons name="add" size={14} color={Colors.primary} />
+                          <Text style={styles.addWorkplaceBtnText}>Add Workplace</Text>
+                        </TouchableOpacity>
+                      </View>
+
+                      {workplaces.map((wp, idx) => (
+                        <View key={idx} style={styles.workplaceCard}>
+                          <View style={styles.wpHeader}>
+                            <Text style={styles.wpIndexTitle}>Workplace #{idx + 1}</Text>
+                            <TouchableOpacity onPress={() => handleRemoveWorkplace(idx)}>
+                              <Ionicons name="trash-outline" size={16} color={Colors.danger} />
+                            </TouchableOpacity>
+                          </View>
+                          <TextInput
+                            style={styles.wpInput}
+                            placeholder="Hospital / Clinic / Organization"
+                            placeholderTextColor={Colors.textLight}
+                            value={wp.facilityName}
+                            onChangeText={(val) => handleUpdateWorkplace(idx, 'facilityName', val)}
+                          />
+                          <View style={styles.multiColRow}>
+                            <View style={styles.colHalf}>
+                              <TextInput
+                                style={styles.wpInput}
+                                placeholder="From Year (e.g. 2021)"
+                                placeholderTextColor={Colors.textLight}
+                                keyboardType="number-pad"
+                                maxLength={4}
+                                value={wp.fromYear}
+                                onChangeText={(val) => handleUpdateWorkplace(idx, 'fromYear', val)}
+                              />
+                            </View>
+                            <View style={styles.colHalf}>
+                              <TextInput
+                                style={styles.wpInput}
+                                placeholder="To Year (e.g. 2023)"
+                                placeholderTextColor={Colors.textLight}
+                                keyboardType="number-pad"
+                                maxLength={4}
+                                value={wp.toYear}
+                                onChangeText={(val) => handleUpdateWorkplace(idx, 'toYear', val)}
+                              />
+                            </View>
+                          </View>
+                        </View>
+                      ))}
+                    </>
+                  )}
+
+                  {/* Elder Care Nurse Toggle */}
+                  {providerCategory === 'elder-care' && (
+                    <View style={styles.nurseToggleCard}>
+                      <View style={styles.nurseToggleRow}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.nurseToggleTitle}>Are you a Registered Nurse?</Text>
+                          <Text style={styles.nurseToggleSubtitle}>
+                            Enable this if you hold a nursing degree/diploma (GNM, BSc Nursing, ANM)
+                          </Text>
+                        </View>
+                        <TouchableOpacity
+                          style={[styles.toggleSwitch, isNurse && styles.toggleSwitchActive]}
+                          onPress={() => setIsNurse(!isNurse)}
+                        >
+                          <View
+                            style={[styles.toggleThumb, isNurse && styles.toggleThumbActive]}
+                          />
+                        </TouchableOpacity>
+                      </View>
+
+                      {isNurse && (
+                        <View style={styles.nurseFieldsBox}>
+                          <Text style={styles.inputLabel}>
+                            Nursing Qualification <Text style={styles.star}>*</Text>
+                          </Text>
+                          <View style={styles.inputWrapper}>
+                            <TextInput
+                              style={styles.textInput}
+                              placeholder="e.g. BSc Nursing / GNM"
+                              placeholderTextColor={Colors.textLight}
+                              value={nursingQualification}
+                              onChangeText={setNursingQualification}
+                            />
+                          </View>
+
+                          <Text style={styles.inputLabel}>
+                            Nursing Council Reg. Number <Text style={styles.star}>*</Text>
+                          </Text>
+                          <View style={styles.inputWrapper}>
+                            <TextInput
+                              style={styles.textInput}
+                              placeholder="e.g. MPNC-123456"
+                              placeholderTextColor={Colors.textLight}
+                              value={nursingRegistrationNumber}
+                              onChangeText={setNursingRegistrationNumber}
+                            />
+                          </View>
+                        </View>
+                      )}
+                    </View>
+                  )}
+                </>
+              ) : (
+                /* LAB STEP 2: Lab Center Details */
+                <>
+                  <Text style={styles.sectionTitle}>Laboratory Center Details</Text>
+                  <Text style={styles.sectionSubtitle}>
+                    Enter your diagnostic laboratory details and registration credentials
+                  </Text>
+
+                  <Text style={styles.inputLabel}>
+                    Diagnostic Lab Name <Text style={styles.star}>*</Text>
+                  </Text>
+                  <View style={styles.inputWrapper}>
+                    <Ionicons name="flask-outline" size={18} color={Colors.textMuted} />
+                    <TextInput
+                      style={styles.textInput}
+                      placeholder="e.g. Vitlojas Central Diagnostic Lab"
+                      placeholderTextColor={Colors.textLight}
+                      value={labName}
+                      onChangeText={setLabName}
+                    />
+                  </View>
+
+                  <Text style={styles.inputLabel}>
+                    Lab License / Registration Number <Text style={styles.star}>*</Text>
+                  </Text>
+                  <View style={styles.inputWrapper}>
+                    <Ionicons name="shield-checkmark-outline" size={18} color={Colors.textMuted} />
+                    <TextInput
+                      style={styles.textInput}
+                      placeholder="e.g. NABL-2024-XXXX"
+                      placeholderTextColor={Colors.textLight}
+                      value={labCertNumber}
+                      onChangeText={setLabCertNumber}
+                    />
+                  </View>
+
+                  <Text style={styles.inputLabel}>
+                    Address Line 1 <Text style={styles.star}>*</Text>
+                  </Text>
+                  <View style={styles.inputWrapper}>
+                    <Ionicons name="location-outline" size={18} color={Colors.textMuted} />
+                    <TextInput
+                      style={styles.textInput}
+                      placeholder="Building, Street, Landmark"
+                      placeholderTextColor={Colors.textLight}
+                      value={labAddressLine1}
+                      onChangeText={setLabAddressLine1}
+                    />
+                  </View>
+
+                  <View style={styles.multiColRow}>
+                    <View style={styles.colHalf}>
+                      <Text style={styles.inputLabel}>City</Text>
+                      <View style={styles.inputWrapper}>
+                        <TextInput
+                          style={styles.textInput}
+                          placeholder="City"
+                          placeholderTextColor={Colors.textLight}
+                          value={labCity}
+                          onChangeText={setLabCity}
+                        />
+                      </View>
+                    </View>
+                    <View style={styles.colHalf}>
+                      <Text style={styles.inputLabel}>Pincode</Text>
+                      <View style={styles.inputWrapper}>
+                        <TextInput
+                          style={styles.textInput}
+                          placeholder="452001"
+                          placeholderTextColor={Colors.textLight}
+                          keyboardType="number-pad"
+                          maxLength={6}
+                          value={labPincode}
+                          onChangeText={setLabPincode}
+                        />
+                      </View>
+                    </View>
+                  </View>
+
+                  <Text style={styles.inputLabel}>
+                    Lab Owner Full Name <Text style={styles.star}>*</Text>
+                  </Text>
+                  <View style={styles.inputWrapper}>
+                    <Ionicons name="person-outline" size={18} color={Colors.textMuted} />
+                    <TextInput
+                      style={styles.textInput}
+                      placeholder="Owner Name"
+                      placeholderTextColor={Colors.textLight}
+                      value={ownerFullName}
+                      onChangeText={setOwnerFullName}
+                    />
+                  </View>
+
+                  <Text style={styles.inputLabel}>
+                    Lab Technician / DMLT Qualification <Text style={styles.star}>*</Text>
+                  </Text>
+                  <View style={styles.inputWrapper}>
+                    <Ionicons name="school-outline" size={18} color={Colors.textMuted} />
+                    <TextInput
+                      style={styles.textInput}
+                      placeholder="e.g. DMLT / BMLT"
+                      placeholderTextColor={Colors.textLight}
+                      value={dmltQualification}
+                      onChangeText={setDmltQualification}
+                    />
+                  </View>
+
+                  <Text style={styles.inputLabel}>
+                    DMLT Certificate Number <Text style={styles.star}>*</Text>
+                  </Text>
+                  <View style={styles.inputWrapper}>
+                    <Ionicons name="ribbon-outline" size={18} color={Colors.textMuted} />
+                    <TextInput
+                      style={styles.textInput}
+                      placeholder="e.g. DMLT-MP-8742"
+                      placeholderTextColor={Colors.textLight}
+                      value={dmltCertNumber}
+                      onChangeText={setDmltCertNumber}
+                    />
+                  </View>
+                </>
+              )}
+            </>
+          )}
+
+          {/* STEP 3: Identity & KYC Documents */}
+          {currentStep === 3 && (
+            <>
+              {role === 'PROVIDER' ? (
+                <>
+                  <Text style={styles.sectionTitle}>Identity & Verification</Text>
+                  <Text style={styles.sectionSubtitle}>
+                    Upload certificates and official identity proofs for admin approval
+                  </Text>
+
+                  {/* Degree or Student ID Document */}
+                  {courseStatus === 'COMPLETED' ? (
+                    <DocumentUploader
+                      label="Degree / Diploma Certificate"
+                      sublabel="Upload official degree certificate or provisional marksheet"
+                      required
+                      documentType="DEGREE"
+                      docId={degreeDocId || undefined}
+                      onDocumentUploaded={(docId) => setDegreeDocId(docId)}
+                      onDocumentRemoved={() => setDegreeDocId(null)}
+                    />
+                  ) : (
+                    <DocumentUploader
+                      label="College Student ID Card"
+                      sublabel="Upload official college student identity card"
+                      required
+                      documentType="STUDENT_ID"
+                      docId={studentIdDocId || undefined}
+                      onDocumentUploaded={(docId) => setStudentIdDocId(docId)}
+                      onDocumentRemoved={() => setStudentIdDocId(null)}
+                    />
+                  )}
+
+                  {/* Aadhaar Number & Document */}
+                  <Text style={styles.inputLabel}>
+                    12-Digit Aadhaar Number <Text style={styles.star}>*</Text>
+                  </Text>
+                  <View style={styles.inputWrapper}>
+                    <Ionicons name="finger-print-outline" size={18} color={Colors.textMuted} />
+                    <TextInput
+                      style={styles.textInput}
+                      placeholder="XXXX XXXX XXXX"
+                      placeholderTextColor={Colors.textLight}
+                      keyboardType="number-pad"
+                      maxLength={12}
+                      value={aadhaarNumber}
+                      onChangeText={setAadhaarNumber}
+                    />
+                  </View>
+
+                  <DocumentUploader
+                    label="Aadhaar Card Document"
+                    sublabel="Front/back photo or scan of your official Aadhaar card"
+                    required
+                    documentType="AADHAAR"
+                    docId={aadhaarDocId || undefined}
+                    onDocumentUploaded={(docId) => setAadhaarDocId(docId)}
+                    onDocumentRemoved={() => setAadhaarDocId(null)}
+                  />
+
+                  {/* PAN Number & Document */}
+                  <Text style={styles.inputLabel}>
+                    10-Digit PAN Number <Text style={styles.star}>*</Text>
+                  </Text>
+                  <View style={styles.inputWrapper}>
+                    <Ionicons name="card-outline" size={18} color={Colors.textMuted} />
+                    <TextInput
+                      style={styles.textInput}
+                      placeholder="ABCDE1234F"
+                      placeholderTextColor={Colors.textLight}
+                      autoCapitalize="characters"
+                      maxLength={10}
+                      value={panNumber}
+                      onChangeText={(v) => setPanNumber(v.toUpperCase())}
+                    />
+                  </View>
+
+                  <DocumentUploader
+                    label="PAN Card Document"
+                    sublabel="Clear photo of your PAN card"
+                    required
+                    documentType="PAN"
+                    docId={panDocId || undefined}
+                    onDocumentUploaded={(docId) => setPanDocId(docId)}
+                    onDocumentRemoved={() => setPanDocId(null)}
+                  />
+
+                  {/* Nursing Documents if Elder Care Nurse */}
+                  {providerCategory === 'elder-care' && isNurse && (
+                    <>
+                      <DocumentUploader
+                        label="Nursing Degree / Certificate"
+                        sublabel="Official nursing degree or diploma certificate"
+                        required
+                        documentType="DEGREE"
+                        docId={nursingDegreeDocId || undefined}
+                        onDocumentUploaded={(docId) => setNursingDegreeDocId(docId)}
+                        onDocumentRemoved={() => setNursingDegreeDocId(null)}
+                      />
+
+                      <DocumentUploader
+                        label="Nursing Council Registration Document"
+                        sublabel="State nursing council registration certificate"
+                        required
+                        documentType="DEGREE"
+                        docId={nursingRegDocId || undefined}
+                        onDocumentUploaded={(docId) => setNursingRegDocId(docId)}
+                        onDocumentRemoved={() => setNursingRegDocId(null)}
+                      />
+                    </>
+                  )}
+
+                  {/* Charges & City */}
+                  <View style={styles.multiColRow}>
+                    <View style={styles.colHalf}>
+                      <Text style={styles.inputLabel}>Charges Per Visit (₹)</Text>
+                      <View style={styles.inputWrapper}>
+                        <TextInput
+                          style={styles.textInput}
+                          placeholder="500"
+                          placeholderTextColor={Colors.textLight}
+                          keyboardType="number-pad"
+                          value={chargesPerSession}
+                          onChangeText={setChargesPerSession}
+                        />
+                      </View>
+                    </View>
+
+                    <View style={styles.colHalf}>
+                      <Text style={styles.inputLabel}>Service City</Text>
+                      <View style={styles.inputWrapper}>
+                        <TextInput
+                          style={styles.textInput}
+                          placeholder="Indore"
+                          placeholderTextColor={Colors.textLight}
+                          value={city}
+                          onChangeText={setCity}
+                        />
+                      </View>
+                    </View>
+                  </View>
+                </>
+              ) : (
+                /* LAB STEP 3: Lab Verification Documents */
+                <>
+                  <Text style={styles.sectionTitle}>Laboratory Verification Documents</Text>
+                  <Text style={styles.sectionSubtitle}>
+                    Upload official laboratory license, technician qualifications, and owner KYC
+                  </Text>
+
+                  <DocumentUploader
+                    label="Lab License / Registration Certificate"
+                    sublabel="Clinical Establishment or NABL license certificate"
+                    required
+                    documentType="LAB_CERT"
+                    docId={labCertDocId || undefined}
+                    onDocumentUploaded={(docId) => setLabCertDocId(docId)}
+                    onDocumentRemoved={() => setLabCertDocId(null)}
+                  />
+
+                  <DocumentUploader
+                    label="Lab Owner Aadhaar Card"
+                    sublabel="Aadhaar proof of the diagnostic center owner"
+                    required
+                    documentType="AADHAAR"
+                    docId={ownerAadhaarDocId || undefined}
+                    onDocumentUploaded={(docId) => setOwnerAadhaarDocId(docId)}
+                    onDocumentRemoved={() => setOwnerAadhaarDocId(null)}
+                  />
+
+                  <DocumentUploader
+                    label="Lab Owner PAN Card"
+                    sublabel="PAN card proof of the diagnostic center owner"
+                    required
+                    documentType="PAN"
+                    docId={ownerPanDocId || undefined}
+                    onDocumentUploaded={(docId) => setOwnerPanDocId(docId)}
+                    onDocumentRemoved={() => setOwnerPanDocId(null)}
+                  />
+
+                  <DocumentUploader
+                    label="Technician DMLT Certificate"
+                    sublabel="Diploma in Medical Laboratory Technology (DMLT/BMLT) proof"
+                    required
+                    documentType="DEGREE"
+                    docId={dmltCertDocId || undefined}
+                    onDocumentUploaded={(docId) => setDmltCertDocId(docId)}
+                    onDocumentRemoved={() => setDmltCertDocId(null)}
+                  />
+                </>
+              )}
+            </>
+          )}
+
+          {/* STEP 4: Review & Final Submission */}
+          {currentStep === 4 && (
+            <>
+              <Text style={styles.sectionTitle}>Application Summary</Text>
+              <Text style={styles.sectionSubtitle}>
+                Please review your application details before submitting for approval
+              </Text>
+
+              <View style={styles.reviewCard}>
+                <View style={styles.reviewRow}>
+                  <Text style={styles.reviewLabel}>Account Type:</Text>
+                  <Text style={styles.reviewValue}>
+                    {role === 'PROVIDER' ? 'Healthcare Specialist' : 'Diagnostic Laboratory'}
+                  </Text>
+                </View>
+
+                <View style={styles.reviewRow}>
+                  <Text style={styles.reviewLabel}>Full Name:</Text>
+                  <Text style={styles.reviewValue}>{fullName}</Text>
+                </View>
+
+                <View style={styles.reviewRow}>
+                  <Text style={styles.reviewLabel}>Registered Mobile:</Text>
+                  <Text style={styles.reviewValue}>+91 {phone} (Verified)</Text>
+                </View>
+
+                <View style={styles.reviewRow}>
+                  <Text style={styles.reviewLabel}>Gmail ID:</Text>
+                  <Text style={styles.reviewValue}>{email}</Text>
+                </View>
+
+                {role === 'PROVIDER' && (
+                  <>
+                    <View style={styles.reviewRow}>
+                      <Text style={styles.reviewLabel}>Specialization:</Text>
+                      <Text style={styles.reviewValue}>
+                        {providerCategory === 'physiotherapy'
+                          ? 'Physiotherapy'
+                          : providerCategory === 'occupational-therapy'
+                          ? 'Occupational Therapy'
+                          : 'Elder Care'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.reviewRow}>
+                      <Text style={styles.reviewLabel}>Qualification:</Text>
+                      <Text style={styles.reviewValue}>{qualification}</Text>
+                    </View>
+
+                    <View style={styles.reviewRow}>
+                      <Text style={styles.reviewLabel}>College / Institute:</Text>
+                      <Text style={styles.reviewValue}>{collegeName}</Text>
+                    </View>
+
+                    <View style={styles.reviewRow}>
+                      <Text style={styles.reviewLabel}>Experience:</Text>
+                      <Text style={styles.reviewValue}>
+                        {experienceType === 'FRESHER'
+                          ? 'Fresher'
+                          : `${experienceValue} ${experienceType === 'YEARS' ? 'Years' : 'Months'}`}
+                      </Text>
+                    </View>
+
+                    <View style={styles.reviewRow}>
+                      <Text style={styles.reviewLabel}>Service Fee:</Text>
+                      <Text style={styles.reviewValue}>₹{chargesPerSession} per visit</Text>
+                    </View>
+                  </>
+                )}
+
+                {role === 'LAB' && (
+                  <>
+                    <View style={styles.reviewRow}>
+                      <Text style={styles.reviewLabel}>Lab Name:</Text>
+                      <Text style={styles.reviewValue}>{labName}</Text>
+                    </View>
+                    <View style={styles.reviewRow}>
+                      <Text style={styles.reviewLabel}>License No:</Text>
+                      <Text style={styles.reviewValue}>{labCertNumber}</Text>
+                    </View>
+                    <View style={styles.reviewRow}>
+                      <Text style={styles.reviewLabel}>Location:</Text>
+                      <Text style={styles.reviewValue}>
+                        {labCity}, {labState} ({labPincode})
+                      </Text>
+                    </View>
+                  </>
+                )}
+              </View>
+
+              <View style={styles.noticeBox}>
+                <Ionicons name="information-circle" size={18} color={Colors.primary} />
+                <Text style={styles.noticeText}>
+                  Your KYC documents and profile photo will be verified by the Vitlojas admin team
+                  within 24 hours. You can sign in anytime via mobile SMS OTP to check your approval
+                  status.
+                </Text>
+              </View>
+            </>
+          )}
+
+          {/* Error Message Box */}
           {error ? (
             <View style={styles.errorBox}>
               <Ionicons name="alert-circle" size={18} color={Colors.danger} />
@@ -413,549 +1577,48 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
             </View>
           ) : null}
 
-          {/* Basic Info: Full Name */}
-          <Text style={styles.inputLabel}>
-            {role === 'PROVIDER' ? 'Doctor / Staff Full Name' : 'Full Name'}
-          </Text>
-          <View style={styles.inputWrapper}>
-            <Ionicons name="person-outline" size={20} color={Colors.textMuted} style={styles.inputIcon} />
-            <TextInput
-              style={styles.input}
-              placeholder={role === 'PROVIDER' ? 'e.g. Dr. Ramesh Sharma / Sister Sunita' : 'e.g. Ramesh Sharma'}
-              placeholderTextColor={Colors.textLight}
-              value={fullName}
-              onChangeText={setFullName}
-            />
-          </View>
-
-          {/* Email */}
-          <Text style={styles.inputLabel}>Email Address</Text>
-          <View style={styles.inputWrapper}>
-            <Ionicons name="mail-outline" size={20} color={Colors.textMuted} style={styles.inputIcon} />
-            <TextInput
-              style={styles.input}
-              placeholder="name@example.com"
-              placeholderTextColor={Colors.textLight}
-              value={email}
-              onChangeText={setEmail}
-              keyboardType="email-address"
-              autoCapitalize="none"
-            />
-          </View>
-
-          {/* Phone */}
-          <Text style={styles.inputLabel}>Mobile Phone</Text>
-          <View style={styles.inputWrapper}>
-            <Ionicons name="call-outline" size={20} color={Colors.textMuted} style={styles.inputIcon} />
-            <TextInput
-              style={styles.input}
-              placeholder="9876543210"
-              placeholderTextColor={Colors.textLight}
-              value={phone}
-              onChangeText={setPhone}
-              keyboardType="phone-pad"
-              maxLength={10}
-            />
-          </View>
-
-
-          {/* Referral / Invite Code (Optional) */}
-          <Text style={styles.inputLabel}>Referral / Invite Code (Optional)</Text>
-          <View style={styles.inputWrapper}>
-            <Ionicons name="gift-outline" size={20} color={Colors.textMuted} style={styles.inputIcon} />
-            <TextInput
-              style={styles.input}
-              placeholder="e.g. CP98X2A"
-              placeholderTextColor={Colors.textLight}
-              value={referralCode}
-              onChangeText={setReferralCode}
-              autoCapitalize="characters"
-              maxLength={15}
-            />
-          </View>
-
-          {/* PROVIDER PROFESSIONAL SECTION */}
-          {role === 'PROVIDER' && (
-            <View style={styles.providerSection}>
-              <View style={styles.sectionHeaderRow}>
-                <Ionicons name="medical" size={17} color={Colors.primary} />
-                <Text style={styles.sectionHeading}>Healthcare Staff Profile</Text>
-              </View>
-
-              {/* Specialization / Category Selection */}
-              <Text style={styles.inputLabel}>Specialization / Department</Text>
-              <View style={styles.categoryGrid}>
-                {categories.map((cat) => {
-                  const isSelected = selectedCategory === cat._id;
-                  const catNameLower = (cat.name || '').toLowerCase();
-                  const iconName = catNameLower.includes('physio')
-                    ? 'fitness-outline'
-                    : catNameLower.includes('occup')
-                    ? 'body-outline'
-                    : catNameLower.includes('elder')
-                    ? 'heart-outline'
-                    : 'flask-outline';
-
-                  return (
-                    <TouchableOpacity
-                      key={cat._id}
-                      style={[styles.categoryCard, isSelected && styles.categoryCardSelected]}
-                      onPress={() => setSelectedCategory(cat._id)}
-                      activeOpacity={0.7}
-                    >
-                      <Ionicons
-                        name={iconName}
-                        size={16}
-                        color={isSelected ? Colors.primary : Colors.textMuted}
-                      />
-                      <Text
-                        style={[styles.categoryCardText, isSelected && styles.categoryCardTextSelected]}
-                        numberOfLines={1}
-                      >
-                        {cat.name}
-                      </Text>
-                      {isSelected && (
-                        <Ionicons name="checkmark-circle" size={14} color={Colors.primary} />
-                      )}
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              {/* Provider Gender for Safe Matching */}
-              <Text style={styles.inputLabel}>Provider Gender (For Safe Matching)</Text>
-              <View style={{ flexDirection: 'row', gap: 8, marginBottom: 14 }}>
-                {[
-                  { id: 'MALE', label: 'Male', icon: 'man' },
-                  { id: 'FEMALE', label: 'Female', icon: 'woman' },
-                  { id: 'UNDISCLOSED', label: 'Undisclosed', icon: 'shield' },
-                ].map((gOpt) => {
-                  const isSel = providerGender === gOpt.id;
-                  return (
-                    <TouchableOpacity
-                      key={gOpt.id}
-                      style={{
-                        flex: 1,
-                        paddingVertical: 10,
-                        paddingHorizontal: 4,
-                        borderRadius: 10,
-                        borderWidth: 1.5,
-                        borderColor: isSel ? Colors.primary : '#cbd5e1',
-                        backgroundColor: isSel ? '#f0f9ff' : '#ffffff',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: 4,
-                      }}
-                      onPress={() => setProviderGender(gOpt.id as any)}
-                    >
-                      <Ionicons
-                        name={gOpt.icon as any}
-                        size={18}
-                        color={isSel ? Colors.primary : Colors.textMuted}
-                      />
-                      <Text
-                        style={{
-                          fontSize: 10,
-                          fontWeight: isSel ? '800' : '600',
-                          color: isSel ? Colors.primary : '#475569',
-                          textAlign: 'center',
-                        }}
-                      >
-                        {gOpt.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              {/* Highest Qualification */}
-              <Text style={styles.inputLabel}>Degree / Qualification</Text>
-              <View style={styles.inputWrapper}>
-                <Ionicons name="school-outline" size={18} color={Colors.textMuted} style={styles.inputIcon} />
-                <TextInput
-                  style={styles.input}
-                  placeholder="e.g. BPT, MPT, GNM, B.Sc Nursing, DMLT"
-                  placeholderTextColor={Colors.textLight}
-                  value={qualification}
-                  onChangeText={setQualification}
-                />
-              </View>
-              <View style={styles.chipsRow}>
-                {['BPT', 'MPT', 'GNM', 'B.Sc Nursing', 'DPT', 'DMLT'].map((q) => (
-                  <TouchableOpacity
-                    key={q}
-                    style={[styles.chip, qualification === q && styles.chipActive]}
-                    onPress={() => setQualification(q)}
-                  >
-                    <Text style={[styles.chipText, qualification === q && styles.chipTextActive]}>
-                      {q}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              {/* Experience */}
-              <Text style={styles.inputLabel}>Work Experience</Text>
-              <View style={styles.chipsRow}>
-                {[
-                  { label: 'Fresher (0 yr)', val: '0' },
-                  { label: '1-2 Years', val: '2' },
-                  { label: '3-5 Years', val: '4' },
-                  { label: '5+ Years', val: '6' },
-                ].map((exp) => (
-                  <TouchableOpacity
-                    key={exp.val}
-                    style={[styles.chip, experienceYears === exp.val && styles.chipActive]}
-                    onPress={() => setExperienceYears(exp.val)}
-                  >
-                    <Text style={[styles.chipText, experienceYears === exp.val && styles.chipTextActive]}>
-                      {exp.label}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              {/* Visit Fee & City in 2 Columns */}
-              <View style={styles.twoColRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>Visit Fee (₹)</Text>
-                  <View style={styles.inputWrapper}>
-                    <Text style={styles.currencyPrefix}>₹</Text>
-                    <TextInput
-                      style={styles.input}
-                      placeholder="500"
-                      placeholderTextColor={Colors.textLight}
-                      value={chargesPerSession}
-                      onChangeText={setChargesPerSession}
-                      keyboardType="numeric"
-                    />
-                  </View>
-                </View>
-
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>City / Area</Text>
-                  <View style={styles.inputWrapper}>
-                    <Ionicons name="location-outline" size={18} color={Colors.textMuted} style={styles.inputIcon} />
-                    <TextInput
-                      style={styles.input}
-                      placeholder="Indore"
-                      placeholderTextColor={Colors.textLight}
-                      value={city}
-                      onChangeText={setCity}
-                    />
-                  </View>
-                </View>
-              </View>
-
-              {/* College / Institute */}
-              <Text style={styles.inputLabel}>College / Institute (Optional)</Text>
-              <View style={styles.inputWrapper}>
-                <Ionicons name="business-outline" size={18} color={Colors.textMuted} style={styles.inputIcon} />
-                <TextInput
-                  style={styles.input}
-                  placeholder="e.g. MGM Medical College, Indore"
-                  placeholderTextColor={Colors.textLight}
-                  value={collegeName}
-                  onChangeText={setCollegeName}
-                />
-              </View>
-
-              {/* DOCUMENTS & VERIFICATION SECTION */}
-              <View style={styles.docSectionDivider}>
-                <Ionicons name="shield-checkmark" size={18} color={Colors.primary} />
-                <Text style={styles.sectionHeading}>Verification Documents (दस्तावेज़)</Text>
-              </View>
-              <Text style={styles.docSectionSubtitle}>
-                Attach documents for faster profile verification and duty approval.
-              </Text>
-
-              {/* Dedicated Provider Selfie Section */}
-              <View style={styles.selfieCard}>
-                <View style={styles.selfieHeaderRow}>
-                  <View style={styles.selfieIconBox}>
-                    <Ionicons name="camera" size={20} color={Colors.primary} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <View style={styles.selfieTitleRow}>
-                      <Text style={styles.selfieCardTitle}>Provider Selfie</Text>
-                      <View style={styles.requiredPill}>
-                        <Text style={styles.requiredPillText}>REQUIRED</Text>
-                      </View>
-                    </View>
-                    <Text style={styles.selfieCardSubtitle}>
-                      Front-facing clear selfie for profile verification & duty pass
-                    </Text>
-                  </View>
-                </View>
-
-                {/* Selfie Preview Box */}
-                <View style={styles.selfiePreviewBox}>
-                  {uploadedDocs['SELFIE'] ? (
-                    <View style={styles.selfiePreviewContent}>
-                      <View style={styles.selfieImageWrapper}>
-                        <Image
-                          source={{ uri: uploadedDocs['SELFIE'].uri }}
-                          style={styles.selfieImage}
-                          resizeMode="cover"
-                        />
-                        <View style={styles.selfieVerifiedBadge}>
-                          <Ionicons name="checkmark-circle" size={18} color={Colors.success} />
-                        </View>
-                      </View>
-                      <View style={styles.selfieMetaInfo}>
-                        <View style={styles.selfieStatusRow}>
-                          <Ionicons name="checkmark-done" size={16} color={Colors.success} />
-                          <Text style={styles.selfieStatusText}>Selfie Attached</Text>
-                        </View>
-                        <Text style={styles.selfieFileName} numberOfLines={1}>
-                          {uploadedDocs['SELFIE'].name}
-                        </Text>
-                        <Text style={styles.selfieHintText}>
-                          Clear single-person selfie • Ready for verification
-                        </Text>
-                      </View>
-                    </View>
-                  ) : (
-                    <View style={styles.selfiePlaceholderContainer}>
-                      <View style={styles.selfiePlaceholderCircle}>
-                        <Ionicons name="person-circle-outline" size={50} color={Colors.primary} />
-                      </View>
-                      <Text style={styles.selfiePlaceholderTitle}>No Selfie Selected</Text>
-                      <Text style={styles.selfiePlaceholderText}>
-                        Take a clear front selfie or choose a single-person photo from your gallery
-                      </Text>
-                    </View>
-                  )}
-
-                  {uploadingDoc === 'SELFIE' && (
-                    <View style={styles.selfieLoadingOverlay}>
-                      <ActivityIndicator size="small" color={Colors.primary} />
-                      <Text style={styles.selfieLoadingText}>Uploading selfie securely...</Text>
-                    </View>
-                  )}
-                </View>
-
-                {/* Selfie Action Buttons */}
-                {uploadedDocs['SELFIE'] ? (
-                  <View style={styles.selfieUploadedActionsRow}>
-                    <TouchableOpacity
-                      style={styles.selfieRetakeBtn}
-                      onPress={takeSelfiePhoto}
-                      disabled={uploadingDoc === 'SELFIE'}
-                      activeOpacity={0.8}
-                    >
-                      <Ionicons name="camera-reverse-outline" size={16} color={Colors.primary} />
-                      <Text style={styles.selfieRetakeBtnText}>Retake</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={styles.selfieChangeBtn}
-                      onPress={pickSelfieFromGallery}
-                      disabled={uploadingDoc === 'SELFIE'}
-                      activeOpacity={0.8}
-                    >
-                      <Ionicons name="images-outline" size={16} color={Colors.textMain} />
-                      <Text style={styles.selfieChangeBtnText}>Change Photo</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={styles.selfieRemoveBtn}
-                      onPress={() => removeDoc('SELFIE')}
-                      disabled={uploadingDoc === 'SELFIE'}
-                      activeOpacity={0.8}
-                    >
-                      <Ionicons name="trash-outline" size={16} color={Colors.danger} />
-                      <Text style={styles.selfieRemoveBtnText}>Remove</Text>
-                    </TouchableOpacity>
-                  </View>
-                ) : (
-                  <View style={styles.selfieActionRow}>
-                    <TouchableOpacity
-                      style={styles.selfiePrimaryBtn}
-                      onPress={takeSelfiePhoto}
-                      disabled={uploadingDoc === 'SELFIE'}
-                      activeOpacity={0.8}
-                    >
-                      <Ionicons name="camera" size={16} color="#ffffff" />
-                      <Text style={styles.selfiePrimaryBtnText}>Take Selfie</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={styles.selfieSecondaryBtn}
-                      onPress={pickSelfieFromGallery}
-                      disabled={uploadingDoc === 'SELFIE'}
-                      activeOpacity={0.8}
-                    >
-                      <Ionicons name="images-outline" size={16} color={Colors.primary} />
-                      <Text style={styles.selfieSecondaryBtnText}>Choose from Gallery</Text>
-                    </TouchableOpacity>
-                  </View>
-                )}
-              </View>
-
-              {/* 2. Aadhaar Card */}
-              <View style={styles.docCard}>
-                <View style={styles.docCardHeader}>
-                  <View style={styles.docIconBox}>
-                    <Ionicons name="card-outline" size={18} color={Colors.primary} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.docCardTitle}>Aadhaar Card (आधार कार्ड)</Text>
-                    <Text style={styles.docCardDesc}>Govt identity proof photo / card</Text>
-                  </View>
-                  {uploadedDocs['AADHAAR'] ? (
-                    <View style={styles.uploadedBadge}>
-                      <Ionicons name="checkmark-circle" size={15} color={Colors.success} />
-                      <Text style={styles.uploadedBadgeText}>Attached</Text>
-                    </View>
-                  ) : null}
-                </View>
-
-                <TextInput
-                  style={styles.docNumberInput}
-                  placeholder="Aadhaar No. (12 digits e.g. 1234 5678 9012)"
-                  placeholderTextColor={Colors.textLight}
-                  value={aadhaarNumber}
-                  onChangeText={setAadhaarNumber}
-                  keyboardType="numeric"
-                  maxLength={14}
-                />
-                {renderDocUploadButton('AADHAAR', 'Aadhaar Card')}
-              </View>
-
-              {/* 3. PAN Card */}
-              <View style={styles.docCard}>
-                <View style={styles.docCardHeader}>
-                  <View style={styles.docIconBox}>
-                    <Ionicons name="receipt-outline" size={18} color={Colors.primary} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.docCardTitle}>PAN Card (पैन कार्ड)</Text>
-                    <Text style={styles.docCardDesc}>For payouts and commission settlements</Text>
-                  </View>
-                  {uploadedDocs['PAN'] ? (
-                    <View style={styles.uploadedBadge}>
-                      <Ionicons name="checkmark-circle" size={15} color={Colors.success} />
-                      <Text style={styles.uploadedBadgeText}>Attached</Text>
-                    </View>
-                  ) : null}
-                </View>
-
-                <TextInput
-                  style={styles.docNumberInput}
-                  placeholder="PAN No. (10 chars e.g. ABCDE1234F)"
-                  placeholderTextColor={Colors.textLight}
-                  value={panNumber}
-                  onChangeText={(t) => setPanNumber(t.toUpperCase())}
-                  autoCapitalize="characters"
-                  maxLength={10}
-                />
-                {renderDocUploadButton('PAN', 'PAN Card')}
-              </View>
-
-              {/* 4. Degree / Diploma Certificate */}
-              <View style={styles.docCard}>
-                <View style={styles.docCardHeader}>
-                  <View style={styles.docIconBox}>
-                    <Ionicons name="ribbon-outline" size={18} color={Colors.primary} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.docCardTitle}>Degree / Certificate (डिग्री)</Text>
-                    <Text style={styles.docCardDesc}>BPT, MPT, Nursing, or Diploma degree</Text>
-                  </View>
-                  {uploadedDocs['DEGREE'] ? (
-                    <View style={styles.uploadedBadge}>
-                      <Ionicons name="checkmark-circle" size={15} color={Colors.success} />
-                      <Text style={styles.uploadedBadgeText}>Attached</Text>
-                    </View>
-                  ) : null}
-                </View>
-                {renderDocUploadButton('DEGREE', 'Degree / Certificate')}
-              </View>
-
-              {/* 5. Experience Certificate */}
-              <View style={styles.docCard}>
-                <View style={styles.docCardHeader}>
-                  <View style={styles.docIconBox}>
-                    <Ionicons name="briefcase-outline" size={18} color={Colors.primary} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.docCardTitle}>Experience Certificate (अनुभव प्रमाण पत्र)</Text>
-                    <Text style={styles.docCardDesc}>Hospital / clinic experience letter if available</Text>
-                  </View>
-                  {uploadedDocs['EXPERIENCE_CERT'] ? (
-                    <View style={styles.uploadedBadge}>
-                      <Ionicons name="checkmark-circle" size={15} color={Colors.success} />
-                      <Text style={styles.uploadedBadgeText}>Attached</Text>
-                    </View>
-                  ) : null}
-                </View>
-                {renderDocUploadButton('EXPERIENCE_CERT', 'Experience Certificate')}
-              </View>
-
-              {/* 6. College ID / Student ID */}
-              <View style={styles.docCard}>
-                <View style={styles.docCardHeader}>
-                  <View style={styles.docIconBox}>
-                    <Ionicons name="id-card-outline" size={18} color={Colors.primary} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.docCardTitle}>College ID (कॉलेज आईडी - If studying)</Text>
-                    <Text style={styles.docCardDesc}>Student ID or trainee verification card</Text>
-                  </View>
-                  {uploadedDocs['STUDENT_ID'] ? (
-                    <View style={styles.uploadedBadge}>
-                      <Ionicons name="checkmark-circle" size={15} color={Colors.success} />
-                      <Text style={styles.uploadedBadgeText}>Attached</Text>
-                    </View>
-                  ) : null}
-                </View>
-                {renderDocUploadButton('STUDENT_ID', 'College ID')}
-              </View>
-
-              {/* 7. Lab Certificate */}
-              <View style={styles.docCard}>
-                <View style={styles.docCardHeader}>
-                  <View style={styles.docIconBox}>
-                    <Ionicons name="flask-outline" size={18} color={Colors.primary} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.docCardTitle}>Lab / DMLT Certificate (लैब सर्टिफ़िकेट)</Text>
-                    <Text style={styles.docCardDesc}>DMLT accreditation or lab technician cert</Text>
-                  </View>
-                  {uploadedDocs['LAB_CERT'] ? (
-                    <View style={styles.uploadedBadge}>
-                      <Ionicons name="checkmark-circle" size={15} color={Colors.success} />
-                      <Text style={styles.uploadedBadgeText}>Attached</Text>
-                    </View>
-                  ) : null}
-                </View>
-                {renderDocUploadButton('LAB_CERT', 'Lab Certificate')}
-              </View>
-            </View>
-          )}
-
-          {/* Submit Button */}
-          <TouchableOpacity
-            style={[styles.submitBtn, loading && styles.btnDisabled]}
-            onPress={handleRegister}
-            disabled={loading}
-            activeOpacity={0.8}
-          >
-            {loading ? (
-              <ActivityIndicator color="#ffffff" />
-            ) : (
-              <Text style={styles.submitBtnText}>
-                {role === 'PROVIDER' ? 'Register as Healthcare Staff' : 'Create Account'}
-              </Text>
+          {/* Action Buttons Row */}
+          <View style={styles.actionsRow}>
+            {currentStep > 1 && (
+              <TouchableOpacity
+                style={styles.backBtn}
+                onPress={handlePreviousStep}
+                disabled={loading}
+              >
+                <Ionicons name="arrow-back" size={16} color={Colors.textMain} />
+                <Text style={styles.backBtnText}>Back</Text>
+              </TouchableOpacity>
             )}
-          </TouchableOpacity>
 
-          {/* Login Link */}
+            <TouchableOpacity
+              style={[styles.nextBtn, loading && styles.disabledBtn]}
+              onPress={currentStep === 4 || (role === 'CUSTOMER' && currentStep === 1) ? handleFinalSubmit : handleNextStep}
+              disabled={loading}
+            >
+              {loading ? (
+                <ActivityIndicator color="#ffffff" />
+              ) : (
+                <>
+                  <Text style={styles.nextBtnText}>
+                    {role === 'CUSTOMER'
+                      ? 'Create Account'
+                      : currentStep === 4
+                      ? 'Submit Application'
+                      : 'Next Step'}
+                  </Text>
+                  {currentStep < 4 && role !== 'CUSTOMER' && (
+                    <Ionicons name="arrow-forward" size={16} color="#ffffff" />
+                  )}
+                </>
+              )}
+            </TouchableOpacity>
+          </View>
+
+          {/* Already have an account link */}
           <View style={styles.loginRow}>
             <Text style={styles.loginText}>Already registered? </Text>
             <TouchableOpacity onPress={() => navigation.navigate('Login')}>
-              <Text style={styles.loginLink}>Sign In</Text>
+              <Text style={styles.loginLink}>Sign In via OTP</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -970,82 +1633,130 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.background,
   },
   scrollContent: {
-    padding: 16,
-    paddingTop: 36,
+    flexGrow: 1,
+    paddingHorizontal: 20,
+    paddingTop: 48,
     paddingBottom: 40,
+  },
+  logoContainer: {
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  stepperContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 20,
+    paddingHorizontal: 10,
+  },
+  stepItem: {
+    alignItems: 'center',
+    gap: 4,
+  },
+  stepCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#e2e8f0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepCircleActive: {
+    backgroundColor: Colors.primary,
+  },
+  stepCircleCompleted: {
+    backgroundColor: '#059669',
+  },
+  stepNumText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#64748b',
+  },
+  stepNumTextActive: {
+    color: '#ffffff',
+  },
+  stepLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#64748b',
+  },
+  stepLabelActive: {
+    color: Colors.primary,
+    fontWeight: '800',
+  },
+  stepConnector: {
+    flex: 1,
+    height: 2,
+    backgroundColor: '#e2e8f0',
+    marginHorizontal: 6,
+    marginBottom: 14,
+  },
+  stepConnectorActive: {
+    backgroundColor: '#059669',
   },
   card: {
     backgroundColor: Colors.surface,
     borderRadius: 20,
-    padding: 18,
+    padding: 20,
     borderWidth: 1,
     borderColor: Colors.border,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    elevation: 4,
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    elevation: 3,
   },
-  formTitle: {
-    fontSize: 22,
+  sectionTitle: {
+    fontSize: 20,
     fontWeight: '800',
     color: Colors.textMain,
     marginBottom: 4,
   },
-  formSubtitle: {
+  sectionSubtitle: {
     fontSize: 13,
     color: Colors.textMuted,
     marginBottom: 18,
+    lineHeight: 18,
   },
-  roleSelector: {
+  roleTabsRow: {
     flexDirection: 'row',
-    backgroundColor: Colors.borderLight,
-    borderRadius: 12,
-    padding: 4,
+    gap: 8,
     marginBottom: 18,
-    borderWidth: 1,
-    borderColor: Colors.border,
   },
-  roleBtn: {
+  roleTab: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 10,
-    borderRadius: 10,
     gap: 6,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: Colors.borderLight,
+    borderWidth: 1,
+    borderColor: Colors.border,
   },
-  roleBtnActive: {
+  roleTabActive: {
     backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
   },
-  roleBtnText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: Colors.textMuted,
-  },
-  roleBtnTextActive: {
-    color: '#ffffff',
-  },
-  errorBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: Colors.dangerLight,
-    padding: 12,
-    borderRadius: 10,
-    marginBottom: 16,
-    gap: 8,
-  },
-  errorText: {
-    color: Colors.danger,
-    fontSize: 13,
-    flex: 1,
-    fontWeight: '600',
-  },
-  inputLabel: {
+  roleTabText: {
     fontSize: 12,
     fontWeight: '700',
     color: Colors.textMain,
-    marginBottom: 5,
+  },
+  roleTabTextActive: {
+    color: '#ffffff',
+  },
+  inputLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.textMain,
+    marginBottom: 6,
+    marginTop: 6,
+  },
+  star: {
+    color: Colors.danger,
+    fontWeight: '800',
   },
   inputWrapper: {
     flexDirection: 'row',
@@ -1056,504 +1767,450 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
     paddingHorizontal: 12,
     height: 48,
-    marginBottom: 14,
-  },
-  inputIcon: {
-    marginRight: 8,
-  },
-  currencyPrefix: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: Colors.primary,
-    marginRight: 6,
-  },
-  input: {
-    flex: 1,
-    fontSize: 14,
-    color: Colors.textMain,
-  },
-  providerSection: {
-    marginTop: 4,
-    marginBottom: 14,
-    backgroundColor: '#f0fdf4',
-    padding: 14,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#bbf7d0',
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 12,
-  },
-  sectionHeading: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: Colors.primary,
-  },
-  categoryGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 14,
-  },
-  categoryCard: {
-    flexBasis: '48%',
-    flexGrow: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    paddingVertical: 10,
-    paddingHorizontal: 10,
-    borderRadius: 10,
-  },
-  categoryCardSelected: {
-    borderColor: Colors.primary,
-    backgroundColor: Colors.primaryLight,
-  },
-  categoryCardText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: Colors.textMain,
-    flex: 1,
-  },
-  categoryCardTextSelected: {
-    color: Colors.primary,
-    fontWeight: '800',
-  },
-  chipsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 14,
-    marginTop: -4,
-  },
-  chip: {
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  chipActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
-  },
-  chipText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: Colors.textMuted,
-  },
-  chipTextActive: {
-    color: '#ffffff',
-  },
-  twoColRow: {
-    flexDirection: 'row',
+    marginBottom: 6,
     gap: 10,
   },
-  docSectionDivider: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 18,
-    marginBottom: 4,
-    borderTopWidth: 1,
-    borderTopColor: '#dcfce7',
-    paddingTop: 14,
+  textInput: {
+    flex: 1,
+    fontSize: 14,
+    color: Colors.textMain,
+    fontWeight: '600',
   },
-  docSectionSubtitle: {
-    fontSize: 12,
+  captionHint: {
+    fontSize: 11,
     color: Colors.textMuted,
-    marginBottom: 12,
-    lineHeight: 16,
-  },
-  docCard: {
-    backgroundColor: Colors.surface,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    padding: 12,
     marginBottom: 10,
   },
-  docCardHeader: {
+  genderRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 8,
+    gap: 8,
+    marginBottom: 12,
   },
-  docIconBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    backgroundColor: Colors.primaryLight,
+  genderOption: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  docCardTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: Colors.textMain,
-  },
-  docCardDesc: {
-    fontSize: 11,
-    color: Colors.textMuted,
-    marginTop: 1,
-  },
-  uploadedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: Colors.successLight,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  uploadedBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: Colors.success,
-  },
-  docNumberInput: {
+    paddingVertical: 8,
+    borderRadius: 10,
     backgroundColor: Colors.borderLight,
     borderWidth: 1,
     borderColor: Colors.border,
+  },
+  genderOptionActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  genderOptionText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.textMain,
+  },
+  genderOptionTextActive: {
+    color: '#ffffff',
+  },
+  phoneInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.borderLight,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    height: 48,
+    marginBottom: 8,
+    overflow: 'hidden',
+  },
+  phonePrefixBox: {
+    backgroundColor: '#e2e8f0',
+    height: '100%',
+    paddingHorizontal: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRightWidth: 1,
+    borderRightColor: Colors.border,
+  },
+  phonePrefixText: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: Colors.textMain,
+  },
+  phoneInputField: {
+    flex: 1,
+    paddingHorizontal: 10,
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.textMain,
+  },
+  sendOtpBtn: {
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginRight: 6,
     borderRadius: 8,
+  },
+  sendOtpBtnText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  verifiedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#ecfdf5',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+    marginRight: 6,
+  },
+  verifiedBadgeText: {
+    color: '#059669',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  otpSection: {
+    backgroundColor: '#f8fafc',
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    marginBottom: 12,
+  },
+  devOtpBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#ecfdf5',
+    padding: 8,
+    borderRadius: 8,
+    marginBottom: 8,
+  },
+  devOtpText: {
+    color: '#065f46',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  otpVerifyRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  otpInputField: {
+    flex: 1,
+    backgroundColor: '#ffffff',
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: Colors.primary,
+    textAlign: 'center',
+    fontSize: 20,
+    fontWeight: '800',
+    letterSpacing: 6,
+    height: 44,
+  },
+  verifyOtpBtn: {
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 18,
+    borderRadius: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  verifyOtpBtnText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  countdownCaption: {
+    fontSize: 11,
+    color: Colors.textMuted,
+    marginTop: 6,
+    textAlign: 'center',
+  },
+  categoryPillsRow: {
+    flexDirection: 'row',
+    gap: 6,
+    flexWrap: 'wrap',
+    marginBottom: 12,
+  },
+  categoryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 20,
+    backgroundColor: Colors.borderLight,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  categoryPillActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  categoryPillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.textMain,
+  },
+  categoryPillTextActive: {
+    color: '#ffffff',
+  },
+  courseStatusRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 10,
+  },
+  courseStatusBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 9,
+    borderRadius: 10,
+    backgroundColor: Colors.borderLight,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  courseStatusBtnActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  courseStatusBtnText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.textMain,
+  },
+  courseStatusBtnTextActive: {
+    color: '#ffffff',
+  },
+  multiColRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  colHalf: {
+    flex: 1,
+  },
+  expTypeRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 10,
+  },
+  expTypeBtn: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: Colors.borderLight,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  expTypeBtnActive: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
+  },
+  expTypeBtnText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.textMain,
+  },
+  expTypeBtnTextActive: {
+    color: '#ffffff',
+  },
+  workplaceHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 6,
+    marginBottom: 6,
+  },
+  addWorkplaceBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  addWorkplaceBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.primary,
+  },
+  workplaceCard: {
+    backgroundColor: '#f8fafc',
+    borderRadius: 10,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginBottom: 8,
+    gap: 6,
+  },
+  wpHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  wpIndexTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.textMain,
+  },
+  wpInput: {
+    backgroundColor: '#ffffff',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: Colors.border,
     paddingHorizontal: 10,
     height: 38,
     fontSize: 12,
     color: Colors.textMain,
-    marginBottom: 8,
   },
-  docActionRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 4,
-  },
-  uploadDocBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: Colors.primaryLight,
-    paddingVertical: 8,
-    borderRadius: 8,
-  },
-  uploadDocBtnOutline: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    borderWidth: 1,
-    borderColor: Colors.primary,
-    paddingVertical: 8,
-    borderRadius: 8,
-  },
-  uploadDocSingleBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: Colors.primaryLight,
-    paddingVertical: 8,
-    borderRadius: 8,
-    marginTop: 4,
-  },
-  uploadDocBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: Colors.primary,
-  },
-  docPreviewRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#f8fafc',
-    padding: 8,
-    borderRadius: 8,
-    marginTop: 4,
-  },
-  docThumb: {
-    width: 36,
-    height: 36,
-    borderRadius: 6,
-    backgroundColor: Colors.border,
-  },
-  docFileName: {
-    fontSize: 12,
-    color: Colors.textMain,
-    fontWeight: '600',
-    flex: 1,
-  },
-  removeDocBtn: {
-    padding: 2,
-  },
-  /* Dedicated Provider Selfie Styles */
-  selfieCard: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1.5,
-    borderColor: '#e2e8f0',
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 12,
-  },
-  selfieHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    marginBottom: 12,
-  },
-  selfieIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: Colors.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  selfieTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  selfieCardTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: Colors.textMain,
-  },
-  requiredPill: {
-    backgroundColor: '#fee2e2',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  requiredPillText: {
-    color: '#dc2626',
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.5,
-  },
-  selfieCardSubtitle: {
-    fontSize: 12,
-    color: Colors.textMuted,
-    marginTop: 2,
-  },
-  selfiePreviewBox: {
+  nurseToggleCard: {
     backgroundColor: '#f8fafc',
     borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: '#e2e8f0',
-    overflow: 'hidden',
     padding: 12,
-    marginBottom: 12,
-    position: 'relative',
-    minHeight: 110,
-    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginTop: 10,
   },
-  selfiePreviewContent: {
+  nurseToggleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    justifyContent: 'space-between',
+    gap: 10,
   },
-  selfieImageWrapper: {
-    position: 'relative',
-    width: 84,
-    height: 84,
-    borderRadius: 42,
-    borderWidth: 2.5,
-    borderColor: Colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#ffffff',
-  },
-  selfieImage: {
-    width: 78,
-    height: 78,
-    borderRadius: 39,
-  },
-  selfieVerifiedBadge: {
-    position: 'absolute',
-    bottom: -2,
-    right: -2,
-    backgroundColor: '#ffffff',
-    borderRadius: 10,
-  },
-  selfieMetaInfo: {
-    flex: 1,
-    justifyContent: 'center',
-    gap: 4,
-  },
-  selfieStatusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  selfieStatusText: {
+  nurseToggleTitle: {
     fontSize: 13,
     fontWeight: '700',
-    color: Colors.success,
-  },
-  selfieFileName: {
-    fontSize: 12,
     color: Colors.textMain,
-    fontWeight: '600',
   },
-  selfieHintText: {
+  nurseToggleSubtitle: {
     fontSize: 11,
     color: Colors.textMuted,
+    lineHeight: 15,
   },
-  selfiePlaceholderContainer: {
+  toggleSwitch: {
+    width: 44,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#cbd5e1',
+    padding: 2,
+  },
+  toggleSwitchActive: {
+    backgroundColor: Colors.primary,
+  },
+  toggleThumb: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#ffffff',
+  },
+  toggleThumbActive: {
+    transform: [{ translateX: 20 }],
+  },
+  nurseFieldsBox: {
+    marginTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#e2e8f0',
+    paddingTop: 10,
+  },
+  reviewCard: {
+    backgroundColor: '#f8fafc',
+    borderRadius: 12,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    gap: 8,
+    marginBottom: 14,
+  },
+  reviewRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    borderBottomWidth: 1,
+    borderBottomColor: '#edf2f7',
+    paddingBottom: 6,
+  },
+  reviewLabel: {
+    fontSize: 12,
+    color: Colors.textMuted,
+    fontWeight: '600',
+  },
+  reviewValue: {
+    fontSize: 12,
+    color: Colors.textMain,
+    fontWeight: '700',
+    flex: 1,
+    textAlign: 'right',
+  },
+  noticeBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#eff6ff',
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#bfdbfe',
+    marginBottom: 16,
+  },
+  noticeText: {
+    flex: 1,
+    fontSize: 12,
+    color: '#1e40af',
+    lineHeight: 17,
+  },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: Colors.dangerLight,
+    padding: 10,
+    borderRadius: 10,
+    marginVertical: 10,
+  },
+  errorText: {
+    color: Colors.danger,
+    fontSize: 12,
+    fontWeight: '600',
+    flex: 1,
+  },
+  actionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 16,
+  },
+  backBtn: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 6,
     paddingVertical: 12,
-    paddingHorizontal: 8,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    backgroundColor: Colors.borderLight,
+    borderWidth: 1,
+    borderColor: Colors.border,
   },
-  selfiePlaceholderCircle: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: Colors.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 6,
-  },
-  selfiePlaceholderTitle: {
+  backBtnText: {
     fontSize: 14,
     fontWeight: '700',
     color: Colors.textMain,
-    marginBottom: 2,
   },
-  selfiePlaceholderText: {
-    fontSize: 12,
-    color: Colors.textMuted,
-    textAlign: 'center',
-    lineHeight: 16,
-  },
-  selfieLoadingOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: 'rgba(255, 255, 255, 0.88)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 10,
-    gap: 6,
-  },
-  selfieLoadingText: {
-    fontSize: 12,
-    color: Colors.primary,
-    fontWeight: '600',
-  },
-  selfieActionRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  selfiePrimaryBtn: {
+  nextBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: Colors.primary,
-    paddingVertical: 10,
-    borderRadius: 8,
-  },
-  selfiePrimaryBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#ffffff',
-  },
-  selfieSecondaryBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: Colors.primaryLight,
-    borderWidth: 1,
-    borderColor: Colors.primary,
-    paddingVertical: 10,
-    borderRadius: 8,
-  },
-  selfieSecondaryBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: Colors.primary,
-  },
-  selfieUploadedActionsRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  selfieRetakeBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    backgroundColor: Colors.primaryLight,
-    paddingVertical: 8,
-    borderRadius: 8,
-  },
-  selfieRetakeBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: Colors.primary,
-  },
-  selfieChangeBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    backgroundColor: '#f1f5f9',
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
-    paddingVertical: 8,
-    borderRadius: 8,
-  },
-  selfieChangeBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: Colors.textMain,
-  },
-  selfieRemoveBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    backgroundColor: '#fee2e2',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-  },
-  selfieRemoveBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: Colors.danger,
-  },
-  submitBtn: {
-    backgroundColor: Colors.primary,
-    height: 50,
+    paddingVertical: 12,
     borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 8,
+    backgroundColor: Colors.primary,
+    shadowColor: Colors.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 3,
   },
-  btnDisabled: {
-    opacity: 0.7,
-  },
-  submitBtnText: {
+  nextBtnText: {
     color: '#ffffff',
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '700',
+  },
+  disabledBtn: {
+    opacity: 0.6,
   },
   loginRow: {
     flexDirection: 'row',

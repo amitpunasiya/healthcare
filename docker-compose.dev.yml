@@ -1,0 +1,48 @@
+# ==============================================================================
+# Vitlojas Development Overrides
+# Usage: docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+# Exposes stateful ports locally for Prisma CLI, DBeaver/pgAdmin, and RustFS Console.
+# ==============================================================================
+
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    networks:
+      - vitlojas-internal
+      - vitlojas-edge
+
+  redis:
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    networks:
+      - vitlojas-internal
+      - vitlojas-edge
+
+  rabbitmq:
+    ports:
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MGMT_PORT:-15672}:15672"
+    networks:
+      - vitlojas-internal
+      - vitlojas-edge
+
+  rustfs:
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    networks:
+      - vitlojas-internal
+      - vitlojas-edge
+
+  api-gateway:
+    ports:
+      - "5000:5000"
+
+  frontend:
+    ports:
+      - "5173:80"
+
+  admin:
+    ports:
+      - "5174:80"

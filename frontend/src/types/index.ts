@@ -1,9 +1,25 @@
-export type UserRole = 'CUSTOMER' | 'PROVIDER' | 'CLINIC' | 'LAB' | 'ADMIN';
+export type UserRole = 'CUSTOMER' | 'PROVIDER' | 'CLINIC' | 'LAB' | 'LAB_EMPLOYEE' | 'ADMIN';
 export type VerificationStatus = 'NOT_REQUIRED' | 'PENDING_VERIFICATION' | 'VERIFIED' | 'REJECTED';
 export type BookingSource = 'ONLINE' | 'MANUAL';
 export type ServiceMode = 'HOME_VISIT' | 'CLINIC_VISIT' | 'LAB_VISIT';
 export type EngagementType = 'ONE_TIME' | 'REGULAR_RECURRING';
-export type BookingStatus = 'REQUESTED' | 'SEARCHING' | 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'IN_PROGRESS' | 'COMPLETED' | 'PAYMENT_PENDING' | 'PAID' | 'NO_PROVIDER_FOUND' | 'CANCELLED' | 'NO_SHOW';
+export type BookingStatus =
+  | 'REQUESTED'
+  | 'SEARCHING'
+  | 'PENDING'
+  | 'ACCEPTED'
+  | 'ASSIGNED'
+  | 'ON_THE_WAY'
+  | 'SAMPLE_COLLECTED'
+  | 'REPORTS_PENDING'
+  | 'REJECTED'
+  | 'IN_PROGRESS'
+  | 'COMPLETED'
+  | 'PAYMENT_PENDING'
+  | 'PAID'
+  | 'NO_PROVIDER_FOUND'
+  | 'CANCELLED'
+  | 'NO_SHOW';
 export type PlanStatus = 'ACTIVE' | 'PAUSED' | 'COMPLETED' | 'CANCELLED';
 
 export interface Address {
@@ -105,6 +121,8 @@ export interface Service {
   originalPrice?: number;
   discountPercent?: number;
   testCategory?: string;
+  visitChargeType?: 'FREE' | 'PAID';
+  visitChargeAmount?: number;
   durationMinutes: number;
   serviceModesSupported: ServiceMode[];
   engagementTypesSupported: EngagementType[];
@@ -198,6 +216,15 @@ export interface Booking {
   labId?: any;
   serviceCategoryId: ServiceCategory;
   serviceId: Service;
+  items?: Array<{
+    serviceId: any;
+    name?: string;
+    serviceName?: string;
+    price: number;
+    originalPrice?: number;
+    discountPercent?: number;
+    testCategory?: string;
+  }>;
   serviceMode: ServiceMode;
   engagementType: EngagementType;
 

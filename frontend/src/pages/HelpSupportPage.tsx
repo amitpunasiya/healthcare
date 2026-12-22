@@ -37,12 +37,16 @@ export const HelpSupportPage: React.FC = () => {
     {
       id: 'welcome',
       sender: 'bot',
-      text: 'Namaste! 🙏 I am Vitlojas AI Support Assistant. How can I assist you with your home healthcare booking or specialist visit today?',
+      text: 'Namaste! 🙏 I am Vitlojas AI Support Assistant. How can I assist you with your home healthcare booking, lab reports, payments, or customer account today?',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [chatSessions, setChatSessions] = useState<any[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -54,7 +58,18 @@ export const HelpSupportPage: React.FC = () => {
     scrollToBottom();
   }, [messages]);
 
-  // Fetch support configuration
+  const fetchChatSessions = async () => {
+    try {
+      const res = await api.get('/support/chat/sessions');
+      if (res.data?.success && Array.isArray(res.data.sessions)) {
+        setChatSessions(res.data.sessions);
+      }
+    } catch (_) {
+      // non-blocking
+    }
+  };
+
+  // Fetch support configuration & user's own previous chat history
   useEffect(() => {
     const fetchConfig = async () => {
       try {
@@ -68,7 +83,52 @@ export const HelpSupportPage: React.FC = () => {
       }
     };
     fetchConfig();
+    fetchChatSessions();
   }, []);
+
+  const handleStartNewChat = async () => {
+    setShowHistory(false);
+    setSessionId(null);
+    setMessages([
+      {
+        id: `welcome_${Date.now()}`,
+        sender: 'bot',
+        text: 'Namaste! 🙏 Started a new Vitlojas Support conversation. How can I help you with bookings, lab reports, payments, or your account?',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      },
+    ]);
+    try {
+      const res = await api.post('/support/chat/sessions', { title: 'Customer Support Chat' });
+      if (res.data?.success && res.data.session?._id) {
+        setSessionId(res.data.session._id);
+        fetchChatSessions();
+      }
+    } catch (_) {}
+  };
+
+  const handleOpenSession = async (targetSessionId: string) => {
+    setLoadingHistory(true);
+    try {
+      const res = await api.get(`/support/chat/sessions/${targetSessionId}`);
+      if (res.data?.success && res.data.session) {
+        setSessionId(res.data.session._id);
+        const mapped: ChatMessage[] = (res.data.session.messages || []).map((m: any, idx: number) => ({
+          id: m._id || `hist_${idx}`,
+          sender: m.sender === 'USER' ? 'user' : 'bot',
+          text: m.text,
+          timestamp: m.createdAt
+            ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            : '',
+          actions: m.actions || [],
+        }));
+        setMessages(mapped);
+        setShowHistory(false);
+      }
+    } catch (_) {}
+    finally {
+      setLoadingHistory(false);
+    }
+  };
 
   const handleSendMessage = async (textToSend?: string) => {
     const query = (textToSend || inputText).trim();
@@ -86,8 +146,12 @@ export const HelpSupportPage: React.FC = () => {
     setSending(true);
 
     try {
-      const res = await api.post('/support/chat', { message: query });
+      const res = await api.post('/support/chat', {
+        message: query,
+        sessionId: sessionId || undefined,
+      });
       if (res.data?.success) {
+        if (res.data.sessionId) setSessionId(res.data.sessionId);
         const botMsg: ChatMessage = {
           id: `bot_${Date.now()}`,
           sender: 'bot',
@@ -96,6 +160,7 @@ export const HelpSupportPage: React.FC = () => {
           actions: res.data.actions || [],
         };
         setMessages((prev) => [...prev, botMsg]);
+        fetchChatSessions();
       }
     } catch (err: any) {
       const errorMsg: ChatMessage = {
@@ -121,6 +186,7 @@ export const HelpSupportPage: React.FC = () => {
         break;
       case 'REPORT_PROVIDER':
       case 'REPORT_SAFETY':
+      case 'CREATE_TICKET':
         navigate('/complaints', { state: action.payload });
         break;
       case 'VIEW_BOOKING':
@@ -133,7 +199,18 @@ export const HelpSupportPage: React.FC = () => {
       case 'PAY_NOW':
         if (action.payload?.bookingId) {
           navigate(`/booking-live/${action.payload.bookingId}`);
+        } else {
+          navigate('/payments');
         }
+        break;
+      case 'OPEN_REPORTS':
+        navigate('/my-reports');
+        break;
+      case 'OPEN_PROFILE':
+        navigate('/customer/profile');
+        break;
+      case 'BOOK_SERVICE':
+        navigate('/book?mode=HOME_VISIT');
         break;
       default:
         break;
@@ -141,12 +218,12 @@ export const HelpSupportPage: React.FC = () => {
   };
 
   const QUICK_QUESTIONS = [
-    { label: '📅 How to book a service', query: 'How do I book a home visit service?' },
-    { label: '📍 Where is my provider / Booking status', query: 'Where is my provider and what is my booking status?' },
-    { label: '❌ Cancellation & refund policy', query: 'What is your cancellation and refund policy?' },
-    { label: '💳 Payment & billing questions', query: 'How does payment work? Do I pay upfront or after service?' },
-    { label: '🛡️ Provider verification & safety', query: 'How are Vitlojas healthcare specialists verified?' },
-    { label: '📝 Submit a complaint', query: 'How do I submit a complaint against a specialist?' },
+    { label: '📅 Booking Help', query: 'Where is my provider and what is my booking status?' },
+    { label: '💳 Payment & Refund Help', query: 'How does payment and refund work?' },
+    { label: '🧪 Lab Reports Help', query: 'How do I download my blood test lab reports?' },
+    { label: '👤 Account & Profile Help', query: 'How do I update my profile, address or emergency contact?' },
+    { label: '❌ Cancellation Policy', query: 'What is your cancellation and refund policy?' },
+    { label: '📝 File a Complaint', query: 'How do I submit a complaint against a specialist?' },
   ];
 
   return (
@@ -271,10 +348,98 @@ export const HelpSupportPage: React.FC = () => {
             </div>
           </div>
 
-          <span style={{ fontSize: '0.7rem', backgroundColor: '#1e293b', color: '#38bdf8', padding: '0.2rem 0.5rem', borderRadius: '6px', fontWeight: 700 }}>
-            ● ONLINE
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={handleStartNewChat}
+              style={{
+                fontSize: '0.72rem',
+                backgroundColor: '#0284c7',
+                color: '#ffffff',
+                border: 'none',
+                padding: '0.32rem 0.65rem',
+                borderRadius: '8px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              + New Chat
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowHistory(!showHistory);
+                if (!showHistory) fetchChatSessions();
+              }}
+              style={{
+                fontSize: '0.72rem',
+                backgroundColor: showHistory ? '#38bdf8' : '#1e293b',
+                color: showHistory ? '#0f172a' : '#e2e8f0',
+                border: '1px solid #334155',
+                padding: '0.32rem 0.65rem',
+                borderRadius: '8px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              History ({chatSessions.length})
+            </button>
+          </div>
         </div>
+
+        {/* Previous Chat History Panel (User-Isolated) */}
+        {showHistory && (
+          <div style={{ padding: '0.9rem 1.15rem', backgroundColor: '#f1f5f9', borderBottom: '1px solid #e2e8f0' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.55rem' }}>
+              <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#0f172a' }}>
+                Previous Conversations
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowHistory(false)}
+                style={{ background: 'none', border: 'none', fontSize: '0.74rem', fontWeight: 700, color: '#64748b', cursor: 'pointer' }}
+              >
+                Close
+              </button>
+            </div>
+            {loadingHistory ? (
+              <div style={{ fontSize: '0.8rem', color: '#64748b' }}>Loading conversation...</div>
+            ) : chatSessions.length === 0 ? (
+              <div style={{ fontSize: '0.8rem', color: '#64748b' }}>No previous chat history yet. Start a chat below!</div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', maxHeight: '180px', overflowY: 'auto' }}>
+                {chatSessions.map((s) => (
+                  <button
+                    key={s._id}
+                    type="button"
+                    onClick={() => handleOpenSession(s._id)}
+                    style={{
+                      width: '100%',
+                      textAlign: 'left',
+                      backgroundColor: sessionId === s._id ? '#e0f2fe' : '#ffffff',
+                      border: sessionId === s._id ? '1px solid #0284c7' : '1px solid #e2e8f0',
+                      borderRadius: '10px',
+                      padding: '0.55rem 0.75rem',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                      <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#0f172a' }}>{s.title}</span>
+                      <span style={{ fontSize: '0.68rem', color: '#64748b' }}>
+                        {new Date(s.lastMessageAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                      </span>
+                    </div>
+                    {s.lastMessagePreview && (
+                      <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {s.lastMessagePreview}
+                      </div>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Quick Question Chips */}
         <div style={{ padding: '0.85rem 1.15rem', backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', gap: '0.4rem', overflowX: 'auto' }}>

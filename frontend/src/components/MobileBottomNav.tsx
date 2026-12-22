@@ -7,7 +7,12 @@ export const MobileBottomNav: React.FC = () => {
   const { user } = useAuth();
   const location = useLocation();
 
-  const isProvider = location.pathname.startsWith('/provider') || user?.role === 'PROVIDER';
+  const normalizedRole = String(user?.role || '').toUpperCase().trim();
+  if (['LAB', 'LAB_EMPLOYEE', 'CLINIC', 'ADMIN'].includes(normalizedRole)) {
+    return null;
+  }
+
+  const isProvider = location.pathname.startsWith('/provider') || normalizedRole === 'PROVIDER';
 
   const isActive = (path: string, exact = false) => {
     if (exact) {
@@ -40,10 +45,10 @@ export const MobileBottomNav: React.FC = () => {
       active: isActive('/customer/bookings') || isActive('/bookings') || isActive('/booking-live') || isActive('/booking-success'),
     },
     {
-      label: 'Account',
-      path: user ? '/settings' : '/auth/login',
+      label: 'Profile',
+      path: user ? '/customer/menu' : '/auth/login',
       icon: User,
-      active: isActive('/settings') || isActive('/customer/profile') || isActive('/customer/dashboard') || isActive('/auth') || isActive('/safety') || isActive('/complaints') || isActive('/notifications') || isActive('/help-support'),
+      active: isActive('/customer/menu') || isActive('/settings') || isActive('/customer/profile') || isActive('/customer/ratings') || isActive('/refer-earn') || isActive('/customer/dashboard') || isActive('/auth') || isActive('/safety') || isActive('/complaints') || isActive('/notifications') || isActive('/help-support'),
     },
   ];
 
@@ -69,9 +74,9 @@ export const MobileBottomNav: React.FC = () => {
     },
     {
       label: 'Profile',
-      path: '/provider/profile',
+      path: '/provider/menu',
       icon: User,
-      active: isActive('/provider/profile'),
+      active: isActive('/provider/menu') || isActive('/provider/profile') || isActive('/provider/ratings') || isActive('/provider/settings'),
     },
   ];
 

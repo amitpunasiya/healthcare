@@ -1,0 +1,33 @@
+{
+  "name": "@vitlojas/api-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "main": "dist/server.js",
+  "scripts": {
+    "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "test": "ts-node tests/gateway.test.ts",
+    "test:security": "ts-node tests/productionSecurity.test.ts",
+    "test:e2e": "ts-node tests/e2eMilestone3.test.ts",
+    "test:e2e:m4": "ts-node tests/e2eMilestone4.test.ts",
+    "test:e2e:remaining": "ts-node tests/e2eRemainingServices.test.ts"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "jsonwebtoken": "^9.0.2",
+    "redis": "^4.7.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/jsonwebtoken": "^9.0.6",
+    "@types/node": "^20.14.2",
+    "ts-node": "^10.9.2",
+    "ts-node-dev": "^2.0.0",
+    "typescript": "^5.4.5"
+  }
+}

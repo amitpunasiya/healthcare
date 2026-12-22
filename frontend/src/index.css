@@ -43,7 +43,7 @@
 html, body {
   width: 100%;
   max-width: 100vw;
-  overflow-x: hidden;
+  overflow-x: clip;
   background-color: var(--bg-main);
   color: var(--text-main);
   line-height: 1.6;
@@ -92,7 +92,7 @@ input, select, textarea {
   flex-direction: column;
   width: 100%;
   max-width: 100vw;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .main-content {
@@ -455,7 +455,7 @@ input, select, textarea {
 
 @media (max-width: 768px) {
   html, body {
-    overflow-x: hidden;
+    overflow-x: clip;
     max-width: 100vw;
   }
 
@@ -581,4 +581,72 @@ input, select, textarea {
     transform: translateY(0) scale(1);
   }
 }
+
+/* Provider Dashboard 4-Card Responsive Summary Grid */
+.provider-kpi-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  width: 100%;
+}
+
+.provider-service-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+
+@media (max-width: 768px) {
+  .provider-kpi-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .provider-service-grid-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+}
+
+@media (max-width: 480px) {
+  .provider-service-grid-3 {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+}
+
+.provider-kpi-card {
+  border-radius: 16px;
+  padding: 1rem 1.05rem;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.55rem;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.05);
+}
+
+.provider-kpi-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.1);
+}
+
+.provider-kpi-card:active {
+  transform: scale(0.98);
+}
+
+@keyframes vitlojas-shimmer {
+  0% { opacity: 0.55; }
+  50% { opacity: 0.95; }
+  100% { opacity: 0.55; }
+}
+
+.vitlojas-skeleton {
+  animation: vitlojas-shimmer 1.3s ease-in-out infinite;
+  border-radius: 8px;
+}
+
 

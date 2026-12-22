@@ -1,7 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import adminApi from '../api/adminClient';
+import adminApi, { getAdminApiBaseUrl } from '../api/adminClient';
 import { Eye, Filter, X, ArrowRight, User, Stethoscope, FlaskConical, MapPin } from 'lucide-react';
+
+const resolveLedgerPhotoUrl = (photo?: string | null): string | null => {
+  if (!photo || typeof photo !== 'string') return null;
+  const trimmed = photo.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:')) return trimmed;
+  const origin = getAdminApiBaseUrl().replace(/\/api\/v1\/?$/, '');
+  return `${origin}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
+};
 
 export const BookingLedgerPage: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -188,9 +197,30 @@ export const BookingLedgerPage: React.FC = () => {
                   <div style={{ color: '#0284c7', fontSize: '0.8rem' }}>{b.serviceMode}</div>
                 </td>
                 <td>
-                  {b.providerId ? (
+                  {b.assignedProfessional?.fullName ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      {resolveLedgerPhotoUrl(b.assignedProfessional.photo) && (
+                        <img
+                          src={resolveLedgerPhotoUrl(b.assignedProfessional.photo)!}
+                          alt={b.assignedProfessional.fullName}
+                          style={{ width: '28px', height: '28px', borderRadius: '50%', objectFit: 'cover', border: '1.5px solid #0284c7', flexShrink: 0 }}
+                        />
+                      )}
+                      <div>
+                        <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#0f172a' }}>{b.assignedProfessional.fullName}</div>
+                        <div style={{ fontSize: '0.72rem', color: '#0284c7', fontWeight: 600 }}>
+                          {b.assignedProfessional.category || b.assignedProfessional.qualification || 'Verified Specialist'}
+                        </div>
+                      </div>
+                    </div>
+                  ) : b.assignedEmployeeDetails?.name ? (
                     <div>
-                      <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#0f172a' }}>Provider Assigned</span>
+                      <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#0284c7' }}>{b.assignedEmployeeDetails.name}</span>
+                      <div style={{ fontSize: '0.72rem', color: '#64748b' }}>Phlebotomist ({b.assignedEmployeeDetails.employeeId})</div>
+                    </div>
+                  ) : b.providerId ? (
+                    <div>
+                      <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#0f172a' }}>{(b.providerId as any)?.fullName || 'Provider Assigned'}</span>
                     </div>
                   ) : b.labId ? (
                     <div>

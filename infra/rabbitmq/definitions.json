@@ -1,0 +1,264 @@
+{
+  "exchanges": [
+    {
+      "name": "vitlojas.events",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "vitlojas.retry",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "vitlojas.dlx",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "q.notification.events",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-dead-letter-exchange": "vitlojas.dlx",
+        "x-dead-letter-routing-key": "dlq.q.notification.events"
+      }
+    },
+    {
+      "name": "q.notification.events.retry",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-message-ttl": 15000,
+        "x-dead-letter-exchange": "vitlojas.events",
+        "x-dead-letter-routing-key": "retry.q.notification.events"
+      }
+    },
+    {
+      "name": "dlq.q.notification.events",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": { "x-queue-type": "classic" }
+    },
+    {
+      "name": "q.directory.events",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-dead-letter-exchange": "vitlojas.dlx",
+        "x-dead-letter-routing-key": "dlq.q.directory.events"
+      }
+    },
+    {
+      "name": "q.directory.events.retry",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-message-ttl": 15000,
+        "x-dead-letter-exchange": "vitlojas.events",
+        "x-dead-letter-routing-key": "retry.q.directory.events"
+      }
+    },
+    {
+      "name": "dlq.q.directory.events",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": { "x-queue-type": "classic" }
+    },
+    {
+      "name": "q.payment.events",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-dead-letter-exchange": "vitlojas.dlx",
+        "x-dead-letter-routing-key": "dlq.q.payment.events"
+      }
+    },
+    {
+      "name": "q.payment.events.retry",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-message-ttl": 15000,
+        "x-dead-letter-exchange": "vitlojas.events",
+        "x-dead-letter-routing-key": "retry.q.payment.events"
+      }
+    },
+    {
+      "name": "dlq.q.payment.events",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": { "x-queue-type": "classic" }
+    },
+    {
+      "name": "q.booking.events",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-dead-letter-exchange": "vitlojas.dlx",
+        "x-dead-letter-routing-key": "dlq.q.booking.events"
+      }
+    },
+    {
+      "name": "q.booking.events.retry",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-message-ttl": 15000,
+        "x-dead-letter-exchange": "vitlojas.events",
+        "x-dead-letter-routing-key": "retry.q.booking.events"
+      }
+    },
+    {
+      "name": "dlq.q.booking.events",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": { "x-queue-type": "classic" }
+    },
+    {
+      "name": "q.media.events",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-dead-letter-exchange": "vitlojas.dlx",
+        "x-dead-letter-routing-key": "dlq.q.media.events"
+      }
+    },
+    {
+      "name": "q.media.events.retry",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-message-ttl": 15000,
+        "x-dead-letter-exchange": "vitlojas.events",
+        "x-dead-letter-routing-key": "retry.q.media.events"
+      }
+    },
+    {
+      "name": "dlq.q.media.events",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": { "x-queue-type": "classic" }
+    },
+    {
+      "name": "q.audit.events",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-dead-letter-exchange": "vitlojas.dlx",
+        "x-dead-letter-routing-key": "dlq.q.audit.events"
+      }
+    },
+    {
+      "name": "q.audit.events.retry",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-message-ttl": 15000,
+        "x-dead-letter-exchange": "vitlojas.events",
+        "x-dead-letter-routing-key": "retry.q.audit.events"
+      }
+    },
+    {
+      "name": "dlq.q.audit.events",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": { "x-queue-type": "classic" }
+    }
+  ],
+  "bindings": [
+    { "source": "vitlojas.events", "destination": "q.notification.events", "destination_type": "queue", "routing_key": "booking.#", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.notification.events", "destination_type": "queue", "routing_key": "payment.#", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.notification.events", "destination_type": "queue", "routing_key": "refund.#", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.notification.events", "destination_type": "queue", "routing_key": "settlement.#", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.notification.events", "destination_type": "queue", "routing_key": "identity.#", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.notification.events", "destination_type": "queue", "routing_key": "directory.#", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.notification.events", "destination_type": "queue", "routing_key": "compliance.#", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.notification.events", "destination_type": "queue", "routing_key": "retry.q.notification.events", "arguments": {} },
+
+    { "source": "vitlojas.events", "destination": "q.directory.events", "destination_type": "queue", "routing_key": "booking.review.created", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.directory.events", "destination_type": "queue", "routing_key": "settlement.cash.#", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.directory.events", "destination_type": "queue", "routing_key": "identity.user.#", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.directory.events", "destination_type": "queue", "routing_key": "retry.q.directory.events", "arguments": {} },
+
+    { "source": "vitlojas.events", "destination": "q.payment.events", "destination_type": "queue", "routing_key": "booking.completed", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.payment.events", "destination_type": "queue", "routing_key": "booking.cancelled", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.payment.events", "destination_type": "queue", "routing_key": "retry.q.payment.events", "arguments": {} },
+
+    { "source": "vitlojas.events", "destination": "q.booking.events", "destination_type": "queue", "routing_key": "payment.verified", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.booking.events", "destination_type": "queue", "routing_key": "refund.processed", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.booking.events", "destination_type": "queue", "routing_key": "directory.employee.#", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.booking.events", "destination_type": "queue", "routing_key": "retry.q.booking.events", "arguments": {} },
+
+    { "source": "vitlojas.events", "destination": "q.media.events", "destination_type": "queue", "routing_key": "identity.user.deleted", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.media.events", "destination_type": "queue", "routing_key": "retry.q.media.events", "arguments": {} },
+
+    { "source": "vitlojas.events", "destination": "q.audit.events", "destination_type": "queue", "routing_key": "identity.#", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.audit.events", "destination_type": "queue", "routing_key": "payment.#", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.audit.events", "destination_type": "queue", "routing_key": "settlement.#", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.audit.events", "destination_type": "queue", "routing_key": "compliance.#", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.audit.events", "destination_type": "queue", "routing_key": "retry.q.audit.events", "arguments": {} },
+
+    { "source": "vitlojas.retry", "destination": "q.notification.events.retry", "destination_type": "queue", "routing_key": "retry.q.notification.events", "arguments": {} },
+    { "source": "vitlojas.retry", "destination": "q.directory.events.retry", "destination_type": "queue", "routing_key": "retry.q.directory.events", "arguments": {} },
+    { "source": "vitlojas.retry", "destination": "q.payment.events.retry", "destination_type": "queue", "routing_key": "retry.q.payment.events", "arguments": {} },
+    { "source": "vitlojas.retry", "destination": "q.booking.events.retry", "destination_type": "queue", "routing_key": "retry.q.booking.events", "arguments": {} },
+    { "source": "vitlojas.retry", "destination": "q.media.events.retry", "destination_type": "queue", "routing_key": "retry.q.media.events", "arguments": {} },
+    { "source": "vitlojas.retry", "destination": "q.audit.events.retry", "destination_type": "queue", "routing_key": "retry.q.audit.events", "arguments": {} },
+
+    { "source": "vitlojas.dlx", "destination": "dlq.q.notification.events", "destination_type": "queue", "routing_key": "dlq.q.notification.events", "arguments": {} },
+    { "source": "vitlojas.dlx", "destination": "dlq.q.directory.events", "destination_type": "queue", "routing_key": "dlq.q.directory.events", "arguments": {} },
+    { "source": "vitlojas.dlx", "destination": "dlq.q.payment.events", "destination_type": "queue", "routing_key": "dlq.q.payment.events", "arguments": {} },
+    { "source": "vitlojas.dlx", "destination": "dlq.q.booking.events", "destination_type": "queue", "routing_key": "dlq.q.booking.events", "arguments": {} },
+    { "source": "vitlojas.dlx", "destination": "dlq.q.media.events", "destination_type": "queue", "routing_key": "dlq.q.media.events", "arguments": {} },
+    { "source": "vitlojas.dlx", "destination": "dlq.q.audit.events", "destination_type": "queue", "routing_key": "dlq.q.audit.events", "arguments": {} }
+  ],
+  "policies": [
+    {
+      "vhost": "/",
+      "name": "vitlojas-audit-retention",
+      "pattern": "^q\\.audit\\.events$",
+      "apply-to": "queues",
+      "priority": 10,
+      "definition": {
+        "message-ttl": 604800000,
+        "max-length": 50000,
+        "overflow": "reject-publish"
+      }
+    },
+    {
+      "vhost": "/",
+      "name": "vitlojas-dlq-retention",
+      "pattern": "^dlq\\.q\\..*$",
+      "apply-to": "queues",
+      "priority": 10,
+      "definition": {
+        "message-ttl": 2592000000,
+        "max-length": 10000
+      }
+    }
+  ]
+}

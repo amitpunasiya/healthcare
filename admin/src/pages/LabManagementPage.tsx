@@ -1,6 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import adminApi from '../api/adminClient';
-import { Search, FlaskConical, CheckCircle, XCircle, Ban, RefreshCw, X, ExternalLink, MapPin, Calendar, Clock } from 'lucide-react';
+import adminApi, { getAdminApiBaseUrl } from '../api/adminClient';
+import { DocumentViewerModal } from '../components/DocumentViewerModal';
+import { Search, FlaskConical, CheckCircle, XCircle, Ban, RefreshCw, X, ExternalLink, MapPin, Calendar, Clock, Eye, Users, FileText } from 'lucide-react';
+
+const resolveAdminPhotoUrl = (photo?: string | null): string | null => {
+  if (!photo || typeof photo !== 'string') return null;
+  const trimmed = photo.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:')) return trimmed;
+  const origin = getAdminApiBaseUrl().replace(/\/api\/v1\/?$/, '');
+  return `${origin}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
+};
 
 export const LabManagementPage: React.FC = () => {
   const [labs, setLabs] = useState<any[]>([]);
@@ -11,6 +21,7 @@ export const LabManagementPage: React.FC = () => {
   const [selectedLabId, setSelectedLabId] = useState<string | null>(null);
   const [labDetail, setLabDetail] = useState<any | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [viewingDoc, setViewingDoc] = useState<{ docId: string; docType: string; originalName: string } | null>(null);
 
   // Rejection modal
   const [rejectionModalUser, setRejectionModalUser] = useState<any | null>(null);
@@ -178,6 +189,30 @@ export const LabManagementPage: React.FC = () => {
       }
     } catch (err: any) {
       alert(err.response?.data?.message || 'Status update failed');
+    }
+  };
+
+  const handleVerifyLabDocument = async (docId: string, status: 'VERIFIED' | 'REJECTED', rejectionReason?: string) => {
+    try {
+      await adminApi.post(`/admin/verify-document/${docId}`, { status, rejectionReason });
+      if (selectedLabId) await handleOpenDetail(selectedLabId);
+      fetchLabs();
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Document verification update failed');
+    }
+  };
+
+  const handleVerifyLabEmployee = async (empId: string, status: 'VERIFIED' | 'REJECTED') => {
+    let reason: string | undefined;
+    if (status === 'REJECTED') {
+      reason = window.prompt('Enter rejection reason for this phlebotomist:') || undefined;
+      if (!reason) return;
+    }
+    try {
+      await adminApi.patch(`/admin/lab-employees/${empId}/verify`, { status, rejectionReason: reason });
+      if (selectedLabId) await handleOpenDetail(selectedLabId);
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Phlebotomist verification failed');
     }
   };
 
@@ -361,13 +396,21 @@ export const LabManagementPage: React.FC = () => {
                 {/* Header Card */}
                 <div style={{ backgroundColor: '#f8fafc', padding: '1.5rem', borderRadius: '12px', border: '1px solid #e2e8f0', marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
                   <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-                    <div style={{ width: '56px', height: '56px', borderRadius: '12px', backgroundColor: '#0284c7', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <FlaskConical size={30} />
+                    <div style={{ width: '64px', height: '64px', borderRadius: '50%', backgroundColor: '#0284c7', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', border: '2px solid #0284c7', flexShrink: 0 }}>
+                      {resolveAdminPhotoUrl(labDetail.lab.ownerPhoto) ? (
+                        <img
+                          src={resolveAdminPhotoUrl(labDetail.lab.ownerPhoto)!}
+                          alt={labDetail.lab.ownerFullName || labDetail.lab.labName}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                        />
+                      ) : (
+                        <FlaskConical size={28} />
+                      )}
                     </div>
                     <div>
                       <h3 style={{ fontSize: '1.25rem', fontWeight: 800 }}>{labDetail.lab.labName}</h3>
                       <p style={{ color: '#0284c7', fontWeight: 700, fontSize: '0.9rem' }}>
-                        Director/Contact: {labDetail.lab.contactPerson}
+                        Owner: {labDetail.lab.ownerFullName || labDetail.lab.contactPerson} {labDetail.lab.carePulseId ? `(${labDetail.lab.carePulseId})` : ''}
                       </p>
                       <p style={{ color: '#64748b', fontSize: '0.85rem' }}>
                         📞 {labDetail.lab.phone} • ✉️ {labDetail.lab.email}
@@ -422,6 +465,76 @@ export const LabManagementPage: React.FC = () => {
                     <p style={{ fontWeight: 600, fontSize: '0.85rem', marginTop: '0.2rem' }}>{labDetail.lab.addressLine1} {labDetail.lab.addressLine2}</p>
                     <p style={{ fontSize: '0.8rem', color: '#64748b' }}>{labDetail.lab.city}, {labDetail.lab.state} - {labDetail.lab.pincode}</p>
                   </div>
+                </div>
+
+                {/* Uploaded Documents & Admin Verification */}
+                <div style={{ marginBottom: '1.5rem' }}>
+                  <h4 style={{ fontSize: '0.95rem', fontWeight: 700, marginBottom: '0.6rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <FileText size={16} color="#0284c7" /> Uploaded Documents &amp; Compliance Verification
+                  </h4>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.75rem' }}>
+                    {(labDetail.documents || []).map((doc: any, idx: number) => (
+                      <div key={`${doc.documentType}-${idx}`} style={{ padding: '0.75rem', border: '1px solid #e2e8f0', borderRadius: '10px', backgroundColor: '#f8fafc', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: '0.84rem', color: '#0f172a' }}>{doc.label}</div>
+                          <div style={{ fontSize: '0.72rem', color: '#64748b' }}>Status: <strong>{doc.status}</strong></div>
+                        </div>
+                        {doc.docId && (
+                          <button
+                            type="button"
+                            onClick={() => setViewingDoc({ docId: doc.docId, docType: doc.label, originalName: doc.originalName || doc.label })}
+                            className="btn btn-outline btn-sm"
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.74rem' }}
+                          >
+                            <Eye size={13} /> Review
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Phlebotomist Fleet Verification */}
+                <div style={{ marginBottom: '1.5rem' }}>
+                  <h4 style={{ fontSize: '0.95rem', fontWeight: 700, marginBottom: '0.6rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <Users size={16} color="#0284c7" /> Phlebotomist Fleet ({labDetail.employees?.length || 0})
+                  </h4>
+                  {!labDetail.employees?.length ? (
+                    <p style={{ color: '#64748b', fontSize: '0.84rem' }}>No phlebotomists added by this diagnostic centre yet.</p>
+                  ) : (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '0.75rem' }}>
+                      {labDetail.employees.map((emp: any) => (
+                        <div key={emp._id} style={{ border: '1px solid #e2e8f0', borderRadius: '10px', padding: '0.85rem', backgroundColor: '#ffffff', display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
+                          <div style={{ width: '48px', height: '48px', borderRadius: '50%', overflow: 'hidden', backgroundColor: '#e0f2fe', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            {resolveAdminPhotoUrl(emp.photo) ? (
+                              <img src={resolveAdminPhotoUrl(emp.photo)!} alt={emp.fullName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                            ) : (
+                              <strong>{emp.fullName?.charAt(0)}</strong>
+                            )}
+                          </div>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontWeight: 800, fontSize: '0.88rem' }}>{emp.fullName}</div>
+                            <div style={{ fontSize: '0.74rem', color: '#64748b' }}>{emp.qualification || emp.role} • {emp.phone}</div>
+                            <div style={{ fontSize: '0.72rem', fontWeight: 700, color: emp.verificationStatus === 'VERIFIED' ? '#15803d' : emp.verificationStatus === 'REJECTED' ? '#dc2626' : '#b45309' }}>
+                              {emp.verificationStatus || 'PENDING_VERIFICATION'}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                            {emp.verificationStatus !== 'VERIFIED' && (
+                              <button type="button" onClick={() => handleVerifyLabEmployee(emp._id, 'VERIFIED')} className="btn btn-success btn-sm" style={{ fontSize: '0.7rem', padding: '0.2rem 0.5rem' }}>
+                                Approve
+                              </button>
+                            )}
+                            {emp.verificationStatus !== 'REJECTED' && (
+                              <button type="button" onClick={() => handleVerifyLabEmployee(emp._id, 'REJECTED')} className="btn btn-danger btn-sm" style={{ fontSize: '0.7rem', padding: '0.2rem 0.5rem' }}>
+                                Reject
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Tests Offered */}
@@ -486,6 +599,17 @@ export const LabManagementPage: React.FC = () => {
             )}
           </div>
         </div>
+      )}
+
+      {viewingDoc && (
+        <DocumentViewerModal
+          docId={viewingDoc.docId}
+          docType={viewingDoc.docType}
+          originalName={viewingDoc.originalName}
+          onClose={() => setViewingDoc(null)}
+          onVerify={(docId) => handleVerifyLabDocument(docId, 'VERIFIED')}
+          onReject={(docId, reason) => handleVerifyLabDocument(docId, 'REJECTED', reason)}
+        />
       )}
 
       {/* Rejection Modal */}

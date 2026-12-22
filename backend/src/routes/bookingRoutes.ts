@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { assignTeamMemberToBooking } from '../controllers/providerTeamController';
 import {
   createOnlineBooking,
   createManualBooking,
@@ -11,6 +12,7 @@ import {
   getLabBookings,
   acceptBooking,
   rejectBooking,
+  markProviderArrived,
   startBooking,
   completeBooking,
   cancelBooking,
@@ -53,6 +55,7 @@ router.post('/:id/location', validateRequest(mongoIdParamSchema), updateBookingL
 router.get('/:id/live-location', validateRequest(mongoIdParamSchema), getBookingLiveLocation);
 router.patch('/:id/accept', authorizeRoles(UserRole.PROVIDER, UserRole.CLINIC, UserRole.LAB, UserRole.ADMIN), validateRequest(mongoIdParamSchema), acceptBooking);
 router.patch('/:id/reject', authorizeRoles(UserRole.PROVIDER, UserRole.CLINIC, UserRole.LAB, UserRole.ADMIN), validateRequest(mongoIdParamSchema), rejectBooking);
+router.patch('/:id/arrived', authorizeRoles(UserRole.PROVIDER, UserRole.CLINIC, UserRole.LAB, UserRole.ADMIN), validateRequest(mongoIdParamSchema), markProviderArrived);
 router.patch('/:id/start', authorizeRoles(UserRole.PROVIDER, UserRole.CLINIC, UserRole.LAB, UserRole.ADMIN), validateRequest(mongoIdParamSchema), startBooking);
 router.patch('/:id/complete', authorizeRoles(UserRole.PROVIDER, UserRole.CLINIC, UserRole.LAB, UserRole.ADMIN), validateRequest(mongoIdParamSchema), completeBooking);
 router.patch('/:id/cancel', validateRequest(cancelBookingSchema), cancelBooking);
@@ -72,6 +75,7 @@ router.get('/', getMyBookings);
 router.get('/active', getCustomerActiveBooking);
 router.get('/previously-booked-providers', authorizeRoles(UserRole.CUSTOMER, UserRole.ADMIN), getPreviouslyBookedProviders);
 router.get('/:id', validateRequest(mongoIdParamSchema), getBookingById);
+router.post('/:id/assign-team-member', authorizeRoles(UserRole.PROVIDER, UserRole.CLINIC, UserRole.ADMIN), assignTeamMemberToBooking);
 router.patch('/:id/status', validateRequest(updateBookingStatusSchema), updateBookingStatus);
 
 export default router;

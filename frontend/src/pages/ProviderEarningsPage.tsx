@@ -34,7 +34,7 @@ export const ProviderEarningsPage: React.FC = () => {
 
   // Search & Filter State
   const [searchTerm, setSearchTerm] = useState('');
-  const [datePresetFilter, setDatePresetFilter] = useState<'ALL' | 'TODAY' | '7DAYS' | 'THIS_MONTH' | 'PREV_MONTH' | 'CUSTOM'>('ALL');
+  const [datePresetFilter, setDatePresetFilter] = useState<'ALL' | 'TODAY' | 'YESTERDAY' | '7DAYS' | 'THIS_MONTH' | 'PREV_MONTH' | 'THIS_YEAR' | 'CUSTOM'>('ALL');
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
   const [paymentStatusFilter, setPaymentStatusFilter] = useState<'ALL' | 'PAID' | 'PENDING'>('ALL');
@@ -141,23 +141,29 @@ export const ProviderEarningsPage: React.FC = () => {
         if (!match) return false;
       }
 
-      // Date Preset Filter
-      const todayStr = new Date().toISOString().split('T')[0];
+      // Date Preset Filter (Asia/Kolkata IST)
+      const now = new Date();
+      const todayStr = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
       if (datePresetFilter === 'TODAY') {
         if (recDate !== todayStr) return false;
+      } else if (datePresetFilter === 'YESTERDAY') {
+        const yDate = new Date(now.getTime() - 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+        if (recDate !== yDate) return false;
       } else if (datePresetFilter === '7DAYS') {
-        const sevenDaysAgo = new Date();
-        sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-        const sevenStr = sevenDaysAgo.toISOString().split('T')[0];
+        const sevenStr = new Date(now.getTime() - 7 * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
         if (recDate < sevenStr) return false;
       } else if (datePresetFilter === 'THIS_MONTH') {
         const curPrefix = todayStr.slice(0, 7);
         if (!recDate.startsWith(curPrefix)) return false;
       } else if (datePresetFilter === 'PREV_MONTH') {
-        const d = new Date();
-        d.setMonth(d.getMonth() - 1);
-        const prevPrefix = d.toISOString().split('T')[0].slice(0, 7);
+        const [yr, mo] = todayStr.split('-').map(Number);
+        const prevYr = mo === 1 ? yr - 1 : yr;
+        const prevMo = mo === 1 ? 12 : mo - 1;
+        const prevPrefix = `${prevYr}-${String(prevMo).padStart(2, '0')}`;
         if (!recDate.startsWith(prevPrefix)) return false;
+      } else if (datePresetFilter === 'THIS_YEAR') {
+        const yearPrefix = todayStr.slice(0, 4);
+        if (!recDate.startsWith(yearPrefix)) return false;
       } else if (datePresetFilter === 'CUSTOM') {
         if (customStartDate && recDate < customStartDate) return false;
         if (customEndDate && recDate > customEndDate) return false;
@@ -294,7 +300,7 @@ export const ProviderEarningsPage: React.FC = () => {
                 Account Overdue Alert — Platform Fee Settlement Required
               </div>
               <div style={{ fontSize: '0.8rem', color: '#7f1d1d', marginTop: '0.15rem' }}>
-                You have overdue cash platform dues of ₹{summary.overdueAmount || outstandingDues}. In accordance with CarePulse 24-hour settlement rules, new booking requests are temporarily paused until outstanding dues are settled. (Active in-progress bookings remain unaffected.)
+                You have overdue cash platform dues of ₹{summary.overdueAmount || outstandingDues}. In accordance with Vitlojas 24-hour settlement rules, new booking requests are temporarily paused until outstanding dues are settled. (Active in-progress bookings remain unaffected.)
               </div>
             </div>
           </div>
@@ -599,9 +605,11 @@ export const ProviderEarningsPage: React.FC = () => {
           {[
             { id: 'ALL', label: 'All Time' },
             { id: 'TODAY', label: 'Today' },
-            { id: '7DAYS', label: 'Last 7 Days' },
+            { id: 'YESTERDAY', label: 'Yesterday' },
+            { id: '7DAYS', label: 'This Week' },
             { id: 'THIS_MONTH', label: 'This Month' },
-            { id: 'PREV_MONTH', label: 'Previous Month' },
+            { id: 'PREV_MONTH', label: 'Last Month' },
+            { id: 'THIS_YEAR', label: 'Yearly' },
             { id: 'CUSTOM', label: 'Custom Range' },
           ].map((pill) => (
             <button

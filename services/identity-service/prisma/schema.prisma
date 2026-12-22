@@ -1,0 +1,144 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  CUSTOMER
+  PROVIDER
+  CLINIC
+  LAB
+  LAB_EMPLOYEE
+  ADMIN
+}
+
+enum VerificationStatus {
+  NOT_REQUIRED
+  PENDING_VERIFICATION
+  VERIFIED
+  REJECTED
+}
+
+enum InviteStatus {
+  PENDING
+  REGISTERED
+}
+
+enum AuditActionType {
+  BLOCK
+  UNBLOCK
+  ROLE_CHANGE
+  STATUS_CHANGE
+}
+
+model User {
+  id                     String             @id @default(uuid()) @db.Uuid
+  legacyMongoId          String?            @unique @map("legacy_mongo_id") @db.VarChar(24)
+  carePulseId            String?            @unique @map("care_pulse_id") @db.VarChar(32)
+  authProviderId         String?            @unique @map("auth_provider_id") @db.VarChar(128)
+  email                  String             @unique @db.VarChar(255)
+  phone                  String?            @db.VarChar(20)
+  isPhoneVerified        Boolean            @default(false) @map("is_phone_verified")
+  isEmailVerified        Boolean            @default(false) @map("is_email_verified")
+  role                   UserRole           @default(CUSTOMER)
+  plan                   String             @default("standard") @db.VarChar(32)
+  preferences            Json               @default("{\"notifications\":{\"email\":true,\"sms\":true,\"push\":true},\"language\":\"en\",\"theme\":\"light\"}")
+  verificationStatus     VerificationStatus @default(PENDING_VERIFICATION) @map("verification_status")
+  rejectionReason        String?            @map("rejection_reason")
+  isGuest                Boolean            @default(false) @map("is_guest")
+  isActive               Boolean            @default(true) @map("is_active")
+  isBlocked              Boolean            @default(false) @map("is_blocked")
+  blockedAt              DateTime?          @map("blocked_at") @db.Timestamptz(6)
+  blockedReason          String?            @map("blocked_reason")
+  blockedByUserId        String?            @map("blocked_by_user_id") @db.Uuid
+  isLegacyAccount        Boolean            @default(false) @map("is_legacy_account")
+  requiresVerification   Boolean            @default(false) @map("requires_verification")
+  tokenVersion           Int                @default(0) @map("token_version")
+  lastLogoutAllAt        DateTime?          @map("last_logout_all_at") @db.Timestamptz(6)
+  passwordHash           String?            @map("password_hash")
+  resetPasswordTokenHash String?            @map("reset_password_token_hash")
+  resetPasswordExpires   DateTime?          @map("reset_password_expires") @db.Timestamptz(6)
+  isDeleted              Boolean            @default(false) @map("is_deleted")
+  deletedAt              DateTime?          @map("deleted_at") @db.Timestamptz(6)
+  referralCode           String?            @unique @map("referral_code") @db.VarChar(32)
+  referredByUserId       String?            @map("referred_by_user_id") @db.Uuid
+  createdAt              DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  blockedBy              User?              @relation("UserBlockedBy", fields: [blockedByUserId], references: [id])
+  blockedUsers           User[]             @relation("UserBlockedBy")
+  referredBy             User?              @relation("UserReferredBy", fields: [referredByUserId], references: [id])
+  referredUsers          User[]             @relation("UserReferredBy")
+  sentInvites            Invite[]           @relation("InviteInviter")
+  receivedInvites        Invite[]           @relation("InviteInvitedUser")
+  adminAuditLogs         AuditLog[]         @relation("AuditAdmin")
+  targetAuditLogs        AuditLog[]         @relation("AuditTarget")
+
+  @@index([phone, isPhoneVerified])
+  @@index([role, verificationStatus, isActive, isBlocked])
+  @@map("users")
+}
+
+model IdCounter {
+  key       String   @id @db.VarChar(64)
+  seq       Int      @default(0)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("id_counters")
+}
+
+model Invite {
+  id              String       @id @default(uuid()) @db.Uuid
+  legacyMongoId   String?      @unique @map("legacy_mongo_id") @db.VarChar(24)
+  inviterUserId   String       @map("inviter_user_id") @db.Uuid
+  referralCode    String       @map("referral_code") @db.VarChar(32)
+  invitedUserId   String?      @map("invited_user_id") @db.Uuid
+  invitedUserRole String?      @map("invited_user_role") @db.VarChar(32)
+  status          InviteStatus @default(PENDING)
+  channel         String       @default("NATIVE_SHARE") @db.VarChar(64)
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  inviter         User         @relation("InviteInviter", fields: [inviterUserId], references: [id])
+  invitedUser     User?        @relation("InviteInvitedUser", fields: [invitedUserId], references: [id])
+
+  @@index([inviterUserId])
+  @@index([referralCode])
+  @@index([invitedUserId])
+  @@map("invites")
+}
+
+model AuditLog {
+  id           String          @id @default(uuid()) @db.Uuid
+  legacyMongoId String?        @unique @map("legacy_mongo_id") @db.VarChar(24)
+  adminId      String          @map("admin_id") @db.Uuid
+  targetUserId String          @map("target_user_id") @db.Uuid
+  action       AuditActionType
+  reason       String          @default("")
+  metadata     Json            @default("{}")
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  admin        User            @relation("AuditAdmin", fields: [adminId], references: [id])
+  targetUser   User            @relation("AuditTarget", fields: [targetUserId], references: [id])
+
+  @@index([targetUserId, createdAt(sort: Desc)])
+  @@index([adminId, createdAt(sort: Desc)])
+  @@map("audit_logs")
+}
+
+model OutboxEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  eventType   String    @map("event_type") @db.VarChar(100)
+  aggregateId String    @map("aggregate_id") @db.VarChar(64)
+  payload     Json
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([publishedAt, createdAt])
+  @@map("outbox_events")
+}

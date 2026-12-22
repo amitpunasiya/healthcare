@@ -1,0 +1,81 @@
+{
+  "Version": "2026-12-18",
+  "Region": "ap-south-1",
+  "Buckets": {
+    "vitlojas-documents": {
+      "PublicAccessBlock": {
+        "BlockPublicAcls": true,
+        "IgnorePublicAcls": true,
+        "BlockPublicPolicy": true,
+        "RestrictPublicBuckets": true
+      },
+      "Versioning": "Enabled",
+      "ObjectOwnership": "BucketOwnerEnforced",
+      "DefaultEncryption": {
+        "SSEAlgorithm": "AES256",
+        "BucketKeyEnabled": true
+      },
+      "SignedUrlMaxTtlSeconds": 300
+    },
+    "vitlojas-reports": {
+      "PublicAccessBlock": {
+        "BlockPublicAcls": true,
+        "IgnorePublicAcls": true,
+        "BlockPublicPolicy": true,
+        "RestrictPublicBuckets": true
+      },
+      "Versioning": "Enabled",
+      "ObjectOwnership": "BucketOwnerEnforced",
+      "DefaultEncryption": {
+        "SSEAlgorithm": "AES256",
+        "BucketKeyEnabled": true
+      },
+      "SignedUrlMaxTtlSeconds": 300
+    }
+  },
+  "BucketPolicyDenyInsecureTransport": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "DenyInsecureHTTPRequests",
+        "Effect": "Deny",
+        "Principal": "*",
+        "Action": "s3:*",
+        "Resource": [
+          "arn:aws:s3:::vitlojas-documents",
+          "arn:aws:s3:::vitlojas-documents/*",
+          "arn:aws:s3:::vitlojas-reports",
+          "arn:aws:s3:::vitlojas-reports/*"
+        ],
+        "Condition": {
+          "Bool": {
+            "aws:SecureTransport": "false"
+          }
+        }
+      }
+    ]
+  },
+  "ServiceIamLeastPrivilegePolicy": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "AllowVitlojasMediaBucketList",
+        "Effect": "Allow",
+        "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+        "Resource": [
+          "arn:aws:s3:::vitlojas-documents",
+          "arn:aws:s3:::vitlojas-reports"
+        ]
+      },
+      {
+        "Sid": "AllowVitlojasMediaObjectRW",
+        "Effect": "Allow",
+        "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+        "Resource": [
+          "arn:aws:s3:::vitlojas-documents/*",
+          "arn:aws:s3:::vitlojas-reports/*"
+        ]
+      }
+    ]
+  }
+}

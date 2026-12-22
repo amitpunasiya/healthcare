@@ -4,6 +4,7 @@ interface VitlojasLogoProps {
   size?: 'sm' | 'md' | 'lg' | 'xl';
   variant?: 'icon' | 'full';
   theme?: 'dark' | 'light';
+  tagline?: string;
   className?: string;
 }
 
@@ -11,18 +12,18 @@ export const VitlojasLogo: React.FC<VitlojasLogoProps> = ({
   size = 'md',
   variant = 'full',
   theme = 'dark',
+  tagline = 'Your Health, Our Care.',
   className = '',
 }) => {
   const iconDimensions = {
-    sm: { box: 28, radius: 7, text: '1rem', sub: '0.55rem' },
-    md: { box: 38, radius: 9, text: '1.25rem', sub: '0.65rem' },
-    lg: { box: 48, radius: 12, text: '1.65rem', sub: '0.75rem' },
-    xl: { box: 64, radius: 16, text: '2.1rem', sub: '0.85rem' },
+    sm: { box: 28, radius: 7, text: '1rem', sub: '0.6rem' },
+    md: { box: 38, radius: 9, text: '1.25rem', sub: '0.72rem' },
+    lg: { box: 48, radius: 12, text: '1.65rem', sub: '0.82rem' },
+    xl: { box: 64, radius: 16, text: '2.1rem', sub: '0.95rem' },
   }[size];
 
   const textColor = theme === 'dark' ? '#ffffff' : '#0f172a';
-  const accentColor = '#ccff00';
-  const subtextColor = theme === 'dark' ? '#94a3b8' : '#64748b';
+  const taglineColor = theme === 'dark' ? '#38bdf8' : '#0284c7';
 
   return (
     <div className={`inline-flex items-center gap-3 select-none ${className}`}>
@@ -60,32 +61,30 @@ export const VitlojasLogo: React.FC<VitlojasLogoProps> = ({
             style={{
               fontSize: iconDimensions.text,
               fontWeight: 900,
-              letterSpacing: '-0.01em',
+              letterSpacing: '0.02em',
               color: textColor,
               display: 'flex',
               alignItems: 'baseline',
-            }}
-          >
-            <span>Vitl</span>
-            <span style={{ color: '#EFF76E', textShadow: '0 0 14px rgba(239, 247, 110, 0.4)' }}>
-              ojas
-            </span>
-          </div>
-          <span
-            style={{
-              fontSize: iconDimensions.sub,
-              fontWeight: 700,
-              letterSpacing: '0.18em',
-              color: subtextColor,
-              marginTop: '3px',
               textTransform: 'uppercase',
             }}
           >
-            Healthcare
-          </span>
+            <span>VITLOJAS</span>
+          </div>
+          {tagline ? (
+            <span
+              style={{
+                fontSize: iconDimensions.sub,
+                fontWeight: 700,
+                letterSpacing: '0.01em',
+                color: taglineColor,
+                marginTop: '3px',
+              }}
+            >
+              {tagline}
+            </span>
+          ) : null}
         </div>
       )}
     </div>
   );
 };
-

@@ -1,0 +1,142 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum DocumentType {
+  AADHAAR
+  PAN
+  STUDENT_ID
+  DEGREE
+  EXPERIENCE_CERT
+  LAB_CERT
+  LAB_LICENSE
+  OWNER_AADHAAR
+  OWNER_PAN
+  DMLT_CERT
+  OWNERSHIP_PROOF
+  ADDRESS_PROOF
+  GST_CERT
+  OTHER_DOCUMENT
+  NURSING_DEGREE
+  NURSING_REG
+  PROFILE_PHOTO
+  SELFIE
+  TEAM_PHOTO
+  TEAM_QUALIFICATION
+  TEAM_ID_PROOF
+}
+
+enum DocumentStatus {
+  NOT_UPLOADED
+  UPLOADED
+  UNDER_REVIEW
+  VERIFIED
+  REJECTED
+}
+
+enum ReportStatus {
+  ACTIVE
+  SUPERSEDED
+  ARCHIVED
+}
+
+enum MediaAccessAction {
+  UPLOAD
+  SIGNED_URL_ISSUED
+  VIEW_INLINE
+  DOWNLOAD
+  ACCESS_DENIED
+}
+
+model Document {
+  id               String         @id @default(uuid()) @db.Uuid
+  legacyMongoId    String?        @unique @map("legacy_mongo_id") @db.VarChar(24)
+  userId           String?        @map("user_id") @db.Uuid
+  documentType     DocumentType   @map("document_type")
+  originalName     String         @map("original_name") @db.VarChar(255)
+  mimeType         String         @map("mime_type") @db.VarChar(100)
+  fileSize         Int            @map("file_size")
+  s3Bucket         String         @map("s3_bucket") @db.VarChar(100)
+  s3Key            String         @map("s3_key") @db.VarChar(512)
+  sha256Checksum   String?        @map("sha256_checksum") @db.VarChar(64)
+  legacyFilePath   String?        @map("legacy_file_path")
+  status           DocumentStatus @default(UNDER_REVIEW)
+  rejectionReason  String?        @map("rejection_reason")
+  uploadedAt       DateTime       @default(now()) @map("uploaded_at") @db.Timestamptz(6)
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([userId, documentType])
+  @@index([status])
+  @@map("documents")
+}
+
+model DiagnosticReport {
+  id                String                    @id @default(uuid()) @db.Uuid
+  legacyMongoId     String?                   @unique @map("legacy_mongo_id") @db.VarChar(24)
+  bookingId         String                    @map("booking_id") @db.Uuid
+  customerId        String                    @map("customer_id") @db.Uuid
+  labId             String                    @map("lab_id") @db.Uuid
+  labOwnerUserId    String?                   @map("lab_owner_user_id") @db.Uuid
+  serviceId         String?                   @map("service_id") @db.Uuid
+  testName          String                    @map("test_name") @db.VarChar(200)
+  fileName          String                    @map("file_name") @db.VarChar(255)
+  s3Bucket          String                    @map("s3_bucket") @db.VarChar(100)
+  s3Key             String                    @map("s3_key") @db.VarChar(512)
+  sha256Checksum    String?                   @map("sha256_checksum") @db.VarChar(64)
+  legacyFilePath    String?                   @map("legacy_file_path")
+  fileType          String                    @map("file_type") @db.VarChar(100)
+  fileSize          Int                       @map("file_size")
+  uploadedByUserId  String                    @map("uploaded_by_user_id") @db.Uuid
+  version           Int                       @default(1)
+  status            ReportStatus              @default(ACTIVE)
+  notes             String?
+  previousReportId  String?                   @map("previous_report_id") @db.Uuid
+  createdAt         DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  previousReport    DiagnosticReport?         @relation("ReportRevisionChain", fields: [previousReportId], references: [id])
+  nextRevisions     DiagnosticReport[]        @relation("ReportRevisionChain")
+  correctionHistory ReportCorrectionHistory[]
+
+  @@index([bookingId])
+  @@index([customerId, status])
+  @@index([labId])
+  @@map("diagnostic_reports")
+}
+
+model ReportCorrectionHistory {
+  id               String           @id @default(uuid()) @db.Uuid
+  reportId         String           @map("report_id") @db.Uuid
+  supersededAt     DateTime         @default(now()) @map("superseded_at") @db.Timestamptz(6)
+  supersededById   String           @map("superseded_by_id") @db.Uuid
+  reason           String
+  previousS3Key    String           @map("previous_s3_key")
+  previousFileName String           @map("previous_file_name")
+
+  report           DiagnosticReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@index([reportId])
+  @@map("report_correction_history")
+}
+
+model MediaAccessAuditLog {
+  id            String            @id @default(uuid()) @db.Uuid
+  resourceType  String            @map("resource_type") @db.VarChar(32)
+  resourceId    String            @map("resource_id") @db.Uuid
+  actorUserId   String?           @map("actor_user_id") @db.Uuid
+  actorRole     String?           @map("actor_role") @db.VarChar(32)
+  action        MediaAccessAction
+  ipAddress     String?           @map("ip_address") @db.VarChar(64)
+  userAgent     String?           @map("user_agent")
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([resourceId, createdAt(sort: Desc)])
+  @@index([actorUserId, createdAt(sort: Desc)])
+  @@map("media_access_audit_logs")
+}

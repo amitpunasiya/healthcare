@@ -1,5 +1,6 @@
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
 import { NativeModules, Platform } from 'react-native';
 
 import activeTunnelConfig from './active_tunnel.json';
@@ -7,14 +8,39 @@ import activeTunnelConfig from './active_tunnel.json';
 // Fallback LAN IP for physical device connection on same Wi-Fi
 export const FALLBACK_SERVER_IP = process.env.EXPO_PUBLIC_SERVER_IP || '192.168.29.14';
 
-// Cloud tunnel URL accessible anywhere (4G / 5G / Wi-Fi)
-export const CLOUD_TUNNEL_URL = activeTunnelConfig?.url || 'https://vitlojas-api.loca.lt';
+// Optional cloud tunnel URL (set via EXPO_PUBLIC_TUNNEL_URL or active_tunnel.json when tunnel is active)
+export const CLOUD_TUNNEL_URL = (
+  process.env.EXPO_PUBLIC_TUNNEL_URL ||
+  activeTunnelConfig?.url ||
+  ''
+)
+  .trim()
+  .replace(/\/+$/, '');
+
+const isUsableLanHost = (host?: string | null): host is string => {
+  if (!host) return false;
+  const clean = host.trim().toLowerCase();
+  if (!clean) return false;
+  if (clean === 'localhost' || clean === '127.0.0.1' || clean === '0.0.0.0') return false;
+  // Ignore Expo Metro tunnel hosts since they only proxy Metro (8081), not backend (:5000)
+  if (clean.endsWith('.exp.direct') || clean.endsWith('.exp.host') || clean.endsWith('.expo.dev')) {
+    return false;
+  }
+  return true;
+};
+
+const extractHostname = (raw?: string | null): string | null => {
+  if (!raw || typeof raw !== 'string') return null;
+  const withoutProto = raw.replace(/^[a-zA-Z]+:\/\//, '');
+  const host = withoutProto.split('/')[0]?.split(':')[0];
+  return host || null;
+};
 
 /**
  * Automatically extracts the Metro bundler host IP that Expo Go used to load the app.
  * - Web development: preserves 'localhost' so browser dev never breaks.
- * - Physical device (Android / iOS): extracts host from Metro bundler scriptURL (e.g., "192.168.29.14")
- *   or falls back to the detected PC LAN IPv4.
+ * - Physical device (Android / iOS): extracts host from Expo Constants / Metro scriptURL
+ *   or falls back to the configured PC LAN IPv4.
  */
 export const getAutoDetectedHost = (): string => {
   if (Platform.OS === 'web') {
@@ -25,18 +51,25 @@ export const getAutoDetectedHost = (): string => {
   }
 
   try {
-    const scriptURL = NativeModules?.SourceCode?.scriptURL;
-    if (scriptURL && typeof scriptURL === 'string') {
-      const match = scriptURL.match(/^https?:\/\/([^:/]+)/);
-      if (match && match[1] && match[1] !== 'localhost' && match[1] !== '127.0.0.1') {
-        return match[1];
+    const expoCandidates = [
+      Constants.expoConfig?.hostUri,
+      (Constants as any).expoGoConfig?.debuggerHost,
+      (Constants as any).manifest2?.extra?.expoGo?.debuggerHost,
+      (Constants as any).manifest?.debuggerHost,
+      NativeModules?.SourceCode?.scriptURL,
+    ];
+
+    for (const raw of expoCandidates) {
+      const host = extractHostname(raw);
+      if (isUsableLanHost(host)) {
+        return host;
       }
     }
   } catch (e) {
-    // ignore
+    // ignore host detection error and use fallback LAN IP
   }
 
-  return process.env.EXPO_PUBLIC_SERVER_IP || FALLBACK_SERVER_IP;
+  return FALLBACK_SERVER_IP;
 };
 
 /**
@@ -115,7 +148,7 @@ export const testServerConnection = async (
 
   try {
     const res = await axios.get(healthEndpoint, {
-      timeout: 3500,
+      timeout: 5000,
       headers: {
         'bypass-tunnel-reminder': 'true',
       },
@@ -179,18 +212,39 @@ export const testServerConnection = async (
  * 3. Checks Cloud Tunnel
  */
 export const autoResolveWorkingServerUrl = async (): Promise<string> => {
+  const configuredProdUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
+  if (configuredProdUrl) {
+    const normalizedProd = normalizeApiUrl(configuredProdUrl);
+    if (normalizedProd.startsWith('https://') || Platform.OS === 'web') {
+      setApiBaseUrl(normalizedProd);
+      return normalizedProd;
+    }
+  }
+
   if (Platform.OS === 'web') {
-    const webUrl = 'http://localhost:5000/api/v1';
+    const webUrl = configuredProdUrl ? normalizeApiUrl(configuredProdUrl) : 'http://localhost:5000/api/v1';
     setApiBaseUrl(webUrl);
     return webUrl;
   }
 
+  let savedUrl: string | null = null;
+  try {
+    const saved = await AsyncStorage.getItem('@carepulse_server_ip');
+    if (saved && saved.trim()) {
+      savedUrl = normalizeApiUrl(saved.trim());
+    }
+  } catch (e) {
+    // ignore storage read failure
+  }
+
   const detectedHost = getAutoDetectedHost();
-  const candidateUrls: string[] = [
-    `http://${detectedHost}:5000/api/v1`,
-    `http://${FALLBACK_SERVER_IP}:5000/api/v1`,
-    `${CLOUD_TUNNEL_URL}/api/v1`,
-  ];
+  const candidateUrls: string[] = [];
+  if (savedUrl) candidateUrls.push(savedUrl);
+  candidateUrls.push(`http://${detectedHost}:5000/api/v1`);
+  candidateUrls.push(`http://${FALLBACK_SERVER_IP}:5000/api/v1`);
+  if (CLOUD_TUNNEL_URL) {
+    candidateUrls.push(normalizeApiUrl(CLOUD_TUNNEL_URL));
+  }
 
   const uniqueCandidates = Array.from(new Set(candidateUrls));
 
@@ -244,8 +298,9 @@ api.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config;
 
-    // Failover Case 1: LAN request failed due to Network Error / timeout -> switch to Cloud Tunnel
+    // Failover Case 1: LAN request failed due to Network Error / timeout -> try Cloud Tunnel ONLY if configured
     if (
+      CLOUD_TUNNEL_URL &&
       originalRequest &&
       !originalRequest._retry &&
       (error.code === 'ERR_NETWORK' ||
@@ -255,20 +310,21 @@ api.interceptors.response.use(
     ) {
       if (!originalRequest.baseURL?.includes('loca.lt') && !originalRequest.url?.includes('loca.lt')) {
         originalRequest._retry = true;
-        console.log('[API Auto-Failover] LAN unreachable, switching to Cloud Tunnel:', CLOUD_TUNNEL_URL);
-        const fallbackUrl = `${CLOUD_TUNNEL_URL}/api/v1`;
-        setApiBaseUrl(fallbackUrl);
+        const fallbackUrl = normalizeApiUrl(CLOUD_TUNNEL_URL);
+        console.log('[API Auto-Failover] LAN unreachable, probing Cloud Tunnel:', fallbackUrl);
         originalRequest.baseURL = fallbackUrl;
         originalRequest.headers['bypass-tunnel-reminder'] = 'true';
         try {
-          return await axios(originalRequest);
+          const retryResponse = await axios(originalRequest);
+          setApiBaseUrl(fallbackUrl);
+          return retryResponse;
         } catch (retryError) {
-          return Promise.reject(retryError);
+          return Promise.reject(error);
         }
       }
     }
 
-    // Failover Case 2: Cloud Tunnel returned 503 / 502 / 504 / network error -> fallback to LAN IP
+    // Failover Case 2: Cloud Tunnel returned 503 / 502 / 504 / network error -> fallback to detected LAN IP
     if (
       originalRequest &&
       !originalRequest._retry &&
@@ -284,12 +340,13 @@ api.interceptors.response.use(
 
       if (isCloudTunnel) {
         originalRequest._retry = true;
-        const lanUrl = `http://192.168.29.14:5000/api/v1`;
-        console.log('[API Auto-Failover] Cloud tunnel error (503/offline), falling back to LAN:', lanUrl);
-        setApiBaseUrl(lanUrl);
+        const lanUrl = `http://${getAutoDetectedHost()}:5000/api/v1`;
+        console.log('[API Auto-Failover] Cloud tunnel error, falling back to LAN:', lanUrl);
         originalRequest.baseURL = lanUrl;
         try {
-          return await axios(originalRequest);
+          const retryResponse = await axios(originalRequest);
+          setApiBaseUrl(lanUrl);
+          return retryResponse;
         } catch (retryError) {
           return Promise.reject(retryError);
         }
@@ -306,6 +363,49 @@ api.interceptors.response.use(
 
 // Trigger initial async resolution
 autoResolveWorkingServerUrl().catch(() => {});
+
+export interface UploadDocumentResponse {
+  success: boolean;
+  message?: string;
+  document?: {
+    docId: string;
+    originalName: string;
+    mimeType: string;
+    size: number;
+    documentType: string;
+    url?: string;
+  };
+}
+
+export const uploadDocument = async (
+  uri: string,
+  fileName: string,
+  mimeType: string,
+  documentType: string,
+  onProgress?: (progress: number) => void
+): Promise<UploadDocumentResponse> => {
+  const formData = new FormData();
+  formData.append('document', {
+    uri,
+    name: fileName,
+    type: mimeType,
+  } as any);
+  formData.append('documentType', documentType);
+
+  const res = await api.post<UploadDocumentResponse>('/documents/upload', formData, {
+    headers: {
+      'Content-Type': 'multipart/form-data',
+    },
+    onUploadProgress: (progressEvent) => {
+      if (onProgress && progressEvent.total) {
+        const percent = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+        onProgress(percent);
+      }
+    },
+  });
+
+  return res.data;
+};
 
 export default api;
 

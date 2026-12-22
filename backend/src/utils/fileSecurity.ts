@@ -84,12 +84,26 @@ export const validateFileMagicBytes = (filePath: string): MagicByteValidationRes
       headerBuffer[7] === 0x0a
     ) {
       detectedMimeType = 'image/png';
+    }
+    // Check WEBP Signature: RIFF....WEBP (52 49 46 46 ... 57 45 42 50)
+    else if (
+      bytesRead >= 12 &&
+      headerBuffer[0] === 0x52 &&
+      headerBuffer[1] === 0x49 &&
+      headerBuffer[2] === 0x46 &&
+      headerBuffer[3] === 0x46 &&
+      headerBuffer[8] === 0x57 &&
+      headerBuffer[9] === 0x45 &&
+      headerBuffer[10] === 0x42 &&
+      headerBuffer[11] === 0x50
+    ) {
+      detectedMimeType = 'image/webp';
     } else {
       fs.closeSync(fd);
       fd = null;
       return {
         isValid: false,
-        error: 'File content signature verification failed: True file content does not match allowed types (PDF, JPEG, PNG).',
+        error: 'File content signature verification failed: True file content does not match allowed types (PDF, JPEG, PNG, WEBP).',
       };
     }
 

@@ -19,7 +19,10 @@ import { AuthRequest } from '../middlewares/auth';
 import { hashPassword, verifyPassword } from '../utils/passwordSecurity';
 import { getNextCarePulseId } from '../utils/carePulseIdGenerator';
 import AuthOtp from '../models/AuthOtp';
-import { sendPhoneLoginOtp, sendPhoneRegistrationOtp } from '../services/smsService';
+import DiagnosticEmployee from '../models/DiagnosticEmployee';
+import { sendPhoneLoginOtp, sendPhoneRegistrationOtp, sendPhoneChangeOtp as sendPhoneChangeOtpSms } from '../services/smsService';
+import { resolveProviderPhotoUrl, resolveLabOwnerPhotoUrl } from '../utils/photoUtils';
+import { recordInitialPolicyAcceptance } from './policyController';
 
 // Helpers
 export const cleanPhoneNumber = (raw: string): string => {
@@ -46,7 +49,7 @@ const MAX_OTP_ATTEMPTS = 5;
 
 const checkResendCooldown = async (
   identifier: string,
-  purpose: 'PHONE_LOGIN' | 'PHONE_REGISTRATION' | 'EMAIL_REGISTRATION'
+  purpose: 'PHONE_LOGIN' | 'PHONE_REGISTRATION' | 'EMAIL_REGISTRATION' | 'PHONE_CHANGE'
 ): Promise<{ allowed: boolean; waitSeconds?: number }> => {
   const existing = await AuthOtp.findOne({ identifier, purpose });
   if (existing && existing.lastSentAt) {
@@ -74,19 +77,52 @@ const completeLoginSuccess = async (targetUser: any, res: Response) => {
   if (targetUser.role === UserRole.CUSTOMER) {
     profileData = await CustomerProfile.findOne({ userId: targetUser._id });
   } else if (targetUser.role === UserRole.PROVIDER) {
-    profileData = await ProviderProfile.findOne({ userId: targetUser._id }).populate('category');
+    profileData = await ProviderProfile.findOne({ userId: targetUser._id })
+      .populate('category')
+      .populate('servicesOffered')
+      .populate('selfieDocId');
   } else if (targetUser.role === UserRole.CLINIC) {
-    profileData = await ClinicProfile.findOne({ userId: targetUser._id });
+    profileData = await ClinicProfile.findOne({ userId: targetUser._id }).populate('servicesOffered');
   } else if (targetUser.role === UserRole.LAB) {
-    profileData = await LabProfile.findOne({ userId: targetUser._id });
+    profileData = await LabProfile.findOne({ userId: targetUser._id }).populate('testsOffered');
+  } else if (targetUser.role === UserRole.LAB_EMPLOYEE) {
+    try {
+      const DiagnosticEmployee = (await import('../models/DiagnosticEmployee')).default;
+      const empDoc = await DiagnosticEmployee.findOne({ userId: targetUser._id }).populate('labId', 'labName ownerFullName city');
+      if (empDoc) {
+        if (!targetUser.isPhoneVerified) {
+          targetUser.isPhoneVerified = true;
+          await targetUser.save().catch(() => {});
+        }
+        if (empDoc.lifecycleStage === 'PHONE_VERIFICATION_PENDING' || empDoc.lifecycleStage === 'CREATED') {
+          empDoc.lifecycleStage = empDoc.idProofDocId || empDoc.dmltCertDocId || empDoc.qualificationDocId ? 'UNDER_REVIEW' : 'DOCUMENTS_PENDING';
+          await empDoc.save().catch(() => {});
+        }
+        profileData = empDoc;
+      } else {
+        profileData = {};
+      }
+    } catch (_) {
+      profileData = {};
+    }
   }
 
   if (!targetUser.carePulseId) {
-    targetUser.carePulseId = await getNextCarePulseId(targetUser.role);
+    targetUser.carePulseId =
+      targetUser.role === UserRole.LAB_EMPLOYEE && profileData?.employeeId
+        ? profileData.employeeId
+        : await getNextCarePulseId(targetUser.role);
     await targetUser.save();
   }
 
-  const token = generateToken(targetUser._id.toString(), targetUser.role, targetUser.email);
+  const token = generateToken(targetUser._id.toString(), targetUser.role, targetUser.email, targetUser.tokenVersion || 0);
+
+  const resolvedUserPhoto =
+    targetUser.role === UserRole.LAB
+      ? resolveLabOwnerPhotoUrl(profileData)
+      : targetUser.role === UserRole.PROVIDER || targetUser.role === UserRole.LAB_EMPLOYEE
+      ? resolveProviderPhotoUrl(profileData)
+      : profileData?.photo || null;
 
   return res.json({
     success: true,
@@ -95,12 +131,26 @@ const completeLoginSuccess = async (targetUser: any, res: Response) => {
     user: {
       id: targetUser._id,
       carePulseId: targetUser.carePulseId,
+      employeeId: targetUser.role === UserRole.LAB_EMPLOYEE ? profileData?.employeeId : undefined,
+      labName: targetUser.role === UserRole.LAB_EMPLOYEE ? (profileData?.labId as any)?.labName : undefined,
       email: targetUser.email,
       phone: targetUser.phone,
       role: targetUser.role,
-      fullName: profileData?.fullName || profileData?.clinicName || profileData?.labName || 'Vitlojas User',
-      photo: profileData?.photo || null,
-      verificationStatus: targetUser.verificationStatus,
+      fullName: profileData?.ownerFullName || profileData?.fullName || profileData?.name || profileData?.clinicName || profileData?.labName || 'Vitlojas User',
+      photo: resolvedUserPhoto,
+      verificationStatus:
+        targetUser.role === UserRole.LAB_EMPLOYEE
+          ? profileData?.verificationStatus || targetUser.verificationStatus
+          : targetUser.verificationStatus,
+      rejectionReason: targetUser.rejectionReason,
+      isAvailable: targetUser.role === UserRole.PROVIDER ? Boolean(profileData?.isAvailable) : undefined,
+      availabilityStatus:
+        targetUser.role === UserRole.PROVIDER
+          ? profileData?.availabilityStatus || (profileData?.isAvailable ? 'available' : 'offline')
+          : undefined,
+      createdAt: targetUser.createdAt,
+      preferences: targetUser.preferences,
+      profile: profileData || null,
       isPhoneVerified: true,
       isEmailVerified: targetUser.isEmailVerified,
     },
@@ -145,7 +195,7 @@ const checkVerificationStatus = async (
 
 export const sendLoginOtp = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { phone } = req.body;
+    const { phone, expectedRole } = req.body;
     if (req.body.email || (phone && String(phone).includes('@'))) {
       return res.status(400).json({
         success: false,
@@ -161,11 +211,40 @@ export const sendLoginOtp = async (req: Request, res: Response, next: NextFuncti
       });
     }
 
-    const user = await User.findOne({ phone: cPhone, isActive: true });
+    const normalizedExpected = expectedRole ? String(expectedRole).toUpperCase().trim() : '';
+    const query: any = { phone: cPhone };
+    if (normalizedExpected && Object.values(UserRole).includes(normalizedExpected as UserRole)) {
+      query.role = normalizedExpected;
+    }
+
+    let user = await User.findOne({ ...query, isActive: true });
     if (!user) {
+      // Check if an inactive or different-role account exists so we give clear, helpful feedback
+      const inactiveMatch = await User.findOne(query);
+      if (inactiveMatch && !inactiveMatch.isActive) {
+        return res.status(403).json({
+          success: false,
+          message:
+            inactiveMatch.role === UserRole.LAB_EMPLOYEE
+              ? 'Your Lab Employee account is currently inactive or suspended. Please contact your Lab Owner or Vitlojas Admin.'
+              : 'Your account is currently deactivated. Please contact Vitlojas Support.',
+        });
+      }
+      if (normalizedExpected) {
+        const anyRoleMatch = await User.findOne({ phone: cPhone, isActive: true });
+        if (anyRoleMatch) {
+          return res.status(400).json({
+            success: false,
+            message: `This mobile number is registered as ${anyRoleMatch.role.replace('_', ' ')}, not ${normalizedExpected.replace('_', ' ')}. Please select the matching account type.`,
+          });
+        }
+      }
       return res.status(404).json({
         success: false,
-        message: 'This mobile number is not registered on Vitlojas. Please register first.',
+        message:
+          normalizedExpected === UserRole.LAB_EMPLOYEE
+            ? 'No Lab Employee account is registered with this mobile number. Ask your Lab Owner to add you in Phlebotomist Fleet first.'
+            : 'This mobile number is not registered on Vitlojas. Please register first.',
       });
     }
 
@@ -214,7 +293,7 @@ export const sendLoginOtp = async (req: Request, res: Response, next: NextFuncti
 
 export const verifyLoginOtp = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { phone, otp, accountId, accountSelectionToken } = req.body;
+    const { phone, otp, accountId, accountSelectionToken, expectedRole } = req.body;
     if (req.body.email || (phone && String(phone).includes('@'))) {
       return res.status(400).json({
         success: false,
@@ -230,11 +309,17 @@ export const verifyLoginOtp = async (req: Request, res: Response, next: NextFunc
       });
     }
 
-    const matchingUsers = await User.find({ phone: cPhone, isActive: true });
+    const normalizedExpected = expectedRole ? String(expectedRole).toUpperCase().trim() : '';
+    const matchFilter: any = { phone: cPhone, isActive: true };
+    if (normalizedExpected && Object.values(UserRole).includes(normalizedExpected as UserRole)) {
+      matchFilter.role = normalizedExpected;
+    }
+
+    const matchingUsers = await User.find(matchFilter);
     if (matchingUsers.length === 0) {
       return res.status(404).json({
         success: false,
-        message: 'No active account found for this mobile number.',
+        message: 'No active account found for this mobile number and selected account type.',
       });
     }
 
@@ -526,8 +611,8 @@ export const verifyRegisterEmailOtp = async (req: Request, res: Response) => {
   });
 };
 
-const generateToken = (userId: string, role: UserRole, email: string) => {
-  return jwt.sign({ id: userId, role, email }, env.JWT_SECRET, {
+const generateToken = (userId: string, role: UserRole, email: string, tokenVersion: number = 0) => {
+  return jwt.sign({ id: userId, role, email, tokenVersion }, env.JWT_SECRET, {
     expiresIn: '1d' as any,
   });
 };
@@ -622,7 +707,9 @@ export const registerCustomer = async (req: Request, res: Response, next: NextFu
       addresses: [],
     });
 
-    const token = generateToken(user._id.toString(), user.role, user.email);
+    await recordInitialPolicyAcceptance(user._id, user.role);
+
+    const token = generateToken(user._id.toString(), user.role, user.email, user.tokenVersion || 0);
 
     return res.status(201).json({
       success: true,
@@ -880,7 +967,9 @@ export const registerProvider = async (req: Request, res: Response, next: NextFu
       );
     }
 
-    const token = generateToken(user._id.toString(), user.role, user.email);
+    await recordInitialPolicyAcceptance(user._id, user.role);
+
+    const token = generateToken(user._id.toString(), user.role, user.email, user.tokenVersion || 0);
 
     return res.status(201).json({
       success: true,
@@ -1001,7 +1090,7 @@ export const registerClinic = async (req: Request, res: Response, next: NextFunc
       homeVisitAvailable,
     });
 
-    const token = generateToken(user._id.toString(), user.role, user.email);
+    const token = generateToken(user._id.toString(), user.role, user.email, user.tokenVersion || 0);
 
     return res.status(201).json({
       success: true,
@@ -1029,23 +1118,39 @@ export const registerLab = async (req: Request, res: Response, next: NextFunctio
       password,
       labName,
       diagnosticCenterName,
+      businessType,
       contactPerson,
       fullName,
       phone,
       labCertNumber,
       labCertDocId,
+      labLicenseNumber,
+      labLicenseDocId,
       addressLine1,
+      addressLine2,
+      landmark,
       labAddress,
       city,
       district,
       state,
       pincode,
+      latitude,
+      longitude,
       ownerFullName,
+      ownerDob,
+      ownerPhoto,
+      ownerPhotoDocId,
+      profilePhotoDocId,
       ownerAadhaarDocId,
       ownerPanDocId,
       dmltQualification,
       dmltCertNumber,
       dmltCertDocId,
+      ownershipProofDocId,
+      addressProofDocId,
+      gstNumber,
+      gstCertDocId,
+      otherDocIds,
       description,
       homeSampleCollectionAvailable,
       labVisitAvailable,
@@ -1143,37 +1248,67 @@ export const registerLab = async (req: Request, res: Response, next: NextFunctio
       isGuest: false,
     });
 
+    const resolvedOwnerPhotoDocId = ownerPhotoDocId || profilePhotoDocId || undefined;
+    const resolvedOwnerPhotoUrl =
+      (ownerPhoto && String(ownerPhoto).trim()) ||
+      (resolvedOwnerPhotoDocId ? `/api/v1/documents/profile-photo/${String(resolvedOwnerPhotoDocId).trim()}` : undefined);
+
     const profile = await LabProfile.create({
       userId: user._id,
       labName: finalLabName,
+      businessType: businessType || 'Diagnostic Pathology Laboratory',
       contactPerson: finalContactPerson,
-      phone,
-      email,
+      phone: cPhone,
+      email: cEmail,
       labCertNumber,
       labCertDocId,
+      labLicenseNumber: labLicenseNumber || undefined,
+      labLicenseDocId: labLicenseDocId || undefined,
       addressLine1: finalAddress,
+      addressLine2: addressLine2 || undefined,
+      landmark: landmark || undefined,
       city: finalCity,
       district: finalDistrict,
       state: finalState,
       pincode: finalPincode,
+      latitude: latitude != null ? Number(latitude) : undefined,
+      longitude: longitude != null ? Number(longitude) : undefined,
       ownerFullName,
+      ownerDob: ownerDob || undefined,
+      ownerPhoto: resolvedOwnerPhotoUrl,
+      ownerPhotoDocId: resolvedOwnerPhotoDocId,
       ownerAadhaarDocId,
       ownerPanDocId,
       dmltQualification,
       dmltCertNumber,
       dmltCertDocId,
+      ownershipProofDocId: ownershipProofDocId || undefined,
+      addressProofDocId: addressProofDocId || undefined,
+      gstNumber: gstNumber || undefined,
+      gstCertDocId: gstCertDocId || undefined,
+      otherDocIds: Array.isArray(otherDocIds) ? otherDocIds.filter(Boolean) : [],
+      registrationProgress: 100,
+      currentRegistrationStep: 4,
+      completedSteps: ['personal', 'business', 'documents', 'submitted'],
+      registrationCompletedAt: new Date(),
       description,
       homeSampleCollectionAvailable: homeSampleCollectionAvailable ?? true,
       labVisitAvailable: labVisitAvailable ?? true,
       homeCollectionFee: homeCollectionFee ?? 150,
     });
 
-    // Associate any pre-uploaded temporary documents with this newly created user ID
+    // Associate any pre-uploaded temporary documents (including owner profile photo) with this newly created user ID
     const attachedDocIds = [
       labCertDocId,
+      labLicenseDocId,
       ownerAadhaarDocId,
       ownerPanDocId,
       dmltCertDocId,
+      resolvedOwnerPhotoDocId,
+      ownershipProofDocId,
+      addressProofDocId,
+      gstCertDocId,
+      ...(Array.isArray(otherDocIds) ? otherDocIds : []),
     ].filter(Boolean);
 
     if (attachedDocIds.length > 0) {
@@ -1183,7 +1318,9 @@ export const registerLab = async (req: Request, res: Response, next: NextFunctio
       );
     }
 
-    const token = generateToken(user._id.toString(), user.role, user.email);
+    await recordInitialPolicyAcceptance(user._id, user.role);
+
+    const token = generateToken(user._id.toString(), user.role, user.email, user.tokenVersion || 0);
 
     return res.status(201).json({
       success: true,
@@ -1195,7 +1332,9 @@ export const registerLab = async (req: Request, res: Response, next: NextFunctio
         email: user.email,
         phone: user.phone,
         role: user.role,
+        fullName: profile.ownerFullName || profile.labName,
         labName: profile.labName,
+        photo: resolveLabOwnerPhotoUrl(profile),
         verificationStatus: user.verificationStatus,
       },
     });
@@ -1335,20 +1474,44 @@ export const getMe = async (req: any, res: Response, next: NextFunction) => {
       profileData = await ClinicProfile.findOne({ userId: user._id }).populate('servicesOffered');
     } else if (user.role === UserRole.LAB) {
       profileData = await LabProfile.findOne({ userId: user._id }).populate('testsOffered');
+    } else if (user.role === UserRole.LAB_EMPLOYEE) {
+      try {
+        const DiagnosticEmployee = (await import('../models/DiagnosticEmployee')).default;
+        profileData = await DiagnosticEmployee.findOne({ userId: user._id }).populate('labId', 'labName ownerFullName city');
+      } catch (_) {
+        profileData = {};
+      }
     }
+
+    const resolvedMePhoto =
+      user.role === UserRole.LAB
+        ? resolveLabOwnerPhotoUrl(profileData)
+        : user.role === UserRole.PROVIDER || user.role === UserRole.LAB_EMPLOYEE
+        ? resolveProviderPhotoUrl(profileData)
+        : profileData?.photo || null;
 
     return res.json({
       success: true,
       user: {
         id: user._id,
         carePulseId: user.carePulseId,
+        employeeId: user.role === UserRole.LAB_EMPLOYEE ? profileData?.employeeId : undefined,
+        labName: user.role === UserRole.LAB_EMPLOYEE ? (profileData?.labId as any)?.labName : undefined,
         email: user.email,
         phone: user.phone,
         role: user.role,
-        fullName: profileData?.fullName || '',
-        photo: profileData?.photo || null,
-        verificationStatus: user.verificationStatus,
+        fullName: profileData?.ownerFullName || profileData?.fullName || profileData?.name || profileData?.clinicName || profileData?.labName || '',
+        photo: resolvedMePhoto,
+        verificationStatus:
+          user.role === UserRole.LAB_EMPLOYEE
+            ? profileData?.verificationStatus || user.verificationStatus
+            : user.verificationStatus,
         rejectionReason: user.rejectionReason,
+        isAvailable: user.role === UserRole.PROVIDER ? Boolean(profileData?.isAvailable) : undefined,
+        availabilityStatus:
+          user.role === UserRole.PROVIDER
+            ? profileData?.availabilityStatus || (profileData?.isAvailable ? 'available' : 'offline')
+            : undefined,
         createdAt: user.createdAt,
         preferences: user.preferences,
         profile: profileData,
@@ -1827,6 +1990,264 @@ export const deactivateAccount = async (req: AuthRequest, res: Response, next: N
     return res.json({
       success: true,
       message: 'Your account has been deactivated successfully.',
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Change Mobile Number - Send OTP to New Phone
+ * Requires Bearer Token Authentication.
+ */
+export const sendPhoneChangeOtp = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user?.id;
+    if (!userId) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+
+    const { newPhone } = req.body;
+    if (!newPhone) {
+      return res.status(400).json({ success: false, message: 'New mobile number is required.' });
+    }
+
+    const cPhone = cleanPhoneNumber(newPhone);
+    if (!cPhone || cPhone.length !== 10) {
+      return res.status(400).json({ success: false, message: 'Please provide a valid 10-digit Indian mobile number.' });
+    }
+
+    const currentUser = await User.findById(userId);
+    if (!currentUser || !currentUser.isActive) {
+      return res.status(404).json({ success: false, message: 'User account not found or deactivated.' });
+    }
+
+    if (currentUser.phone === cPhone) {
+      return res.status(400).json({ success: false, message: 'New mobile number cannot be the same as your current registered number.' });
+    }
+
+    // Check if new phone is already registered and verified by another user
+    const existingWithPhone = await User.findOne({
+      phone: cPhone,
+      isPhoneVerified: true,
+      _id: { $ne: currentUser._id },
+    });
+    if (existingWithPhone) {
+      return res.status(409).json({ success: false, message: 'This mobile number is already registered with another account.' });
+    }
+
+    // Cooldown check
+    const cooldown = await checkResendCooldown(cPhone, 'PHONE_CHANGE');
+    if (!cooldown.allowed) {
+      return res.status(429).json({
+        success: false,
+        message: `Please wait ${cooldown.waitSeconds} seconds before requesting a new OTP.`,
+        retryAfter: cooldown.waitSeconds,
+      });
+    }
+
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const otpHash = await hashPassword(otp);
+
+    await AuthOtp.deleteMany({ identifier: cPhone, purpose: 'PHONE_CHANGE' });
+    await AuthOtp.create({
+      identifier: cPhone,
+      otpHash,
+      purpose: 'PHONE_CHANGE',
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000), // 10 mins
+      attempts: 0,
+      lastSentAt: new Date(),
+    });
+
+    await sendPhoneChangeOtpSms(cPhone, otp);
+
+    return res.json({
+      success: true,
+      message: `Verification OTP sent successfully via SMS to +91 ${cPhone}. Valid for 10 minutes.`,
+      devOtp: process.env.NODE_ENV !== 'production' ? otp : undefined,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Change Mobile Number - Verify OTP & Update Phone
+ * Updates User record and role-specific profile phone.
+ */
+export const verifyPhoneChangeOtp = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user?.id;
+    if (!userId) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+
+    const { newPhone, otp } = req.body;
+    if (!newPhone || !otp) {
+      return res.status(400).json({ success: false, message: 'Both new mobile number and OTP are required.' });
+    }
+
+    const cPhone = cleanPhoneNumber(newPhone);
+    if (!cPhone || cPhone.length !== 10) {
+      return res.status(400).json({ success: false, message: 'Invalid 10-digit mobile number.' });
+    }
+
+    const currentUser = await User.findById(userId);
+    if (!currentUser || !currentUser.isActive) {
+      return res.status(404).json({ success: false, message: 'User account not found or deactivated.' });
+    }
+
+    // Uniqueness double check
+    const existingWithPhone = await User.findOne({
+      phone: cPhone,
+      isPhoneVerified: true,
+      _id: { $ne: currentUser._id },
+    });
+    if (existingWithPhone) {
+      return res.status(409).json({ success: false, message: 'This mobile number is already registered with another account.' });
+    }
+
+    const otpRecord = await AuthOtp.findOne({ identifier: cPhone, purpose: 'PHONE_CHANGE' });
+    if (!otpRecord) {
+      return res.status(400).json({
+        success: false,
+        message: 'Phone change OTP expired or not found. Please request a new OTP.',
+      });
+    }
+
+    if (otpRecord.expiresAt && otpRecord.expiresAt < new Date()) {
+      await AuthOtp.deleteOne({ _id: otpRecord._id });
+      return res.status(400).json({
+        success: false,
+        message: 'Phone change OTP has expired. Please request a new OTP.',
+      });
+    }
+
+    if (otpRecord.attempts >= MAX_OTP_ATTEMPTS) {
+      await AuthOtp.deleteOne({ _id: otpRecord._id });
+      return res.status(429).json({
+        success: false,
+        message: 'Maximum verification attempts exceeded. This OTP has been invalidated. Please request a new OTP.',
+      });
+    }
+
+    const { isValid } = await verifyPassword(String(otp).trim(), otpRecord.otpHash);
+    if (!isValid) {
+      otpRecord.attempts += 1;
+      const remainingAttempts = MAX_OTP_ATTEMPTS - otpRecord.attempts;
+      if (remainingAttempts <= 0) {
+        await AuthOtp.deleteOne({ _id: otpRecord._id });
+        return res.status(429).json({
+          success: false,
+          message: 'Maximum verification attempts exceeded. Please request a new OTP.',
+        });
+      }
+      await otpRecord.save();
+      return res.status(400).json({
+        success: false,
+        message: `Invalid phone OTP. ${remainingAttempts} attempt${remainingAttempts === 1 ? '' : 's'} remaining.`,
+        remainingAttempts,
+      });
+    }
+
+    // OTP verified successfully - cleanup record
+    await AuthOtp.deleteOne({ _id: otpRecord._id });
+
+    // Update User
+    currentUser.phone = cPhone;
+    currentUser.isPhoneVerified = true;
+    await currentUser.save();
+
+    // Sync corresponding profile record
+    if (currentUser.role === UserRole.CUSTOMER) {
+      await CustomerProfile.findOneAndUpdate({ userId: currentUser._id }, { phone: cPhone });
+    } else if (currentUser.role === UserRole.PROVIDER) {
+      await ProviderProfile.findOneAndUpdate({ userId: currentUser._id }, { phone: cPhone });
+    } else if (currentUser.role === UserRole.LAB) {
+      await LabProfile.findOneAndUpdate({ userId: currentUser._id }, { phone: cPhone, contactNumber: cPhone });
+    } else if (currentUser.role === UserRole.LAB_EMPLOYEE) {
+      await DiagnosticEmployee.findOneAndUpdate({ userId: currentUser._id }, { phone: cPhone });
+    }
+
+    return res.json({
+      success: true,
+      message: 'Registered mobile number updated successfully.',
+      phone: cPhone,
+      user: {
+        id: currentUser._id,
+        email: currentUser.email,
+        phone: currentUser.phone,
+        role: currentUser.role,
+        isPhoneVerified: currentUser.isPhoneVerified,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Get Active Sessions for current authenticated user
+ */
+export const getActiveSessions = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user?.id;
+    if (!userId) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+
+    const user = await User.findById(userId);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const userAgent = req.headers['user-agent'] || 'Unknown Browser / Device';
+    const isMobile = /mobile|iphone|android/i.test(userAgent);
+    const ip = req.ip || req.socket.remoteAddress || '127.0.0.1';
+
+    return res.json({
+      success: true,
+      currentSession: {
+        deviceType: isMobile ? 'Mobile Device' : 'Desktop Browser',
+        client: userAgent.substring(0, 100),
+        ip,
+        isCurrent: true,
+        lastActive: new Date(),
+        status: 'Active Now',
+      },
+      tokenVersion: user.tokenVersion || 0,
+      lastLogoutAllAt: user.lastLogoutAllAt || null,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Logout From All Devices
+ * Increments user.tokenVersion so all previously issued JWTs fail verification.
+ */
+export const logoutAllDevices = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user?.id;
+    if (!userId) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+
+    const user = await User.findById(userId);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
+    user.lastLogoutAllAt = new Date();
+    await user.save();
+
+    return res.json({
+      success: true,
+      message: 'You have been successfully logged out from all devices and sessions.',
+      tokenVersion: user.tokenVersion,
+      loggedOutAt: user.lastLogoutAllAt,
     });
   } catch (error) {
     next(error);

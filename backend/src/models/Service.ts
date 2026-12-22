@@ -22,6 +22,8 @@ export interface IService extends Document {
   originalPrice?: number;
   discountPercent?: number;
   testCategory?: string;
+  visitChargeType?: 'FREE' | 'PAID';
+  visitChargeAmount?: number;
   isActive: boolean;
   // Financial & Commission Management Fields
   commissionType?: 'PERCENTAGE' | 'FIXED' | 'MANUAL_COMMISSION' | 'MANUAL_PROVIDER' | 'INDEPENDENT';
@@ -59,6 +61,8 @@ const ServiceSchema: Schema = new Schema(
     originalPrice: { type: Number },
     discountPercent: { type: Number, default: 0 },
     testCategory: { type: String },
+    visitChargeType: { type: String, enum: ['FREE', 'PAID'], default: 'FREE' },
+    visitChargeAmount: { type: Number, default: 0 },
     durationMinutes: { type: Number, default: 45 },
     serviceModesSupported: [
       {

@@ -11,6 +11,7 @@ import {
   Modal,
   Image,
   TextInput,
+  Linking,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Colors } from '../../theme/colors';
@@ -41,6 +42,8 @@ export const BookingDetailScreen: React.FC<{ route: any; navigation: any }> = ({
   const [refreshing, setRefreshing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelModalVisible, setCancelModalVisible] = useState(false);
+  const [cancelPreview, setCancelPreview] = useState<any>(null);
+  const [cancelPreviewLoading, setCancelPreviewLoading] = useState(false);
   const [previousModalVisible, setPreviousModalVisible] = useState(false);
   const [showProviderProfileModal, setShowProviderProfileModal] = useState(false);
   const [selectedReason, setSelectedReason] = useState<string>('Changed my plans');
@@ -54,6 +57,7 @@ export const BookingDetailScreen: React.FC<{ route: any; navigation: any }> = ({
   const [reviewComment, setReviewComment] = useState<string>('');
   const [submittingReview, setSubmittingReview] = useState(false);
   const [submittedReview, setSubmittedReview] = useState<any | null>(null);
+  const [labReports, setLabReports] = useState<any[]>([]);
 
   const liveTracking = useLiveLocationTracking({
     bookingId,
@@ -81,6 +85,16 @@ export const BookingDetailScreen: React.FC<{ route: any; navigation: any }> = ({
           } catch (e) {
             // silent fallback
           }
+        }
+
+        // Check if digital lab reports exist for this booking
+        try {
+          const repRes = await api.get(`/reports/booking/${bookingId}`);
+          if (repRes.data?.success && repRes.data.reports) {
+            setLabReports(repRes.data.reports);
+          }
+        } catch (e) {
+          // silent fallback
         }
       }
     } catch (e) {
@@ -213,10 +227,21 @@ export const BookingDetailScreen: React.FC<{ route: any; navigation: any }> = ({
     );
   };
 
-  const handleOpenCancelModal = () => {
+  const handleOpenCancelModal = async () => {
     setSelectedReason('Changed my plans');
     setOtherReasonText('');
     setCancelModalVisible(true);
+    setCancelPreviewLoading(true);
+    try {
+      const res = await api.get(`/policies/booking/${bookingId}/cancellation-preview`);
+      if (res.data?.success) {
+        setCancelPreview(res.data);
+      }
+    } catch (_) {
+      setCancelPreview(null);
+    } finally {
+      setCancelPreviewLoading(false);
+    }
   };
 
   const handleConfirmCancellation = async () => {
@@ -496,6 +521,7 @@ export const BookingDetailScreen: React.FC<{ route: any; navigation: any }> = ({
             (typeof booking.providerId === 'object' ? (booking.providerId as any)?.carePulseId : undefined)
           }
           contactPhoto={
+            booking.providerPhotoSnapshot ||
             liveTracking.contact?.photo ||
             (typeof booking.providerId === 'object' ? (booking.providerId as any)?.photo : null)
           }
@@ -505,45 +531,261 @@ export const BookingDetailScreen: React.FC<{ route: any; navigation: any }> = ({
         />
       )}
 
-      {/* 6. Assigned Specialist Details when accepted */}
-      {['ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'PAYMENT_PENDING', 'PAID'].includes(booking.status) && booking.providerId && (
-        <View style={styles.card}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <Text style={styles.sectionHeader}>Assigned Healthcare Specialist</Text>
-            <TouchableOpacity
-              onPress={() => setShowProviderProfileModal(true)}
-              style={styles.viewProfileTextBtn}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="eye-outline" size={14} color={Colors.primary} />
-              <Text style={styles.viewProfileTextLink}>View Profile</Text>
-            </TouchableOpacity>
-          </View>
-          <View style={styles.providerRow}>
-            <View style={styles.providerAvatarBox}>
-              {typeof booking.providerId === 'object' && (booking.providerId as any)?.photo ? (
-                <Image
-                  source={{ uri: getProviderPhotoUrl((booking.providerId as any).photo) }}
-                  style={styles.providerAvatarImg}
-                  resizeMode="cover"
-                />
-              ) : (
-                <Ionicons name="person" size={24} color={Colors.primary} />
-              )}
-            </View>
-            <View style={{ flex: 1, marginLeft: 12 }}>
-              <Text style={styles.providerNameText}>
-                {typeof booking.providerId === 'object' ? (booking.providerId as any)?.fullName : 'Verified Specialist'}
+      {/* 6. WHO IS COMING — Verified Assigned Healthcare Professional (Individual Provider, Team Member, or Lab Phlebotomist) */}
+      {(() => {
+        const ap = (booking as any).assignedProfessional;
+        const emp = (booking as any).assignedEmployeeDetails || (booking as any).assignedStaff;
+        const hasProvObj = typeof booking.providerId === 'object' && booking.providerId;
+        const prof = ap?.fullName
+          ? ap
+          : emp?.name
+          ? {
+              fullName: emp.name,
+              photo: emp.photo,
+              category: 'Phlebotomist',
+              qualification: emp.qualification || 'Certified Phlebotomist',
+              experienceYears: emp.experienceYears ?? 1,
+              specialization: emp.specialization || 'Home Blood Sample Collection',
+              isVerified: true,
+              rating: 4.8,
+              phone: emp.phone,
+            }
+          : hasProvObj
+          ? {
+              fullName: (booking.providerId as any)?.fullName || 'Verified Specialist',
+              photo: booking.providerPhotoSnapshot || (booking.providerId as any)?.photo,
+              category: (booking as any).providerProfile?.category?.name || 'Healthcare Specialist',
+              qualification: (booking.providerId as any)?.qualification || (booking as any).providerProfile?.qualification || 'Certified Specialist',
+              experienceYears: (booking.providerId as any)?.experienceYears ?? (booking as any).providerProfile?.experienceYears ?? 0,
+              isVerified: true,
+              rating: (booking.providerId as any)?.rating ?? (booking as any).providerProfile?.rating ?? 4.9,
+              phone: (booking.providerId as any)?.phone,
+            }
+          : null;
+
+        if (!prof || !['ASSIGNED', 'ON_THE_WAY', 'ACCEPTED', 'IN_PROGRESS', 'SAMPLE_COLLECTED', 'REPORTS_PENDING', 'COMPLETED', 'PAYMENT_PENDING', 'PAID'].includes(booking.status)) {
+          return null;
+        }
+
+        const photoSrc = getProviderPhotoUrl(prof.photo);
+        const qualExp = [
+          prof.qualification,
+          prof.experienceYears && prof.experienceYears > 0 ? `${prof.experienceYears} Years Experience` : null,
+        ]
+          .filter(Boolean)
+          .join(' | ');
+
+        return (
+          <View style={[styles.card, { borderColor: '#bfdbfe', borderWidth: 1.5, backgroundColor: '#f8fbff' }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <Text style={[styles.sectionHeader, { color: '#0c4a6e' }]}>
+                {prof.source === 'LAB_EMPLOYEE' ? 'YOUR SAMPLE COLLECTION PROFESSIONAL' : 'Assigned to Your Home Visit'}
               </Text>
-              <View style={styles.providerVerifiedBadge}>
-                <Ionicons name="shield-checkmark" size={12} color="#15803d" />
-                <Text style={styles.providerVerifiedText}>Verified Specialist ✓</Text>
-              </View>
-              {typeof booking.providerId === 'object' && (booking.providerId as any)?.phone ? (
-                <Text style={styles.providerPhoneText}>📞 {(booking.providerId as any).phone}</Text>
+              {booking.providerId ? (
+                <TouchableOpacity
+                  onPress={() => setShowProviderProfileModal(true)}
+                  style={styles.viewProfileTextBtn}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="eye-outline" size={14} color={Colors.primary} />
+                  <Text style={styles.viewProfileTextLink}>View Profile</Text>
+                </TouchableOpacity>
               ) : null}
             </View>
+            <View style={styles.providerRow}>
+              <View style={[styles.providerAvatarBox, { width: 64, height: 64, borderRadius: 32, borderWidth: 2, borderColor: '#0284c7' }]}>
+                {photoSrc ? (
+                  <Image source={{ uri: photoSrc }} style={[styles.providerAvatarImg, { width: 60, height: 60, borderRadius: 30 }]} resizeMode="cover" />
+                ) : (
+                  <Ionicons name="person" size={28} color={Colors.primary} />
+                )}
+              </View>
+              <View style={{ flex: 1, marginLeft: 12 }}>
+                <Text style={styles.providerNameText}>{prof.fullName}</Text>
+                <View style={styles.providerVerifiedBadge}>
+                  <Ionicons name="shield-checkmark" size={12} color="#15803d" />
+                  <Text style={styles.providerVerifiedText}>
+                    Verified {prof.category || 'Healthcare Professional'}
+                  </Text>
+                </View>
+                {qualExp ? (
+                  <Text style={{ fontSize: 12, color: '#475569', fontWeight: '600', marginTop: 3 }}>{qualExp}</Text>
+                ) : null}
+                {prof.labName ? (
+                  <Text style={{ fontSize: 12, color: '#0369a1', fontWeight: '700', marginTop: 2 }}>
+                    Laboratory: {prof.labName}
+                  </Text>
+                ) : null}
+                <Text style={{ fontSize: 12, color: '#a16207', fontWeight: '700', marginTop: 2 }}>
+                  ⭐ {Number(prof.rating || 4.9).toFixed(1)} Rating
+                </Text>
+                {booking.timeSlot?.startTime ? (
+                  <Text style={{ fontSize: 11, color: '#0369a1', fontWeight: '700', marginTop: 3 }}>
+                    Expected Arrival: {booking.bookingDate} • {booking.timeSlot.startTime}
+                  </Text>
+                ) : null}
+              </View>
+            </View>
           </View>
+        );
+      })()}
+
+      {/* Diagnostic Centre & Assigned Field Phlebotomist */}
+      {(booking.labId || booking.assignedStaff) && (
+        <View style={styles.card}>
+          <Text style={styles.sectionHeader}>Diagnostic Centre & Phlebotomist</Text>
+          
+          <View style={{ marginBottom: 12, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' }}>
+            <Text style={{ fontSize: 15, fontWeight: '700', color: Colors.text }}>
+              🏥 {typeof booking.labId === 'object' ? (booking.labId as any).labName : 'Certified Pathology Lab'}
+            </Text>
+            {typeof booking.labId === 'object' && (booking.labId as any).addressLine1 ? (
+              <Text style={{ fontSize: 12, color: Colors.textLight, marginTop: 2 }}>
+                📍 {(booking.labId as any).addressLine1}, {(booking.labId as any).city}
+              </Text>
+            ) : null}
+          </View>
+
+          {booking.assignedStaff ? (
+            <View style={styles.providerRow}>
+              <View style={styles.providerAvatarBox}>
+                {booking.assignedStaff.photo ? (
+                  <Image
+                    source={{ uri: booking.assignedStaff.photo }}
+                    style={styles.providerAvatarImg}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <Ionicons name="person" size={24} color={Colors.primary} />
+                )}
+              </View>
+              <View style={{ flex: 1, marginLeft: 12 }}>
+                <Text style={styles.providerNameText}>{booking.assignedStaff.name}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginVertical: 3 }}>
+                  <View style={{ backgroundColor: '#e0f2fe', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 }}>
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: '#0369a1' }}>
+                      Phlebotomist ({booking.assignedStaff.employeeId || 'EMP-COLL'})
+                    </Text>
+                  </View>
+                </View>
+                {booking.assignedStaff.phone ? (
+                  <Text style={styles.providerPhoneText}>📞 {booking.assignedStaff.phone}</Text>
+                ) : null}
+                <View style={{ marginTop: 4 }}>
+                  <Text style={{ fontSize: 12, fontWeight: '600', color: '#16a34a' }}>
+                    Status: {booking.status === 'ON_THE_WAY' ? '🚗 On The Way for Collection' : booking.status === 'SAMPLE_COLLECTED' ? '🩸 Sample Collected' : 'Assigned for Visit'}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          ) : (
+            <View style={{ backgroundColor: '#f8fafc', padding: 10, borderRadius: 8 }}>
+              <Text style={{ fontSize: 13, color: Colors.textLight }}>
+                ⏳ Certified phlebotomist assignment in progress by laboratory.
+              </Text>
+            </View>
+          )}
+        </View>
+      )}
+
+      {/* Multi-Test Cart Items List */}
+      {booking.items && booking.items.length > 0 && (
+        <View style={styles.card}>
+          <Text style={styles.sectionHeader}>Ordered Blood Tests ({booking.items.length})</Text>
+          {booking.items.map((item: any, idx: number) => (
+            <View
+              key={item.serviceId || idx}
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                paddingVertical: 10,
+                borderBottomWidth: idx < (booking.items?.length || 0) - 1 ? 1 : 0,
+                borderBottomColor: '#f1f5f9',
+              }}
+            >
+              <View style={{ flex: 1, paddingRight: 8 }}>
+                <Text style={{ fontSize: 14, fontWeight: '700', color: Colors.text }}>
+                  {item.name || item.serviceName || 'Blood Test'}
+                </Text>
+                <Text style={{ fontSize: 12, color: Colors.textLight, marginTop: 2 }}>
+                  ⏱️ {item.turnaroundHours || 24} hrs turnaround • Home Collection
+                </Text>
+              </View>
+              <Text style={{ fontSize: 14, fontWeight: '800', color: Colors.primary }}>
+                ₹{item.finalPrice || item.price}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
+
+      {/* Digital Pathology Reports */}
+      {labReports.length > 0 && (
+        <View style={styles.card}>
+          <Text style={styles.sectionHeader}>Digital Lab Reports ({labReports.length})</Text>
+          {labReports.map((rep: any) => (
+            <View
+              key={rep._id}
+              style={{
+                backgroundColor: '#f8fafc',
+                borderRadius: 10,
+                padding: 12,
+                marginBottom: 8,
+                borderWidth: 1,
+                borderColor: '#e2e8f0',
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <View style={{ flex: 1, paddingRight: 8 }}>
+                  <Text style={{ fontSize: 14, fontWeight: '700', color: Colors.text }}>
+                    {rep.title || 'Blood Test Pathology Report'}
+                  </Text>
+                  <Text style={{ fontSize: 11, color: Colors.textLight, marginTop: 2 }}>
+                    Uploaded {new Date(rep.createdAt).toLocaleDateString()} • v{rep.version || 1}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={{
+                    backgroundColor: Colors.primary,
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    borderRadius: 8,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                  }}
+                  onPress={async () => {
+                    const reportId = rep._id || rep.id;
+                    try {
+                      const res = await api.get(`/reports/${reportId}/signed-url`, {
+                        params: { inline: false },
+                      });
+                      const signedUrl = res.data?.signedUrl;
+                      if (!signedUrl) {
+                        Alert.alert('Download Failed', 'Secure report URL was not issued.');
+                        return;
+                      }
+                      const supported = await Linking.canOpenURL(signedUrl);
+                      if (supported) {
+                        await Linking.openURL(signedUrl);
+                      } else {
+                        Alert.alert('Download Link', `Open in browser:\n${signedUrl}`);
+                      }
+                    } catch (e: any) {
+                      Alert.alert(
+                        'Download Error',
+                        e?.response?.data?.message || 'Unable to authorize secure report download.'
+                      );
+                    }
+                  }}
+                >
+                  <Ionicons name="download-outline" size={14} color="#fff" />
+                  <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>Download</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ))}
         </View>
       )}
 
@@ -686,9 +928,34 @@ export const BookingDetailScreen: React.FC<{ route: any; navigation: any }> = ({
       <View style={styles.card}>
         <Text style={styles.sectionHeader}>Payment Summary</Text>
         <View style={styles.billingRow}>
-          <Text style={styles.billingLabel}>Base Price</Text>
+          <Text style={styles.billingLabel}>
+            {booking.items && booking.items.length > 0 ? 'Tests Subtotal' : 'Base Price'}
+          </Text>
           <Text style={styles.billingValue}>₹{basePrice}</Text>
         </View>
+        {(booking.pricing?.visitCharges !== undefined || (booking.pricing as any)?.homeCollectionFee !== undefined) && (
+          <View style={styles.billingRow}>
+            <Text style={styles.billingLabel}>Visiting / Collection Charge</Text>
+            <Text
+              style={[
+                styles.billingValue,
+                (booking.pricing?.visitCharges === 0 || (booking.pricing as any)?.visitChargeType === 'FREE')
+                  ? { color: '#16a34a', fontWeight: '800' }
+                  : null,
+              ]}
+            >
+              {booking.pricing?.visitCharges === 0 || (booking.pricing as any)?.visitChargeType === 'FREE'
+                ? 'FREE (₹0)'
+                : `₹${booking.pricing?.visitCharges || (booking.pricing as any)?.homeCollectionFee || 30}`}
+            </Text>
+          </View>
+        )}
+        {booking.pricing?.discountFee ? (
+          <View style={styles.billingRow}>
+            <Text style={[styles.billingLabel, { color: '#16a34a' }]}>Discount</Text>
+            <Text style={[styles.billingValue, { color: '#16a34a' }]}>-₹{booking.pricing.discountFee}</Text>
+          </View>
+        ) : null}
         <View style={[styles.billingRow, styles.billingTotalRow]}>
           <Text style={styles.billingTotalLabel}>Total Payable Amount</Text>
           <Text style={styles.billingTotalValue}>₹{totalPrice}</Text>
@@ -878,6 +1145,72 @@ export const BookingDetailScreen: React.FC<{ route: any; navigation: any }> = ({
                 <Ionicons name="close" size={22} color={Colors.textMuted} />
               </TouchableOpacity>
             </View>
+
+            {/* Cancellation Charges & Refund Preview Box */}
+            {cancelPreviewLoading ? (
+              <View style={{ paddingVertical: 14, alignItems: 'center' }}>
+                <ActivityIndicator size="small" color={Colors.primary} />
+                <Text style={{ fontSize: 12, color: Colors.textMuted, marginTop: 4 }}>Checking cancellation charges...</Text>
+              </View>
+            ) : cancelPreview ? (
+              <View
+                style={{
+                  backgroundColor: cancelPreview.canCancelNormally === false ? '#fffbeb' : '#f8fafc',
+                  borderWidth: 1,
+                  borderColor: cancelPreview.canCancelNormally === false ? '#fcd34d' : '#e2e8f0',
+                  borderRadius: 10,
+                  padding: 10,
+                  marginBottom: 12,
+                }}
+              >
+                {cancelPreview.canCancelNormally === false ? (
+                  <View>
+                    <Text style={{ fontSize: 12, color: '#92400e', lineHeight: 17, fontWeight: '600' }}>
+                      {cancelPreview.blockReason}
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => {
+                        setCancelModalVisible(false);
+                        navigation.navigate('ReportIssue', { reportType: 'PROVIDER_COMPLAINT' });
+                      }}
+                      style={{
+                        backgroundColor: '#ea580c',
+                        paddingVertical: 8,
+                        borderRadius: 8,
+                        alignItems: 'center',
+                        marginTop: 8,
+                      }}
+                    >
+                      <Text style={{ color: '#ffffff', fontSize: 12, fontWeight: '800' }}>
+                        Report Non-Arrival / Raise Complaint
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <View style={{ gap: 4 }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                      <Text style={{ fontSize: 11, color: Colors.textMuted }}>Cancellation Charge:</Text>
+                      <Text style={{ fontSize: 11, fontWeight: '800', color: cancelPreview.cancellationCharge === 0 ? '#15803d' : '#dc2626' }}>
+                        ₹{cancelPreview.cancellationCharge}{cancelPreview.beforeProviderAcceptance ? ' (Free)' : ''}
+                      </Text>
+                    </View>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                      <Text style={{ fontSize: 11, color: Colors.textMuted }}>Refund Eligibility:</Text>
+                      <Text style={{ fontSize: 11, fontWeight: '800', color: '#0f172a' }}>
+                        {cancelPreview.isPaidOnline
+                          ? cancelPreview.refundEligible
+                            ? `Eligible (₹${cancelPreview.refundAmount})`
+                            : 'No refund'
+                          : 'No advance paid (₹0 due)'}
+                      </Text>
+                    </View>
+                    <Text style={{ fontSize: 10, color: '#64748b', marginTop: 2, borderTopWidth: 1, borderTopColor: '#e2e8f0', paddingTop: 4 }}>
+                      {cancelPreview.policyNotes}
+                    </Text>
+                  </View>
+                )}
+              </View>
+            ) : null}
 
             <Text style={styles.cancelReasonHeader}>Please select a reason for cancellation:</Text>
 

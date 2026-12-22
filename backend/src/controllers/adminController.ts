@@ -14,7 +14,12 @@ import Service from '../models/Service';
 import AuditLog from '../models/AuditLog';
 import Complaint from '../models/Complaint';
 import Review from '../models/Review';
+import ProviderTeamMember from '../models/ProviderTeamMember';
+import DiagnosticEmployee from '../models/DiagnosticEmployee';
+import Notification from '../models/Notification';
 import { UserRole, VerificationStatus, BookingStatus } from '../constants/enums';
+import { resolveLabOwnerPhotoUrl, resolveProviderPhotoUrl } from '../utils/photoUtils';
+import { buildLabDocumentsList } from './diagnosticOwnerController';
 
 // ----------------------------------------------------------------------
 // CUSTOMERS MANAGEMENT APIs
@@ -526,6 +531,13 @@ export const getAdminProviderById = async (req: Request, res: Response, next: Ne
         servicesOffered: profile?.servicesOffered || [],
         workingHours: profile?.workingHours || [],
       },
+      teamMembers: (
+        await ProviderTeamMember.find({ providerUserId: user._id })
+          .populate('qualificationDocIds', 'originalName mimeType status uploadedAt rejectionReason')
+          .populate('idProofDocId', 'originalName mimeType status uploadedAt rejectionReason')
+          .sort({ createdAt: -1 })
+          .lean()
+      ).map((m: any) => ({ ...m, photo: resolveProviderPhotoUrl(m) || m.photo })),
       bookings,
       settlements,
       earningsSummary,
@@ -623,6 +635,7 @@ export const getAdminLabs = async (req: Request, res: Response, next: NextFuncti
         return {
           _id: u._id,
           userId: u._id,
+          carePulseId: u.carePulseId,
           email: u.email,
           phone: u.phone,
           role: u.role,
@@ -635,16 +648,22 @@ export const getAdminLabs = async (req: Request, res: Response, next: NextFuncti
           blockedBy: u.blockedBy || null,
           createdAt: u.createdAt,
           labName: profile?.labName || 'Diagnostic Lab Center',
+          businessType: profile?.businessType || 'Diagnostic Pathology Laboratory',
           contactPerson: profile?.contactPerson || 'Lab Director',
+          ownerPhoto: resolveLabOwnerPhotoUrl(profile),
           labCertNumber: profile?.labCertNumber,
           labCertDocId: profile?.labCertDocId,
           addressLine1: profile?.addressLine1 || '',
           addressLine2: profile?.addressLine2 || '',
+          landmark: profile?.landmark || '',
           city: profile?.city || '',
           district: profile?.district || '',
           state: profile?.state || '',
           pincode: profile?.pincode || '',
+          latitude: profile?.latitude,
+          longitude: profile?.longitude,
           ownerFullName: profile?.ownerFullName,
+          ownerDob: profile?.ownerDob,
           ownerAadhaarDocId: profile?.ownerAadhaarDocId,
           ownerPanDocId: profile?.ownerPanDocId,
           dmltQualification: profile?.dmltQualification,
@@ -709,14 +728,31 @@ export const getAdminLabById = async (req: Request, res: Response, next: NextFun
     const profile = await LabProfile.findOne({ userId: user._id })
       .populate('testsOffered')
       .populate('labCertDocId')
+      .populate('labLicenseDocId')
       .populate('ownerAadhaarDocId')
       .populate('ownerPanDocId')
       .populate('dmltCertDocId')
+      .populate('ownershipProofDocId')
+      .populate('addressProofDocId')
+      .populate('gstCertDocId')
       .lean();
 
-    const bookings = await Booking.find({ labId: user._id })
+    const { documents: allDocuments, resolvedOwnerPhoto } = await buildLabDocumentsList(profile, user._id);
+
+    const employees = profile
+      ? (
+          await DiagnosticEmployee.find({ labId: profile._id })
+            .populate('qualificationDocId', 'originalName mimeType status uploadedAt rejectionReason')
+            .populate('idProofDocId', 'originalName mimeType status uploadedAt rejectionReason')
+            .sort({ createdAt: -1 })
+            .lean()
+        ).map((e: any) => ({ ...e, photo: resolveProviderPhotoUrl(e) || e.photo }))
+      : [];
+
+    const bookings = await Booking.find({ $or: [{ labId: user._id }, ...(profile ? [{ labId: profile._id }] : [])] })
       .populate('serviceId', 'name basePrice durationMinutes')
       .populate('customerId', 'phone email')
+      .populate('assignedEmployeeId', 'fullName phone photo employeeId role qualification verificationStatus')
       .sort({ createdAt: -1 })
       .lean();
 
@@ -727,6 +763,7 @@ export const getAdminLabById = async (req: Request, res: Response, next: NextFun
       lab: {
         _id: user._id,
         userId: user._id,
+        carePulseId: user.carePulseId,
         email: user.email,
         phone: user.phone,
         role: user.role,
@@ -736,15 +773,27 @@ export const getAdminLabById = async (req: Request, res: Response, next: NextFun
         createdAt: user.createdAt,
         updatedAt: user.updatedAt,
         labName: profile?.labName || 'Diagnostic Lab Center',
+        businessType: profile?.businessType || 'Diagnostic Pathology Laboratory',
         contactPerson: profile?.contactPerson || 'Lab Director',
+        ownerPhoto: resolvedOwnerPhoto,
+        ownerDob: profile?.ownerDob || null,
         labCertNumber: profile?.labCertNumber,
         labCertDocId: profile?.labCertDocId,
+        labLicenseNumber: profile?.labLicenseNumber,
+        labLicenseDocId: profile?.labLicenseDocId,
+        gstNumber: profile?.gstNumber,
+        gstCertDocId: profile?.gstCertDocId,
+        ownershipProofDocId: profile?.ownershipProofDocId,
+        addressProofDocId: profile?.addressProofDocId,
         addressLine1: profile?.addressLine1 || '',
         addressLine2: profile?.addressLine2 || '',
+        landmark: profile?.landmark || '',
         city: profile?.city || '',
         district: profile?.district || '',
         state: profile?.state || '',
         pincode: profile?.pincode || '',
+        latitude: profile?.latitude,
+        longitude: profile?.longitude,
         ownerFullName: profile?.ownerFullName,
         ownerAadhaarDocId: profile?.ownerAadhaarDocId,
         ownerPanDocId: profile?.ownerPanDocId,
@@ -757,6 +806,8 @@ export const getAdminLabById = async (req: Request, res: Response, next: NextFun
         testsOffered: profile?.testsOffered || [],
         openingHours: profile?.openingHours || [],
       },
+      documents: allDocuments,
+      employees,
       bookings,
       settlements,
     });
@@ -1356,6 +1407,283 @@ export const toggleUserStatusByIdentifier = async (req: Request, res: Response, 
         isBlocked: user.isBlocked,
         blockedReason: user.blockedReason,
       },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ----------------------------------------------------------------------
+// ADMIN TEAM MEMBER & PHLEBOTOMIST VERIFICATION APIs
+// ----------------------------------------------------------------------
+
+export const verifyAdminTeamMember = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { id } = req.params;
+    const { status, rejectionReason } = req.body;
+
+    if (!['VERIFIED', 'REJECTED', 'PENDING_VERIFICATION'].includes(status)) {
+      return res.status(400).json({ success: false, message: 'Invalid verification status' });
+    }
+
+    const member = await ProviderTeamMember.findById(id);
+    if (!member) {
+      return res.status(404).json({ success: false, message: 'Team member not found' });
+    }
+
+    member.verificationStatus = status;
+    member.rejectionReason = status === 'REJECTED' ? (rejectionReason || 'Documents/photograph rejected by Admin') : undefined;
+    await member.save();
+
+    try {
+      await Notification.create({
+        userId: member.providerUserId,
+        type: 'VERIFICATION_UPDATE',
+        title: status === 'VERIFIED' ? 'Team Member Verified ✓' : 'Team Member Verification Rejected',
+        message:
+          status === 'VERIFIED'
+            ? `${member.fullName} has been verified by Vitlojas Admin and can now be assigned to patient bookings.`
+            : `${member.fullName} verification was rejected: ${member.rejectionReason}`,
+      });
+    } catch (_) {}
+
+    return res.json({
+      success: true,
+      message: `Team member ${member.fullName} marked as ${status}.`,
+      member,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const verifyAdminLabEmployee = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { id } = req.params;
+    const { status, rejectionReason } = req.body;
+
+    if (!['VERIFIED', 'REJECTED', 'PENDING_VERIFICATION'].includes(status)) {
+      return res.status(400).json({ success: false, message: 'Invalid verification status' });
+    }
+
+    const employee = await DiagnosticEmployee.findById(id);
+    if (!employee) {
+      return res.status(404).json({ success: false, message: 'Lab employee / phlebotomist not found' });
+    }
+
+    employee.verificationStatus = status;
+    employee.rejectionReason = status === 'REJECTED' ? (rejectionReason || 'Staff verification rejected by Admin') : undefined;
+    employee.lifecycleStage =
+      status === 'VERIFIED'
+        ? employee.isActive && !employee.isSuspended
+          ? 'ACTIVE'
+          : 'VERIFIED'
+        : status === 'REJECTED'
+        ? 'REJECTED'
+        : 'UNDER_REVIEW';
+    await employee.save();
+
+    // Sync underlying User verificationStatus
+    await User.findByIdAndUpdate(employee.userId, {
+      verificationStatus: status,
+      rejectionReason: employee.rejectionReason || null,
+    }).catch(() => {});
+
+    const lab = await LabProfile.findById(employee.labId).lean();
+    try {
+      const notifs: any[] = [];
+      if (lab?.userId) {
+        notifs.push({
+          userId: lab.userId,
+          type: 'VERIFICATION_UPDATE',
+          title: status === 'VERIFIED' ? 'Phlebotomist Verified ✓' : 'Phlebotomist Verification Rejected',
+          message:
+            status === 'VERIFIED'
+              ? `${employee.fullName} (${employee.employeeId}) has been verified and can now be assigned to blood sample bookings.`
+              : `${employee.fullName} (${employee.employeeId}) verification was rejected: ${employee.rejectionReason}`,
+        });
+      }
+      if (employee.userId) {
+        notifs.push({
+          userId: employee.userId,
+          type: 'DOCUMENT_VERIFICATION',
+          title: status === 'VERIFIED' ? 'Your Vitlojas Account Is Verified ✓' : 'Verification Update Required',
+          message:
+            status === 'VERIFIED'
+              ? `Congratulations ${employee.fullName}! Your credentials (${employee.employeeId}) are verified. You can now receive and accept blood sample collections.`
+              : `Your verification was rejected: ${employee.rejectionReason}. Please contact your Lab Owner to re-upload documents.`,
+        });
+      }
+      if (notifs.length > 0) await Notification.insertMany(notifs);
+    } catch (_) {}
+
+    return res.json({
+      success: true,
+      message: `Phlebotomist ${employee.fullName} (${employee.employeeId}) marked as ${status}.`,
+      employee,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getAdminLabEmployees = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const search = String(req.query.search || '').trim().toLowerCase();
+    const verificationStatus = String(req.query.verificationStatus || '').trim();
+    const labIdFilter = String(req.query.labId || '').trim();
+
+    const filter: any = {};
+    if (verificationStatus && verificationStatus !== 'ALL') {
+      filter.verificationStatus = verificationStatus;
+    }
+    if (labIdFilter && mongoose.Types.ObjectId.isValid(labIdFilter)) {
+      filter.labId = labIdFilter;
+    }
+
+    const employees = await DiagnosticEmployee.find(filter)
+      .populate('labId', 'labName ownerFullName contactPerson phone city')
+      .populate('userId', 'email phone isActive isBlocked isPhoneVerified createdAt')
+      .populate('dmltCertDocId', 'originalName mimeType status uploadedAt rejectionReason')
+      .populate('qualificationDocId', 'originalName mimeType status uploadedAt rejectionReason')
+      .populate('idProofDocId', 'originalName mimeType status uploadedAt rejectionReason')
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const empIds = employees.map((e) => e._id);
+    const bookingCounts = await Booking.aggregate([
+      { $match: { assignedEmployeeId: { $in: empIds } } },
+      {
+        $group: {
+          _id: '$assignedEmployeeId',
+          totalAssigned: { $sum: 1 },
+          completedCount: {
+            $sum: {
+              $cond: [
+                { $in: ['$status', [BookingStatus.SAMPLE_COLLECTED, BookingStatus.REPORTS_PENDING, BookingStatus.COMPLETED, BookingStatus.PAID]] },
+                1,
+                0,
+              ],
+            },
+          },
+        },
+      },
+    ]);
+    const countMap = new Map(bookingCounts.map((c) => [c._id.toString(), c]));
+
+    let result = employees.map((e: any) => {
+      const stats = countMap.get(e._id.toString()) || { totalAssigned: 0, completedCount: 0 };
+      return {
+        ...e,
+        photo: resolveProviderPhotoUrl(e) || e.photo,
+        labName: e.labId?.labName || 'Diagnostic Laboratory',
+        labOwnerName: e.labId?.ownerFullName || e.labId?.contactPerson || 'Lab Owner',
+        totalAssignedBookings: stats.totalAssigned,
+        completedCollections: stats.completedCount,
+      };
+    });
+
+    if (search) {
+      result = result.filter(
+        (e: any) =>
+          (e.fullName || '').toLowerCase().includes(search) ||
+          (e.employeeId || '').toLowerCase().includes(search) ||
+          (e.phone || '').toLowerCase().includes(search) ||
+          (e.labName || '').toLowerCase().includes(search)
+      );
+    }
+
+    return res.json({
+      success: true,
+      count: result.length,
+      employees: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getAdminLabEmployeeById = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { id } = req.params;
+    const employee = await DiagnosticEmployee.findById(id)
+      .populate('labId', 'labName ownerFullName contactPerson phone city state')
+      .populate('userId', 'email phone isActive isBlocked isPhoneVerified createdAt')
+      .populate('dmltCertDocId')
+      .populate('qualificationDocId')
+      .populate('idProofDocId')
+      .lean();
+
+    if (!employee) {
+      return res.status(404).json({ success: false, message: 'Lab employee not found' });
+    }
+
+    const bookings = await Booking.find({
+      $or: [
+        { assignedEmployeeId: employee._id },
+        { 'assignmentHistory.employeeId': employee._id },
+      ],
+    })
+      .sort({ createdAt: -1 })
+      .populate('serviceId', 'name')
+      .select('bookingNumber customerDetails bookingDate timeSlot status sampleCollectionStatus serviceAddress assignmentHistory createdAt')
+      .lean();
+
+    return res.json({
+      success: true,
+      employee: {
+        ...employee,
+        photo: resolveProviderPhotoUrl(employee) || employee.photo,
+      },
+      bookings,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const toggleAdminLabEmployeeStatus = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { id } = req.params;
+    const { isActive, isSuspended } = req.body;
+    const employee = await DiagnosticEmployee.findById(id);
+    if (!employee) {
+      return res.status(404).json({ success: false, message: 'Lab employee not found' });
+    }
+
+    if (isSuspended !== undefined) {
+      employee.isSuspended = Boolean(isSuspended);
+      employee.isActive = !employee.isSuspended;
+      employee.lifecycleStage = employee.isSuspended
+        ? 'SUSPENDED'
+        : employee.verificationStatus === 'VERIFIED'
+        ? 'ACTIVE'
+        : 'UNDER_REVIEW';
+    } else if (isActive !== undefined) {
+      employee.isActive = Boolean(isActive);
+      employee.isSuspended = !employee.isActive;
+      employee.lifecycleStage = employee.isActive
+        ? employee.verificationStatus === 'VERIFIED'
+          ? 'ACTIVE'
+          : 'UNDER_REVIEW'
+        : 'INACTIVE';
+    } else {
+      employee.isActive = !employee.isActive;
+      employee.isSuspended = !employee.isActive;
+      employee.lifecycleStage = employee.isActive
+        ? employee.verificationStatus === 'VERIFIED'
+          ? 'ACTIVE'
+          : 'UNDER_REVIEW'
+        : 'SUSPENDED';
+    }
+
+    await employee.save();
+    await User.findByIdAndUpdate(employee.userId, { isActive: employee.isActive }).catch(() => {});
+
+    return res.json({
+      success: true,
+      message: `Employee ${employee.fullName} (${employee.employeeId}) is now ${employee.isActive ? 'ACTIVE' : 'SUSPENDED'}.`,
+      employee,
     });
   } catch (error) {
     next(error);

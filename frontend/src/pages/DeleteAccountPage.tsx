@@ -3,8 +3,9 @@ import { Link } from 'react-router-dom';
 import { VitlojasLogo } from '../components/VitlojasLogo';
 import { Trash2, AlertTriangle, CheckCircle2, ShieldCheck, ArrowLeft, Send, Lock } from 'lucide-react';
 import axios from 'axios';
+import { getApiBaseUrl } from '../api/client';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
+const API_BASE_URL = getApiBaseUrl();
 
 export const DeleteAccountPage: React.FC = () => {
   const [step, setStep] = useState<'REQUEST' | 'VERIFY' | 'SUCCESS'>('REQUEST');

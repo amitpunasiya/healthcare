@@ -1,0 +1,467 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum GenderType {
+  MALE
+  FEMALE
+  OTHER
+  UNDISCLOSED
+}
+
+enum ExperienceType {
+  FRESHER
+  MONTHS
+  YEARS
+}
+
+enum CourseStatus {
+  CURRENTLY_STUDYING
+  COMPLETED
+}
+
+enum AvailabilityStatus {
+  available
+  offline
+}
+
+enum StaffVerificationStatus {
+  PENDING_VERIFICATION
+  VERIFIED
+  REJECTED
+}
+
+enum EmployeeLifecycleStage {
+  CREATED
+  PHONE_VERIFICATION_PENDING
+  DOCUMENTS_PENDING
+  UNDER_REVIEW
+  VERIFIED
+  ACTIVE
+  REJECTED
+  INACTIVE
+  SUSPENDED
+}
+
+enum DiagnosticEmployeeRole {
+  PHLEBOTOMIST
+  LAB_TECHNICIAN
+  SAMPLE_COLLECTOR
+  COORDINATOR
+}
+
+model CustomerProfile {
+  id                    String            @id @default(uuid()) @db.Uuid
+  legacyMongoId         String?           @unique @map("legacy_mongo_id") @db.VarChar(24)
+  userId                String            @unique @map("user_id") @db.Uuid
+  fullName              String            @map("full_name") @db.VarChar(150)
+  gender                String?           @db.VarChar(32)
+  dob                   String?           @db.VarChar(32)
+  photo                 String?
+  emergencyContact      String?           @map("emergency_contact") @db.VarChar(32)
+  emergencyContactName  String?           @map("emergency_contact_name") @db.VarChar(120)
+  emergencyContactRel   String?           @map("emergency_contact_rel") @db.VarChar(64)
+  emergencyContactPhone String?           @map("emergency_contact_phone") @db.VarChar(32)
+  createdAt             DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  addresses             CustomerAddress[]
+
+  @@map("customer_profiles")
+}
+
+model CustomerAddress {
+  id                String          @id @default(uuid()) @db.Uuid
+  legacyMongoId     String?         @unique @map("legacy_mongo_id") @db.VarChar(24)
+  customerProfileId String          @map("customer_profile_id") @db.Uuid
+  label             String          @db.VarChar(64)
+  addressLine1      String          @map("address_line_1")
+  addressLine2      String?         @map("address_line_2")
+  city              String          @db.VarChar(100)
+  state             String          @db.VarChar(100)
+  pincode           String          @db.VarChar(12)
+  landmark          String?         @db.VarChar(150)
+  isDefault         Boolean         @default(false) @map("is_default")
+
+  customerProfile   CustomerProfile @relation(fields: [customerProfileId], references: [id], onDelete: Cascade)
+
+  @@index([customerProfileId])
+  @@map("customer_addresses")
+}
+
+model ProviderProfile {
+  id                            String                       @id @default(uuid()) @db.Uuid
+  legacyMongoId                 String?                      @unique @map("legacy_mongo_id") @db.VarChar(24)
+  userId                        String                       @unique @map("user_id") @db.Uuid
+  fullName                      String                       @map("full_name") @db.VarChar(150)
+  photo                         String?
+  categoryId                    String                       @map("category_id") @db.Uuid
+  qualification                 String                       @db.VarChar(200)
+  experienceYears               Int                          @default(0) @map("experience_years")
+  experienceType                ExperienceType               @default(YEARS) @map("experience_type")
+  experienceValue               Int                          @default(0) @map("experience_value")
+  collegeName                   String?                      @map("college_name")
+  studentIdNumber               String?                      @map("student_id_number")
+  courseName                    String?                      @map("course_name")
+  courseStartYear               Int?                         @map("course_start_year")
+  courseCompletionYear          Int?                         @map("course_completion_year")
+  courseStatus                  CourseStatus?                @default(COMPLETED) @map("course_status")
+  degreeDocId                   String?                      @map("degree_doc_id") @db.Uuid
+  studentIdDocId                String?                      @map("student_id_doc_id") @db.Uuid
+  profilePhotoDocId             String?                      @map("profile_photo_doc_id") @db.Uuid
+  selfieDocId                   String?                      @map("selfie_doc_id") @db.Uuid
+  experienceCertDocId           String?                      @map("experience_cert_doc_id") @db.Uuid
+  labCertDocId                  String?                      @map("lab_cert_doc_id") @db.Uuid
+  aadhaarDocId                  String?                      @map("aadhaar_doc_id") @db.Uuid
+  panDocId                      String?                      @map("pan_doc_id") @db.Uuid
+  aadhaarNumber                 String?                      @map("aadhaar_number") @db.VarChar(32)
+  panNumber                     String?                      @map("pan_number") @db.VarChar(32)
+  isNurse                       Boolean                      @default(false) @map("is_nurse")
+  nursingQualification          String?                      @map("nursing_qualification")
+  nursingRegistrationNumber     String?                      @map("nursing_registration_number")
+  nursingDegreeDocId            String?                      @map("nursing_degree_doc_id") @db.Uuid
+  nursingRegistrationDocId      String?                      @map("nursing_registration_doc_id") @db.Uuid
+  bio                           String?
+  servicesOfferedIds            String[]                     @default([]) @map("services_offered_ids") @db.Uuid
+  chargesPerSession             Decimal                      @default(0) @map("charges_per_session") @db.Decimal(12, 2)
+  homeVisitAvailable            Boolean                      @default(true) @map("home_visit_available")
+  clinicVisitAvailable          Boolean                      @default(false) @map("clinic_visit_available")
+  gender                        GenderType                   @default(UNDISCLOSED)
+  serviceLocations              String[]                     @default([]) @map("service_locations")
+  isAvailable                   Boolean                      @default(false) @map("is_available")
+  availabilityStatus            AvailabilityStatus           @default(offline) @map("availability_status")
+  lastAvailabilityToggleAt      DateTime?                    @map("last_availability_toggle_at") @db.Timestamptz(6)
+  registrationProgress          Int                          @default(0) @map("registration_progress")
+  currentRegistrationStep       Int                          @default(1) @map("current_registration_step")
+  completedSteps                String[]                     @default([]) @map("completed_steps")
+  bankAccountHolderName         String?                      @map("bank_account_holder_name")
+  bankAccountNumber             String?                      @map("bank_account_number")
+  bankIfscCode                  String?                      @map("bank_ifsc_code") @db.VarChar(20)
+  bankName                      String?                      @map("bank_name")
+  bankIsSubmitted               Boolean                      @default(false) @map("bank_is_submitted")
+  lastRegistrationActivityAt    DateTime?                    @default(now()) @map("last_registration_activity_at") @db.Timestamptz(6)
+  registrationCompletedAt       DateTime?                    @map("registration_completed_at") @db.Timestamptz(6)
+  isCashSettlementOverdue       Boolean                      @default(false) @map("is_cash_settlement_overdue")
+  cashSettlementRestrictedAt    DateTime?                    @map("cash_settlement_restricted_at") @db.Timestamptz(6)
+  overdueSettlementCount        Int                          @default(0) @map("overdue_settlement_count")
+  earliestOverdueDeadline       DateTime?                    @map("earliest_overdue_deadline") @db.Timestamptz(6)
+  cashSettlementRestrictionText String?                      @map("cash_settlement_restriction_reason")
+  rating                        Decimal                      @default(5.0) @db.Decimal(3, 2)
+  reviewCount                   Int                          @default(0) @map("review_count")
+  address                       String?
+  houseNumber                   String?                      @map("house_number")
+  buildingName                  String?                      @map("building_name")
+  street                        String?
+  landmark                      String?
+  city                          String?                      @db.VarChar(100)
+  district                      String?                      @db.VarChar(100)
+  state                         String?                      @db.VarChar(100)
+  pincode                       String?                      @db.VarChar(12)
+  latitude                      Float?
+  longitude                     Float?
+  createdAt                     DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                     DateTime                     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  workingHours                  ProviderWorkingHour[]
+  workplaceExperiences          ProviderWorkplaceExperience[]
+  teamMembers                   ProviderTeamMember[]
+
+  @@index([categoryId, isAvailable, isCashSettlementOverdue])
+  @@index([gender, isAvailable])
+  @@map("provider_profiles")
+}
+
+model ProviderWorkingHour {
+  id                String          @id @default(uuid()) @db.Uuid
+  providerProfileId String          @map("provider_profile_id") @db.Uuid
+  day               String          @db.VarChar(16)
+  available         Boolean         @default(true)
+  startTime         String          @default("09:00") @map("start_time") @db.VarChar(8)
+  endTime           String          @default("18:00") @map("end_time") @db.VarChar(8)
+
+  providerProfile   ProviderProfile @relation(fields: [providerProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([providerProfileId, day])
+  @@map("provider_working_hours")
+}
+
+model ProviderWorkplaceExperience {
+  id                String          @id @default(uuid()) @db.Uuid
+  providerProfileId String          @map("provider_profile_id") @db.Uuid
+  facilityName      String          @map("facility_name") @db.VarChar(200)
+  fromYear          Int             @map("from_year")
+  toYear            Int             @map("to_year")
+  certificateDocId  String?         @map("certificate_doc_id") @db.Uuid
+
+  providerProfile   ProviderProfile @relation(fields: [providerProfileId], references: [id], onDelete: Cascade)
+
+  @@index([providerProfileId])
+  @@map("provider_workplace_experiences")
+}
+
+model ProviderTeamMember {
+  id                  String                  @id @default(uuid()) @db.Uuid
+  legacyMongoId       String?                 @unique @map("legacy_mongo_id") @db.VarChar(24)
+  providerUserId      String                  @map("provider_user_id") @db.Uuid
+  providerProfileId   String?                 @map("provider_profile_id") @db.Uuid
+  fullName            String                  @map("full_name") @db.VarChar(150)
+  photo               String
+  photoDocId          String?                 @map("photo_doc_id") @db.Uuid
+  phone               String                  @db.VarChar(20)
+  gender              GenderType              @default(OTHER)
+  category            String                  @db.VarChar(100)
+  qualification       String                  @db.VarChar(200)
+  experienceYears     Int                     @default(0) @map("experience_years")
+  specialization      String?                 @default("")
+  qualificationDocIds String[]                @default([]) @map("qualification_doc_ids") @db.Uuid
+  idProofDocId        String?                 @map("id_proof_doc_id") @db.Uuid
+  verificationStatus  StaffVerificationStatus @default(PENDING_VERIFICATION) @map("verification_status")
+  rejectionReason     String?                 @map("rejection_reason")
+  isActive            Boolean                 @default(true) @map("is_active")
+  rating              Decimal                 @default(4.9) @db.Decimal(3, 2)
+  reviewCount         Int                     @default(0) @map("review_count")
+  notes               String?
+  createdAt           DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  providerProfile     ProviderProfile?        @relation(fields: [providerProfileId], references: [id])
+
+  @@index([providerUserId, isActive])
+  @@index([verificationStatus])
+  @@map("provider_team_members")
+}
+
+model LabProfile {
+  id                            String               @id @default(uuid()) @db.Uuid
+  legacyMongoId                 String?              @unique @map("legacy_mongo_id") @db.VarChar(24)
+  userId                        String               @unique @map("user_id") @db.Uuid
+  labName                       String               @map("lab_name") @db.VarChar(200)
+  businessType                  String?              @default("Diagnostic Pathology Laboratory") @map("business_type")
+  contactPerson                 String               @map("contact_person") @db.VarChar(150)
+  phone                         String               @db.VarChar(20)
+  email                         String               @db.VarChar(255)
+  labCertNumber                 String?              @map("lab_cert_number")
+  labCertDocId                  String?              @map("lab_cert_doc_id") @db.Uuid
+  labLicenseNumber              String?              @map("lab_license_number")
+  labLicenseDocId               String?              @map("lab_license_doc_id") @db.Uuid
+  addressLine1                  String               @map("address_line_1")
+  addressLine2                  String?              @map("address_line_2")
+  landmark                      String?
+  city                          String               @db.VarChar(100)
+  district                      String?              @db.VarChar(100)
+  state                         String               @db.VarChar(100)
+  pincode                       String               @db.VarChar(12)
+  latitude                      Float?
+  longitude                     Float?
+  ownerFullName                 String?              @map("owner_full_name")
+  ownerDob                      String?              @map("owner_dob")
+  ownerPhoto                    String?              @map("owner_photo")
+  ownerPhotoDocId               String?              @map("owner_photo_doc_id") @db.Uuid
+  ownerAadhaarDocId             String?              @map("owner_aadhaar_doc_id") @db.Uuid
+  ownerPanDocId                 String?              @map("owner_pan_doc_id") @db.Uuid
+  dmltQualification             String?              @map("dmlt_qualification")
+  dmltCertNumber                String?              @map("dmlt_cert_number")
+  dmltCertDocId                 String?              @map("dmlt_cert_doc_id") @db.Uuid
+  ownershipProofDocId           String?              @map("ownership_proof_doc_id") @db.Uuid
+  addressProofDocId             String?              @map("address_proof_doc_id") @db.Uuid
+  gstNumber                     String?              @map("gst_number")
+  gstCertDocId                  String?              @map("gst_cert_doc_id") @db.Uuid
+  otherDocIds                   String[]             @default([]) @map("other_doc_ids") @db.Uuid
+  registrationProgress          Int                  @default(100) @map("registration_progress")
+  currentRegistrationStep       Int                  @default(1) @map("current_registration_step")
+  completedSteps                String[]             @default([]) @map("completed_steps")
+  lastRegistrationActivityAt    DateTime?            @default(now()) @map("last_registration_activity_at") @db.Timestamptz(6)
+  registrationCompletedAt       DateTime?            @map("registration_completed_at") @db.Timestamptz(6)
+  photos                        String[]             @default([])
+  description                   String?
+  testsOfferedIds               String[]             @default([]) @map("tests_offered_ids") @db.Uuid
+  homeSampleCollectionAvailable Boolean              @default(true) @map("home_sample_collection_available")
+  labVisitAvailable             Boolean              @default(true) @map("lab_visit_available")
+  homeCollectionFee             Decimal              @default(150) @map("home_collection_fee") @db.Decimal(12, 2)
+  visitingChargeThreshold       Decimal              @default(350) @map("visiting_charge_threshold") @db.Decimal(12, 2)
+  visitingChargeAmount          Decimal              @default(30) @map("visiting_charge_amount") @db.Decimal(12, 2)
+  rating                        Decimal              @default(4.8) @db.Decimal(3, 2)
+  reviewCount                   Int                  @default(0) @map("review_count")
+  reportTurnaroundHours         Int                  @default(24) @map("report_turnaround_hours")
+  isVerifiedByAdmin             Boolean              @default(false) @map("is_verified_by_admin")
+  createdAt                     DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                     DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  openingHours                  LabOpeningHour[]
+  customPricing                 LabCustomPricing[]
+  employees                     DiagnosticEmployee[]
+
+  @@map("lab_profiles")
+}
+
+model LabOpeningHour {
+  id           String     @id @default(uuid()) @db.Uuid
+  labProfileId String     @map("lab_profile_id") @db.Uuid
+  day          String     @db.VarChar(16)
+  available    Boolean    @default(true)
+  startTime    String     @default("07:00") @map("start_time") @db.VarChar(8)
+  endTime      String     @default("19:00") @map("end_time") @db.VarChar(8)
+
+  labProfile   LabProfile @relation(fields: [labProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([labProfileId, day])
+  @@map("lab_opening_hours")
+}
+
+model LabCustomPricing {
+  id           String     @id @default(uuid()) @db.Uuid
+  labProfileId String     @map("lab_profile_id") @db.Uuid
+  serviceId    String     @map("service_id") @db.Uuid
+  customPrice  Decimal    @map("custom_price") @db.Decimal(12, 2)
+  isEnabled    Boolean    @default(true) @map("is_enabled")
+
+  labProfile   LabProfile @relation(fields: [labProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([labProfileId, serviceId])
+  @@map("lab_custom_pricing")
+}
+
+model DiagnosticEmployee {
+  id                     String                  @id @default(uuid()) @db.Uuid
+  legacyMongoId          String?                 @unique @map("legacy_mongo_id") @db.VarChar(24)
+  labId                  String                  @map("lab_id") @db.Uuid
+  labOwnerUserId         String?                 @map("lab_owner_user_id") @db.Uuid
+  userId                 String                  @unique @map("user_id") @db.Uuid
+  employeeId             String                  @unique @map("employee_id") @db.VarChar(32)
+  fullName               String                  @map("full_name") @db.VarChar(150)
+  phone                  String                  @db.VarChar(20)
+  email                  String?                 @db.VarChar(255)
+  dob                    String?                 @db.VarChar(32)
+  gender                 GenderType              @default(OTHER)
+  photo                  String
+  photoDocId             String?                 @map("photo_doc_id") @db.Uuid
+  professionalCategory   String                  @default("Phlebotomist") @map("professional_category")
+  qualification          String                  @default("DMLT / Certified Phlebotomist")
+  experienceYears        Int                     @default(1) @map("experience_years")
+  specialization         String                  @default("Home Blood Sample Collection")
+  previousWorkExperience String                  @default("") @map("previous_work_experience")
+  dmltCertDocId          String?                 @map("dmlt_cert_doc_id") @db.Uuid
+  qualificationDocId     String?                 @map("qualification_doc_id") @db.Uuid
+  idProofDocId           String?                 @map("id_proof_doc_id") @db.Uuid
+  otherDocIds            String[]                @default([]) @map("other_doc_ids") @db.Uuid
+  verificationStatus     StaffVerificationStatus @default(PENDING_VERIFICATION) @map("verification_status")
+  lifecycleStage         EmployeeLifecycleStage  @default(UNDER_REVIEW) @map("lifecycle_stage")
+  rejectionReason        String?                 @map("rejection_reason")
+  role                   DiagnosticEmployeeRole  @default(PHLEBOTOMIST)
+  isActive               Boolean                 @default(true) @map("is_active")
+  isSuspended            Boolean                 @default(false) @map("is_suspended")
+  isAvailable            Boolean                 @default(true) @map("is_available")
+  joiningDate            DateTime                @default(now()) @map("joining_date") @db.Timestamptz(6)
+  rating                 Decimal                 @default(4.9) @db.Decimal(3, 2)
+  reviewCount            Int                     @default(0) @map("review_count")
+  notes                  String?
+  createdAt              DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  labProfile             LabProfile              @relation(fields: [labId], references: [id])
+
+  @@index([labId, isActive])
+  @@index([labOwnerUserId])
+  @@index([phone])
+  @@map("diagnostic_employees")
+}
+
+model ClinicProfile {
+  id                    String              @id @default(uuid()) @db.Uuid
+  legacyMongoId         String?             @unique @map("legacy_mongo_id") @db.VarChar(24)
+  userId                String              @unique @map("user_id") @db.Uuid
+  clinicName            String              @map("clinic_name") @db.VarChar(200)
+  ownerContactPerson    String              @map("owner_contact_person") @db.VarChar(150)
+  phone                 String              @db.VarChar(20)
+  email                 String              @db.VarChar(255)
+  addressLine1          String              @map("address_line_1")
+  addressLine2          String?             @map("address_line_2")
+  city                  String              @db.VarChar(100)
+  state                 String              @db.VarChar(100)
+  pincode               String              @db.VarChar(12)
+  googleMapsUrl         String?             @map("google_maps_url")
+  latitude              Float?
+  longitude             Float?
+  photos                String[]            @default([])
+  description           String?
+  servicesOfferedIds    String[]            @default([]) @map("services_offered_ids") @db.Uuid
+  homeVisitAvailable    Boolean             @default(false) @map("home_visit_available")
+  associatedProviderIds String[]            @default([]) @map("associated_provider_ids") @db.Uuid
+  createdAt             DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  openingHours          ClinicOpeningHour[]
+
+  @@map("clinic_profiles")
+}
+
+model ClinicOpeningHour {
+  id              String        @id @default(uuid()) @db.Uuid
+  clinicProfileId String        @map("clinic_profile_id") @db.Uuid
+  day             String        @db.VarChar(16)
+  available       Boolean       @default(true)
+  startTime       String        @default("09:00") @map("start_time") @db.VarChar(8)
+  endTime         String        @default("20:00") @map("end_time") @db.VarChar(8)
+
+  clinicProfile   ClinicProfile @relation(fields: [clinicProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([clinicProfileId, day])
+  @@map("clinic_opening_hours")
+}
+
+model DirectoryUserRef {
+  userId             String    @id @map("user_id") @db.Uuid
+  carePulseId        String?   @unique @map("care_pulse_id") @db.VarChar(32)
+  email              String    @db.VarChar(255)
+  phone              String?   @db.VarChar(20)
+  role               String    @db.VarChar(32)
+  verificationStatus String    @default("PENDING_VERIFICATION") @map("verification_status") @db.VarChar(32)
+  rejectionReason    String?   @map("rejection_reason")
+  isPhoneVerified    Boolean   @default(false) @map("is_phone_verified")
+  isActive           Boolean   @default(true) @map("is_active")
+  isBlocked          Boolean   @default(false) @map("is_blocked")
+  blockedAt          DateTime? @map("blocked_at") @db.Timestamptz(6)
+  blockedReason      String?   @map("blocked_reason")
+  referralCode       String?   @map("referral_code") @db.VarChar(32)
+  referredByUserId   String?   @map("referred_by_user_id") @db.Uuid
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([role, verificationStatus, isActive, isBlocked])
+  @@index([phone])
+  @@map("directory_user_refs")
+}
+
+model DirectoryAuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorUserId String   @map("actor_user_id") @db.Uuid
+  actorRole   String   @map("actor_role") @db.VarChar(32)
+  action      String   @db.VarChar(64)
+  targetType  String   @map("target_type") @db.VarChar(64)
+  targetId    String   @map("target_id") @db.VarChar(64)
+  reason      String   @default("")
+  metadata    Json     @default("{}")
+  ipAddress   String?  @map("ip_address") @db.VarChar(64)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([targetType, targetId, createdAt(sort: Desc)])
+  @@index([actorUserId, createdAt(sort: Desc)])
+  @@map("directory_audit_logs")
+}
+
+model OutboxEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  eventType   String    @map("event_type") @db.VarChar(100)
+  aggregateId String    @map("aggregate_id") @db.VarChar(64)
+  payload     Json
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([publishedAt, createdAt])
+  @@map("outbox_events")
+}

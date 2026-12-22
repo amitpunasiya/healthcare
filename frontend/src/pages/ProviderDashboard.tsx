@@ -7,6 +7,8 @@ import { StatusBadge } from '../components/StatusBadge';
 import { buildReadableAddress, calculateHaversineDistance } from '../utils/location';
 import { ProviderDestinationMap } from '../components/ProviderDestinationMap';
 import { NewBookingRequestPopup } from '../components/provider/NewBookingRequestPopup';
+import { ProviderKpiModalType } from '../components/provider/ProviderSummaryCards';
+import { ProviderKpiDetailModal } from '../components/provider/ProviderKpiDetailModal';
 import { useProviderBookingAlerts } from '../hooks/useProviderBookingAlerts';
 import {
   CheckCircle,
@@ -26,6 +28,9 @@ import {
   CreditCard,
   Bell,
   Phone,
+  ChevronRight,
+  Wallet,
+  Activity,
 } from 'lucide-react';
 
 export const ProviderDashboard: React.FC = () => {
@@ -51,6 +56,9 @@ export const ProviderDashboard: React.FC = () => {
   // Analytics / Settlement State
   const [analyticsData, setAnalyticsData] = useState<any>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [cashPayables, setCashPayables] = useState<any[]>([]);
+  const [cashSummary, setCashSummary] = useState<any>(null);
+  const [activeKpiModal, setActiveKpiModal] = useState<ProviderKpiModalType | null>(null);
 
   // Pay Platform Fee Modal State
   const [showPayPlatformModal, setShowPayPlatformModal] = useState(false);
@@ -61,6 +69,54 @@ export const ProviderDashboard: React.FC = () => {
   const [isAvailable, setIsAvailable] = useState<boolean>(true);
   const [availabilityLoading, setAvailabilityLoading] = useState<boolean>(false);
   const [availabilityAdvisory, setAvailabilityAdvisory] = useState<string>('');
+
+  // Registration Progress & Verified Team Members State
+  const [regBreakdown, setRegBreakdown] = useState<any>(null);
+  const [verifiedTeamMembers, setVerifiedTeamMembers] = useState<any[]>([]);
+  const [assigningBookingId, setAssigningBookingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const fetchRegBreakdown = async () => {
+      try {
+        const [regRes, teamRes] = await Promise.all([
+          api.get('/providers/registration-progress').catch(() => null),
+          api.get('/providers/team').catch(() => null),
+        ]);
+        if (regRes?.data?.success) {
+          setRegBreakdown(regRes.data.breakdown);
+        }
+        if (teamRes?.data?.success) {
+          const eligible = (teamRes.data.members || []).filter(
+            (m: any) => m.isActive && m.verificationStatus === 'VERIFIED'
+          );
+          setVerifiedTeamMembers(eligible);
+        }
+      } catch (_) {}
+    };
+    fetchRegBreakdown();
+  }, []);
+
+  const handleAssignTeamMember = async (bookingId: string, teamMemberId: string) => {
+    setAssigningBookingId(bookingId);
+    try {
+      const res = await api.post(`/bookings/${bookingId}/assign-team-member`, {
+        teamMemberId: teamMemberId || 'SELF',
+      });
+      if (res.data?.success) {
+        setBookings((prev) =>
+          prev.map((bk) =>
+            bk._id === bookingId
+              ? { ...bk, assignedProfessional: res.data.assignedProfessional, assignedTeamMemberId: res.data.booking?.assignedTeamMemberId }
+              : bk
+          )
+        );
+      }
+    } catch (err: any) {
+      alert(err?.response?.data?.message || 'Failed to assign specialist');
+    } finally {
+      setAssigningBookingId(null);
+    }
+  };
 
   const [newRequestNotification, setNewRequestNotification] = useState<Booking | null>(null);
   const prevPendingCountRef = useRef<number>(0);
@@ -192,9 +248,16 @@ export const ProviderDashboard: React.FC = () => {
   const fetchAnalytics = async () => {
     setAnalyticsLoading(true);
     try {
-      const res = await api.get('/bookings/provider/analytics', { params: { range: 'today' } });
-      if (res.data.success) {
-        setAnalyticsData(res.data);
+      const [analyticsRes, payablesRes] = await Promise.all([
+        api.get('/bookings/provider/analytics', { params: { range: 'today' } }),
+        api.get('/settlements/cash-payables').catch(() => null),
+      ]);
+      if (analyticsRes.data?.success) {
+        setAnalyticsData(analyticsRes.data);
+      }
+      if (payablesRes?.data?.success) {
+        setCashPayables(payablesRes.data.cashSettlements || []);
+        setCashSummary(payablesRes.data.summary || null);
       }
     } catch (err) {
       console.error('Failed to load provider analytics', err);
@@ -279,6 +342,20 @@ export const ProviderDashboard: React.FC = () => {
       await fetchBookings();
       await fetchAnalytics();
       throw err;
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const handleMarkArrived = async (bookingId: string) => {
+    setProcessingId(bookingId);
+    try {
+      const res = await api.patch(`/bookings/${bookingId}/arrived`);
+      if (res.data?.success) {
+        await fetchBookings();
+      }
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Could not mark arrival.');
     } finally {
       setProcessingId(null);
     }
@@ -370,22 +447,110 @@ export const ProviderDashboard: React.FC = () => {
   };
 
   const summary = analyticsData?.summary || {};
+  const filteredTodayList: any[] = analyticsData?.filteredAnalytics?.bookingsList || [];
 
-  // Active / Operational requests only (exclude completed or cancelled)
-  const activeBookings = bookings.filter((b) =>
-    ['REQUESTED', 'SEARCHING', 'PENDING', 'ACCEPTED', 'IN_PROGRESS'].includes(b.status)
-  );
-  const pendingRequests = bookings.filter((b) =>
+  // Deduplicate bookings by _id and partition strictly into non-overlapping buckets
+  const uniqueBookingsMap = new Map<string, Booking>();
+  bookings.forEach((b) => {
+    if (b?._id) uniqueBookingsMap.set(b._id, b);
+  });
+  const uniqueBookings = Array.from(uniqueBookingsMap.values());
+
+  // 1. Incoming Booking Requests (ONLY pending/unaccepted requests)
+  const pendingRequests = uniqueBookings.filter((b) =>
     ['REQUESTED', 'SEARCHING', 'PENDING'].includes(b.status)
   );
 
+  // 2. Active Bookings (ONLY accepted/in-progress/payment-pending — NEVER completed/paid or pending)
+  const ongoingActiveBookings = uniqueBookings.filter((b) =>
+    ['ACCEPTED', 'IN_PROGRESS', 'PAYMENT_PENDING'].includes(b.status)
+  );
+
+  // 3. Completed Bookings (ONLY completed/paid — zero overlap with Active)
+  const completedBookings = uniqueBookings.filter((b) =>
+    ['COMPLETED', 'PAID'].includes(b.status)
+  );
+
+  const todayBookingsCount =
+    typeof summary.todayBookings === 'number'
+      ? summary.todayBookings
+      : filteredTodayList.filter((b) => !b.isCancelled).length;
+
+  const todayEarningsAmount =
+    typeof summary.todayEarnings === 'number'
+      ? summary.todayEarnings
+      : analyticsData?.todayEarnings || 0;
+
+  const todayPlatformCommission = analyticsData?.filteredAnalytics?.totalPlatformFee || 0;
+
+  const totalPlatformDue =
+    cashSummary?.totalPlatformFeeDue ??
+    summary.totalPlatformAmountDue ??
+    analyticsData?.totalPlatformAmountDue ??
+    0;
+
+  const isVerifiedProvider = user?.verificationStatus === 'VERIFIED';
+  const specializationLabel =
+    (typeof user?.profile?.category === 'object' ? user?.profile?.category?.name : '') ||
+    user?.profile?.qualification ||
+    'Healthcare Specialist';
+
+  // Service-Specific Operational Labels (Part 3 Section 1)
+  const resolveServiceSpecificConfig = (rawLabel: string) => {
+    const norm = rawLabel.toLowerCase();
+    if (norm.includes('physio')) {
+      return {
+        sectionTitle: 'Physiotherapy Operations',
+        todayLabel: "Today's Physiotherapy Bookings",
+        pendingLabel: 'Pending Physiotherapy Requests',
+        activeLabel: 'Active Physiotherapy Sessions',
+      };
+    }
+    if (norm.includes('occupational') || norm === 'ot' || norm.includes(' ot ')) {
+      return {
+        sectionTitle: 'Occupational Therapy Operations',
+        todayLabel: "Today's OT Bookings",
+        pendingLabel: 'Pending OT Requests',
+        activeLabel: 'Active OT Sessions',
+      };
+    }
+    if (norm.includes('elder') || norm.includes('caregiver') || norm.includes('adult')) {
+      return {
+        sectionTitle: 'Elder Care Operations',
+        todayLabel: "Today's Elder Care Bookings",
+        pendingLabel: 'Pending Elder Care Requests',
+        activeLabel: 'Active Elder Care Services',
+      };
+    }
+    return {
+      sectionTitle: `${rawLabel} Operations`,
+      todayLabel: "Today's Bookings",
+      pendingLabel: 'Pending Requests',
+      activeLabel: 'Active Sessions',
+    };
+  };
+
+  const serviceConfig = resolveServiceSpecificConfig(specializationLabel);
+  const todayCompletedCount = summary.todayCompletedBookings ?? filteredTodayList.filter((b) => b.isCompleted).length;
+  const submittedPlatformAmount = cashSummary?.totalPlatformFeeSubmitted ?? summary.totalPlatformAmountSubmitted ?? 0;
+  const verifiedPlatformAmount = cashSummary?.totalPlatformFeePaid ?? summary.totalPlatformAmountVerified ?? summary.totalPlatformAmountPaid ?? 0;
+  const earliestDueDateText =
+    cashSummary?.earliestDeadline || summary.earliestDeadline
+      ? new Date(cashSummary?.earliestDeadline || summary.earliestDeadline).toLocaleString('en-IN', {
+          day: 'numeric',
+          month: 'short',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : 'No pending deadline';
+
   return (
-    <div className="container" style={{ padding: '1rem 1rem 5rem', maxWidth: '860px', margin: '0 auto' }}>
+    <div className="container" style={{ padding: '1rem 1rem 5rem', maxWidth: '1040px', margin: '0 auto' }}>
       {/* ==================================================
           1. PROVIDER DASHBOARD TOP BAR
-          Provider Name, PARTNER badge, Online Status, Verified Professional,
+          Provider Dashboard Heading, Provider Name, Specialization, PARTNER badge,
+          Interactive ONLINE/OFFLINE Toggle, Verified Professional,
           GPS, Refresh, Bookings Shortcut.
-          (Duplicate small avatar/hamburger control removed)
           ================================================== */}
       <div
         style={{
@@ -400,6 +565,9 @@ export const ProviderDashboard: React.FC = () => {
         }}
       >
         <div>
+          <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#0284c7', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '2px' }}>
+            Provider Dashboard • {specializationLabel}
+          </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
             <h1
               style={{
@@ -430,32 +598,42 @@ export const ProviderDashboard: React.FC = () => {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', marginTop: '0.35rem', flexWrap: 'wrap' }}>
-            {/* Online / Ready to work status pill */}
-            <div
+            {/* Prominent Interactive Online / Offline Availability Toggle */}
+            <button
+              type="button"
+              onClick={() => handleToggleAvailability(!isAvailable)}
+              disabled={availabilityLoading}
+              title={isAvailable ? 'Click to switch to Offline' : 'Click to switch to Online (Ready to Work)'}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '0.35rem',
-                backgroundColor: isAvailable ? '#f0fdf4' : '#f1f5f9',
-                color: isAvailable ? '#15803d' : '#64748b',
-                padding: '0.15rem 0.55rem',
+                gap: '0.5rem',
+                backgroundColor: isAvailable ? '#16a34a' : '#475569',
+                color: '#ffffff',
+                padding: '0.35rem 0.85rem',
                 borderRadius: '999px',
-                fontSize: '0.75rem',
-                fontWeight: 700,
-                border: isAvailable ? '1px solid #bbf7d0' : '1px solid #e2e8f0',
+                fontSize: '0.8rem',
+                fontWeight: 800,
+                border: 'none',
+                cursor: availabilityLoading ? 'wait' : 'pointer',
+                boxShadow: isAvailable ? '0 0 12px rgba(22, 163, 74, 0.45)' : 'none',
+                transition: 'all 0.2s ease',
               }}
             >
               <span
                 style={{
-                  width: '7px',
-                  height: '7px',
+                  width: '8px',
+                  height: '8px',
                   borderRadius: '50%',
-                  backgroundColor: isAvailable ? '#16a34a' : '#94a3b8',
-                  boxShadow: isAvailable ? '0 0 8px #22c55e' : 'none',
+                  backgroundColor: isAvailable ? '#86efac' : '#cbd5e1',
+                  boxShadow: isAvailable ? '0 0 6px #ffffff' : 'none',
                 }}
               />
-              <span>{isAvailable ? 'Ready to Work' : 'Offline'}</span>
-            </div>
+              <span>{availabilityLoading ? 'Updating...' : isAvailable ? '🟢 ONLINE (Ready to Work)' : '⚪ OFFLINE'}</span>
+              <span style={{ fontSize: '0.7rem', opacity: 0.9, textDecoration: 'underline', marginLeft: '0.2rem' }}>
+                {isAvailable ? 'Switch Offline' : 'Switch Online'}
+              </span>
+            </button>
 
             {/* Verification Status */}
             {user?.verificationStatus === 'VERIFIED' ? (
@@ -582,6 +760,49 @@ export const ProviderDashboard: React.FC = () => {
           </Link>
         </div>
       </div>
+
+      {/* ==================================================
+          1.5. INCOMPLETE REGISTRATION PROMPT BANNER
+          ================================================== */}
+      {regBreakdown && (regBreakdown.progressPercentage < 100 || user?.verificationStatus !== 'VERIFIED') && (
+        <div
+          style={{
+            backgroundColor: regBreakdown.progressPercentage === 100 ? '#f0fdf4' : '#fffaf5',
+            border: regBreakdown.progressPercentage === 100 ? '1px solid #bbf7d0' : '1px solid #fed7aa',
+            borderRadius: '12px',
+            padding: '0.85rem 1.25rem',
+            marginBottom: '0.85rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '1rem',
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            <ShieldCheck size={24} color={regBreakdown.progressPercentage === 100 ? '#16a34a' : '#ea580c'} />
+            <div>
+              <div style={{ fontWeight: 800, color: '#0f172a', fontSize: '0.9rem' }}>
+                Complete Your Provider Registration ({regBreakdown.progressPercentage}%)
+              </div>
+              <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '1px' }}>
+                {regBreakdown.progressPercentage === 100
+                  ? 'Your profile is awaiting Admin Verification approval.'
+                  : 'Complete the remaining steps to finish setting up your account and start accepting bookings.'}
+              </div>
+            </div>
+          </div>
+
+          <Link
+            to={`/provider/complete-registration?step=${regBreakdown.firstIncompleteStep || 1}`}
+            className="btn btn-primary btn-sm"
+            style={{ fontWeight: 800, borderRadius: '8px', display: 'flex', alignItems: 'center', gap: '4px' }}
+          >
+            <span>{regBreakdown.progressPercentage === 100 ? 'View Status' : 'Continue Registration'}</span>
+            <ChevronRight size={14} />
+          </Link>
+        </div>
+      )}
 
       {/* ==================================================
           2. RESTRICTION BANNER: OVERDUE CASH SETTLEMENT
@@ -792,271 +1013,158 @@ export const ProviderDashboard: React.FC = () => {
       </div>
 
       {/* ==================================================
-          4. EXACTLY THREE COMPACT SUMMARY CARDS IN ONE ROW
-          1. Today's Earnings (clicks to /provider/earnings)
-          2. Pending Requests (clicks to view pending requests)
-          3. Platform Due (clicks to open settlement details)
+          1. SERVICE-SPECIFIC SECTION (Physiotherapy / OT / Elder Care)
+          Strictly matches Provider's registered service category
           ================================================== */}
-      <section style={{ marginBottom: '1.25rem' }}>
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(3, 1fr)',
-            gap: '10px',
-            width: '100%',
-          }}
-        >
-          {/* CARD 1: TODAY'S EARNINGS */}
-          <div
-            onClick={() => navigate('/provider/earnings')}
-            role="button"
-            tabIndex={0}
-            className="card"
-            style={{
-              padding: '0.85rem 0.65rem',
-              borderRadius: '14px',
-              backgroundColor: 'white',
-              boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
-              border: '1px solid #e2e8f0',
-              borderTop: '3px solid #0284c7',
-              cursor: 'pointer',
-              textAlign: 'center',
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'space-between',
-              minHeight: '88px',
-              transition: 'transform 0.15s ease, box-shadow 0.15s ease',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.transform = 'translateY(-2px)';
-              e.currentTarget.style.boxShadow = '0 4px 12px rgba(2, 132, 199, 0.12)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.transform = 'none';
-              e.currentTarget.style.boxShadow = '0 2px 8px rgba(0,0,0,0.04)';
-            }}
+      <section data-testid="section-service-specific" style={{ marginBottom: '1.25rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem' }}>
+          <h2 style={{ fontSize: '0.96rem', fontWeight: 900, color: '#0f172a', margin: 0, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <Activity size={16} color="#2563eb" /> {serviceConfig.sectionTitle}
+          </h2>
+          <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b' }}>Today (IST)</span>
+        </div>
+        <div className="provider-service-grid-3">
+          <button
+            type="button"
+            data-testid="kpi-card-today-bookings"
+            className="provider-kpi-card"
+            onClick={() => setActiveKpiModal('today_bookings')}
+            style={{ background: 'linear-gradient(180deg, #eff6ff 0%, #f8fbff 100%)', border: '1.5px solid #bfdbfe' }}
           >
-            <span
-              style={{
-                fontSize: '0.68rem',
-                fontWeight: 800,
-                color: '#64748b',
-                textTransform: 'uppercase',
-                letterSpacing: '0.04em',
-              }}
-            >
-              Today's Earnings
-            </span>
-            <div
-              style={{
-                fontSize: '1.35rem',
-                fontWeight: 900,
-                color: '#0284c7',
-                margin: '0.2rem 0',
-                letterSpacing: '-0.02em',
-                lineHeight: 1.1,
-              }}
-            >
-              ₹{summary.todayEarnings || 0}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+              <div style={{ width: '36px', height: '36px', borderRadius: '10px', backgroundColor: '#dbeafe', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Calendar size={18} color="#2563eb" />
+              </div>
+              <ChevronRight size={15} color="#2563eb" />
             </div>
-            <span style={{ fontSize: '0.68rem', color: '#0284c7', fontWeight: 700 }}>
-              View Earnings &rarr;
-            </span>
-          </div>
+            <div>
+              <div style={{ fontSize: '1.55rem', fontWeight: 900, color: '#1d4ed8', lineHeight: 1.1 }}>{todayBookingsCount}</div>
+              <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a', marginTop: '4px', lineHeight: 1.25 }}>{serviceConfig.todayLabel}</div>
+            </div>
+          </button>
 
-          {/* CARD 2: PENDING REQUESTS */}
-          <div
-            onClick={() => {
-              requestsSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
-            }}
-            role="button"
-            tabIndex={0}
-            className="card"
-            style={{
-              padding: '0.85rem 0.65rem',
-              borderRadius: '14px',
-              backgroundColor: pendingRequests.length > 0 ? '#fffbeb' : 'white',
-              boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
-              border: pendingRequests.length > 0 ? '1px solid #fde68a' : '1px solid #e2e8f0',
-              borderTop: '3px solid #d97706',
-              cursor: 'pointer',
-              textAlign: 'center',
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'space-between',
-              minHeight: '88px',
-              transition: 'transform 0.15s ease, box-shadow 0.15s ease',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.transform = 'translateY(-2px)';
-              e.currentTarget.style.boxShadow = '0 4px 12px rgba(217, 119, 6, 0.12)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.transform = 'none';
-              e.currentTarget.style.boxShadow = '0 2px 8px rgba(0,0,0,0.04)';
-            }}
+          <button
+            type="button"
+            data-testid="kpi-card-pending-bookings"
+            className="provider-kpi-card"
+            onClick={() => setActiveKpiModal('pending_bookings')}
+            style={{ background: 'linear-gradient(180deg, #fff7ed 0%, #fffbf5 100%)', border: '1.5px solid #fed7aa' }}
           >
-            <span
-              style={{
-                fontSize: '0.68rem',
-                fontWeight: 800,
-                color: '#64748b',
-                textTransform: 'uppercase',
-                letterSpacing: '0.04em',
-              }}
-            >
-              Pending Requests
-            </span>
-            <div
-              style={{
-                fontSize: '1.35rem',
-                fontWeight: 900,
-                color: '#d97706',
-                margin: '0.2rem 0',
-                letterSpacing: '-0.02em',
-                lineHeight: 1.1,
-              }}
-            >
-              {pendingRequests.length}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+              <div style={{ width: '36px', height: '36px', borderRadius: '10px', backgroundColor: '#ffedd5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Clock size={18} color="#ea580c" />
+              </div>
+              <ChevronRight size={15} color="#ea580c" />
             </div>
-            <span style={{ fontSize: '0.68rem', color: '#d97706', fontWeight: 700 }}>
-              {pendingRequests.length > 0 ? 'Review Requests &darr;' : 'All clear'}
-            </span>
-          </div>
+            <div>
+              <div style={{ fontSize: '1.55rem', fontWeight: 900, color: '#c2410c', lineHeight: 1.1 }}>{pendingRequests.length}</div>
+              <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a', marginTop: '4px', lineHeight: 1.25 }}>{serviceConfig.pendingLabel}</div>
+            </div>
+          </button>
 
-          {/* CARD 3: PLATFORM DUE */}
-          <div
-            onClick={() => setShowPayPlatformModal(true)}
-            role="button"
-            tabIndex={0}
-            className="card"
-            style={{
-              padding: '0.85rem 0.65rem',
-              borderRadius: '14px',
-              backgroundColor: summary.isRestricted
-                ? '#fef2f2'
-                : summary.totalPlatformAmountDue > 0
-                ? '#fffbeb'
-                : 'white',
-              boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
-              border: summary.isRestricted
-                ? '1px solid #fecaca'
-                : summary.totalPlatformAmountDue > 0
-                ? '1px solid #fde68a'
-                : '1px solid #e2e8f0',
-              borderTop: `3px solid ${
-                summary.isRestricted
-                  ? '#dc2626'
-                  : summary.totalPlatformAmountDue > 0
-                  ? '#d97706'
-                  : '#16a34a'
-              }`,
-              cursor: 'pointer',
-              textAlign: 'center',
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'space-between',
-              minHeight: '88px',
-              transition: 'transform 0.15s ease, box-shadow 0.15s ease',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.transform = 'translateY(-2px)';
-              e.currentTarget.style.boxShadow = '0 4px 12px rgba(0, 0, 0, 0.08)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.transform = 'none';
-              e.currentTarget.style.boxShadow = '0 2px 8px rgba(0,0,0,0.04)';
-            }}
+          <button
+            type="button"
+            data-testid="kpi-card-active-sessions"
+            className="provider-kpi-card"
+            onClick={() => navigate('/provider/bookings')}
+            style={{ background: 'linear-gradient(180deg, #f0f9ff 0%, #f8fcff 100%)', border: '1.5px solid #bae6fd' }}
           >
-            <span
-              style={{
-                fontSize: '0.68rem',
-                fontWeight: 800,
-                color: summary.isRestricted
-                  ? '#991b1b'
-                  : summary.totalPlatformAmountDue > 0
-                  ? '#92400e'
-                  : '#64748b',
-                textTransform: 'uppercase',
-                letterSpacing: '0.04em',
-              }}
-            >
-              Platform Due {summary.isRestricted ? '(Overdue)' : ''}
-            </span>
-            <div
-              style={{
-                fontSize: '1.35rem',
-                fontWeight: 900,
-                color: summary.isRestricted
-                  ? '#dc2626'
-                  : summary.totalPlatformAmountDue > 0
-                  ? '#d97706'
-                  : '#16a34a',
-                margin: '0.2rem 0',
-                letterSpacing: '-0.02em',
-                lineHeight: 1.1,
-              }}
-            >
-              ₹{summary.totalPlatformAmountDue || 0}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+              <div style={{ width: '36px', height: '36px', borderRadius: '10px', backgroundColor: '#e0f2fe', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <ShieldCheck size={18} color="#0284c7" />
+              </div>
+              <ChevronRight size={15} color="#0284c7" />
             </div>
-            <span
-              style={{
-                fontSize: '0.68rem',
-                color: summary.isRestricted
-                  ? '#dc2626'
-                  : summary.totalPlatformAmountDue > 0
-                  ? '#b45309'
-                  : '#16a34a',
-                fontWeight: 700,
-              }}
-            >
-              {summary.isRestricted
-                ? 'Restricted • Pay Now'
-                : summary.totalPlatformAmountDue > 0
-                ? (countdownStr ? `${countdownStr} • Pay` : 'Tap to Pay')
-                : 'All Cleared ✅'}
-            </span>
-          </div>
+            <div>
+              <div style={{ fontSize: '1.55rem', fontWeight: 900, color: '#0369a1', lineHeight: 1.1 }}>{ongoingActiveBookings.length}</div>
+              <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a', marginTop: '4px', lineHeight: 1.25 }}>{serviceConfig.activeLabel}</div>
+            </div>
+          </button>
         </div>
       </section>
 
       {/* ==================================================
-          5. ACTIVE SERVICE QUEUE
-          Only relevant active bookings (REQUESTED, ACCEPTED, IN_PROGRESS)
-          Cards: ID, Home Visit badge, Service, Patient, Contact, Address, Fare, Status, Details, Arrived (OTP)
+          2. TOTAL EARNINGS TODAY (PROMINENT GREEN CARD)
+          Today's Total Earnings, Completed Bookings, Net Provider Earnings
+          Click opens full Earnings Dashboard (/provider/earnings)
           ================================================== */}
-      <section ref={requestsSectionRef} style={{ marginBottom: '1.5rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem' }}>
-          <h2 style={{ fontSize: '1rem', fontWeight: 800, color: '#0f172a', margin: 0, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <Calendar size={16} color="#0284c7" /> Active Service Queue
+      <section data-testid="section-today-earnings" style={{ marginBottom: '1.35rem' }}>
+        <button
+          type="button"
+          data-testid="kpi-card-today-earnings"
+          className="provider-kpi-card"
+          onClick={() => navigate('/provider/earnings')}
+          style={{
+            background: 'linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 60%, #dcfce7 100%)',
+            border: '1.5px solid #86efac',
+            padding: '1.15rem 1.25rem',
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '1rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.95rem' }}>
+            <div style={{ width: '48px', height: '48px', borderRadius: '14px', backgroundColor: '#16a34a', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, boxShadow: '0 4px 12px rgba(22, 163, 74, 0.25)' }}>
+              <Wallet size={24} color="#ffffff" />
+            </div>
+            <div>
+              <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#15803d', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                Total Earnings Today
+              </div>
+              <div style={{ fontSize: '1.8rem', fontWeight: 900, color: '#047857', lineHeight: 1.1, marginTop: '2px' }}>
+                ₹{Math.round(todayEarningsAmount).toLocaleString('en-IN')}
+              </div>
+              <div style={{ fontSize: '0.78rem', color: '#166534', fontWeight: 600, marginTop: '3px' }}>
+                Net provider earnings after platform charges • {todayCompletedCount} Completed Booking{todayCompletedCount === 1 ? '' : 's'} Today
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', backgroundColor: '#ffffff', color: '#047857', padding: '0.5rem 0.9rem', borderRadius: '10px', fontSize: '0.8rem', fontWeight: 800, border: '1px solid #bbf7d0' }}>
+            <span>Detailed Earnings</span>
+            <ChevronRight size={15} />
+          </div>
+        </button>
+      </section>
+
+      {/* ==================================================
+          3. CURRENT BOOKINGS (STRICTLY ACCEPTED / IN_PROGRESS / PAYMENT_PENDING)
+          NEVER displays Completed/Paid bookings
+          ================================================== */}
+      <section data-testid="section-current-bookings" style={{ marginBottom: '1.4rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.7rem' }}>
+          <h2 style={{ fontSize: '1.05rem', fontWeight: 900, color: '#0f172a', margin: 0, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+            <Calendar size={17} color="#2563eb" /> Current Bookings
             <span
               style={{
                 fontSize: '0.72rem',
-                backgroundColor: '#e0f2fe',
-                color: '#0369a1',
-                padding: '0.1rem 0.45rem',
+                backgroundColor: '#dbeafe',
+                color: '#1d4ed8',
+                padding: '0.12rem 0.55rem',
                 borderRadius: '999px',
                 fontWeight: 800,
               }}
             >
-              {activeBookings.length}
+              {ongoingActiveBookings.length} Active
             </span>
           </h2>
-          <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>
-            {pendingRequests.length} Pending Acceptance
-          </span>
+          <Link to="/provider/bookings" style={{ fontSize: '0.76rem', color: '#0284c7', fontWeight: 700, textDecoration: 'none' }}>
+            All Bookings &rarr;
+          </Link>
         </div>
 
         {loading ? (
-          <div style={{ textAlign: 'center', padding: '2.5rem', color: '#64748b', fontSize: '0.82rem', backgroundColor: 'white', borderRadius: '14px', border: '1px solid #e2e8f0' }}>
-            <RefreshCw size={22} className="animate-spin" style={{ margin: '0 auto 0.5rem', color: '#0284c7' }} />
-            Loading active appointments...
+          <div style={{ textAlign: 'center', padding: '1.75rem', color: '#64748b', fontSize: '0.82rem', backgroundColor: 'white', borderRadius: '16px', border: '1px solid #e2e8f0' }}>
+            <RefreshCw size={20} className="animate-spin" style={{ margin: '0 auto 0.45rem', color: '#0284c7' }} />
+            Loading current bookings...
           </div>
-        ) : activeBookings.length === 0 ? (
+        ) : ongoingActiveBookings.length === 0 ? (
           <div
             className="card"
             style={{
-              padding: '2.25rem 1.25rem',
+              padding: '1.5rem 1.25rem',
               textAlign: 'center',
               backgroundColor: 'white',
               borderRadius: '16px',
@@ -1064,22 +1172,20 @@ export const ProviderDashboard: React.FC = () => {
               boxShadow: '0 2px 8px rgba(0,0,0,0.02)',
             }}
           >
-            <ShieldCheck size={36} color="#16a34a" style={{ margin: '0 auto 0.5rem' }} />
-            <h3 style={{ fontSize: '1rem', fontWeight: 800, color: '#1e293b', margin: 0 }}>
-              {isAvailable ? 'You are Online & Ready to Work' : 'You are Currently Offline'}
+            <ShieldCheck size={32} color="#16a34a" style={{ margin: '0 auto 0.45rem' }} />
+            <h3 style={{ fontSize: '0.95rem', fontWeight: 800, color: '#1e293b', margin: 0 }}>
+              No Current Active Visits
             </h3>
-            <p style={{ color: '#64748b', fontSize: '0.8rem', marginTop: '0.25rem', maxWidth: '420px', margin: '0.25rem auto 0' }}>
-              {isAvailable
-                ? 'No active patient visits in queue. New booking requests within your 5 KM radius will notify you immediately.'
-                : 'Turn Availability ON above to start receiving patient booking requests in your service area.'}
+            <p style={{ color: '#64748b', fontSize: '0.78rem', margin: '0.25rem auto 0', maxWidth: '440px' }}>
+              Accepted bookings and sessions currently in progress appear here with Google Maps navigation, OTP verification, and Start/Complete controls.
             </p>
           </div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-            {activeBookings.map((b) => {
-              const isPending = b.status === 'REQUESTED' || b.status === 'SEARCHING' || b.status === 'PENDING';
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+            {ongoingActiveBookings.map((b) => {
               const isAccepted = b.status === 'ACCEPTED';
               const isInProgress = b.status === 'IN_PROGRESS';
+              const isPaymentPending = b.status === 'PAYMENT_PENDING';
 
               const destAddressText =
                 buildReadableAddress(b.serviceAddress || {}).singleLine ||
@@ -1091,133 +1197,149 @@ export const ProviderDashboard: React.FC = () => {
               const distanceKm =
                 providerCoords && destLat && destLng
                   ? calculateHaversineDistance(providerCoords.latitude, providerCoords.longitude, destLat, destLng)
-                  : undefined;
+                  : (b as any).distanceKm;
 
               return (
                 <div
                   key={b._id}
                   className="card"
                   style={{
-                    padding: '1rem 1.1rem',
+                    padding: '1.05rem 1.15rem',
                     borderRadius: '16px',
-                    backgroundColor: isPending ? '#faf5ff' : 'white',
-                    border: isPending ? '2px solid #0284c7' : '1px solid #e2e8f0',
-                    boxShadow: '0 2px 10px rgba(0,0,0,0.04)',
+                    backgroundColor: 'white',
+                    border: '1.5px solid #bfdbfe',
+                    boxShadow: '0 4px 14px rgba(37, 99, 235, 0.06)',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: '0.5rem',
+                    gap: '0.55rem',
                   }}
                 >
-                  {/* Row 1: Header Badges & Booking Number */}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#0284c7' }}>
-                        #{b.bookingNumber}
-                      </span>
-                      <span
-                        style={{
-                          fontSize: '0.68rem',
-                          backgroundColor: '#f1f5f9',
-                          color: '#334155',
-                          padding: '0.12rem 0.45rem',
-                          borderRadius: '6px',
-                          fontWeight: 700,
-                        }}
-                      >
+                      <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#0284c7' }}>#{b.bookingNumber}</span>
+                      <span style={{ fontSize: '0.68rem', backgroundColor: '#eff6ff', color: '#1d4ed8', padding: '0.12rem 0.45rem', borderRadius: '6px', fontWeight: 700 }}>
                         🏠 Home Visit
                       </span>
-                      {b.bookingPlan && b.bookingPlan !== 'SINGLE' && (
-                        <span
-                          style={{
-                            fontSize: '0.65rem',
-                            backgroundColor: '#e0e7ff',
-                            color: '#4338ca',
-                            padding: '0.12rem 0.45rem',
-                            borderRadius: '6px',
-                            fontWeight: 700,
-                          }}
-                        >
-                          {b.bookingPlan} Plan
-                        </span>
-                      )}
+                      <span style={{ fontSize: '0.72rem', color: '#475569', fontWeight: 700 }}>
+                        🕒 {b.bookingDate || 'Today'} • {b.timeSlot?.startTime || 'Scheduled'}
+                      </span>
                     </div>
                     <StatusBadge status={b.status} />
                   </div>
 
-                  {/* Row 2: Service Title & Category */}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
-                    <h3 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f172a', margin: 0, lineHeight: 1.3 }}>
-                      {b.serviceId?.name || 'Healthcare Service'}
-                    </h3>
-                  </div>
+                  <h3 style={{ fontSize: '1.05rem', fontWeight: 900, color: '#0f172a', margin: 0 }}>
+                    {b.serviceId?.name || 'Healthcare Service'}
+                  </h3>
 
-                  {/* Row 3: Patient Name and Authorized Contact Number */}
-                  <div style={{ fontSize: '0.82rem', color: '#1e293b', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  <div style={{ fontSize: '0.84rem', color: '#1e293b', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                     <span>Patient: {b.customerDetails?.name || 'Patient'}</span>
                     {b.customerDetails?.phone && (
-                      <span style={{ color: '#0284c7', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                      <a
+                        href={`tel:${b.customerDetails.phone}`}
+                        style={{ color: '#0284c7', display: 'inline-flex', alignItems: 'center', gap: '0.25rem', textDecoration: 'none' }}
+                      >
                         • <Phone size={12} /> {b.customerDetails.phone}
-                      </span>
+                      </a>
                     )}
                   </div>
 
-                  {/* Row 4: Patient Address & Location */}
+                  {/* Verified Team Member Assignment Bar (when Provider has verified team members) */}
+                  {verifiedTeamMembers.length > 0 && ['ACCEPTED', 'IN_PROGRESS'].includes(b.status) && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.5rem',
+                        flexWrap: 'wrap',
+                        backgroundColor: '#f0f9ff',
+                        border: '1px solid #bae6fd',
+                        borderRadius: '10px',
+                        padding: '0.5rem 0.75rem',
+                        fontSize: '0.78rem',
+                      }}
+                    >
+                      <span style={{ fontWeight: 800, color: '#0369a1' }}>
+                        Visiting Specialist: {(b as any).assignedProfessional?.fullName || 'Myself (Primary Provider)'}
+                      </span>
+                      <select
+                        disabled={assigningBookingId === b._id}
+                        value={(b as any).assignedTeamMemberId || 'SELF'}
+                        onChange={(e) => handleAssignTeamMember(b._id, e.target.value)}
+                        style={{
+                          padding: '0.28rem 0.55rem',
+                          borderRadius: '8px',
+                          border: '1px solid #7dd3fc',
+                          backgroundColor: '#ffffff',
+                          fontSize: '0.76rem',
+                          fontWeight: 700,
+                          color: '#0f172a',
+                        }}
+                      >
+                        <option value="SELF">Myself (Primary Provider)</option>
+                        {verifiedTeamMembers.map((tm) => (
+                          <option key={tm._id} value={tm._id}>
+                            {tm.fullName} — {tm.qualification} ({tm.category})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
                   <div
                     style={{
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
                       backgroundColor: '#f8fafc',
-                      padding: '0.45rem 0.75rem',
+                      padding: '0.5rem 0.75rem',
                       borderRadius: '10px',
-                      fontSize: '0.76rem',
+                      fontSize: '0.78rem',
                       gap: '0.5rem',
-                      border: '1px solid #f1f5f9',
+                      border: '1px solid #e2e8f0',
+                      flexWrap: 'wrap',
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', overflow: 'hidden' }}>
-                      <MapPin size={13} color="#0284c7" style={{ flexShrink: 0 }} />
-                      <span style={{ color: '#475569', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {destAddressText}
-                      </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flex: 1, minWidth: '180px' }}>
+                      <MapPin size={14} color="#0284c7" style={{ flexShrink: 0 }} />
+                      <span style={{ color: '#475569' }}>{destAddressText}</span>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexShrink: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexShrink: 0 }}>
                       {distanceKm !== undefined && (
-                        <span style={{ fontSize: '0.68rem', backgroundColor: '#dcfce7', color: '#15803d', fontWeight: 800, padding: '0.12rem 0.4rem', borderRadius: '999px' }}>
+                        <span style={{ fontSize: '0.7rem', backgroundColor: '#dcfce7', color: '#15803d', fontWeight: 800, padding: '0.14rem 0.45rem', borderRadius: '999px' }}>
                           📍 {distanceKm} km
                         </span>
                       )}
-                      {destLat && destLng && (
-                        <button
-                          type="button"
-                          onClick={() => openNavigation(destLat, destLng, destAddressText)}
-                          style={{
-                            border: 'none',
-                            background: '#e0f2fe',
-                            color: '#0284c7',
-                            padding: '0.2rem 0.5rem',
-                            borderRadius: '6px',
-                            fontSize: '0.7rem',
-                            fontWeight: 800,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          Map ↗
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => openNavigation(destLat, destLng, destAddressText)}
+                        style={{
+                          border: 'none',
+                          background: '#0284c7',
+                          color: '#ffffff',
+                          padding: '0.28rem 0.65rem',
+                          borderRadius: '8px',
+                          fontSize: '0.72rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.25rem',
+                        }}
+                      >
+                        <Navigation size={12} /> Google Maps
+                      </button>
                     </div>
                   </div>
 
-                  {/* Row 5: Booking Fare & Action Buttons */}
                   <div
                     style={{
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
                       borderTop: '1px solid #f1f5f9',
-                      paddingTop: '0.55rem',
-                      marginTop: '0.2rem',
+                      paddingTop: '0.6rem',
                       gap: '0.5rem',
                       flexWrap: 'wrap',
                     }}
@@ -1226,42 +1348,37 @@ export const ProviderDashboard: React.FC = () => {
                       <span style={{ fontSize: '0.62rem', color: '#64748b', fontWeight: 800, textTransform: 'uppercase', display: 'block' }}>
                         Booking Fare
                       </span>
-                      <span style={{ fontSize: '1.15rem', fontWeight: 900, color: '#0f172a' }}>
+                      <span style={{ fontSize: '1.12rem', fontWeight: 900, color: '#0f172a' }}>
                         ₹{b.pricing?.totalAmount || 0}
                       </span>
                     </div>
 
-                    <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', flexWrap: 'wrap' }}>
                       <button
                         type="button"
                         onClick={() => setSelectedBookingModal(b)}
                         className="btn btn-outline btn-sm"
-                        style={{ borderRadius: '8px', fontSize: '0.75rem', padding: '0.3rem 0.65rem', minHeight: '32px', fontWeight: 700 }}
+                        style={{ borderRadius: '9px', fontSize: '0.76rem', padding: '0.32rem 0.7rem', minHeight: '34px', fontWeight: 700 }}
                       >
                         <Eye size={13} /> Details
                       </button>
 
-                      {isPending && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => handleAcceptRequest(b._id)}
-                            disabled={processingId === b._id}
-                            className="btn btn-success btn-sm"
-                            style={{ borderRadius: '8px', fontWeight: 800, fontSize: '0.75rem', padding: '0.3rem 0.75rem', minHeight: '32px' }}
-                          >
-                            <CheckCircle size={13} /> Accept
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleRejectRequest(b._id)}
-                            disabled={processingId === b._id}
-                            className="btn btn-danger btn-sm"
-                            style={{ borderRadius: '8px', fontWeight: 700, fontSize: '0.75rem', padding: '0.3rem 0.6rem', minHeight: '32px' }}
-                          >
-                            Decline
-                          </button>
-                        </>
+                      {isAccepted && !(b as any).providerArrivedAt && (
+                        <button
+                          type="button"
+                          onClick={() => handleMarkArrived(b._id)}
+                          disabled={processingId === b._id}
+                          className="btn btn-outline btn-sm"
+                          style={{ borderRadius: '9px', fontWeight: 800, fontSize: '0.76rem', padding: '0.32rem 0.75rem', minHeight: '34px', borderColor: '#0284c7', color: '#0369a1' }}
+                        >
+                          <MapPin size={13} /> Mark Arrived
+                        </button>
+                      )}
+
+                      {isAccepted && (b as any).providerArrivedAt && (
+                        <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#15803d', backgroundColor: '#dcfce7', padding: '0.26rem 0.6rem', borderRadius: '8px' }}>
+                          ✓ Arrived at Location
+                        </span>
                       )}
 
                       {isAccepted && (
@@ -1274,9 +1391,9 @@ export const ProviderDashboard: React.FC = () => {
                           }}
                           disabled={processingId === b._id}
                           className="btn btn-primary btn-sm"
-                          style={{ borderRadius: '8px', fontWeight: 800, fontSize: '0.75rem', padding: '0.3rem 0.8rem', minHeight: '32px' }}
+                          style={{ borderRadius: '9px', fontWeight: 800, fontSize: '0.76rem', padding: '0.32rem 0.85rem', minHeight: '34px' }}
                         >
-                          <Key size={13} /> Arrived (OTP)
+                          <Key size={13} /> Verify OTP & Start Service
                         </button>
                       )}
 
@@ -1286,10 +1403,16 @@ export const ProviderDashboard: React.FC = () => {
                           onClick={() => handleCompleteService(b._id)}
                           disabled={processingId === b._id}
                           className="btn btn-success btn-sm"
-                          style={{ borderRadius: '8px', fontWeight: 800, fontSize: '0.75rem', padding: '0.3rem 0.8rem', minHeight: '32px' }}
+                          style={{ borderRadius: '9px', fontWeight: 800, fontSize: '0.76rem', padding: '0.32rem 0.85rem', minHeight: '34px' }}
                         >
-                          <CheckCheck size={13} /> Complete Visit
+                          <CheckCheck size={13} /> Complete Service
                         </button>
+                      )}
+
+                      {isPaymentPending && (
+                        <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#ea580c', backgroundColor: '#ffedd5', padding: '0.28rem 0.65rem', borderRadius: '8px' }}>
+                          Awaiting Patient Payment
+                        </span>
                       )}
                     </div>
                   </div>
@@ -1299,6 +1422,351 @@ export const ProviderDashboard: React.FC = () => {
           </div>
         )}
       </section>
+
+      {/* ==================================================
+          4. PAYMENT DUE (PROMINENT RED/ORANGE CARD)
+          Total Platform Charges Due, Pending, Submitted, Verified & Due Date
+          Click opens complete due payment history & settlement modal
+          ================================================== */}
+      <section data-testid="section-payment-due" style={{ marginBottom: '1.4rem' }}>
+        <button
+          type="button"
+          data-testid="kpi-card-due-payment"
+          className="provider-kpi-card"
+          onClick={() => setActiveKpiModal('due_payment')}
+          style={{
+            background: totalPlatformDue > 0
+              ? 'linear-gradient(135deg, #fef2f2 0%, #fff7ed 100%)'
+              : 'linear-gradient(135deg, #fffaf5 0%, #fef2f2 100%)',
+            border: totalPlatformDue > 0 ? '1.5px solid #fca5a5' : '1.5px solid #fed7aa',
+            padding: '1.05rem 1.25rem',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', flexWrap: 'wrap', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+              <div style={{ width: '44px', height: '44px', borderRadius: '12px', backgroundColor: totalPlatformDue > 0 ? '#dc2626' : '#ea580c', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <CreditCard size={22} color="#ffffff" />
+              </div>
+              <div>
+                <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#b91c1c', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  Payment Due (Platform Charges)
+                </div>
+                <div style={{ fontSize: '1.55rem', fontWeight: 900, color: totalPlatformDue > 0 ? '#dc2626' : '#0f172a', lineHeight: 1.15 }}>
+                  ₹{Math.round(totalPlatformDue).toLocaleString('en-IN')}
+                </div>
+              </div>
+            </div>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', backgroundColor: '#ffffff', color: '#dc2626', padding: '0.45rem 0.85rem', borderRadius: '10px', fontSize: '0.78rem', fontWeight: 800, border: '1px solid #fecaca' }}>
+              <span>{totalPlatformDue > 0 ? 'Pay & History' : 'Payment History'}</span>
+              <ChevronRight size={15} />
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '0.5rem', width: '100%', marginTop: '0.4rem' }}>
+            <div style={{ backgroundColor: '#ffffff', borderRadius: '10px', padding: '0.5rem 0.65rem', border: '1px solid #fee2e2' }}>
+              <div style={{ fontSize: '0.64rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Pending</div>
+              <div style={{ fontSize: '0.9rem', fontWeight: 900, color: '#dc2626' }}>₹{Math.round(totalPlatformDue)}</div>
+            </div>
+            <div style={{ backgroundColor: '#ffffff', borderRadius: '10px', padding: '0.5rem 0.65rem', border: '1px solid #e0f2fe' }}>
+              <div style={{ fontSize: '0.64rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Submitted</div>
+              <div style={{ fontSize: '0.9rem', fontWeight: 900, color: '#0369a1' }}>₹{Math.round(submittedPlatformAmount)}</div>
+            </div>
+            <div style={{ backgroundColor: '#ffffff', borderRadius: '10px', padding: '0.5rem 0.65rem', border: '1px solid #dcfce7' }}>
+              <div style={{ fontSize: '0.64rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Verified</div>
+              <div style={{ fontSize: '0.9rem', fontWeight: 900, color: '#15803d' }}>₹{Math.round(verifiedPlatformAmount)}</div>
+            </div>
+            <div style={{ backgroundColor: '#ffffff', borderRadius: '10px', padding: '0.5rem 0.65rem', border: '1px solid #fed7aa' }}>
+              <div style={{ fontSize: '0.64rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Due Date</div>
+              <div style={{ fontSize: '0.76rem', fontWeight: 800, color: '#c2410c', marginTop: '2px' }}>{earliestDueDateText}</div>
+            </div>
+          </div>
+        </button>
+      </section>
+
+      {/* ==================================================
+          5. INCOMING BOOKING REQUESTS
+          Patient Name, Service, Distance, Requested Time, Estimated Provider Earning, Accept & Reject
+          ================================================== */}
+      <section ref={requestsSectionRef} data-testid="section-incoming-requests" style={{ marginBottom: '1.5rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.7rem' }}>
+          <h2 style={{ fontSize: '1.05rem', fontWeight: 900, color: '#0f172a', margin: 0, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+            <Bell size={17} color="#ea580c" /> Incoming Booking Requests
+            <span
+              style={{
+                fontSize: '0.72rem',
+                backgroundColor: pendingRequests.length > 0 ? '#ffedd5' : '#f1f5f9',
+                color: pendingRequests.length > 0 ? '#c2410c' : '#64748b',
+                padding: '0.12rem 0.55rem',
+                borderRadius: '999px',
+                fontWeight: 800,
+              }}
+            >
+              {pendingRequests.length} Pending
+            </span>
+          </h2>
+          {pendingRequests.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setActiveKpiModal('pending_bookings')}
+              style={{ fontSize: '0.76rem', fontWeight: 800, color: '#ea580c', cursor: 'pointer', background: 'none', border: 'none' }}
+            >
+              View All &rarr;
+            </button>
+          )}
+        </div>
+
+        {/* Provider Acceptance & Visit Policy Reminder */}
+        <div
+          data-testid="provider-booking-policy-strip"
+          style={{
+            backgroundColor: '#f8fafc',
+            border: '1px solid #cbd5e1',
+            borderRadius: '12px',
+            padding: '0.7rem 0.95rem',
+            marginBottom: '0.75rem',
+            fontSize: '0.77rem',
+            color: '#334155',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '0.5rem',
+          }}
+        >
+          <span>
+            <strong>Partner Policy Reminder:</strong> Accept only bookings you can fulfill on time, arrive at the patient’s registered location, verify Start OTP, and never mark service completed early.
+          </span>
+          <Link to="/provider/policies" style={{ color: '#0284c7', fontWeight: 800, textDecoration: 'underline', whiteSpace: 'nowrap' }}>
+            Provider Policies →
+          </Link>
+        </div>
+
+        {loading ? (
+          <div style={{ textAlign: 'center', padding: '1.75rem', color: '#64748b', fontSize: '0.82rem', backgroundColor: 'white', borderRadius: '16px', border: '1px solid #e2e8f0' }}>
+            <RefreshCw size={20} className="animate-spin" style={{ margin: '0 auto 0.45rem', color: '#ea580c' }} />
+            Checking incoming booking requests...
+          </div>
+        ) : pendingRequests.length === 0 ? (
+          <div
+            className="card"
+            style={{
+              padding: '1.5rem 1.25rem',
+              textAlign: 'center',
+              backgroundColor: 'white',
+              borderRadius: '16px',
+              border: '1.5px dashed #fed7aa',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.02)',
+            }}
+          >
+            <Clock size={30} color={isAvailable ? '#ea580c' : '#94a3b8'} style={{ margin: '0 auto 0.45rem' }} />
+            <h3 style={{ fontSize: '0.95rem', fontWeight: 800, color: '#1e293b', margin: 0 }}>
+              {isAvailable ? 'No Pending Incoming Requests' : 'You are Currently Offline'}
+            </h3>
+            <p style={{ color: '#64748b', fontSize: '0.78rem', margin: '0.25rem auto 0', maxWidth: '460px' }}>
+              {isAvailable
+                ? 'New patient booking requests within your 5 KM radius will appear here instantly in real time.'
+                : 'Turn your ONLINE / Ready to Work switch ON above to receive new patient requests.'}
+            </p>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+            {pendingRequests.map((b) => {
+              const destAddressText =
+                buildReadableAddress(b.serviceAddress || {}).singleLine ||
+                b.serviceAddress?.addressLine1 ||
+                `${b.serviceAddress?.city || 'Patient Location'}`;
+              const destLat = b.serviceAddress?.latitude;
+              const destLng = b.serviceAddress?.longitude;
+              const distanceKm =
+                providerCoords && destLat && destLng
+                  ? calculateHaversineDistance(providerCoords.latitude, providerCoords.longitude, destLat, destLng)
+                  : (b as any).distanceKm;
+              const patientGender = (b.customerDetails as any)?.gender || (b as any).patientGender;
+              const estEarning =
+                (b.pricing as any)?.providerAmount ||
+                (b.pricing as any)?.providerEarning ||
+                Math.round((b.pricing?.totalAmount || 0) * 0.9);
+
+              return (
+                <div
+                  key={b._id}
+                  className="card"
+                  style={{
+                    padding: '1rem 1.15rem',
+                    borderRadius: '16px',
+                    backgroundColor: '#fffcf7',
+                    border: '1.5px solid #fed7aa',
+                    boxShadow: '0 4px 14px rgba(234, 88, 12, 0.08)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.55rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '0.74rem', fontWeight: 900, backgroundColor: '#ffedd5', color: '#c2410c', padding: '0.15rem 0.5rem', borderRadius: '6px' }}>
+                        NEW REQUEST
+                      </span>
+                      <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#0284c7' }}>#{b.bookingNumber}</span>
+                    </div>
+                    <StatusBadge status={b.status} />
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem', flexWrap: 'wrap' }}>
+                    <div>
+                      <h3 style={{ fontSize: '1.05rem', fontWeight: 900, color: '#0f172a', margin: 0 }}>
+                        {b.serviceId?.name || 'Healthcare Service'}
+                      </h3>
+                      <div style={{ fontSize: '0.82rem', color: '#334155', fontWeight: 700, marginTop: '0.2rem', display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                        <span>Patient: {b.customerDetails?.name || 'Patient'}</span>
+                        {patientGender && (
+                          <span style={{ fontSize: '0.72rem', backgroundColor: '#f1f5f9', color: '#475569', padding: '0.1rem 0.45rem', borderRadius: '999px', fontWeight: 700 }}>
+                            {patientGender}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div style={{ textAlign: 'right' }}>
+                      <span style={{ fontSize: '0.64rem', fontWeight: 800, color: '#047857', textTransform: 'uppercase', display: 'block' }}>
+                        Est. Earning
+                      </span>
+                      <span style={{ fontSize: '1.2rem', fontWeight: 900, color: '#059669' }}>₹{estEarning}</span>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', fontSize: '0.78rem', color: '#475569', backgroundColor: '#ffffff', padding: '0.55rem 0.75rem', borderRadius: '10px', border: '1px solid #f1f5f9' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', flex: '1 1 220px' }}>
+                      <MapPin size={13} color="#0284c7" style={{ flexShrink: 0 }} />
+                      <span>{destAddressText}</span>
+                    </span>
+                    {distanceKm !== undefined && (
+                      <span style={{ fontSize: '0.72rem', backgroundColor: '#dcfce7', color: '#15803d', fontWeight: 800, padding: '0.12rem 0.5rem', borderRadius: '999px' }}>
+                        📍 {distanceKm} km
+                      </span>
+                    )}
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontWeight: 700, color: '#334155' }}>
+                      <Calendar size={13} color="#ea580c" />
+                      {b.bookingDate || 'Today'} • {b.timeSlot?.startTime || 'Scheduled'}
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.15rem', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedBookingModal(b)}
+                      className="btn btn-outline btn-sm"
+                      style={{ borderRadius: '10px', fontSize: '0.78rem', minHeight: '36px', fontWeight: 700 }}
+                    >
+                      <Eye size={14} /> Details
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRejectRequest(b._id)}
+                      disabled={processingId === b._id}
+                      className="btn btn-danger btn-sm"
+                      style={{ borderRadius: '10px', fontWeight: 800, fontSize: '0.78rem', minHeight: '36px', padding: '0.35rem 0.9rem' }}
+                    >
+                      Reject
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAcceptRequest(b._id)}
+                      disabled={processingId === b._id || !isVerifiedProvider}
+                      title={!isVerifiedProvider ? 'Admin verification is required before accepting bookings' : 'Accept booking request'}
+                      className="btn btn-success btn-sm"
+                      style={{
+                        borderRadius: '10px',
+                        fontWeight: 800,
+                        fontSize: '0.78rem',
+                        minHeight: '36px',
+                        padding: '0.35rem 1.05rem',
+                        opacity: !isVerifiedProvider ? 0.55 : 1,
+                        cursor: !isVerifiedProvider ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      <CheckCircle size={14} /> {isVerifiedProvider ? 'Accept Request' : 'Verify to Accept'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* KPI Click Detail Modal (Today's Bookings, Today's Earnings, Pending Requests, Due Payment) */}
+      <ProviderKpiDetailModal
+        modalType={activeKpiModal}
+        onClose={() => setActiveKpiModal(null)}
+        todayBookingsList={filteredTodayList}
+        todayEarningsTotal={todayEarningsAmount}
+        todayPlatformCommission={todayPlatformCommission}
+        pendingRequests={pendingRequests}
+        cashPayables={cashPayables}
+        cashSummary={cashSummary}
+        providerCoords={providerCoords}
+        isVerifiedProvider={isVerifiedProvider}
+        processingId={processingId}
+        onAcceptRequest={handleAcceptRequest}
+        onRejectRequest={handleRejectRequest}
+        onOpenPayDue={() => setShowPayPlatformModal(true)}
+        onGoToEarnings={() => navigate('/provider/earnings')}
+        onGoToBookings={() => navigate('/provider/bookings')}
+      />
+
+      {/* ==================================================
+          5.5. RECENT COMPLETED BOOKINGS
+          ================================================== */}
+      {completedBookings.length > 0 && (
+        <section style={{ marginBottom: '1.5rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem' }}>
+            <h2 style={{ fontSize: '1rem', fontWeight: 800, color: '#0f172a', margin: 0, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <CheckCheck size={16} color="#16a34a" /> Recent Completed Bookings
+              <span style={{ fontSize: '0.72rem', backgroundColor: '#dcfce7', color: '#15803d', padding: '0.1rem 0.45rem', borderRadius: '999px', fontWeight: 800 }}>
+                {completedBookings.length}
+              </span>
+            </h2>
+            <Link to="/provider/bookings" style={{ fontSize: '0.76rem', color: '#0284c7', fontWeight: 700, textDecoration: 'none' }}>
+              View All &rarr;
+            </Link>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+            {completedBookings.slice(0, 5).map((b) => (
+              <div
+                key={b._id}
+                className="card"
+                onClick={() => setSelectedBookingModal(b)}
+                style={{
+                  padding: '0.75rem 1rem',
+                  borderRadius: '12px',
+                  backgroundColor: 'white',
+                  border: '1px solid #e2e8f0',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '0.75rem',
+                  cursor: 'pointer',
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0f172a' }}>
+                    {b.serviceId?.name || 'Healthcare Service'}
+                  </div>
+                  <div style={{ fontSize: '0.76rem', color: '#64748b' }}>
+                    Patient: {b.customerDetails?.name || 'Patient'} • #{b.bookingNumber}
+                  </div>
+                </div>
+                <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                  <div style={{ fontSize: '0.92rem', fontWeight: 900, color: '#15803d' }}>
+                    ₹{(b.pricing as any)?.providerEarning || b.pricing?.totalAmount || 0}
+                  </div>
+                  <StatusBadge status={b.status} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* ==================================================
           6. REAL-TIME BOOKING REQUEST POPUP MODAL

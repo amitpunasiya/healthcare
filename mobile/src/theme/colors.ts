@@ -14,6 +14,7 @@ export const Colors = {
   accent: '#6366f1',
   background: '#f8fafc',
   surface: '#ffffff',
+  text: '#0f172a',
   textMain: '#0f172a',
   textMuted: '#64748b',
   textLight: '#94a3b8',

@@ -39,7 +39,18 @@ export const cancelBookingWithRefund = async (req: AuthRequest, res: Response, n
     ) {
       return res.status(400).json({
         success: false,
-        message: `Booking cannot be cancelled in '${booking.status}' status.`,
+        canRaiseComplaint: booking.status === BookingStatus.IN_PROGRESS,
+        message: `Booking cannot be cancelled in '${booking.status}' status. If you face an issue, you may raise a complaint via Help & Support.`,
+      });
+    }
+
+    if (userRole === UserRole.CUSTOMER && booking.status === BookingStatus.ACCEPTED && (booking as any).providerArrivedAt) {
+      return res.status(400).json({
+        success: false,
+        code: 'PROVIDER_ARRIVED_USE_DISPUTE',
+        canRaiseComplaint: true,
+        message:
+          'Normal cancellation is disabled because your healthcare provider has already arrived at your location. If the provider has not arrived, please raise a complaint and request a refund via Help & Support.',
       });
     }
 
@@ -47,13 +58,27 @@ export const cancelBookingWithRefund = async (req: AuthRequest, res: Response, n
     const payment = await Payment.findOne({ bookingId: booking._id });
     const paidAmount = payment && payment.status === PaymentStatus.PAID ? payment.amount : 0;
 
-    // Calculate cancellation refund eligibility
-    const calc = await calculateCancellationRefund(
-      booking.bookingDate,
-      booking.timeSlot?.startTime || '09:00',
-      paidAmount,
-      userRole
-    );
+    // Before provider accepts (REQUESTED / SEARCHING / PENDING), patient cancellation is always free (₹0) with 100% refund
+    const beforeProviderAcceptance = [
+      BookingStatus.REQUESTED,
+      BookingStatus.SEARCHING,
+      BookingStatus.PENDING,
+    ].includes(booking.status as BookingStatus);
+
+    const calc = beforeProviderAcceptance
+      ? {
+          eligibleForRefund: paidAmount > 0,
+          refundPercentage: 100,
+          refundAmount: paidAmount,
+          cancellationFee: 0,
+          policyNotes: 'Free cancellation before provider acceptance (₹0 cancellation charge).',
+        }
+      : await calculateCancellationRefund(
+          booking.bookingDate,
+          booking.timeSlot?.startTime || '09:00',
+          paidAmount,
+          userRole
+        );
 
     booking.status = BookingStatus.CANCELLED;
     const reasonText = cancellationReason ? `Cancelled: ${cancellationReason}` : 'Booking cancelled by user';

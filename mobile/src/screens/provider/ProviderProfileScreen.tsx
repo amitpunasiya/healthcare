@@ -17,9 +17,10 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../../theme/colors';
 import { ProviderHeader } from '../../components/provider/ProviderHeader';
-import api from '../../api/client';
+import api, { uploadDocument } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import * as Clipboard from 'expo-clipboard';
+import * as ImagePicker from 'expo-image-picker';
 
 export const ProviderProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const { user, refreshUser } = useAuth();
@@ -65,6 +66,84 @@ export const ProviderProfileScreen: React.FC<{ navigation: any }> = ({ navigatio
   // Document Viewer Modal State
   const [selectedDoc, setSelectedDoc] = useState<any | null>(null);
   const [docModalVisible, setDocModalVisible] = useState(false);
+  const [updatingPhoto, setUpdatingPhoto] = useState(false);
+
+  const uploadAndUpdatePhoto = async (asset: ImagePicker.ImagePickerAsset) => {
+    setUpdatingPhoto(true);
+    try {
+      const extension = asset.uri.split('.').pop()?.toLowerCase() || 'jpg';
+      const cleanExt = ['jpg', 'jpeg', 'png', 'webp'].includes(extension) ? extension : 'jpg';
+      const mimeType = asset.mimeType || `image/${cleanExt === 'jpg' ? 'jpeg' : cleanExt}`;
+      const fileName = asset.fileName || `provider_photo_${Date.now()}.${cleanExt}`;
+
+      const uploadRes = await uploadDocument(asset.uri, fileName, mimeType, 'PROFILE_PHOTO');
+      if (uploadRes.success && uploadRes.document?.docId) {
+        const updateRes = await api.put('/provider/profile', {
+          profilePhotoDocId: uploadRes.document.docId,
+        });
+        if (updateRes.data.success) {
+          Alert.alert('Success', 'Profile photo updated successfully!');
+          fetchProfile();
+          if (refreshUser) refreshUser();
+        } else {
+          Alert.alert('Error', updateRes.data.message || 'Failed to update profile photo.');
+        }
+      } else {
+        Alert.alert('Upload Error', uploadRes.message || 'Failed to upload photo.');
+      }
+    } catch (err: any) {
+      Alert.alert('Error', err.message || 'Failed to update photo.');
+    } finally {
+      setUpdatingPhoto(false);
+    }
+  };
+
+  const handleUpdatePhoto = () => {
+    Alert.alert(
+      'Update Profile Photo',
+      'Choose an option to update your specialist profile picture:',
+      [
+        {
+          text: 'Take Selfie',
+          onPress: async () => {
+            const perm = await ImagePicker.requestCameraPermissionsAsync();
+            if (perm.status !== 'granted') {
+              Alert.alert('Permission Denied', 'Camera permission is required.');
+              return;
+            }
+            const res = await ImagePicker.launchCameraAsync({
+              allowsEditing: true,
+              aspect: [1, 1],
+              quality: 0.85,
+              cameraType: ImagePicker.CameraType.front,
+            });
+            if (!res.canceled && res.assets && res.assets.length > 0) {
+              await uploadAndUpdatePhoto(res.assets[0]);
+            }
+          },
+        },
+        {
+          text: 'Choose from Gallery',
+          onPress: async () => {
+            const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+            if (perm.status !== 'granted') {
+              Alert.alert('Permission Denied', 'Photo library permission is required.');
+              return;
+            }
+            const res = await ImagePicker.launchImageLibraryAsync({
+              allowsEditing: true,
+              aspect: [1, 1],
+              quality: 0.85,
+            });
+            if (!res.canceled && res.assets && res.assets.length > 0) {
+              await uploadAndUpdatePhoto(res.assets[0]);
+            }
+          },
+        },
+        { text: 'Cancel', style: 'cancel' },
+      ]
+    );
+  };
 
   const fetchProfile = useCallback(async () => {
     try {
@@ -238,6 +317,17 @@ export const ProviderProfileScreen: React.FC<{ navigation: any }> = ({ navigatio
                   <Ionicons name="checkmark-circle" size={18} color={Colors.success} />
                 </View>
               )}
+              <TouchableOpacity
+                style={styles.changePhotoBtn}
+                onPress={handleUpdatePhoto}
+                disabled={updatingPhoto}
+              >
+                {updatingPhoto ? (
+                  <ActivityIndicator size="small" color="#ffffff" />
+                ) : (
+                  <Ionicons name="camera" size={13} color="#ffffff" />
+                )}
+              </TouchableOpacity>
             </View>
 
             <View style={{ flex: 1 }}>
@@ -539,6 +629,45 @@ export const ProviderProfileScreen: React.FC<{ navigation: any }> = ({ navigatio
               );
             })
           )}
+        </View>
+
+        {/* Section 5: Settlement Bank Account Details */}
+        <View style={styles.sectionCard}>
+          <View style={styles.sectionHeader}>
+            <Ionicons name="wallet-outline" size={20} color={Colors.primary} />
+            <Text style={styles.sectionTitle}>Settlement Bank Details (Encrypted)</Text>
+          </View>
+
+          <View style={styles.infoRow}>
+            <Text style={styles.infoLabel}>Account Holder</Text>
+            <Text style={styles.infoValue}>{p.bankDetails?.accountHolderName || p.fullName || 'Not provided'}</Text>
+          </View>
+
+          <View style={styles.infoRow}>
+            <Text style={styles.infoLabel}>Bank Name</Text>
+            <Text style={styles.infoValue}>{p.bankDetails?.bankName || 'Not specified'}</Text>
+          </View>
+
+          <View style={styles.infoRow}>
+            <Text style={styles.infoLabel}>Account Number</Text>
+            <Text style={[styles.infoValue, { fontWeight: '800', letterSpacing: 0.5 }]}>
+              {p.bankDetails?.accountNumber
+                ? p.bankDetails.accountNumber.length > 4
+                  ? 'X'.repeat(p.bankDetails.accountNumber.length - 4) + p.bankDetails.accountNumber.slice(-4)
+                  : 'XXXXXXXX'
+                : 'Not provided'}
+            </Text>
+          </View>
+
+          <View style={styles.infoRow}>
+            <Text style={styles.infoLabel}>IFSC Code</Text>
+            <Text style={[styles.infoValue, { fontWeight: '700' }]}>{p.bankDetails?.ifscCode || 'Not provided'}</Text>
+          </View>
+
+          <View style={[styles.lockBadge, { marginTop: 10, alignSelf: 'flex-start' }]}>
+            <Ionicons name="shield-checkmark" size={12} color="#059669" />
+            <Text style={styles.lockText}>Bank details stored with compliance encryption</Text>
+          </View>
         </View>
 
         <View style={{ height: 40 }} />
@@ -860,6 +989,24 @@ const styles = StyleSheet.create({
     right: -2,
     backgroundColor: Colors.surface,
     borderRadius: 10,
+  },
+  changePhotoBtn: {
+    position: 'absolute',
+    top: -2,
+    right: -2,
+    backgroundColor: Colors.primary,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: '#ffffff',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.2,
+    shadowRadius: 2,
+    elevation: 2,
   },
   fullName: {
     fontSize: 18,

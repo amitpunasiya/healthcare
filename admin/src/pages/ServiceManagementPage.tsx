@@ -73,7 +73,15 @@ export const ServiceManagementPage: React.FC = () => {
     WEEKLY: { customerPrice: 0, platformCommission: 0, providerPayout: 0, isActive: true },
     MONTHLY: { customerPrice: 0, platformCommission: 0, providerPayout: 0, isActive: true },
   });
+  const [editVisitChargeType, setEditVisitChargeType] = useState<'FREE' | 'PAID'>('FREE');
+  const [editVisitChargeAmount, setEditVisitChargeAmount] = useState<number>(0);
   const [savingEdit, setSavingEdit] = useState(false);
+
+  // Bulk Selection & Visit Charges State
+  const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
+  const [bulkVisitChargeType, setBulkVisitChargeType] = useState<'FREE' | 'PAID'>('FREE');
+  const [bulkVisitChargeAmount, setBulkVisitChargeAmount] = useState<number>(30);
+  const [savingBulk, setSavingBulk] = useState(false);
 
   // Category Default Config Modal
   const [editingCatConfig, setEditingCatConfig] = useState<any | null>(null);
@@ -222,6 +230,8 @@ export const ServiceManagementPage: React.FC = () => {
     setEditCommissionValue(commVal);
     setEditPlatformCommission(defaultComm);
     setEditProviderPayout(defaultProv);
+    setEditVisitChargeType(srv.visitChargeType === 'PAID' ? 'PAID' : 'FREE');
+    setEditVisitChargeAmount(Number(srv.visitChargeAmount) || 0);
     setEditReason('');
 
     // Plan pricing defaults
@@ -279,7 +289,9 @@ export const ServiceManagementPage: React.FC = () => {
         platformCommission: Number(comm),
         providerPayout: Number(prov),
         planPricing: editPlanPricing,
-        reason: editReason || 'Admin updated pricing and commission allocation',
+        visitChargeType: editVisitChargeType,
+        visitChargeAmount: editVisitChargeType === 'PAID' ? Number(editVisitChargeAmount) : 0,
+        reason: editReason || 'Admin updated pricing, visit charges and commission allocation',
       });
 
       if (res.data.success) {
@@ -290,6 +302,68 @@ export const ServiceManagementPage: React.FC = () => {
       alert(err.response?.data?.message || 'Failed to update service pricing');
     } finally {
       setSavingEdit(false);
+    }
+  };
+
+  // Quick toggle visit charges between FREE and PAID directly from table
+  const handleQuickToggleVisitCharge = async (srv: any) => {
+    const newType = srv.visitChargeType === 'PAID' ? 'FREE' : 'PAID';
+    const newAmount = newType === 'PAID' ? (srv.visitChargeAmount > 0 ? srv.visitChargeAmount : 30) : 0;
+    try {
+      const res = await adminApi.put(`/services/${srv._id}`, {
+        visitChargeType: newType,
+        visitChargeAmount: newAmount,
+        reason: `Admin quick toggled visit charges to ${newType}`,
+      });
+      if (res.data.success) {
+        fetchData();
+      }
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Failed to toggle visit charges');
+    }
+  };
+
+  // Bulk Apply Visit Charges to Selected Tests
+  const handleBulkApplyVisitCharges = async (type: 'FREE' | 'PAID', amount: number) => {
+    if (selectedServiceIds.length === 0) {
+      alert('Please select at least one test from the table.');
+      return;
+    }
+    setSavingBulk(true);
+    try {
+      const res = await adminApi.post('/services/bulk-visit-charges', {
+        serviceIds: selectedServiceIds,
+        visitChargeType: type,
+        visitChargeAmount: amount,
+        reason: `Bulk updated visit charges to ${type} (₹${amount})`,
+      });
+      if (res.data.success) {
+        alert(res.data.message || 'Bulk visit charges updated successfully');
+        setSelectedServiceIds([]);
+        fetchData();
+      }
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Failed to apply bulk visit charges');
+    } finally {
+      setSavingBulk(false);
+    }
+  };
+
+  // Toggle selection for a single service
+  const handleToggleSelectService = (id: string) => {
+    setSelectedServiceIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  // Select / Deselect All visible services
+  const handleToggleSelectAll = () => {
+    const visibleIds = filteredServices.map((s) => s._id);
+    const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedServiceIds.includes(id));
+    if (allSelected) {
+      setSelectedServiceIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+    } else {
+      setSelectedServiceIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
     }
   };
 
@@ -603,113 +677,259 @@ export const ServiceManagementPage: React.FC = () => {
           {loading ? (
             <div style={{ padding: '3rem', textAlign: 'center' }}>Loading services and pricing rules...</div>
           ) : (
-            <div style={{ overflowX: 'auto', backgroundColor: 'white', borderRadius: '12px', border: '1px solid var(--border)' }}>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Service / Diagnostic Test</th>
-                    <th>Category</th>
-                    <th>Final Price</th>
-                    <th>Customer Discount</th>
-                    <th>Vitlojas Commission</th>
-                    <th>Provider Payout</th>
-                    <th>Version</th>
-                    <th>Status</th>
-                    <th style={{ textAlign: 'center' }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredServices.length === 0 ? (
+            <div>
+              {/* Bulk Visit Charges Action Bar */}
+              {selectedServiceIds.length > 0 && (
+                <div
+                  style={{
+                    backgroundColor: '#0f172a',
+                    color: 'white',
+                    padding: '0.85rem 1.25rem',
+                    borderRadius: '10px',
+                    marginBottom: '1rem',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '0.75rem',
+                    boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                    <span style={{ fontWeight: 800, fontSize: '0.85rem', backgroundColor: '#0284c7', padding: '0.2rem 0.6rem', borderRadius: '6px' }}>
+                      {selectedServiceIds.length} Selected
+                    </span>
+                    <span style={{ fontSize: '0.85rem', color: '#cbd5e1' }}>Bulk Update Visit Charges for Selected Tests:</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      disabled={savingBulk}
+                      onClick={() => handleBulkApplyVisitCharges('FREE', 0)}
+                      style={{ backgroundColor: '#16a34a', color: 'white', border: 'none', padding: '0.4rem 0.8rem', borderRadius: '6px', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer' }}
+                    >
+                      ✓ Set FREE (₹0)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingBulk}
+                      onClick={() => handleBulkApplyVisitCharges('PAID', 20)}
+                      style={{ backgroundColor: '#334155', color: 'white', border: 'none', padding: '0.4rem 0.8rem', borderRadius: '6px', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer' }}
+                    >
+                      Set ₹20
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingBulk}
+                      onClick={() => handleBulkApplyVisitCharges('PAID', 30)}
+                      style={{ backgroundColor: '#334155', color: 'white', border: 'none', padding: '0.4rem 0.8rem', borderRadius: '6px', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer' }}
+                    >
+                      Set ₹30
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingBulk}
+                      onClick={() => handleBulkApplyVisitCharges('PAID', 50)}
+                      style={{ backgroundColor: '#334155', color: 'white', border: 'none', padding: '0.4rem 0.8rem', borderRadius: '6px', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer' }}
+                    >
+                      Set ₹50
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingBulk}
+                      onClick={() => handleBulkApplyVisitCharges('PAID', 100)}
+                      style={{ backgroundColor: '#334155', color: 'white', border: 'none', padding: '0.4rem 0.8rem', borderRadius: '6px', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer' }}
+                    >
+                      Set ₹100
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedServiceIds([])}
+                      style={{ backgroundColor: 'transparent', color: '#94a3b8', border: '1px solid #475569', padding: '0.4rem 0.75rem', borderRadius: '6px', fontSize: '0.8rem', cursor: 'pointer' }}
+                    >
+                      Clear Selection
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div style={{ overflowX: 'auto', backgroundColor: 'white', borderRadius: '12px', border: '1px solid var(--border)' }}>
+                <table className="data-table">
+                  <thead>
                     <tr>
-                      <td colSpan={9} style={{ textAlign: 'center', padding: '2rem', color: '#94a3b8' }}>
-                        No services found matching filters.
-                      </td>
+                      <th style={{ width: '40px', textAlign: 'center' }}>
+                        <input
+                          type="checkbox"
+                          checked={filteredServices.length > 0 && filteredServices.every((s) => selectedServiceIds.includes(s._id))}
+                          onChange={handleToggleSelectAll}
+                          title="Select / Deselect All Visible Services"
+                          style={{ cursor: 'pointer' }}
+                        />
+                      </th>
+                      <th>Service / Diagnostic Test</th>
+                      <th>Category</th>
+                      <th>Test Price</th>
+                      <th>Customer Discount</th>
+                      <th>Visit Charges</th>
+                      <th>Patient Pays</th>
+                      <th>Vitlojas Commission</th>
+                      <th>Provider Payout</th>
+                      <th>Status</th>
+                      <th style={{ textAlign: 'center' }}>Actions</th>
                     </tr>
-                  ) : (
-                    filteredServices.map((srv) => {
-                      const base = Number(srv.basePrice) || 0;
-                      const orig = Number(srv.originalPrice) || Math.round(base / 0.8) || base;
-                      const disc = srv.discountPercent || (orig > base ? Math.round(((orig - base) / orig) * 100) : 0);
+                  </thead>
+                  <tbody>
+                    {filteredServices.length === 0 ? (
+                      <tr>
+                        <td colSpan={11} style={{ textAlign: 'center', padding: '2rem', color: '#94a3b8' }}>
+                          No services found matching filters.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredServices.map((srv) => {
+                        const base = Number(srv.basePrice) || 0;
+                        const orig = Number(srv.originalPrice) || Math.round(base / 0.8) || base;
+                        const disc = srv.discountPercent || (orig > base ? Math.round(((orig - base) / orig) * 100) : 0);
+                        const vCharge = srv.visitChargeType === 'PAID' ? (Number(srv.visitChargeAmount) || 0) : 0;
+                        const patientTotal = base + vCharge;
 
-                      const comm = srv.platformCommission !== undefined
-                        ? srv.platformCommission
-                        : Math.round(base * 0.2);
-                      const prov = srv.providerPayout !== undefined
-                        ? srv.providerPayout
-                        : (base - comm);
+                        const comm = srv.platformCommission !== undefined
+                          ? srv.platformCommission
+                          : Math.round(base * 0.2);
+                        const prov = srv.providerPayout !== undefined
+                          ? srv.providerPayout
+                          : (base - comm);
 
-                      return (
-                        <tr key={srv._id}>
-                          <td style={{ fontWeight: 700 }}>
-                            {srv.name}
-                            {srv.testCategory && (
-                              <span style={{ display: 'block', fontSize: '0.75rem', color: '#0284c7', fontWeight: 600 }}>
-                                {srv.testCategory}
+                        const isSelected = selectedServiceIds.includes(srv._id);
+
+                        return (
+                          <tr key={srv._id} style={{ backgroundColor: isSelected ? '#f0f9ff' : undefined }}>
+                            <td style={{ textAlign: 'center' }}>
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => handleToggleSelectService(srv._id)}
+                                style={{ cursor: 'pointer' }}
+                              />
+                            </td>
+                            <td style={{ fontWeight: 700 }}>
+                              {srv.name}
+                              {srv.testCategory && (
+                                <span style={{ display: 'block', fontSize: '0.75rem', color: '#0284c7', fontWeight: 600 }}>
+                                  {srv.testCategory}
+                                </span>
+                              )}
+                            </td>
+                            <td>
+                              <span style={{ background: '#f1f5f9', padding: '0.2rem 0.5rem', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 600 }}>
+                                {srv.categoryId?.name || 'General'}
                               </span>
-                            )}
-                          </td>
-                          <td>
-                            <span style={{ background: '#f1f5f9', padding: '0.2rem 0.5rem', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 600 }}>
-                              {srv.categoryId?.name || 'General'}
-                            </span>
-                          </td>
-                          <td style={{ fontWeight: 800, color: '#0284c7', fontSize: '1.05rem' }}>
-                            ₹{base}
-                          </td>
-                          <td>
-                            <div style={{ display: 'flex', flexDirection: 'column' }}>
-                              <span style={{ backgroundColor: '#dcfce7', color: '#15803d', fontWeight: 800, padding: '0.15rem 0.4rem', borderRadius: '4px', fontSize: '0.75rem', width: 'fit-content' }}>
-                                {disc}% OFF
+                            </td>
+                            <td style={{ fontWeight: 800, color: '#0284c7', fontSize: '1.05rem' }}>
+                              ₹{base}
+                            </td>
+                            <td>
+                              <div style={{ display: 'flex', flexDirection: 'column' }}>
+                                <span style={{ backgroundColor: '#dcfce7', color: '#15803d', fontWeight: 800, padding: '0.15rem 0.4rem', borderRadius: '4px', fontSize: '0.75rem', width: 'fit-content' }}>
+                                  {disc}% OFF
+                                </span>
+                                <span style={{ color: '#94a3b8', fontSize: '0.75rem', textDecoration: 'line-through' }}>
+                                  MRP ₹{orig}
+                                </span>
+                              </div>
+                            </td>
+                            {/* Visit Charges Column */}
+                            <td>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                                {srv.visitChargeType === 'PAID' && (srv.visitChargeAmount || 0) > 0 ? (
+                                  <span
+                                    onClick={() => handleQuickToggleVisitCharge(srv)}
+                                    title="Click to quickly toggle to FREE (₹0)"
+                                    style={{
+                                      backgroundColor: '#e0f2fe',
+                                      color: '#0369a1',
+                                      fontWeight: 800,
+                                      padding: '0.2rem 0.55rem',
+                                      borderRadius: '6px',
+                                      fontSize: '0.75rem',
+                                      cursor: 'pointer',
+                                      border: '1px solid #bae6fd',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '0.25rem',
+                                    }}
+                                  >
+                                    ₹{srv.visitChargeAmount}
+                                  </span>
+                                ) : (
+                                  <span
+                                    onClick={() => handleQuickToggleVisitCharge(srv)}
+                                    title="Click to quickly toggle to Paid (₹30)"
+                                    style={{
+                                      backgroundColor: '#dcfce7',
+                                      color: '#15803d',
+                                      fontWeight: 800,
+                                      padding: '0.2rem 0.55rem',
+                                      borderRadius: '6px',
+                                      fontSize: '0.75rem',
+                                      cursor: 'pointer',
+                                      border: '1px solid #bbf7d0',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '0.25rem',
+                                    }}
+                                  >
+                                    ✓ FREE
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            {/* Total Patient Pays Column */}
+                            <td>
+                              <span style={{ fontWeight: 900, color: '#0f172a', fontSize: '1.05rem' }}>
+                                ₹{patientTotal}
                               </span>
-                              <span style={{ color: '#94a3b8', fontSize: '0.75rem', textDecoration: 'line-through' }}>
-                                MRP ₹{orig}
+                            </td>
+                            <td>
+                              <span style={{ fontWeight: 700, color: '#0369a1' }}>
+                                ₹{comm}
                               </span>
-                            </div>
-                          </td>
-                          <td>
-                            <span style={{ fontWeight: 700, color: '#0369a1' }}>
-                              ₹{comm}
-                            </span>
-                            <span style={{ display: 'block', fontSize: '0.7rem', color: '#64748b' }}>
-                              {srv.commissionType === 'FIXED' ? 'Fixed Fee' : `${srv.commissionValue || 20}%`}
-                            </span>
-                          </td>
-                          <td>
-                            <span style={{ fontWeight: 700, color: '#16a34a' }}>
-                              ₹{prov}
-                            </span>
-                          </td>
-                          <td>
-                            <span style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600 }}>
-                              v{srv.pricingVersion || 1}
-                            </span>
-                          </td>
-                          <td>
-                            <span className={`badge ${srv.isActive ? 'badge-verified' : 'badge-rejected'}`}>
-                              {srv.isActive ? 'Active' : 'Disabled'}
-                            </span>
-                          </td>
-                          <td style={{ textAlign: 'center' }}>
-                            <div style={{ display: 'flex', gap: '0.4rem', justifyContent: 'center' }}>
-                              <button
-                                onClick={() => handleOpenEdit(srv)}
-                                className="btn btn-outline btn-sm"
-                                title="Edit Pricing & Revenue Rules"
-                                style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}
-                              >
-                                <Edit3 size={14} /> Configure
-                              </button>
-                              <button onClick={() => handleToggleStatus(srv._id)} className="btn btn-outline btn-sm">
-                                {srv.isActive ? 'Disable' : 'Enable'}
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
+                              <span style={{ display: 'block', fontSize: '0.7rem', color: '#64748b' }}>
+                                {srv.commissionType === 'FIXED' ? 'Fixed Fee' : `${srv.commissionValue || 20}%`}
+                              </span>
+                            </td>
+                            <td>
+                              <span style={{ fontWeight: 700, color: '#16a34a' }}>
+                                ₹{prov}
+                              </span>
+                            </td>
+                            <td>
+                              <span className={`badge ${srv.isActive ? 'badge-verified' : 'badge-rejected'}`}>
+                                {srv.isActive ? 'Active' : 'Disabled'}
+                              </span>
+                            </td>
+                            <td style={{ textAlign: 'center' }}>
+                              <div style={{ display: 'flex', gap: '0.4rem', justifyContent: 'center' }}>
+                                <button
+                                  onClick={() => handleOpenEdit(srv)}
+                                  className="btn btn-outline btn-sm"
+                                  title="Configure Pricing, Visit Charges & Revenue"
+                                  style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}
+                                >
+                                  <Edit3 size={14} /> Configure
+                                </button>
+                                <button onClick={() => handleToggleStatus(srv._id)} className="btn btn-outline btn-sm">
+                                  {srv.isActive ? 'Disable' : 'Enable'}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>
@@ -1011,13 +1231,144 @@ export const ServiceManagementPage: React.FC = () => {
                   </div>
                 </div>
                 <div style={{ marginTop: '0.5rem', fontSize: '0.8rem', color: '#16a34a', fontWeight: 600 }}>
-                  Customer Payable: ₹{editCalc.finalPrice} (saves ₹{Math.max(0, editOriginalPrice - editCalc.finalPrice)})
+                  Discounted Test Price: ₹{editCalc.finalPrice} (saves ₹{Math.max(0, editOriginalPrice - editCalc.finalPrice)})
+                </div>
+              </div>
+
+              {/* Individual Blood Test Visit Charges Control */}
+              <div style={{ backgroundColor: '#f0fdf4', padding: '1rem', borderRadius: '8px', border: '1px solid #bbf7d0', marginBottom: '1rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                  <h4 style={{ fontSize: '0.9rem', fontWeight: 800, color: '#166534', margin: 0 }}>
+                    2. Home Visit Charges Control
+                  </h4>
+                  <span
+                    style={{
+                      fontSize: '0.75rem',
+                      fontWeight: 700,
+                      padding: '0.15rem 0.5rem',
+                      borderRadius: '4px',
+                      backgroundColor: editVisitChargeType === 'FREE' ? '#dcfce7' : '#e0f2fe',
+                      color: editVisitChargeType === 'FREE' ? '#15803d' : '#0369a1',
+                      border: editVisitChargeType === 'FREE' ? '1px solid #bbf7d0' : '1px solid #bae6fd',
+                    }}
+                  >
+                    {editVisitChargeType === 'FREE' ? '✓ FREE (₹0)' : `Charges Apply: ₹${editVisitChargeAmount}`}
+                  </span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.75rem' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditVisitChargeType('FREE');
+                      setEditVisitChargeAmount(0);
+                    }}
+                    style={{
+                      padding: '0.65rem 0.75rem',
+                      borderRadius: '8px',
+                      border: editVisitChargeType === 'FREE' ? '2px solid #16a34a' : '1px solid #cbd5e1',
+                      backgroundColor: editVisitChargeType === 'FREE' ? '#dcfce7' : '#ffffff',
+                      color: editVisitChargeType === 'FREE' ? '#166534' : '#475569',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.85rem' }}>Option A: Free Visit</div>
+                    <div style={{ fontSize: '0.7rem', color: '#15803d', marginTop: '0.2rem' }}>
+                      Visit Charges = ₹0 (Patient sees 'Visit Charges FREE')
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditVisitChargeType('PAID');
+                      if (editVisitChargeAmount <= 0) setEditVisitChargeAmount(30);
+                    }}
+                    style={{
+                      padding: '0.65rem 0.75rem',
+                      borderRadius: '8px',
+                      border: editVisitChargeType === 'PAID' ? '2px solid #0284c7' : '1px solid #cbd5e1',
+                      backgroundColor: editVisitChargeType === 'PAID' ? '#e0f2fe' : '#ffffff',
+                      color: editVisitChargeType === 'PAID' ? '#0369a1' : '#475569',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.85rem' }}>Option B: Charges Apply</div>
+                    <div style={{ fontSize: '0.7rem', color: '#0284c7', marginTop: '0.2rem' }}>
+                      Custom visit charge amount (e.g. ₹20, ₹30, ₹50, ₹100)
+                    </div>
+                  </button>
+                </div>
+
+                {editVisitChargeType === 'PAID' && (
+                  <div style={{ marginTop: '0.5rem', marginBottom: '0.5rem' }}>
+                    <label className="form-label" style={{ fontSize: '0.75rem' }}>
+                      Visit Charge Amount (₹)
+                    </label>
+                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                      <input
+                        type="number"
+                        min={1}
+                        value={editVisitChargeAmount}
+                        onChange={(e) => setEditVisitChargeAmount(Math.max(0, Number(e.target.value)))}
+                        className="form-input"
+                        style={{ fontWeight: 800, color: '#0369a1', maxWidth: '140px' }}
+                      />
+                      <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                        {[20, 30, 40, 50, 100].map((quickAmt) => (
+                          <button
+                            key={quickAmt}
+                            type="button"
+                            onClick={() => setEditVisitChargeAmount(quickAmt)}
+                            style={{
+                              padding: '0.3rem 0.6rem',
+                              borderRadius: '6px',
+                              border: editVisitChargeAmount === quickAmt ? '1px solid #0284c7' : '1px solid #cbd5e1',
+                              backgroundColor: editVisitChargeAmount === quickAmt ? '#0284c7' : '#ffffff',
+                              color: editVisitChargeAmount === quickAmt ? '#ffffff' : '#334155',
+                              fontSize: '0.75rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            ₹{quickAmt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div
+                  style={{
+                    marginTop: '0.65rem',
+                    paddingTop: '0.5rem',
+                    borderTop: '1px solid #bbf7d0',
+                    fontSize: '0.8rem',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '0.4rem',
+                  }}
+                >
+                  <span style={{ color: '#166534' }}>
+                    Discounted Test Price: <strong>₹{editCalc.finalPrice}</strong> + Visit Charges:{' '}
+                    <strong>{editVisitChargeType === 'FREE' ? '₹0' : `₹${editVisitChargeAmount}`}</strong>
+                  </span>
+                  <span style={{ fontWeight: 800, color: '#0f172a', fontSize: '0.95rem' }}>
+                    Patient Pays: ₹{editCalc.finalPrice + (editVisitChargeType === 'FREE' ? 0 : editVisitChargeAmount)}
+                  </span>
                 </div>
               </div>
 
               {/* Commission & Provider Payout Options */}
               <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '1rem' }}>
-                <h4 style={{ fontSize: '0.9rem', fontWeight: 800, marginBottom: '0.75rem', color: '#0f172a' }}>2. Platform Commission & Provider Payout Control</h4>
+                <h4 style={{ fontSize: '0.9rem', fontWeight: 800, marginBottom: '0.75rem', color: '#0f172a' }}>3. Platform Commission & Provider Payout Control</h4>
 
                 <div className="form-group" style={{ marginBottom: '0.75rem' }}>
                   <label className="form-label" style={{ fontSize: '0.75rem' }}>Commission Configuration Option</label>

@@ -16,13 +16,18 @@ import {
   forgotPassword,
   resetPassword,
   changePassword,
+  sendPhoneChangeOtp,
+  verifyPhoneChangeOtp,
+  getActiveSessions,
+  logoutAllDevices,
   updateCustomerProfile,
   deactivateAccount,
   deleteAccount,
   requestPublicAccountDeletion,
   confirmPublicAccountDeletion,
 } from '../controllers/authController';
-import { authenticateToken } from '../middlewares/auth';
+import { authenticateToken, authorizeRoles } from '../middlewares/auth';
+import { UserRole } from '../constants/enums';
 import { validateRequest } from '../middlewares/validate';
 import { authIpRateLimiter, loginIpRateLimiter, authAccountProtection } from '../middlewares/rateLimiter';
 import {
@@ -40,6 +45,8 @@ import {
   forgotPasswordSchema,
   resetPasswordSchema,
   changePasswordSchema,
+  changePhoneSendOtpSchema,
+  changePhoneVerifyOtpSchema,
 } from '../validators/authValidators';
 
 const router = Router();
@@ -64,9 +71,28 @@ router.post('/login', loginIpRateLimiter, authAccountProtection, validateRequest
 router.post('/forgot-password', authIpRateLimiter, authAccountProtection, validateRequest(forgotPasswordSchema, { isAuthRoute: true, genericMessage: 'If an account exists with that email address, a password reset link has been sent.' }), forgotPassword);
 router.post('/reset-password', authIpRateLimiter, validateRequest(resetPasswordSchema, { isAuthRoute: true, genericMessage: 'Invalid password reset request data.' }), resetPassword);
 router.post('/change-password', authenticateToken, validateRequest(changePasswordSchema, { isAuthRoute: true, genericMessage: 'Invalid password change request data.' }), changePassword);
+
+// Phone Number Change with SMS OTP Verification
+router.post('/change-phone/send-otp', authenticateToken, authIpRateLimiter, validateRequest(changePhoneSendOtpSchema), sendPhoneChangeOtp);
+router.post('/change-phone/verify-otp', authenticateToken, authIpRateLimiter, validateRequest(changePhoneVerifyOtpSchema), verifyPhoneChangeOtp);
+
+// Active Sessions & Logout From All Devices
+router.get('/sessions', authenticateToken, getActiveSessions);
+router.post('/logout-all', authenticateToken, logoutAllDevices);
 router.get('/me', authenticateToken, getMe);
-router.put('/customer-profile', authenticateToken, updateCustomerProfile);
-router.patch('/customer-profile', authenticateToken, updateCustomerProfile);
+router.get('/customer-profile', authenticateToken, authorizeRoles(UserRole.CUSTOMER), async (req: any, res: any, next: any) => {
+  try {
+    const CustomerProfile = (await import('../models/CustomerProfile')).default;
+    const User = (await import('../models/User')).default;
+    const profile = await CustomerProfile.findOne({ userId: req.user!.id });
+    const user = await User.findById(req.user!.id);
+    return res.json({ success: true, profile, user });
+  } catch (err) {
+    next(err);
+  }
+});
+router.put('/customer-profile', authenticateToken, authorizeRoles(UserRole.CUSTOMER), updateCustomerProfile);
+router.patch('/customer-profile', authenticateToken, authorizeRoles(UserRole.CUSTOMER), updateCustomerProfile);
 router.post('/deactivate-account', authenticateToken, deactivateAccount);
 router.post('/delete-account', authenticateToken, deleteAccount);
 router.delete('/delete-account', authenticateToken, deleteAccount);

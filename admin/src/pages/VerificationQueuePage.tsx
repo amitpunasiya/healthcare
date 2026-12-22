@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import adminApi from '../api/adminClient';
 import { CheckCircle, XCircle, FileText, Eye, AlertTriangle, ShieldCheck, Filter } from 'lucide-react';
+import { DocumentViewerModal } from '../components/DocumentViewerModal';
 
 export const VerificationQueuePage: React.FC = () => {
   const [pendingList, setPendingList] = useState<any[]>([]);
@@ -245,6 +246,126 @@ export const VerificationQueuePage: React.FC = () => {
                   </div>
                 </div>
 
+                {/* Registration Completion & Dynamic Progress Section */}
+                {item.registrationBreakdown && (
+                  <div
+                    style={{
+                      marginBottom: '1.25rem',
+                      padding: '1rem',
+                      backgroundColor: '#f8fafc',
+                      borderRadius: '12px',
+                      border: '1px solid #e2e8f0',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <span style={{ fontWeight: 800, fontSize: '0.85rem', color: '#1e293b' }}>
+                          Registration Completion Progress:
+                        </span>
+                        <span
+                          style={{
+                            fontWeight: 800,
+                            fontSize: '0.85rem',
+                            padding: '2px 8px',
+                            borderRadius: '999px',
+                            backgroundColor:
+                              item.registrationBreakdown.progressPercentage >= 80
+                                ? '#dcfce7'
+                                : item.registrationBreakdown.progressPercentage >= 50
+                                ? '#fef3c7'
+                                : '#fee2e2',
+                            color:
+                              item.registrationBreakdown.progressPercentage >= 80
+                                ? '#166534'
+                                : item.registrationBreakdown.progressPercentage >= 50
+                                ? '#92400e'
+                                : '#991b1b',
+                          }}
+                        >
+                          {item.registrationBreakdown.progressPercentage}%
+                        </span>
+                        <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                          (Status: {item.registrationBreakdown.status})
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                        Last Activity:{' '}
+                        {new Date(item.registrationBreakdown.lastActivityAt).toLocaleString('en-IN', {
+                          day: 'numeric',
+                          month: 'short',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Progress Bar */}
+                    <div
+                      style={{
+                        height: '8px',
+                        backgroundColor: '#e2e8f0',
+                        borderRadius: '999px',
+                        overflow: 'hidden',
+                        marginBottom: '0.75rem',
+                      }}
+                    >
+                      <div
+                        style={{
+                          height: '100%',
+                          width: `${item.registrationBreakdown.progressPercentage}%`,
+                          backgroundColor:
+                            item.registrationBreakdown.progressPercentage >= 80
+                              ? '#10b981'
+                              : item.registrationBreakdown.progressPercentage >= 50
+                              ? '#f59e0b'
+                              : '#ef4444',
+                          transition: 'width 0.3s ease',
+                        }}
+                      />
+                    </div>
+
+                    {/* Completed Sections & Missing Requirements */}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                      <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#475569' }}>Completed:</span>
+                      {['PERSONAL', 'PROFESSIONAL', 'DOCUMENTS', 'BANK', 'SUBMISSION'].map((sec) => {
+                        const isDone = item.registrationBreakdown.completedSections?.includes(sec);
+                        return (
+                          <span
+                            key={sec}
+                            style={{
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              padding: '2px 6px',
+                              borderRadius: '4px',
+                              backgroundColor: isDone ? '#dcfce7' : '#f1f5f9',
+                              color: isDone ? '#166534' : '#94a3b8',
+                              border: `1px solid ${isDone ? '#bbf7d0' : '#e2e8f0'}`,
+                            }}
+                          >
+                            {isDone ? '✓ ' : '○ '}
+                            {sec}
+                          </span>
+                        );
+                      })}
+                    </div>
+
+                    {item.registrationBreakdown.missingRequirements?.length > 0 && (
+                      <div style={{ marginTop: '0.5rem', fontSize: '0.75rem', color: '#b45309' }}>
+                        <strong>Missing Items:</strong> {item.registrationBreakdown.missingRequirements.join(', ')}
+                      </div>
+                    )}
+
+                    {item.registrationBreakdown.rejectedDocuments?.length > 0 && (
+                      <div style={{ marginTop: '0.4rem', fontSize: '0.75rem', color: '#b91c1c' }}>
+                        <strong>Rejected Documents:</strong>{' '}
+                        {item.registrationBreakdown.rejectedDocuments
+                          .map((d: any) => `${d.documentType}: "${d.rejectionReason}"`)
+                          .join('; ')}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Body Content - Category Specific Details */}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1.25rem' }}>
                   {/* Left Column: Education & Experience Details */}
@@ -333,81 +454,16 @@ export const VerificationQueuePage: React.FC = () => {
         </div>
       )}
 
-      {/* DOCUMENT INSPECTION & REJECTION MODAL */}
+      {/* PROFESSIONAL SECURE DOCUMENT VIEWER MODAL */}
       {selectedDocModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15,23,42,0.7)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100, padding: '1rem' }}>
-          <div style={{ background: 'white', padding: '1.75rem', borderRadius: '16px', width: '100%', maxWidth: '580px', maxHeight: '90vh', overflowY: 'auto' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                <FileText color="#0284c7" size={20} /> Secure Document Inspection
-              </h3>
-              <button onClick={() => setSelectedDocModal(null)} className="btn btn-outline btn-sm" style={{ borderRadius: '6px' }}>Close</button>
-            </div>
-
-            <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '10px', marginBottom: '1.25rem', border: '1px solid #e2e8f0', fontSize: '0.85rem' }}>
-              <div><strong>Document Type:</strong> {selectedDocModal.docType}</div>
-              <div><strong>File Name:</strong> {selectedDocModal.originalName || 'Attachment'}</div>
-
-              {/* Inline Image Preview for Selfies & Photo Documents */}
-              <div style={{ marginTop: '0.75rem', textAlign: 'center', backgroundColor: '#e2e8f0', borderRadius: '8px', padding: '6px', overflow: 'hidden' }}>
-                <img
-                  src={`${typeof window !== 'undefined' && window.location.hostname ? `http://${window.location.hostname}:5000` : 'http://localhost:5000'}/api/v1/documents/view/${selectedDocModal.docId}`}
-                  alt="Document preview"
-                  onError={(e) => {
-                    (e.target as HTMLElement).style.display = 'none';
-                  }}
-                  style={{ maxHeight: '240px', maxWidth: '100%', objectFit: 'contain', borderRadius: '6px' }}
-                />
-              </div>
-
-              <div style={{ marginTop: '0.75rem' }}>
-                <a
-                  href={`${typeof window !== 'undefined' && window.location.hostname ? `http://${window.location.hostname}:5000` : 'http://localhost:5000'}/api/v1/documents/view/${selectedDocModal.docId}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="btn btn-primary btn-sm"
-                  style={{ fontWeight: 700 }}
-                >
-                  <Eye size={14} /> Open Full Document in New Tab
-                </a>
-              </div>
-            </div>
-
-            <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '1.25rem' }}>
-              <h4 style={{ fontSize: '0.95rem', fontWeight: 800, marginBottom: '0.5rem' }}>Admin Document Actions</h4>
-              <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '1rem' }}>
-                <button
-                  type="button"
-                  onClick={() => handleVerifyDocument(selectedDocModal.docId, 'VERIFIED')}
-                  className="btn btn-success"
-                  style={{ flex: 1, fontWeight: 800 }}
-                >
-                  <CheckCircle size={16} /> Mark Document VERIFIED
-                </button>
-              </div>
-
-              <div style={{ backgroundColor: '#fef2f2', padding: '1rem', borderRadius: '10px', border: '1px solid #fca5a5' }}>
-                <label className="form-label" style={{ color: '#991b1b', fontSize: '0.85rem' }}>Reject Document & Request Re-upload:</label>
-                <textarea
-                  rows={2}
-                  value={docRejectReason}
-                  onChange={(e) => setDocRejectReason(e.target.value)}
-                  className="form-textarea"
-                  placeholder="e.g. Document copy is blurry or unreadable. Please upload a clear original scanned copy."
-                  style={{ fontSize: '0.85rem', marginBottom: '0.75rem' }}
-                />
-                <button
-                  type="button"
-                  onClick={() => handleVerifyDocument(selectedDocModal.docId, 'REJECTED', docRejectReason)}
-                  className="btn btn-danger btn-sm"
-                  style={{ width: '100%', fontWeight: 800 }}
-                >
-                  <XCircle size={14} /> Reject Document with Reason
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <DocumentViewerModal
+          docId={selectedDocModal.docId}
+          docType={selectedDocModal.docType}
+          originalName={selectedDocModal.originalName}
+          onClose={() => setSelectedDocModal(null)}
+          onVerify={(docId) => handleVerifyDocument(docId, 'VERIFIED')}
+          onReject={(docId, reason) => handleVerifyDocument(docId, 'REJECTED', reason)}
+        />
       )}
 
       {/* ACCOUNT REJECTION MODAL */}

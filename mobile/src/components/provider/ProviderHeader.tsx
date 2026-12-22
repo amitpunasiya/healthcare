@@ -11,6 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../../theme/colors';
 import { ProviderHamburgerDrawer } from './ProviderHamburgerDrawer';
+import { VitlojasLogo } from '../common/VitlojasLogo';
 import api from '../../api/client';
 
 interface ProviderHeaderProps {
@@ -82,9 +83,7 @@ export const ProviderHeader: React.FC<ProviderHeaderProps> = ({
               <Ionicons name="arrow-back" size={24} color={Colors.textMain} />
             </TouchableOpacity>
           ) : (
-            <View style={styles.brandIconBox}>
-              <Ionicons name="pulse" size={20} color="#ffffff" />
-            </View>
+            <VitlojasLogo size="sm" variant="icon" theme="light" />
           )}
 
           <View style={styles.titleGroup}>
@@ -102,6 +101,16 @@ export const ProviderHeader: React.FC<ProviderHeaderProps> = ({
         {/* Right Side: Custom Right Component + Notifications + ☰ Hamburger Button */}
         <View style={styles.rightGroup}>
           {rightComponent}
+
+          {/* Provider Profile Menu Avatar Button */}
+          <TouchableOpacity
+            style={styles.notifBtn}
+            onPress={() => navigation.navigate('ProviderProfileMenu')}
+            activeOpacity={0.7}
+            accessibilityLabel="Provider Profile Menu"
+          >
+            <Ionicons name="person-outline" size={21} color={Colors.primary} />
+          </TouchableOpacity>
 
           {/* Notifications Bell */}
           <TouchableOpacity

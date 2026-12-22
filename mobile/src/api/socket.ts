@@ -63,7 +63,7 @@ export const connectSocket = async (tokenOverride?: string): Promise<Socket> => 
   }
 
   socketInstance = io(serverUrl, {
-    transports: ['websocket', 'polling'],
+    transports: ['polling', 'websocket'],
     auth: { token: token || '' },
     reconnection: true,
     reconnectionAttempts: 15,
@@ -83,7 +83,7 @@ export const connectSocket = async (tokenOverride?: string): Promise<Socket> => 
   });
 
   socketInstance.on('connect_error', (err) => {
-    console.warn('[Socket.IO Mobile] Connect Error:', err.message);
+    console.log('[Socket.IO Mobile] Reconnecting (backend unreachable):', err.message);
     setStatus('RECONNECTING');
   });
 

@@ -196,7 +196,7 @@ export const ServiceDetailsPage: React.FC = () => {
                   </div>
 
                   {/* Pricing with Discount */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginTop: '0.4rem', marginBottom: '0.75rem', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginTop: '0.4rem', marginBottom: '0.4rem', flexWrap: 'wrap' }}>
                     <span style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--primary)' }}>₹{srv.basePrice}</span>
                     {srv.originalPrice && srv.originalPrice > srv.basePrice && (
                       <>
@@ -210,6 +210,21 @@ export const ServiceDetailsPage: React.FC = () => {
                       </>
                     )}
                   </div>
+
+                  {/* Visit Charges Label for Blood Tests */}
+                  {(categorySlug?.includes('lab') || srv.testCategory === 'Blood Test') && (
+                    <div style={{ marginBottom: '0.85rem' }}>
+                      {srv.visitChargeType === 'PAID' && (srv.visitChargeAmount || 0) > 0 ? (
+                        <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#475569', backgroundColor: '#f1f5f9', padding: '0.2rem 0.6rem', borderRadius: '6px', border: '1px solid #e2e8f0', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                          Visit Charges: <strong style={{ color: '#0f172a' }}>₹{srv.visitChargeAmount}</strong>
+                        </span>
+                      ) : (
+                        <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#15803d', backgroundColor: '#dcfce7', padding: '0.2rem 0.6rem', borderRadius: '6px', border: '1px solid #bbf7d0', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                          ✓ Visit Charges FREE
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginBottom: '1rem', lineHeight: 1.45 }}>{srv.description}</p>
                   
@@ -225,13 +240,23 @@ export const ServiceDetailsPage: React.FC = () => {
                   </div>
                 </div>
 
-                <button
-                  onClick={() => navigate(`/book/${srv._id}?mode=HOME_VISIT`)}
-                  className="btn btn-primary"
-                  style={{ width: '100%', justifyContent: 'center' }}
-                >
-                  Book Service Now <ArrowRight size={16} />
-                </button>
+                {isLabCategory || srv.testCategory === 'Blood Test' || srv.testCategory ? (
+                  <button
+                    onClick={() => navigate('/labs')}
+                    className="btn btn-primary"
+                    style={{ width: '100%', justifyContent: 'center', backgroundColor: '#0284c7' }}
+                  >
+                    Select Diagnostic Centre &amp; Add to Cart <ArrowRight size={16} />
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => navigate(`/book/${srv._id}?mode=HOME_VISIT`)}
+                    className="btn btn-primary"
+                    style={{ width: '100%', justifyContent: 'center' }}
+                  >
+                    Book Service Now <ArrowRight size={16} />
+                  </button>
+                )}
               </div>
             ))}
           </div>

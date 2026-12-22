@@ -17,6 +17,11 @@ import {
   getAdminUserBookings,
   getAdminUserComplaints,
   toggleUserStatusByIdentifier,
+  verifyAdminTeamMember,
+  verifyAdminLabEmployee,
+  getAdminLabEmployees,
+  getAdminLabEmployeeById,
+  toggleAdminLabEmployeeStatus,
 } from '../controllers/adminController';
 import { authenticateToken, authorizeRoles } from '../middlewares/auth';
 import { UserRole } from '../constants/enums';
@@ -49,6 +54,13 @@ router.patch('/labs/:id/status', toggleLabStatus);
 
 // Document verification
 router.post('/verify-document/:docId', updateDocumentVerificationStatus);
+
+// Provider Team Member & Lab Phlebotomist Management & Verification
+router.patch('/team-members/:id/verify', verifyAdminTeamMember);
+router.get('/lab-employees', getAdminLabEmployees);
+router.get('/lab-employees/:id', getAdminLabEmployeeById);
+router.patch('/lab-employees/:id/verify', verifyAdminLabEmployee);
+router.patch('/lab-employees/:id/status', toggleAdminLabEmployeeStatus);
 
 // User Block / Unblock Management
 router.patch('/users/:id/block', blockUser);

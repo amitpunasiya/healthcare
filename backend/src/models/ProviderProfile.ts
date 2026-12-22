@@ -30,6 +30,14 @@ export interface INursingDetails {
   registrationDocId?: mongoose.Types.ObjectId;
 }
 
+export interface IBankDetails {
+  accountHolderName?: string;
+  accountNumber?: string;
+  ifscCode?: string;
+  bankName?: string;
+  isSubmitted?: boolean;
+}
+
 export interface IProviderProfile extends Document {
   userId: mongoose.Types.ObjectId;
   fullName: string;
@@ -67,6 +75,14 @@ export interface IProviderProfile extends Document {
   isAvailable?: boolean;
   availabilityStatus?: 'available' | 'offline';
   lastAvailabilityToggleAt?: Date;
+
+  // Registration Progress Tracking & Completion
+  registrationProgress?: number;
+  currentRegistrationStep?: number;
+  completedSteps?: string[];
+  bankDetails?: IBankDetails;
+  lastRegistrationActivityAt?: Date;
+  registrationCompletedAt?: Date;
 
   // Cash Payment 24-Hour Settlement & Restriction Tracking
   isCashSettlementOverdue?: boolean;
@@ -165,7 +181,21 @@ const ProviderProfileSchema: Schema = new Schema(
     availabilityStatus: { type: String, enum: ['available', 'offline'], default: 'offline', index: true },
     lastAvailabilityToggleAt: { type: Date, default: null },
 
-    // Cash Payment 24-Hour Settlement & Restriction Tracking
+    // Registration Progress Tracking & Completion
+    registrationProgress: { type: Number, default: 0, min: 0, max: 100 },
+    currentRegistrationStep: { type: Number, default: 1 },
+    completedSteps: [{ type: String }],
+    bankDetails: {
+      accountHolderName: { type: String, trim: true },
+      accountNumber: { type: String, trim: true },
+      ifscCode: { type: String, trim: true, uppercase: true },
+      bankName: { type: String, trim: true },
+      isSubmitted: { type: Boolean, default: false },
+    },
+    lastRegistrationActivityAt: { type: Date, default: Date.now },
+    registrationCompletedAt: { type: Date, default: null },
+
+  // Cash Payment 24-Hour Settlement & Restriction Tracking
     isCashSettlementOverdue: { type: Boolean, default: false, index: true },
     cashSettlementRestrictedAt: { type: Date, default: null },
     overdueSettlementCount: { type: Number, default: 0 },

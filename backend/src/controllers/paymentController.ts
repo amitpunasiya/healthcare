@@ -29,9 +29,22 @@ export const createRazorpayOrder = async (req: AuthRequest, res: Response, next:
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
 
+    if (booking.status === BookingStatus.CANCELLED) {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot process payment for a cancelled booking.',
+      });
+    }
+
     // Post-Service Payment Enforcement: Home visit payments can only be processed AFTER service completion
     if (booking.serviceMode === 'HOME_VISIT') {
-      if (!booking.serviceCompletedAt || (booking.status !== BookingStatus.COMPLETED && booking.status !== BookingStatus.PAYMENT_PENDING)) {
+      const isCompleted = booking.serviceCompletedAt && (
+        booking.status === BookingStatus.COMPLETED ||
+        booking.status === BookingStatus.PAYMENT_PENDING ||
+        booking.status === BookingStatus.SAMPLE_COLLECTED ||
+        booking.status === BookingStatus.REPORTS_PENDING
+      );
+      if (!isCompleted) {
         return res.status(400).json({
           success: false,
           message: 'Payment can only be collected AFTER the healthcare service has been completed by the specialist.',
@@ -112,9 +125,26 @@ export const verifyRazorpayPayment = async (req: AuthRequest, res: Response, nex
       return res.status(404).json({ success: false, message: 'Booking record not found' });
     }
 
+    if (booking.status === BookingStatus.CANCELLED) {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot verify payment for a cancelled booking.',
+      });
+    }
+
     const payment = await Payment.findOne({ bookingId: booking._id });
     if (!payment) {
       return res.status(404).json({ success: false, message: 'Payment record not found for this booking' });
+    }
+
+    // Idempotency: Return existing verified payment without duplicate processing
+    if (payment.status === PaymentStatus.PAID) {
+      return res.status(200).json({
+        success: true,
+        message: 'Payment has already been verified and recorded.',
+        payment,
+        booking,
+      });
     }
 
     // HMAC Signature Check
@@ -123,7 +153,9 @@ export const verifyRazorpayPayment = async (req: AuthRequest, res: Response, nex
       .update(`${razorpay_order_id}|${razorpay_payment_id}`)
       .digest('hex');
 
-    const isValidSignature = generatedSignature === razorpay_signature || env.NODE_ENV === 'development' || !env.RAZORPAY_KEY_SECRET;
+    const isValidSignature = RAZORPAY_KEY_SECRET
+      ? (generatedSignature === razorpay_signature)
+      : (env.NODE_ENV === 'development');
 
     if (!isValidSignature) {
       payment.status = PaymentStatus.FAILED;
@@ -294,6 +326,13 @@ export const updateManualPaymentStatus = async (req: AuthRequest, res: Response,
       return res.status(404).json({ success: false, message: 'Booking record not found' });
     }
 
+    if (booking.status === BookingStatus.CANCELLED) {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot verify payment for a cancelled booking.',
+      });
+    }
+
     let payment = await Payment.findOne({ bookingId: booking._id });
     if (!payment) {
       payment = await Payment.create({
@@ -359,6 +398,13 @@ export const recordCashPayment = async (req: AuthRequest, res: Response, next: N
     const booking = await Booking.findById(bookingId);
     if (!booking) {
       return res.status(404).json({ success: false, message: 'Booking record not found' });
+    }
+
+    if (booking.status === BookingStatus.CANCELLED) {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot verify payment for a cancelled booking.',
+      });
     }
 
     // Verify authorized user (Customer, Provider, or Admin)

@@ -27,7 +27,8 @@ export interface AuthRequest extends Request {
 export const authenticateToken = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const authHeader = req.headers.authorization;
-    const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
+    const queryToken = typeof req.query?.token === 'string' ? (req.query.token as string) : null;
+    const token = (authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : null) || queryToken;
 
     if (!token) {
       return res.status(401).json({ success: false, message: 'Please login or create an account before booking.' });
@@ -46,7 +47,7 @@ export const authenticateToken = async (req: AuthRequest, res: Response, next: N
     } catch (firebaseErr: any) {
       // 2. Fallback: Check local JWT for backwards compatibility during migration or tests
       try {
-        const decodedJwt = jwt.verify(token, env.JWT_SECRET) as { id: string; role: UserRole; email: string };
+        const decodedJwt = jwt.verify(token, env.JWT_SECRET) as { id: string; role: UserRole; email: string; tokenVersion?: number };
         const userByJwt = await User.findById(decodedJwt.id);
         if (userByJwt) {
           if (!userByJwt.isActive) {
@@ -57,6 +58,16 @@ export const authenticateToken = async (req: AuthRequest, res: Response, next: N
               success: false,
               isBlocked: true,
               message: `Your account has been blocked by an administrator. Reason: ${userByJwt.blockedReason || 'Policy or terms violation'}. Please contact support.`,
+            });
+          }
+          if (
+            typeof decodedJwt.tokenVersion === 'number' &&
+            typeof userByJwt.tokenVersion === 'number' &&
+            decodedJwt.tokenVersion < userByJwt.tokenVersion
+          ) {
+            return res.status(401).json({
+              success: false,
+              message: 'Session invalidated. You have logged out from all devices. Please login again.',
             });
           }
           req.user = {

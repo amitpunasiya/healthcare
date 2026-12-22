@@ -1,0 +1,232 @@
+# ==============================================================================
+# Vitlojas Production Overrides
+# Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# Enforces fail-fast required secrets (no dev password fallbacks), switches object
+# storage to AWS S3 Mumbai (ap-south-1), enables resource limits, and applies
+# production Nginx hardening.
+# ==============================================================================
+
+services:
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required in production}
+      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?IDENTITY_DB_PASSWORD required in production}
+      DIRECTORY_DB_PASSWORD: ${DIRECTORY_DB_PASSWORD:?DIRECTORY_DB_PASSWORD required in production}
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:?CATALOG_DB_PASSWORD required in production}
+      BOOKING_DB_PASSWORD: ${BOOKING_DB_PASSWORD:?BOOKING_DB_PASSWORD required in production}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?PAYMENT_DB_PASSWORD required in production}
+      MEDIA_DB_PASSWORD: ${MEDIA_DB_PASSWORD:?MEDIA_DB_PASSWORD required in production}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?NOTIFICATION_DB_PASSWORD required in production}
+      COMPLIANCE_DB_PASSWORD: ${COMPLIANCE_DB_PASSWORD:?COMPLIANCE_DB_PASSWORD required in production}
+
+  redis:
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD required in production}
+
+  rabbitmq:
+    environment:
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS required in production}
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.75"
+
+  rabbitmq-init:
+    environment:
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS required in production}
+
+  rustfs:
+    profiles: ["dev-only"]
+
+  storage-init:
+    profiles: ["dev-only"]
+
+  media-document-service:
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://svc_media:${MEDIA_DB_PASSWORD:?MEDIA_DB_PASSWORD required in production}@postgres:5432/db_media?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required in production}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS required in production}@rabbitmq:5672
+      S3_REGION: ap-south-1
+      S3_ENDPOINT: https://s3.ap-south-1.amazonaws.com
+      S3_PUBLIC_ENDPOINT: https://s3.ap-south-1.amazonaws.com
+      S3_FORCE_PATH_STYLE: "false"
+      S3_ACCESS_KEY: ${AWS_S3_ACCESS_KEY_ID:?AWS_S3_ACCESS_KEY_ID required in production}
+      S3_SECRET_KEY: ${AWS_S3_SECRET_ACCESS_KEY:?AWS_S3_SECRET_ACCESS_KEY required in production}
+      S3_BUCKET_DOCUMENTS: ${S3_BUCKET_DOCUMENTS:-vitlojas-documents}
+      S3_BUCKET_REPORTS: ${S3_BUCKET_REPORTS:-vitlojas-reports}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET required in production}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?INTERNAL_SERVICE_SECRET required in production}
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.75"
+
+  identity-service:
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://svc_identity:${IDENTITY_DB_PASSWORD:?IDENTITY_DB_PASSWORD required in production}@postgres:5432/db_identity?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required in production}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS required in production}@rabbitmq:5672
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET required in production}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?INTERNAL_SERVICE_SECRET required in production}
+      BLACKSMS_API_KEY: ${BLACKSMS_API_KEY:?BLACKSMS_API_KEY required in production}
+      BLACKSMS_SENDER_ID: ${BLACKSMS_SENDER_ID:?BLACKSMS_SENDER_ID required in production}
+      BLACKSMS_BASE_URL: ${BLACKSMS_BASE_URL:-https://blacksms.in/api}
+      FCM_ENABLED: ${FCM_ENABLED:-false}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}
+      FIREBASE_CLIENT_EMAIL: ${FIREBASE_CLIENT_EMAIL:-}
+      FIREBASE_PRIVATE_KEY: ${FIREBASE_PRIVATE_KEY:-}
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.75"
+
+  directory-service:
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://svc_directory:${DIRECTORY_DB_PASSWORD:?DIRECTORY_DB_PASSWORD required in production}@postgres:5432/db_directory?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required in production}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS required in production}@rabbitmq:5672
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET required in production}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?INTERNAL_SERVICE_SECRET required in production}
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.75"
+
+  catalog-pricing-service:
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://svc_catalog:${CATALOG_DB_PASSWORD:?CATALOG_DB_PASSWORD required in production}@postgres:5432/db_catalog?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required in production}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS required in production}@rabbitmq:5672
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET required in production}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?INTERNAL_SERVICE_SECRET required in production}
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.75"
+
+  booking-dispatch-service:
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://svc_booking:${BOOKING_DB_PASSWORD:?BOOKING_DB_PASSWORD required in production}@postgres:5432/db_booking?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required in production}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS required in production}@rabbitmq:5672
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET required in production}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?INTERNAL_SERVICE_SECRET required in production}
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+          cpus: "1.0"
+
+  payment-ledger-service:
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://svc_payment:${PAYMENT_DB_PASSWORD:?PAYMENT_DB_PASSWORD required in production}@postgres:5432/db_payment?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required in production}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS required in production}@rabbitmq:5672
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:?RAZORPAY_KEY_ID required in production}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:?RAZORPAY_KEY_SECRET required in production}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:?RAZORPAY_WEBHOOK_SECRET required in production}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET required in production}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?INTERNAL_SERVICE_SECRET required in production}
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.75"
+
+  notification-realtime-service:
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://svc_notification:${NOTIFICATION_DB_PASSWORD:?NOTIFICATION_DB_PASSWORD required in production}@postgres:5432/db_notification?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required in production}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS required in production}@rabbitmq:5672
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET required in production}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?INTERNAL_SERVICE_SECRET required in production}
+      CORS_ORIGIN: ${CORS_ORIGIN:?CORS_ORIGIN required in production}
+      BLACKSMS_API_KEY: ${BLACKSMS_API_KEY:?BLACKSMS_API_KEY required in production}
+      BLACKSMS_SENDER_ID: ${BLACKSMS_SENDER_ID:?BLACKSMS_SENDER_ID required in production}
+      BLACKSMS_BASE_URL: ${BLACKSMS_BASE_URL:-https://blacksms.in/api}
+      AWS_SES_REGION: ${AWS_SES_REGION:-ap-south-1}
+      AWS_SES_ACCESS_KEY_ID: ${AWS_SES_ACCESS_KEY_ID:-}
+      AWS_SES_SECRET_ACCESS_KEY: ${AWS_SES_SECRET_ACCESS_KEY:-}
+      SES_FROM_EMAIL: ${SES_FROM_EMAIL:-no-reply@vitlojas.com}
+      SES_ENABLED: ${SES_ENABLED:-false}
+      FCM_ENABLED: ${FCM_ENABLED:-false}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}
+      FIREBASE_CLIENT_EMAIL: ${FIREBASE_CLIENT_EMAIL:-}
+      FIREBASE_PRIVATE_KEY: ${FIREBASE_PRIVATE_KEY:-}
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.75"
+
+  compliance-support-service:
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://svc_compliance:${COMPLIANCE_DB_PASSWORD:?COMPLIANCE_DB_PASSWORD required in production}@postgres:5432/db_compliance?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required in production}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS required in production}@rabbitmq:5672
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET required in production}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?INTERNAL_SERVICE_SECRET required in production}
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.75"
+
+  api-gateway:
+    environment:
+      NODE_ENV: production
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required in production}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS required in production}@rabbitmq:5672
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET required in production}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?INTERNAL_SERVICE_SECRET required in production}
+      CORS_ORIGIN: ${CORS_ORIGIN:?CORS_ORIGIN required in production}
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1.0"
+
+  frontend:
+    build:
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:?VITE_API_BASE_URL required in production}
+
+  admin:
+    build:
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:?VITE_API_BASE_URL required in production}
+
+  nginx:
+    ports: !override
+      - "80:80"
+      - "443:443"
+      - "${ADMIN_BIND_IP:-127.0.0.1}:8443:8443"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/nginx-health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - ./infra/nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
+      - ./infra/nginx/admin-allowlist.conf:/etc/nginx/conf.d/admin-allowlist.conf:ro
+      - ${TLS_CERTS_DIR:-./infra/nginx/certs}:/etc/nginx/certs:ro

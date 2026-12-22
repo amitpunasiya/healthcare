@@ -1,6 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import adminApi from '../api/adminClient';
-import { Search, ShieldAlert, CheckCircle, XCircle, Ban, RefreshCw, X, ExternalLink, Award, MapPin, DollarSign, Calendar } from 'lucide-react';
+import adminApi, { getAdminApiBaseUrl } from '../api/adminClient';
+import { DocumentViewerModal } from '../components/DocumentViewerModal';
+import { Search, ShieldAlert, CheckCircle, XCircle, Ban, RefreshCw, X, ExternalLink, Award, MapPin, DollarSign, Calendar, Users, Eye } from 'lucide-react';
+
+const resolveAdminPhotoUrl = (photo?: string | null): string | null => {
+  if (!photo || typeof photo !== 'string') return null;
+  const trimmed = photo.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:')) return trimmed;
+  const origin = getAdminApiBaseUrl().replace(/\/api\/v1\/?$/, '');
+  return `${origin}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
+};
 
 interface ProviderManagementPageProps {
   initialCategory?: string; // Optional category override (e.g. 'physiotherapy', 'occupational-therapy', 'elder-care')
@@ -22,6 +32,21 @@ export const ProviderManagementPage: React.FC<ProviderManagementPageProps> = ({
   const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null);
   const [providerDetail, setProviderDetail] = useState<any | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [viewingTeamDoc, setViewingTeamDoc] = useState<{ docId: string; docType: string; originalName: string } | null>(null);
+
+  const handleVerifyTeamMember = async (memberId: string, status: 'VERIFIED' | 'REJECTED') => {
+    let reason: string | undefined;
+    if (status === 'REJECTED') {
+      reason = window.prompt('Enter rejection reason for this team member:') || undefined;
+      if (!reason) return;
+    }
+    try {
+      await adminApi.patch(`/admin/team-members/${memberId}/verify`, { status, rejectionReason: reason });
+      if (selectedProviderId) await handleOpenDetail(selectedProviderId);
+    } catch (err: any) {
+      alert(err.response?.data?.message || 'Team member verification failed');
+    }
+  };
 
   // Rejection Modal state
   const [rejectionModalUser, setRejectionModalUser] = useState<any | null>(null);
@@ -390,8 +415,8 @@ export const ProviderManagementPage: React.FC<ProviderManagementPageProps> = ({
                 {/* Main Header Card */}
                 <div style={{ backgroundColor: '#f8fafc', padding: '1.5rem', borderRadius: '12px', border: '1px solid #e2e8f0', marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
                   <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-                    {providerDetail.provider.photo ? (
-                      <img src={providerDetail.provider.photo} alt={providerDetail.provider.fullName} style={{ width: '64px', height: '64px', borderRadius: '50%', objectFit: 'cover' }} />
+                    {resolveAdminPhotoUrl(providerDetail.provider.photo) ? (
+                      <img src={resolveAdminPhotoUrl(providerDetail.provider.photo)!} alt={providerDetail.provider.fullName} style={{ width: '64px', height: '64px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #0284c7' }} />
                     ) : (
                       <div style={{ width: '64px', height: '64px', borderRadius: '50%', backgroundColor: '#0284c7', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.5rem', fontWeight: 800 }}>
                         {providerDetail.provider.fullName.charAt(0).toUpperCase()}
@@ -485,6 +510,71 @@ export const ProviderManagementPage: React.FC<ProviderManagementPageProps> = ({
                   </div>
                 </div>
 
+                {/* Healthcare Team Members Verification */}
+                <div style={{ marginBottom: '1.5rem' }}>
+                  <h4 style={{ fontSize: '0.95rem', fontWeight: 700, marginBottom: '0.6rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <Users size={16} color="#0284c7" /> Healthcare Team Members ({providerDetail.teamMembers?.length || 0}/10)
+                  </h4>
+                  {!providerDetail.teamMembers?.length ? (
+                    <p style={{ color: '#64748b', fontSize: '0.84rem' }}>Individual provider (no sub-team members added).</p>
+                  ) : (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(295px, 1fr))', gap: '0.75rem' }}>
+                      {providerDetail.teamMembers.map((tm: any) => (
+                        <div key={tm._id} style={{ border: '1px solid #e2e8f0', borderRadius: '10px', padding: '0.85rem', backgroundColor: '#f8fafc', display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
+                          <div style={{ width: '50px', height: '50px', borderRadius: '50%', overflow: 'hidden', backgroundColor: '#e0f2fe', border: '2px solid #0284c7', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            {resolveAdminPhotoUrl(tm.photo) ? (
+                              <img src={resolveAdminPhotoUrl(tm.photo)!} alt={tm.fullName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                            ) : (
+                              <strong>{tm.fullName?.charAt(0)}</strong>
+                            )}
+                          </div>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontWeight: 800, fontSize: '0.88rem' }}>{tm.fullName}</div>
+                            <div style={{ fontSize: '0.74rem', color: '#475569' }}>{tm.category} • {tm.qualification} ({tm.experienceYears} Yrs)</div>
+                            <div style={{ fontSize: '0.72rem', fontWeight: 700, color: tm.verificationStatus === 'VERIFIED' ? '#15803d' : tm.verificationStatus === 'REJECTED' ? '#dc2626' : '#b45309' }}>
+                              {tm.verificationStatus}
+                            </div>
+                            <div style={{ display: 'flex', gap: '4px', marginTop: '4px', flexWrap: 'wrap' }}>
+                              {tm.qualificationDocIds?.[0]?._id && (
+                                <button
+                                  type="button"
+                                  onClick={() => setViewingTeamDoc({ docId: tm.qualificationDocIds[0]._id, docType: `${tm.fullName} Qualification`, originalName: tm.qualificationDocIds[0].originalName || 'certificate' })}
+                                  className="btn btn-outline btn-sm"
+                                  style={{ fontSize: '0.68rem', padding: '0.15rem 0.45rem' }}
+                                >
+                                  <Eye size={11} /> Cert
+                                </button>
+                              )}
+                              {tm.idProofDocId?._id && (
+                                <button
+                                  type="button"
+                                  onClick={() => setViewingTeamDoc({ docId: tm.idProofDocId._id, docType: `${tm.fullName} ID Proof`, originalName: tm.idProofDocId.originalName || 'id-proof' })}
+                                  className="btn btn-outline btn-sm"
+                                  style={{ fontSize: '0.68rem', padding: '0.15rem 0.45rem' }}
+                                >
+                                  <Eye size={11} /> ID
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                            {tm.verificationStatus !== 'VERIFIED' && (
+                              <button type="button" onClick={() => handleVerifyTeamMember(tm._id, 'VERIFIED')} className="btn btn-success btn-sm" style={{ fontSize: '0.7rem', padding: '0.2rem 0.5rem' }}>
+                                Approve
+                              </button>
+                            )}
+                            {tm.verificationStatus !== 'REJECTED' && (
+                              <button type="button" onClick={() => handleVerifyTeamMember(tm._id, 'REJECTED')} className="btn btn-danger btn-sm" style={{ fontSize: '0.7rem', padding: '0.2rem 0.5rem' }}>
+                                Reject
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 {/* Booking History Table */}
                 <div>
                   <h4 style={{ fontSize: '0.95rem', fontWeight: 700, marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -536,6 +626,15 @@ export const ProviderManagementPage: React.FC<ProviderManagementPageProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {viewingTeamDoc && (
+        <DocumentViewerModal
+          docId={viewingTeamDoc.docId}
+          docType={viewingTeamDoc.docType}
+          originalName={viewingTeamDoc.originalName}
+          onClose={() => setViewingTeamDoc(null)}
+        />
       )}
 
       {/* Rejection Reason Modal */}

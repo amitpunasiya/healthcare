@@ -6,6 +6,7 @@ import Booking from '../models/Booking';
 import User from '../models/User';
 import ProviderProfile from '../models/ProviderProfile';
 import { BookingStatus, UserRole } from '../constants/enums';
+import { resolveProviderPhotoUrl } from '../utils/photoUtils';
 import {
   calculateDistanceMeters,
   formatDistance,
@@ -296,6 +297,12 @@ export const getSocketIO = (): SocketIOServer | null => {
 export const emitBookingAccepted = async (booking: any, providerUser: any, providerProfile: any) => {
   if (!ioInstance) return;
 
+  const resolvedPhoto =
+    booking.providerPhotoSnapshot ||
+    (providerProfile ? resolveProviderPhotoUrl(providerProfile) : null) ||
+    providerUser?.photo ||
+    null;
+
   const payload = {
     bookingId: booking._id.toString(),
     bookingNumber: booking.bookingNumber,
@@ -306,7 +313,7 @@ export const emitBookingAccepted = async (booking: any, providerUser: any, provi
       carePulseId: providerUser.carePulseId || booking.providerCarePulseId,
       name: providerProfile?.fullName || providerUser.fullName || 'Healthcare Specialist',
       phone: providerUser.phone || '',
-      photo: providerProfile?.photo || null,
+      photo: resolvedPhoto,
       qualification: providerProfile?.qualification || 'Specialist',
       rating: providerProfile?.rating || 4.9,
     },

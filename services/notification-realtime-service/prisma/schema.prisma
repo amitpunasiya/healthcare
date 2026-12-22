@@ -1,0 +1,195 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  CUSTOMER
+  PROVIDER
+  CLINIC
+  LAB
+  LAB_EMPLOYEE
+  ADMIN
+}
+
+enum PushTokenType {
+  FCM
+  EXPO
+}
+
+enum DevicePlatform {
+  android
+  ios
+  web
+}
+
+enum BroadcastAudience {
+  PATIENTS
+  PROVIDERS
+}
+
+enum BroadcastSelectionType {
+  ALL
+  CATEGORY
+  CUSTOM
+}
+
+enum BroadcastDeliveryStatus {
+  QUEUED
+  SENT
+  PARTIALLY_FAILED
+  FAILED
+}
+
+enum DeliveryChannel {
+  IN_APP
+  SOCKET
+  EXPO_PUSH
+  FCM_PUSH
+  BLACKSMS
+  AMAZON_SES
+}
+
+enum DeliveryStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  SKIPPED
+  FAILED
+}
+
+model Notification {
+  id            String          @id @default(uuid()) @db.Uuid
+  legacyMongoId String?         @unique @map("legacy_mongo_id") @db.VarChar(24)
+  userId        String          @map("user_id") @db.Uuid
+  title         String          @db.VarChar(255)
+  message       String
+  type          String          @db.VarChar(64)
+  bookingId     String?         @map("booking_id") @db.Uuid
+  actionLabel   String?         @map("action_label") @db.VarChar(64)
+  actionUrl     String?         @map("action_url") @db.VarChar(255)
+  broadcastId   String?         @map("broadcast_id") @db.Uuid
+  read          Boolean         @default(false)
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  broadcast     AdminBroadcast? @relation(fields: [broadcastId], references: [id])
+
+  @@index([userId, read, createdAt(sort: Desc)])
+  @@index([broadcastId])
+  @@map("notifications")
+}
+
+model DeviceToken {
+  id            String         @id @default(uuid()) @db.Uuid
+  legacyMongoId String?        @unique @map("legacy_mongo_id") @db.VarChar(24)
+  userId        String         @map("user_id") @db.Uuid
+  role          UserRole
+  token         String         @unique @db.VarChar(512)
+  tokenType     PushTokenType  @default(FCM) @map("token_type")
+  platform      DevicePlatform @default(android)
+  deviceName    String         @default("") @map("device_name") @db.VarChar(150)
+  appVersion    String         @default("1.0.0") @map("app_version") @db.VarChar(32)
+  isActive      Boolean        @default(true) @map("is_active")
+  lastUsedAt    DateTime       @default(now()) @map("last_used_at") @db.Timestamptz(6)
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([userId, isActive])
+  @@index([role, isActive])
+  @@map("device_tokens")
+}
+
+model AdminBroadcast {
+  id                  String                    @id @default(uuid()) @db.Uuid
+  legacyMongoId       String?                   @unique @map("legacy_mongo_id") @db.VarChar(24)
+  title               String                    @db.VarChar(120)
+  message             String                    @db.VarChar(600)
+  actionLabel         String?                   @map("action_label") @db.VarChar(50)
+  actionUrl           String?                   @map("action_url") @db.VarChar(150)
+  targetAudience      BroadcastAudience         @map("target_audience")
+  selectionType       BroadcastSelectionType    @default(ALL) @map("selection_type")
+  categorySlug        String?                   @map("category_slug") @db.VarChar(120)
+  categoryName        String?                   @map("category_name") @db.VarChar(120)
+  recipientCount      Int                       @default(0) @map("recipient_count")
+  successfulSends     Int                       @default(0) @map("successful_sends")
+  failedSends         Int                       @default(0) @map("failed_sends")
+  deliveryStatus      BroadcastDeliveryStatus   @default(QUEUED) @map("delivery_status")
+  channelsSummary     Json                      @default("{}") @map("channels_summary")
+  createdByAdminId    String                    @map("created_by_admin_id") @db.Uuid
+  createdByName       String                    @default("Admin") @map("created_by_name")
+  createdByEmail      String                    @default("") @map("created_by_email")
+  idempotencyKey      String?                   @unique @map("idempotency_key") @db.VarChar(128)
+  createdAt           DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  notifications       Notification[]
+  recipientsSummary   AdminBroadcastRecipient[]
+
+  @@index([createdAt(sort: Desc)])
+  @@map("admin_broadcasts")
+}
+
+model AdminBroadcastRecipient {
+  id          String         @id @default(uuid()) @db.Uuid
+  broadcastId String         @map("broadcast_id") @db.Uuid
+  userId      String         @map("user_id") @db.Uuid
+  name        String         @default("User")
+  carePulseId String?        @map("care_pulse_id") @db.VarChar(32)
+  role        String         @db.VarChar(32)
+  status      String         @default("DELIVERED") @db.VarChar(20)
+  error       String?
+
+  broadcast   AdminBroadcast @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+
+  @@index([broadcastId])
+  @@map("admin_broadcast_recipients")
+}
+
+model NotificationDeliveryLog {
+  id             String          @id @default(uuid()) @db.Uuid
+  idempotencyKey String          @unique @map("idempotency_key") @db.VarChar(128)
+  userId         String?         @map("user_id") @db.Uuid
+  recipient      String          @db.VarChar(255)
+  channel        DeliveryChannel
+  providerName   String          @map("provider_name") @db.VarChar(64)
+  status         DeliveryStatus  @default(QUEUED)
+  attempts       Int             @default(0)
+  providerMsgId  String?         @map("provider_msg_id") @db.VarChar(128)
+  errorMessage   String?         @map("error_message")
+  payload        Json            @default("{}")
+  sentAt         DateTime?       @map("sent_at") @db.Timestamptz(6)
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([channel, status, createdAt(sort: Desc)])
+  @@map("notification_delivery_logs")
+}
+
+model NotificationPreference {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @unique @map("user_id") @db.Uuid
+  emailEnabled Boolean  @default(true) @map("email_enabled")
+  smsEnabled   Boolean  @default(true) @map("sms_enabled")
+  pushEnabled  Boolean  @default(true) @map("push_enabled")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("notification_preferences")
+}
+
+model OutboxEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  eventType   String    @map("event_type") @db.VarChar(100)
+  aggregateId String    @map("aggregate_id") @db.VarChar(64)
+  payload     Json
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([publishedAt, createdAt])
+  @@map("outbox_events")
+}

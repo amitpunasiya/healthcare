@@ -1,0 +1,255 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ServiceMode {
+  HOME_VISIT
+  CLINIC_VISIT
+  LAB_VISIT
+}
+
+enum EngagementType {
+  ONE_TIME
+  REGULAR_RECURRING
+}
+
+enum BookingPlan {
+  SINGLE
+  WEEKLY
+  MONTHLY
+}
+
+enum VisitChargeType {
+  FREE
+  PAID
+}
+
+enum CommissionType {
+  PERCENTAGE
+  FIXED
+  MANUAL_COMMISSION
+  MANUAL_PROVIDER
+  INDEPENDENT
+}
+
+enum DiscountType {
+  PERCENTAGE
+  FIXED
+}
+
+enum CouponAllocation {
+  CAREPULSE
+  PROVIDER
+  PROPORTIONAL
+}
+
+enum PricingAuditTargetType {
+  SERVICE
+  CATEGORY
+  COUPON
+  GLOBAL_RULE
+}
+
+model ServiceCategory {
+  id            String                 @id @default(uuid()) @db.Uuid
+  legacyMongoId String?                @unique @map("legacy_mongo_id") @db.VarChar(24)
+  name          String                 @unique @db.VarChar(120)
+  slug          String                 @unique @db.VarChar(120)
+  description   String
+  iconName      String                 @default("Activity") @map("icon_name") @db.VarChar(64)
+  isActive      Boolean                @default(true) @map("is_active")
+  displayOrder  Int                    @default(0) @map("display_order")
+  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  services      Service[]
+  pricingConfig CategoryPricingConfig?
+
+  @@map("service_categories")
+}
+
+model Service {
+  id                       String               @id @default(uuid()) @db.Uuid
+  legacyMongoId            String?              @unique @map("legacy_mongo_id") @db.VarChar(24)
+  categoryId               String               @map("category_id") @db.Uuid
+  name                     String               @db.VarChar(200)
+  description              String
+  basePrice                Decimal              @default(0) @map("base_price") @db.Decimal(12, 2)
+  originalPrice            Decimal?             @map("original_price") @db.Decimal(12, 2)
+  discountPercent          Decimal              @default(0) @map("discount_percent") @db.Decimal(5, 2)
+  testCategory             String?              @map("test_category") @db.VarChar(100)
+  visitChargeType          VisitChargeType      @default(FREE) @map("visit_charge_type")
+  visitChargeAmount        Decimal              @default(0) @map("visit_charge_amount") @db.Decimal(12, 2)
+  durationMinutes          Int                  @default(45) @map("duration_minutes")
+  serviceModesSupported    ServiceMode[]        @map("service_modes_supported")
+  engagementTypesSupported EngagementType[]     @default([ONE_TIME]) @map("engagement_types_supported")
+  prepInstructions         String?              @map("prep_instructions")
+  sampleCollectionInfo     String?              @map("sample_collection_info")
+  isActive                 Boolean              @default(true) @map("is_active")
+  commissionType           CommissionType       @default(PERCENTAGE) @map("commission_type")
+  commissionValue          Decimal?             @map("commission_value") @db.Decimal(12, 2)
+  platformCommission       Decimal?             @map("platform_commission") @db.Decimal(12, 2)
+  providerPayout           Decimal?             @map("provider_payout") @db.Decimal(12, 2)
+  pricingEffectiveDate     DateTime             @default(now()) @map("pricing_effective_date") @db.Timestamptz(6)
+  pricingVersion           Int                  @default(1) @map("pricing_version")
+  createdAt                DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  category                 ServiceCategory      @relation(fields: [categoryId], references: [id])
+  planPricing              ServicePlanPricing[]
+
+  @@index([categoryId, isActive])
+  @@map("services")
+}
+
+model ServicePlanPricing {
+  id                 String      @id @default(uuid()) @db.Uuid
+  serviceId          String      @map("service_id") @db.Uuid
+  plan               BookingPlan
+  customerPrice      Decimal     @map("customer_price") @db.Decimal(12, 2)
+  platformCommission Decimal     @map("platform_commission") @db.Decimal(12, 2)
+  providerPayout     Decimal     @map("provider_payout") @db.Decimal(12, 2)
+  discountPercent    Decimal     @default(0) @map("discount_percent") @db.Decimal(5, 2)
+  isActive           Boolean     @default(true) @map("is_active")
+
+  service            Service     @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@unique([serviceId, plan])
+  @@map("service_plan_pricing")
+}
+
+model GlobalPricingRule {
+  id                    String       @id @default(uuid()) @db.Uuid
+  legacyMongoId         String?      @unique @map("legacy_mongo_id") @db.VarChar(24)
+  ruleName              String       @default("Default Global Rule") @map("rule_name")
+  defaultCommissionType DiscountType @default(PERCENTAGE) @map("default_commission_type")
+  defaultCommissionVal  Decimal      @default(20) @map("default_commission_value") @db.Decimal(12, 2)
+  freeVisitingThreshold Decimal      @default(350) @map("free_visiting_threshold") @db.Decimal(12, 2)
+  defaultVisitCharge    Decimal      @default(30) @map("default_visit_charge") @db.Decimal(12, 2)
+  weeklyDiscountPct     Decimal      @default(5) @map("weekly_discount_pct") @db.Decimal(5, 2)
+  monthlyDiscountPct    Decimal      @default(8) @map("monthly_discount_pct") @db.Decimal(5, 2)
+  isActive              Boolean      @default(true) @map("is_active")
+  version               Int          @default(1)
+  updatedByUserId       String?      @map("updated_by_user_id") @db.Uuid
+  notes                 String?
+  createdAt             DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("global_pricing_rules")
+}
+
+model CategoryPricingConfig {
+  id                         String                      @id @default(uuid()) @db.Uuid
+  legacyMongoId              String?                     @unique @map("legacy_mongo_id") @db.VarChar(24)
+  categoryId                 String                      @unique @map("category_id") @db.Uuid
+  categorySlug               String                      @unique @map("category_slug") @db.VarChar(120)
+  defaultCommissionType      CommissionType              @default(PERCENTAGE) @map("default_commission_type")
+  defaultCommissionValue     Decimal                     @default(20) @map("default_commission_value") @db.Decimal(12, 2)
+  defaultPlatformCommission  Decimal?                    @map("default_platform_commission") @db.Decimal(12, 2)
+  defaultProviderPayoutShare Decimal?                    @map("default_provider_payout_share") @db.Decimal(12, 2)
+  updatedByUserId            String?                     @map("updated_by_user_id") @db.Uuid
+  createdAt                  DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  category                   ServiceCategory             @relation(fields: [categoryId], references: [id])
+  planDefaults               CategoryPricingPlanDefault[]
+
+  @@map("category_pricing_configs")
+}
+
+model CategoryPricingPlanDefault {
+  id                      String                @id @default(uuid()) @db.Uuid
+  categoryPricingConfigId String                @map("category_pricing_config_id") @db.Uuid
+  plan                    BookingPlan
+  customerPrice           Decimal?              @map("customer_price") @db.Decimal(12, 2)
+  platformCommission      Decimal?              @map("platform_commission") @db.Decimal(12, 2)
+  providerPayout          Decimal?              @map("provider_payout") @db.Decimal(12, 2)
+  commissionType          CommissionType        @default(PERCENTAGE) @map("commission_type")
+  commissionValue         Decimal?              @map("commission_value") @db.Decimal(12, 2)
+  discountPercent         Decimal               @default(0) @map("discount_percent") @db.Decimal(5, 2)
+  isActive                Boolean               @default(true) @map("is_active")
+
+  config                  CategoryPricingConfig @relation(fields: [categoryPricingConfigId], references: [id], onDelete: Cascade)
+
+  @@unique([categoryPricingConfigId, plan])
+  @@map("category_pricing_plan_defaults")
+}
+
+model PricingAuditLog {
+  id            String                 @id @default(uuid()) @db.Uuid
+  legacyMongoId String?                @unique @map("legacy_mongo_id") @db.VarChar(24)
+  adminId       String?                @map("admin_id") @db.Uuid
+  adminName     String                 @map("admin_name")
+  adminEmail    String?                @map("admin_email")
+  targetType    PricingAuditTargetType @map("target_type")
+  targetId      String?                @map("target_id") @db.VarChar(64)
+  targetName    String                 @map("target_name")
+  action        String                 @default("UPDATE") @db.VarChar(64)
+  categoryName  String?                @map("category_name")
+  oldValues     Json                   @default("{}") @map("old_values")
+  newValues     Json                   @default("{}") @map("new_values")
+  reason        String                 @default("Admin updated pricing configuration")
+  version       Int                    @default(1)
+  ipAddress     String?                @map("ip_address") @db.VarChar(64)
+  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([targetType, createdAt(sort: Desc)])
+  @@map("pricing_audit_logs")
+}
+
+model Coupon {
+  id                   String             @id @default(uuid()) @db.Uuid
+  legacyMongoId        String?            @unique @map("legacy_mongo_id") @db.VarChar(24)
+  code                 String             @unique @db.VarChar(50)
+  description          String             @default("")
+  discountType         DiscountType       @default(PERCENTAGE) @map("discount_type")
+  discountValue        Decimal            @map("discount_value") @db.Decimal(12, 2)
+  maxDiscount          Decimal?           @map("max_discount") @db.Decimal(12, 2)
+  minBookingAmount     Decimal            @default(0) @map("min_booking_amount") @db.Decimal(12, 2)
+  startDate            DateTime           @default(now()) @map("start_date") @db.Timestamptz(6)
+  expiryDate           DateTime?          @map("expiry_date") @db.Timestamptz(6)
+  usageLimit           Int                @default(1000) @map("usage_limit")
+  usedCount            Int                @default(0) @map("used_count")
+  perCustomerLimit     Int                @default(1) @map("per_customer_limit")
+  applicableCategories String[]           @default([]) @map("applicable_categories")
+  applicableServiceIds String[]           @default([]) @map("applicable_service_ids") @db.Uuid
+  applicablePlans      BookingPlan[]      @default([]) @map("applicable_plans")
+  financialAllocation  CouponAllocation   @default(CAREPULSE) @map("financial_allocation")
+  isActive             Boolean            @default(true) @map("is_active")
+  createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  redemptions          CouponRedemption[]
+
+  @@map("coupons")
+}
+
+model CouponRedemption {
+  id         String   @id @default(uuid()) @db.Uuid
+  couponId   String   @map("coupon_id") @db.Uuid
+  customerId String   @map("customer_id") @db.Uuid
+  bookingId  String   @map("booking_id") @db.Uuid
+  redeemedAt DateTime @default(now()) @map("redeemed_at") @db.Timestamptz(6)
+
+  coupon     Coupon   @relation(fields: [couponId], references: [id], onDelete: Cascade)
+
+  @@index([couponId, customerId])
+  @@map("coupon_redemptions")
+}
+
+model OutboxEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  eventType   String    @map("event_type") @db.VarChar(100)
+  aggregateId String    @map("aggregate_id") @db.VarChar(64)
+  payload     Json
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([publishedAt, createdAt])
+  @@map("outbox_events")
+}

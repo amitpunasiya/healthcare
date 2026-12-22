@@ -3,6 +3,7 @@ import {
   createReview,
   getBookingReview,
   getProviderReviews,
+  getMyReviews,
 } from '../controllers/reviewController';
 import { authenticateToken, authorizeRoles } from '../middlewares/auth';
 import { validateRequest } from '../middlewares/validate';
@@ -21,6 +22,14 @@ router.post(
   authenticatedRateLimiter,
   validateRequest(createReviewSchema),
   createReview
+);
+
+// Authenticated user's role-specific ratings & reviews
+router.get(
+  '/my-reviews',
+  authenticateToken,
+  authenticatedRateLimiter,
+  getMyReviews
 );
 
 // Get review for a specific booking (Authenticated owner/provider/admin)

@@ -3,6 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import api, { getApiBaseUrl } from '../api/client';
 import { io, Socket } from 'socket.io-client';
 import { RazorpayCheckoutModal } from '../components/payment/RazorpayCheckoutModal';
+import { AssignedProfessionalCard } from '../components/AssignedProfessionalCard';
 import {
   ShieldCheck,
   CheckCircle2,
@@ -301,63 +302,13 @@ export const BookingLiveStatusPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Assigned Provider Card */}
-          {assignedProvider && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '1.25rem',
-                backgroundColor: '#f8fafc',
-                padding: '1.25rem',
-                borderRadius: '16px',
-                border: '1px solid var(--border)',
-                marginBottom: '1.75rem',
-              }}
-            >
-              <div
-                style={{
-                  width: '64px',
-                  height: '64px',
-                  borderRadius: '50%',
-                  backgroundColor: 'var(--primary-light)',
-                  border: '2px solid #0284c7',
-                  color: 'var(--primary)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: '1.5rem',
-                  fontWeight: 800,
-                  flexShrink: 0,
-                  overflow: 'hidden',
-                }}
-              >
-                {getProviderPhotoUrl(assignedProvider.photo) ? (
-                  <img
-                    src={getProviderPhotoUrl(assignedProvider.photo)!}
-                    alt={assignedProvider.fullName}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                    onError={(e) => {
-                      (e.target as HTMLElement).style.display = 'none';
-                    }}
-                  />
-                ) : (
-                  <span>{assignedProvider.fullName ? assignedProvider.fullName.charAt(0) : <User size={32} />}</span>
-                )}
-              </div>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <h3 style={{ fontSize: '1.1rem', fontWeight: 700 }}>{assignedProvider.fullName}</h3>
-                  <span style={{ fontSize: '0.7rem', backgroundColor: '#dcfce7', color: '#15803d', padding: '0.15rem 0.45rem', borderRadius: '4px', fontWeight: 700 }}>
-                    VERIFIED ✓
-                  </span>
-                </div>
-                <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-                  {assignedProvider.qualification || 'Certified Specialist'} • {assignedProvider.experienceYears || 3}+ Yrs Experience
-                </p>
-              </div>
-            </div>
-          )}
+          {/* WHO IS COMING — Verified Assigned Healthcare Professional Card */}
+          <AssignedProfessionalCard
+            booking={{
+              ...booking,
+              providerId: booking.assignedProvider || booking.providerId,
+            }}
+          />
 
           {/* Fixed Single-Booking OTP Card */}
           <div

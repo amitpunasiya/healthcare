@@ -1,10 +1,14 @@
-export type UserRole = 'CUSTOMER' | 'PROVIDER' | 'CLINIC' | 'LAB' | 'ADMIN';
+export type UserRole = 'CUSTOMER' | 'PROVIDER' | 'CLINIC' | 'LAB' | 'LAB_EMPLOYEE' | 'ADMIN';
 export type VerificationStatus = 'NOT_REQUIRED' | 'PENDING_VERIFICATION' | 'VERIFIED' | 'REJECTED';
 export type BookingStatus =
   | 'REQUESTED'
   | 'SEARCHING'
   | 'PENDING'
   | 'ACCEPTED'
+  | 'ASSIGNED'
+  | 'ON_THE_WAY'
+  | 'SAMPLE_COLLECTED'
+  | 'REPORTS_PENDING'
   | 'REJECTED'
   | 'IN_PROGRESS'
   | 'COMPLETED'
@@ -21,11 +25,13 @@ export interface User {
   phone: string;
   role: UserRole;
   fullName?: string;
+  photo?: string;
   verificationStatus?: VerificationStatus;
   rejectionReason?: string;
   isAvailable?: boolean;
   availabilityStatus?: 'available' | 'offline';
   profile?: any;
+  createdAt?: string;
 }
 
 export interface ServiceCategory {
@@ -42,6 +48,11 @@ export interface Service {
   name: string;
   description: string;
   basePrice: number;
+  originalPrice?: number;
+  discountPercent?: number;
+  testCategory?: string;
+  visitChargeType?: 'FREE' | 'PAID';
+  visitChargeAmount?: number;
   durationMinutes: number;
   categoryId: string | ServiceCategory;
 }
@@ -80,9 +91,25 @@ export interface Booking {
   pricing?: {
     baseFee?: number;
     homeCollectionFee?: number;
+    visitCharges?: number;
+    visitChargeType?: string;
     discountFee?: number;
     totalAmount?: number;
+    couponDiscount?: number;
+    couponCode?: string;
+    platformCommission?: number;
+    providerAmount?: number;
   };
+  labId?: any;
+  assignedStaff?: any;
+  employeeId?: any;
+  items?: Array<{
+    serviceId: any;
+    serviceName: string;
+    price: number;
+    finalPrice: number;
+    turnaroundHours?: number;
+  }>;
   serviceAddress?: {
     label?: string;
     addressLine1?: string;
@@ -103,6 +130,7 @@ export interface Booking {
   serviceOtp?: string;
   startOtp?: string;
   providerId?: any;
+  providerPhotoSnapshot?: string;
   assignedProvider?: any;
   providerContact?: any;
   nearbyProviderCount?: number;
@@ -182,3 +210,48 @@ export interface PreviousProvider {
   servicesOffered?: any[];
   specializations?: string[];
 }
+
+export interface EducationDetails {
+  collegeName: string;
+  studentIdNumber?: string;
+  courseName: string;
+  startYear: number;
+  completionYear?: number;
+  courseStatus: 'CURRENTLY_STUDYING' | 'COMPLETED';
+}
+
+export interface ExperienceWorkplace {
+  facilityName: string;
+  fromYear: number;
+  toYear: number;
+  certificateDocId?: string;
+}
+
+export interface NursingDetails {
+  qualification: string;
+  registrationNumber: string;
+}
+
+export interface ProviderProfile {
+  _id: string;
+  userId: string;
+  fullName: string;
+  gender: 'MALE' | 'FEMALE' | 'UNDISCLOSED';
+  photo?: string | null;
+  profilePhotoDocId?: string;
+  selfieDocId?: string;
+  qualification: string;
+  experienceYears: number;
+  chargesPerSession: number;
+  bio?: string;
+  isAvailable: boolean;
+  education?: EducationDetails;
+  experienceType?: 'FRESHER' | 'MONTHS' | 'YEARS';
+  experienceValue?: number;
+  experienceWorkplaces?: ExperienceWorkplace[];
+  isNurse?: boolean;
+  nursingDetails?: NursingDetails;
+  category?: any;
+  servicesOffered?: any[];
+}
+

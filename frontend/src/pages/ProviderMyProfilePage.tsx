@@ -4,6 +4,7 @@ import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { ProviderDocumentItem, DocumentStatus } from '../types';
 import { INDIAN_STATES_AND_UTS } from '../utils/location';
+import { DocumentViewerModal } from '../components/DocumentViewerModal';
 import {
   User,
   ShieldCheck,
@@ -15,6 +16,7 @@ import {
   Mail,
   FileText,
   Upload,
+  Download,
   CheckCircle2,
   AlertTriangle,
   XCircle,
@@ -628,15 +630,38 @@ export const ProviderMyProfilePage: React.FC = () => {
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                   {uploadedDoc && (
-                    <a
-                      href={`http://localhost:5000/api/v1/documents/view/${uploadedDoc._id}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn btn-outline btn-sm"
-                      style={{ fontSize: '0.78rem', fontWeight: 700, borderRadius: '8px', padding: '0.35rem 0.75rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}
-                    >
-                      <Eye size={14} /> View File
-                    </a>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewDoc(uploadedDoc)}
+                        className="btn btn-outline btn-sm"
+                        style={{ fontSize: '0.78rem', fontWeight: 700, borderRadius: '8px', padding: '0.35rem 0.75rem', display: 'flex', alignItems: 'center', gap: '0.3rem', backgroundColor: '#ffffff' }}
+                      >
+                        <Eye size={14} /> View File
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const res = await api.get(`/documents/view/${uploadedDoc._id}?download=true`, { responseType: 'blob' });
+                            const url = URL.createObjectURL(res.data);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = uploadedDoc.originalName || `${req.type}.pdf`;
+                            document.body.appendChild(a);
+                            a.click();
+                            document.body.removeChild(a);
+                            setTimeout(() => URL.revokeObjectURL(url), 10000);
+                          } catch {
+                            alert('Failed to download document.');
+                          }
+                        }}
+                        className="btn btn-outline btn-sm"
+                        style={{ fontSize: '0.78rem', fontWeight: 700, borderRadius: '8px', padding: '0.35rem 0.65rem', display: 'flex', alignItems: 'center', gap: '0.3rem', backgroundColor: '#ffffff' }}
+                      >
+                        <Download size={14} /> Download
+                      </button>
+                    </>
                   )}
 
                   {/* Re-upload / Upload action */}
@@ -822,7 +847,7 @@ export const ProviderMyProfilePage: React.FC = () => {
                 <input
                   id="doc-file-input"
                   type="file"
-                  accept=".pdf,image/png,image/jpeg,image/jpg"
+                  accept=".pdf,image/png,image/jpeg,image/jpg,image/webp"
                   style={{ display: 'none' }}
                   onChange={(e) => {
                     if (e.target.files && e.target.files[0]) {
@@ -848,6 +873,17 @@ export const ProviderMyProfilePage: React.FC = () => {
             </form>
           </div>
         </div>
+      )}
+
+      {/* SECURE AUTHENTICATED DOCUMENT VIEWER MODAL (Fixes Blank/Black Page Issue) */}
+      {previewDoc && (
+        <DocumentViewerModal
+          docId={previewDoc._id}
+          docType={previewDoc.documentType}
+          originalName={previewDoc.originalName || previewDoc.documentType}
+          mimeTypeHint={previewDoc.mimeType}
+          onClose={() => setPreviewDoc(null)}
+        />
       )}
     </div>
   );

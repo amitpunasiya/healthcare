@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   RefreshControl,
   ActivityIndicator,
+  Image,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../../context/AuthContext';
@@ -141,6 +142,24 @@ export const MyBookingsScreen: React.FC<{ navigation: any }> = ({ navigation }) 
 
         {/* Service Title */}
         <Text style={styles.cardTitle}>{serviceTitle}</Text>
+
+        {item.providerId ? (
+          <View style={styles.providerSnippetRow}>
+            <View style={styles.providerSnippetAvatar}>
+              {item.providerPhotoSnapshot || (typeof item.providerId === 'object' && (item.providerId as any).photo) ? (
+                <Image
+                  source={{ uri: item.providerPhotoSnapshot || (item.providerId as any).photo }}
+                  style={styles.providerSnippetImg}
+                />
+              ) : (
+                <Ionicons name="person" size={13} color={Colors.primary} />
+              )}
+            </View>
+            <Text style={styles.providerSnippetName} numberOfLines={1}>
+              {typeof item.providerId === 'object' ? (item.providerId as any).fullName || 'Specialist' : 'Assigned Specialist'}
+            </Text>
+          </View>
+        ) : null}
 
         {/* Address and Date */}
         <View style={styles.metaRow}>
@@ -735,5 +754,35 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#b91c1c',
     flex: 1,
+  },
+  providerSnippetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 6,
+    marginBottom: 2,
+    backgroundColor: '#f8fafc',
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 8,
+    alignSelf: 'flex-start',
+  },
+  providerSnippetAvatar: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#e2e8f0',
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  providerSnippetImg: {
+    width: '100%',
+    height: '100%',
+  },
+  providerSnippetName: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.textMain,
   },
 });

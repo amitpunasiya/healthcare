@@ -16,7 +16,7 @@ import { Colors } from '../../theme/colors';
 import { ProviderHeader } from '../../components/provider/ProviderHeader';
 import api from '../../api/client';
 
-type DateFilterRange = 'today' | 'yesterday' | 'this_week' | 'this_month' | 'last_month' | 'custom';
+type DateFilterRange = 'today' | 'yesterday' | 'this_week' | 'this_month' | 'last_month' | 'this_year' | 'custom';
 
 export const ProviderEarningsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const [loading, setLoading] = useState(true);
@@ -96,6 +96,7 @@ export const ProviderEarningsScreen: React.FC<{ navigation: any }> = ({ navigati
     { key: 'this_week', label: 'This Week' },
     { key: 'this_month', label: 'This Month' },
     { key: 'last_month', label: 'Last Month' },
+    { key: 'this_year', label: 'Yearly' },
   ];
 
   const months = monthlyData?.months || [];

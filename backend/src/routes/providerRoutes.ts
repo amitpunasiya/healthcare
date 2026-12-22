@@ -8,7 +8,16 @@ import {
   getOwnProviderProfile,
   getProviderPendingCount,
   getProviderMonthlyEarnings,
+  getRegistrationProgress,
+  saveRegistrationProgress,
+  submitRegistration,
 } from '../controllers/providerController';
+import {
+  getProviderTeamMembers,
+  createProviderTeamMember,
+  updateProviderTeamMember,
+  toggleProviderTeamMemberStatus,
+} from '../controllers/providerTeamController';
 import { authenticateToken, authorizeRoles } from '../middlewares/auth';
 import { UserRole } from '../constants/enums';
 
@@ -67,9 +76,36 @@ router.get(
   getOwnProviderProfile
 );
 
+// Provider Registration Progress & Dynamic Save/Resume Endpoints
+router.get(
+  '/registration-progress',
+  authenticateToken,
+  authorizeRoles(UserRole.PROVIDER, UserRole.ADMIN),
+  getRegistrationProgress
+);
+router.post(
+  '/save-registration-progress',
+  authenticateToken,
+  authorizeRoles(UserRole.PROVIDER),
+  saveRegistrationProgress
+);
+router.post(
+  '/submit-registration',
+  authenticateToken,
+  authorizeRoles(UserRole.PROVIDER),
+  submitRegistration
+);
+
+// Provider Team Management (Max 10 healthcare professionals under organization)
+router.get('/team', authenticateToken, authorizeRoles(UserRole.PROVIDER, UserRole.CLINIC, UserRole.ADMIN), getProviderTeamMembers);
+router.post('/team', authenticateToken, authorizeRoles(UserRole.PROVIDER, UserRole.CLINIC), createProviderTeamMember);
+router.put('/team/:memberId', authenticateToken, authorizeRoles(UserRole.PROVIDER, UserRole.CLINIC), updateProviderTeamMember);
+router.patch('/team/:memberId/status', authenticateToken, authorizeRoles(UserRole.PROVIDER, UserRole.CLINIC), toggleProviderTeamMemberStatus);
+
 // Provider self update
 router.put('/me', authenticateToken, authorizeRoles(UserRole.PROVIDER), updateOwnProviderProfile);
 router.patch('/profile', authenticateToken, authorizeRoles(UserRole.PROVIDER), updateOwnProviderProfile);
+router.put('/profile', authenticateToken, authorizeRoles(UserRole.PROVIDER), updateOwnProviderProfile);
 
 // Public routes (Verified providers only)
 router.get('/', getPublicProviders);

@@ -1,0 +1,184 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PolicyAudience {
+  PATIENT
+  CUSTOMER
+  PROVIDER
+  LAB
+  ALL
+}
+
+enum ComplaintType {
+  PROVIDER_COMPLAINT
+  CUSTOMER_COMPLAINT
+  GENERAL_SUPPORT
+  SAFETY_EMERGENCY
+}
+
+enum ComplaintStatus {
+  OPEN
+  UNDER_REVIEW
+  INVESTIGATING
+  RESOLVED
+  REJECTED
+  CLOSED
+}
+
+enum ComplaintPriority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum ChatSender {
+  USER
+  BOT
+}
+
+model Policy {
+  id                   String             @id @default(uuid()) @db.Uuid
+  legacyMongoId        String?            @unique @map("legacy_mongo_id") @db.VarChar(24)
+  audience             PolicyAudience
+  slug                 String             @db.VarChar(150)
+  title                String             @db.VarChar(255)
+  category             String             @default("GENERAL") @db.VarChar(64)
+  icon                 String             @default("file-text") @db.VarChar(64)
+  summary              String
+  content              String
+  bulletPoints         String[]           @default([]) @map("bullet_points")
+  order                Int                @default(0)
+  version              String             @default("1.0") @db.VarChar(32)
+  effectiveDate        DateTime           @default(now()) @map("effective_date") @db.Timestamptz(6)
+  lastUpdatedAt        DateTime           @default(now()) @map("last_updated_at") @db.Timestamptz(6)
+  isActive             Boolean            @default(true) @map("is_active")
+  requiresReacceptance Boolean            @default(false) @map("requires_reacceptance")
+  updatedByAdminId     String?            @map("updated_by_admin_id") @db.Uuid
+  createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  acceptances          PolicyAcceptance[]
+
+  @@unique([audience, slug])
+  @@index([audience, isActive, order])
+  @@map("policies")
+}
+
+model PolicyAcceptance {
+  id            String         @id @default(uuid()) @db.Uuid
+  legacyMongoId String?        @unique @map("legacy_mongo_id") @db.VarChar(24)
+  userId        String         @map("user_id") @db.Uuid
+  role          String         @db.VarChar(32)
+  audience      PolicyAudience
+  policyId      String         @map("policy_id") @db.Uuid
+  policySlug    String         @map("policy_slug") @db.VarChar(150)
+  policyVersion String         @map("policy_version") @db.VarChar(32)
+  status        String         @default("ACCEPTED") @db.VarChar(32)
+  effectiveDate DateTime       @default(now()) @map("effective_date") @db.Timestamptz(6)
+  acceptedAt    DateTime       @default(now()) @map("accepted_at") @db.Timestamptz(6)
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  policy        Policy         @relation(fields: [policyId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, policyId, policyVersion])
+  @@index([userId, audience, acceptedAt(sort: Desc)])
+  @@map("policy_acceptances")
+}
+
+model Complaint {
+  id                    String            @id @default(uuid()) @db.Uuid
+  legacyMongoId         String?           @unique @map("legacy_mongo_id") @db.VarChar(24)
+  complaintNumber       String            @unique @map("complaint_number") @db.VarChar(64)
+  type                  ComplaintType     @default(PROVIDER_COMPLAINT)
+  reporterId            String            @map("reporter_id") @db.Uuid
+  reporterRole          String            @map("reporter_role") @db.VarChar(32)
+  reporterCarePulseId   String?           @map("reporter_care_pulse_id") @db.VarChar(32)
+  reportedUserId        String?           @map("reported_user_id") @db.Uuid
+  reportedUserRole      String?           @map("reported_user_role") @db.VarChar(32)
+  reportedUserCarePulseId String?         @map("reported_user_care_pulse_id") @db.VarChar(32)
+  bookingId             String?           @map("booking_id") @db.Uuid
+  category              String            @db.VarChar(120)
+  subject               String            @db.VarChar(255)
+  description           String
+  attachments           String[]          @default([])
+  status                ComplaintStatus   @default(OPEN)
+  priority              ComplaintPriority @default(MEDIUM)
+  adminNotes            String            @default("") @map("admin_notes")
+  resolutionNotes       String            @default("") @map("resolution_notes")
+  assignedAdminId       String?           @map("assigned_admin_id") @db.Uuid
+  resolvedAt            DateTime?         @map("resolved_at") @db.Timestamptz(6)
+  resolvedById          String?           @map("resolved_by_id") @db.Uuid
+  createdAt             DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([reporterId, createdAt(sort: Desc)])
+  @@index([status, priority, createdAt(sort: Desc)])
+  @@index([bookingId])
+  @@map("complaints")
+}
+
+model SupportChatSession {
+  id            String               @id @default(uuid()) @db.Uuid
+  legacyMongoId String?              @unique @map("legacy_mongo_id") @db.VarChar(24)
+  userId        String               @map("user_id") @db.Uuid
+  userRole      String               @map("user_role") @db.VarChar(32)
+  title         String               @default("New Support Chat") @db.VarChar(200)
+  lastMessageAt DateTime             @default(now()) @map("last_message_at") @db.Timestamptz(6)
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  messages      SupportChatMessage[]
+
+  @@index([userId, lastMessageAt(sort: Desc)])
+  @@map("support_chat_sessions")
+}
+
+model SupportChatMessage {
+  id        String             @id @default(uuid()) @db.Uuid
+  sessionId String             @map("session_id") @db.Uuid
+  sender    ChatSender
+  text      String
+  actions   Json               @default("[]")
+  createdAt DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  session   SupportChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+  @@map("support_chat_messages")
+}
+
+model ComplianceAuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorUserId String   @map("actor_user_id") @db.Uuid
+  actorRole   String   @map("actor_role") @db.VarChar(32)
+  action      String   @db.VarChar(64)
+  targetType  String   @map("target_type") @db.VarChar(32)
+  targetId    String   @map("target_id") @db.VarChar(64)
+  reason      String   @default("")
+  metadata    Json     @default("{}")
+  ipAddress   String?  @map("ip_address") @db.VarChar(64)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([targetType, targetId, createdAt(sort: Desc)])
+  @@map("compliance_audit_logs")
+}
+
+model OutboxEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  eventType   String    @map("event_type") @db.VarChar(100)
+  aggregateId String    @map("aggregate_id") @db.VarChar(64)
+  payload     Json
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([publishedAt, createdAt])
+  @@map("outbox_events")
+}

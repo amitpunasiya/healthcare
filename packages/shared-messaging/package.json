@@ -1,0 +1,25 @@
+{
+  "name": "@vitlojas/shared-messaging",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Vitlojas shared Transactional Outbox, RabbitMQ Confirm Publisher/Consumer (Exponential Backoff + DLQ), and Redis Idempotency Store",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "test": "ts-node tests/outboxAndRabbit.test.ts"
+  },
+  "dependencies": {
+    "amqplib": "^0.10.5",
+    "pg": "^8.13.3",
+    "redis": "^4.7.0",
+    "uuid": "^11.1.0"
+  },
+  "devDependencies": {
+    "@types/amqplib": "^0.10.7",
+    "@types/node": "^20.14.2",
+    "@types/pg": "^8.11.11",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.4.5"
+  }
+}

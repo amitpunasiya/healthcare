@@ -125,11 +125,25 @@ export const ProviderHamburgerDrawer: React.FC<ProviderHamburgerDrawerProps> = (
 
   const menuItems = [
     {
+      id: 'menu',
+      title: 'Profile & Account Menu',
+      icon: 'grid-outline',
+      activeIcon: 'grid',
+      screen: 'ProviderProfileMenu',
+    },
+    {
       id: 'profile',
-      title: 'My Profile',
+      title: 'My Profile & Details',
       icon: 'person-outline',
       activeIcon: 'person',
       screen: 'ProviderProfile',
+    },
+    {
+      id: 'ratings',
+      title: 'My Ratings & Reviews',
+      icon: 'star-outline',
+      activeIcon: 'star',
+      screen: 'MyRatings',
     },
     {
       id: 'bookings',
@@ -212,7 +226,12 @@ export const ProviderHamburgerDrawer: React.FC<ProviderHamburgerDrawerProps> = (
               <Ionicons name="close" size={24} color={Colors.textMuted} />
             </TouchableOpacity>
 
-            <View style={styles.profileRow}>
+            <TouchableOpacity
+              style={styles.profileRow}
+              onPress={() => handleNavigate('ProviderProfile')}
+              activeOpacity={0.7}
+              accessibilityLabel="View Provider Profile"
+            >
               <View style={styles.avatarContainer}>
                 {profileData?.profile?.photo ? (
                   <Image
@@ -250,8 +269,8 @@ export const ProviderHamburgerDrawer: React.FC<ProviderHamburgerDrawerProps> = (
                 >
                   <View
                     style={[
-                      styles.statusDot,
-                      { backgroundColor: isVerified ? Colors.success : Colors.warning },
+                    styles.statusDot,
+                    { backgroundColor: isVerified ? Colors.success : Colors.warning },
                     ]}
                   />
                   <Text
@@ -264,7 +283,7 @@ export const ProviderHamburgerDrawer: React.FC<ProviderHamburgerDrawerProps> = (
                   </Text>
                 </View>
               </View>
-            </View>
+            </TouchableOpacity>
 
             {phoneOrEmail ? (
               <View style={styles.contactRow}>

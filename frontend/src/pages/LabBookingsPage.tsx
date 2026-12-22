@@ -252,9 +252,29 @@ export const LabBookingsPage: React.FC = () => {
                       )}
                     </span>
                   </div>
-                  <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-                    {typeof b.serviceId === 'object' ? (b.serviceId as any).name : 'Diagnostic Lab Test'}
-                  </h3>
+                  {b.items && b.items.length > 0 ? (
+                    <div>
+                      <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-2">
+                        {typeof b.serviceId === 'object' ? (b.serviceId as any).name : (b.items[0]?.name || b.items[0]?.serviceName || 'Diagnostic Panel')}
+                        {b.items.length > 1 && (
+                          <span className="ml-2 text-xs font-semibold px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">
+                            +{b.items.length - 1} more tests ({b.items.length} Total)
+                          </span>
+                        )}
+                      </h3>
+                      <div className="flex flex-wrap gap-1.5 mt-1">
+                        {b.items.map((it: any, idx: number) => (
+                          <span key={idx} className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700">
+                            🩸 {it.name || it.serviceName || 'Test'} <span className="text-indigo-600 dark:text-indigo-400 font-bold">₹{it.price}</span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                      {typeof b.serviceId === 'object' ? (b.serviceId as any).name : 'Diagnostic Lab Test'}
+                    </h3>
+                  )}
                 </div>
 
                 <div className="text-left lg:text-right">

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { ServiceCategory, ProviderProfile, Service } from '../types';
@@ -24,15 +24,11 @@ import {
 } from 'lucide-react';
 
 export const HomePage: React.FC = () => {
-  const { user } = useAuth();
+  const { user, token, loading: authLoading } = useAuth();
   const navigate = useNavigate();
 
-  // Ensure providers are redirected to provider dashboard and never see customer homepage
-  useEffect(() => {
-    if (user?.role === 'PROVIDER') {
-      navigate('/provider/dashboard', { replace: true });
-    }
-  }, [user, navigate]);
+  const normalizedRole = String(user?.role || '').toUpperCase().trim();
+  const isNonCustomerRole = Boolean(token && user && ['PROVIDER', 'LAB', 'LAB_EMPLOYEE', 'CLINIC'].includes(normalizedRole));
 
   const [categories, setCategories] = useState<ServiceCategory[]>([]);
   const [services, setServices] = useState<Service[]>([]);
@@ -42,7 +38,7 @@ export const HomePage: React.FC = () => {
   const [selectedCategorySlug, setSelectedCategorySlug] = useState<string>('all');
 
   useEffect(() => {
-    if (user?.role === 'PROVIDER') return;
+    if (isNonCustomerRole || (authLoading && token)) return;
     const fetchData = async () => {
       try {
         const [catRes, srvRes] = await Promise.all([
@@ -132,9 +128,26 @@ export const HomePage: React.FC = () => {
     return true;
   });
 
+  // Never flash Customer Homepage while restoring an authenticated session or for non-customer roles
+  if (authLoading && token) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '65vh', gap: '1rem' }}>
+        <div style={{ width: '38px', height: '38px', border: '3px solid #e2e8f0', borderTopColor: '#0284c7', borderRadius: '50%', animation: 'vitlojas-spin 0.8s linear infinite' }} />
+        <p style={{ color: '#64748b', fontSize: '0.9rem', fontWeight: 600 }}>Loading your account...</p>
+        <style>{`@keyframes vitlojas-spin { to { transform: rotate(360deg); } }`}</style>
+      </div>
+    );
+  }
+  if (token && user) {
+    if (normalizedRole === 'PROVIDER') return <Navigate to="/provider/dashboard" replace />;
+    if (normalizedRole === 'LAB') return <Navigate to="/lab/dashboard" replace />;
+    if (normalizedRole === 'LAB_EMPLOYEE') return <Navigate to="/employee/portal" replace />;
+    if (normalizedRole === 'CLINIC') return <Navigate to="/clinic/dashboard" replace />;
+  }
+
   return (
     <div className="home-mobile-shell" style={{ width: '100%', maxWidth: '100%', overflowX: 'hidden' }}>
-      {/* 1. Mobile App Native Header Bar */}
+      {/* 1. Mobile App Native Header Bar with Official Vitlojas Brand Identity */}
       <section
         style={{
           backgroundColor: '#0f172a',
@@ -146,14 +159,26 @@ export const HomePage: React.FC = () => {
         }}
       >
         <div className="container" style={{ padding: 0 }}>
-          {/* Welcome & Location */}
-          <div style={{ marginBottom: '0.85rem' }}>
-            <div style={{ fontSize: '0.75rem', color: '#94a3b8', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-              <MapPin size={12} color="#38bdf8" /> Doorstep Healthcare • India 🇮🇳
+          {/* Brand Headline Presentation */}
+          <div style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.4rem' }}>
+                <span style={{ fontSize: '1.6rem', fontWeight: 900, color: '#ffffff', letterSpacing: '0.04em', lineHeight: 1 }}>
+                  VITLOJAS
+                </span>
+              </div>
+              <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#38bdf8', letterSpacing: '0.01em', marginTop: '3px' }}>
+                Your Health, Our Care.
+              </div>
             </div>
-            <h1 style={{ fontSize: '1.25rem', fontWeight: 800, color: '#f8fafc', margin: '2px 0 0', letterSpacing: '-0.02em' }}>
-              Welcome, {user?.fullName || 'Patient'} 👋
-            </h1>
+
+            <div style={{ fontSize: '0.75rem', color: '#94a3b8', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem', backgroundColor: 'rgba(255,255,255,0.08)', padding: '0.35rem 0.65rem', borderRadius: '10px' }}>
+              <MapPin size={12} color="#38bdf8" /> Indore • Home Healthcare
+            </div>
+          </div>
+
+          <div style={{ marginBottom: '0.75rem', fontSize: '0.9rem', color: '#e2e8f0', fontWeight: 600 }}>
+            Welcome back, <strong style={{ color: '#ffffff' }}>{user?.fullName || 'Patient'}</strong> 👋
           </div>
 
           {/* Touch-Friendly Search Input */}
@@ -275,14 +300,17 @@ export const HomePage: React.FC = () => {
           }}
         >
           <div style={{ position: 'relative', zIndex: 1 }}>
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', backgroundColor: 'rgba(255,255,255,0.18)', padding: '0.25rem 0.65rem', borderRadius: '999px', fontSize: '0.75rem', fontWeight: 700, marginBottom: '0.65rem' }}>
-              <Sparkles size={13} /> 100% Home Visit Healthcare
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', backgroundColor: 'rgba(255,255,255,0.18)', padding: '0.25rem 0.65rem', borderRadius: '999px', fontSize: '0.75rem', fontWeight: 800, marginBottom: '0.65rem' }}>
+              <Sparkles size={13} color="#eff76e" /> VITLOJAS OFFICIAL HEALTHCARE
             </div>
-            <h2 style={{ fontSize: '1.25rem', fontWeight: 800, lineHeight: 1.25, marginBottom: '0.45rem' }}>
-              Specialists Arrive At Your Doorstep
+            <h2 style={{ fontSize: '1.75rem', fontWeight: 900, lineHeight: 1.1, marginBottom: '0.25rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+              VITLOJAS
             </h2>
-            <p style={{ fontSize: '0.85rem', color: '#e0f2fe', lineHeight: 1.4, marginBottom: '1rem', maxWidth: '420px' }}>
-              No clinic lines or travel stress. Certified physiotherapists, occupational therapists, elder caregivers, and lab technicians come directly to you.
+            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#e0f2fe', marginBottom: '0.65rem', letterSpacing: '0.01em' }}>
+              Your Health, Our Care.
+            </div>
+            <p style={{ fontSize: '0.85rem', color: '#f1f5f9', lineHeight: 1.45, marginBottom: '1rem', maxWidth: '440px' }}>
+              No clinic lines or travel stress. Certified physiotherapists, occupational therapists, elder caregivers, and verified pathology laboratories visiting your doorstep in Indore.
             </p>
             <button
               onClick={() => navigate('/book?mode=HOME_VISIT')}

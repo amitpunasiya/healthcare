@@ -5,6 +5,7 @@ import { VerificationQueuePage } from './pages/VerificationQueuePage';
 import { CustomerManagementPage } from './pages/CustomerManagementPage';
 import { ProviderManagementPage } from './pages/ProviderManagementPage';
 import { LabManagementPage } from './pages/LabManagementPage';
+import { LabEmployeeManagementPage } from './pages/LabEmployeeManagementPage';
 import { ServiceProvidersPage } from './pages/ServiceProvidersPage';
 import { ServiceManagementPage } from './pages/ServiceManagementPage';
 import { BookingLedgerPage } from './pages/BookingLedgerPage';
@@ -16,6 +17,9 @@ import { ComplaintsSupportPage } from './pages/ComplaintsSupportPage';
 import { GlobalUserSearchPage } from './pages/GlobalUserSearchPage';
 import { AdminLoginPage } from './pages/AdminLoginPage';
 import { NotificationManagementPage } from './pages/NotificationManagementPage';
+import { SmartPricingPage } from './pages/SmartPricingPage';
+import { DiagnosticBookingsPage } from './pages/DiagnosticBookingsPage';
+import { PolicyManagementPage } from './pages/PolicyManagementPage';
 import { VitlojasLogo } from './components/VitlojasLogo';
 
 import {
@@ -29,6 +33,8 @@ import {
   HeartHandshake,
   UserCheck,
   Sliders,
+  DollarSign,
+  FileText,
   CalendarCheck,
   PlusCircle,
   CreditCard,
@@ -75,6 +81,9 @@ const SidebarLinks: React.FC<SidebarLinksProps> = ({ onLogout, onNavigate }) => 
         <Link to="/labs" onClick={handleLinkClick} className={`sidebar-link ${isActive('/labs') ? 'active' : ''}`}>
           <FlaskConical size={18} /> Labs
         </Link>
+        <Link to="/lab-employees" onClick={handleLinkClick} className={`sidebar-link ${isActive('/lab-employees') ? 'active' : ''}`}>
+          <UserCheck size={18} /> Lab Employees
+        </Link>
 
         {/* Specialized Service Providers */}
         <Link to="/physiotherapy" onClick={handleLinkClick} className={`sidebar-link ${isActive('/physiotherapy') ? 'active' : ''}`}>
@@ -89,6 +98,15 @@ const SidebarLinks: React.FC<SidebarLinksProps> = ({ onLogout, onNavigate }) => 
 
         <Link to="/services" onClick={handleLinkClick} className={`sidebar-link ${isActive('/services') ? 'active' : ''}`}>
           <Sliders size={18} /> Service & Revenue Management
+        </Link>
+        <Link to="/smart-pricing" onClick={handleLinkClick} className={`sidebar-link ${isActive('/smart-pricing') ? 'active' : ''}`}>
+          <DollarSign size={18} /> Smart Pricing & Calculator
+        </Link>
+        <Link to="/policies" onClick={handleLinkClick} className={`sidebar-link ${isActive('/policies') ? 'active' : ''}`}>
+          <FileText size={18} /> Policy Management
+        </Link>
+        <Link to="/diagnostic-bookings" onClick={handleLinkClick} className={`sidebar-link ${isActive('/diagnostic-bookings') ? 'active' : ''}`}>
+          <FlaskConical size={18} /> Diagnostic Orders & Reports
         </Link>
         <Link to="/bookings" onClick={handleLinkClick} className={`sidebar-link ${isActive('/bookings') ? 'active' : ''}`}>
           <CalendarCheck size={18} /> Master Ledger
@@ -224,6 +242,7 @@ export const App: React.FC = () => {
             <Route path="/customers" element={<CustomerManagementPage />} />
             <Route path="/providers" element={<ProviderManagementPage />} />
             <Route path="/labs" element={<LabManagementPage />} />
+            <Route path="/lab-employees" element={<LabEmployeeManagementPage />} />
 
             <Route
               path="/physiotherapy"
@@ -267,6 +286,9 @@ export const App: React.FC = () => {
             />
 
             <Route path="/services" element={<ServiceManagementPage />} />
+            <Route path="/smart-pricing" element={<SmartPricingPage />} />
+            <Route path="/policies" element={<PolicyManagementPage />} />
+            <Route path="/diagnostic-bookings" element={<DiagnosticBookingsPage />} />
             <Route path="/bookings" element={<BookingLedgerPage />} />
             <Route path="/manual-booking" element={<ManualBookingDeskPage />} />
             <Route path="/payments" element={<AdminPaymentLedgerPage />} />

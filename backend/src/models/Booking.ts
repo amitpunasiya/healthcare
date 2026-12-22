@@ -80,6 +80,7 @@ export interface IBooking extends Document {
 
   providerId?: mongoose.Types.ObjectId;
   providerCarePulseId?: string;
+  providerPhotoSnapshot?: string;
   assignedProviderId?: mongoose.Types.ObjectId;
   clinicId?: mongoose.Types.ObjectId;
   labId?: mongoose.Types.ObjectId;
@@ -88,6 +89,66 @@ export interface IBooking extends Document {
   serviceId: mongoose.Types.ObjectId;
   serviceMode: ServiceMode;
   engagementType: EngagementType;
+
+  // Multi-Test Diagnostic Items
+  items?: Array<{
+    serviceId: mongoose.Types.ObjectId;
+    name: string;
+    serviceName?: string;
+    price: number;
+    originalPrice?: number;
+    discountPercent?: number;
+    testCategory?: string;
+  }>;
+  assignedEmployeeId?: mongoose.Types.ObjectId;
+  assignedEmployeeDetails?: {
+    name: string;
+    phone: string;
+    photo: string;
+    employeeId: string;
+    role?: string;
+    qualification?: string;
+    experienceYears?: number;
+    specialization?: string;
+    verificationStatus?: string;
+  };
+  assignedTeamMemberId?: mongoose.Types.ObjectId;
+  assignedProfessional?: {
+    source: 'INDIVIDUAL_PROVIDER' | 'PROVIDER_TEAM_MEMBER' | 'LAB_EMPLOYEE';
+    professionalId: string;
+    fullName: string;
+    photo?: string;
+    category?: string;
+    qualification?: string;
+    experienceYears?: number;
+    specialization?: string;
+    labName?: string;
+    phone?: string;
+    isVerified: boolean;
+    rating?: number;
+    reviewCount?: number;
+    employeeCode?: string;
+    assignedAt?: Date;
+  };
+  assignmentHistory?: Array<{
+    employeeId?: mongoose.Types.ObjectId;
+    employeeCode?: string;
+    employeeName?: string;
+    action: 'ASSIGNED' | 'REASSIGNED' | 'ACCEPTED' | 'REJECTED' | 'COMPLETED';
+    actorUserId?: mongoose.Types.ObjectId;
+    reason?: string;
+    timestamp: Date;
+  }>;
+  employeeAcceptanceStatus?: 'PENDING' | 'ACCEPTED' | 'REJECTED';
+  sampleCollectionStatus?: string;
+  digitalReports?: Array<{
+    reportId: mongoose.Types.ObjectId;
+    testName: string;
+    fileName: string;
+    filePath: string;
+    fileType: string;
+    uploadedAt: Date;
+  }>;
 
   // Patient Gender Selection & Safe Provider Matching
   bookingFor?: 'SELF' | 'SOMEONE_ELSE';
@@ -134,6 +195,8 @@ export interface IBooking extends Document {
   pricing: {
     baseFee: number;
     homeCollectionFee: number;
+    visitCharges?: number;
+    visitChargeType?: 'FREE' | 'PAID';
     discountFee: number;
     totalAmount: number;
     perVisitPrice?: number;
@@ -169,8 +232,16 @@ export interface IBooking extends Document {
 
   serviceOtp?: string;
   serviceOtpHash?: string;
+  providerArrivedAt?: Date;
   serviceStartedAt?: Date;
   serviceCompletedAt?: Date;
+  policySnapshot?: {
+    cancellationPolicyVersion: string;
+    refundPolicyVersion: string;
+    cancellationPolicyTitle?: string;
+    summary: string;
+    capturedAt: Date;
+  };
   paymentStatus?: string;
   gatewayOrderId?: string;
   gatewayPaymentId?: string;
@@ -226,6 +297,7 @@ const BookingSchema: Schema = new Schema(
 
     providerId: { type: Schema.Types.ObjectId, ref: 'User', index: true },
     providerCarePulseId: { type: String, index: true, trim: true },
+    providerPhotoSnapshot: { type: String, trim: true },
     assignedProviderId: { type: Schema.Types.ObjectId, ref: 'User', index: true },
     clinicId: { type: Schema.Types.ObjectId, ref: 'User', index: true },
     labId: { type: Schema.Types.ObjectId, ref: 'User', index: true },
@@ -234,6 +306,79 @@ const BookingSchema: Schema = new Schema(
     serviceId: { type: Schema.Types.ObjectId, ref: 'Service', required: true },
     serviceMode: { type: String, enum: Object.values(ServiceMode), required: true },
     engagementType: { type: String, enum: Object.values(EngagementType), default: EngagementType.ONE_TIME },
+
+    // Multi-Test Diagnostic Items
+    items: [
+      {
+        serviceId: { type: Schema.Types.ObjectId, ref: 'Service' },
+        name: { type: String },
+        serviceName: { type: String },
+        price: { type: Number },
+        originalPrice: { type: Number },
+        discountPercent: { type: Number, default: 0 },
+        testCategory: { type: String },
+      },
+    ],
+    assignedEmployeeId: { type: Schema.Types.ObjectId, ref: 'DiagnosticEmployee', index: true },
+    assignedEmployeeDetails: {
+      name: { type: String },
+      phone: { type: String },
+      photo: { type: String },
+      employeeId: { type: String },
+      role: { type: String },
+      qualification: { type: String },
+      experienceYears: { type: Number },
+      specialization: { type: String },
+      verificationStatus: { type: String },
+    },
+    assignedTeamMemberId: { type: Schema.Types.ObjectId, ref: 'ProviderTeamMember', index: true },
+    assignedProfessional: {
+      source: {
+        type: String,
+        enum: ['INDIVIDUAL_PROVIDER', 'PROVIDER_TEAM_MEMBER', 'LAB_EMPLOYEE'],
+      },
+      professionalId: { type: String },
+      fullName: { type: String },
+      photo: { type: String },
+      category: { type: String },
+      qualification: { type: String },
+      experienceYears: { type: Number },
+      specialization: { type: String },
+      labName: { type: String },
+      phone: { type: String },
+      isVerified: { type: Boolean, default: true },
+      rating: { type: Number },
+      reviewCount: { type: Number },
+      employeeCode: { type: String },
+      assignedAt: { type: Date },
+    },
+    assignmentHistory: [
+      {
+        employeeId: { type: Schema.Types.ObjectId, ref: 'DiagnosticEmployee' },
+        employeeCode: { type: String },
+        employeeName: { type: String },
+        action: { type: String, enum: ['ASSIGNED', 'REASSIGNED', 'ACCEPTED', 'REJECTED', 'COMPLETED'] },
+        actorUserId: { type: Schema.Types.ObjectId, ref: 'User' },
+        reason: { type: String },
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
+    employeeAcceptanceStatus: {
+      type: String,
+      enum: ['PENDING', 'ACCEPTED', 'REJECTED'],
+      default: undefined,
+    },
+    sampleCollectionStatus: { type: String, default: 'PENDING' },
+    digitalReports: [
+      {
+        reportId: { type: Schema.Types.ObjectId, ref: 'DiagnosticReport' },
+        testName: { type: String },
+        fileName: { type: String },
+        filePath: { type: String },
+        fileType: { type: String },
+        uploadedAt: { type: Date, default: Date.now },
+      },
+    ],
 
     // Patient Gender Selection & Safe Provider Matching
     bookingFor: {
@@ -314,6 +459,8 @@ const BookingSchema: Schema = new Schema(
     pricing: {
       baseFee: { type: Number, required: true },
       homeCollectionFee: { type: Number, default: 0 },
+      visitCharges: { type: Number, default: 0 },
+      visitChargeType: { type: String, enum: ['FREE', 'PAID'], default: 'FREE' },
       discountFee: { type: Number, default: 0 },
       totalAmount: { type: Number, required: true },
       perVisitPrice: { type: Number },
@@ -354,8 +501,16 @@ const BookingSchema: Schema = new Schema(
 
     serviceOtp: { type: String },
     serviceOtpHash: { type: String },
+    providerArrivedAt: { type: Date },
     serviceStartedAt: { type: Date },
     serviceCompletedAt: { type: Date },
+    policySnapshot: {
+      cancellationPolicyVersion: { type: String },
+      refundPolicyVersion: { type: String },
+      cancellationPolicyTitle: { type: String },
+      summary: { type: String },
+      capturedAt: { type: Date },
+    },
     paymentStatus: { type: String, default: 'PENDING', index: true },
     gatewayOrderId: { type: String },
     gatewayPaymentId: { type: String },

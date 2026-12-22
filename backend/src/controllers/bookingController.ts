@@ -15,6 +15,7 @@ import { BookingSource, BookingStatus, PaymentStatus, UserRole, VerificationStat
 import { generateRecurringSessions } from '../services/recurringEngine';
 import { createNotification } from '../services/notificationService';
 import { createEarningLedgerRecord } from './settlementController';
+import { buildBookingPolicySnapshot } from './policyController';
 import {
   calculateCommission,
   calculatePlanPricing,
@@ -23,6 +24,7 @@ import {
   applyCouponToFinancials,
 } from '../utils/commissionCalculator';
 import { validateIndianAddress } from '../utils/indiaValidation';
+import { validateIndoreLocation } from '../utils/indoreValidation';
 import { calculateHaversineDistance } from '../utils/distance';
 import { sanitizeProviderName, sanitizeCategoryName } from '../utils/nameSanitizer';
 import { resolveProviderPhotoUrl } from '../utils/photoUtils';
@@ -141,13 +143,22 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
       });
     }
 
-    // SERVER-SIDE INDIA LOCATION VALIDATION
+    // SERVER-SIDE INDIA & INDORE LOCATION VALIDATION
     if (serviceMode === 'HOME_VISIT' && serviceAddress) {
       const indiaCheck = validateIndianAddress(serviceAddress);
       if (!indiaCheck.isValid) {
         return res.status(400).json({
           success: false,
           message: indiaCheck.message || 'Sorry, our services are currently available only in India.',
+        });
+      }
+
+      const indoreCheck = validateIndoreLocation(serviceAddress);
+      if (!indoreCheck.isIndore) {
+        return res.status(400).json({
+          success: false,
+          outsideIndore: true,
+          message: indoreCheck.message,
         });
       }
     }
@@ -280,9 +291,31 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
 
     const customerProfile = await CustomerProfile.findOne({ userId: customerId });
 
+    // Authoritative Blood Test Visit Charges Logic (₹350 Threshold Rule)
+    const isBloodTest = isLabCategory || targetCatDoc?.slug === 'lab-test' || targetCatDoc?.slug === 'lab-tests' || targetService.testCategory === 'Blood Test';
+    let visitCharges = 0;
+    let visitChargeType: 'FREE' | 'PAID' = 'FREE';
+
+    if (isBloodTest) {
+      if (targetService.visitChargeType === 'FREE') {
+        visitCharges = 0;
+        visitChargeType = 'FREE';
+      } else {
+        // Authoritative ₹350 Rule: Strictly > ₹350 is FREE; <= ₹350 is applicable charge
+        const discountedPrice = targetService.basePrice;
+        if (discountedPrice > 350) {
+          visitCharges = 0;
+          visitChargeType = 'FREE';
+        } else {
+          visitCharges = Number(targetService.visitChargeAmount) || 30;
+          visitChargeType = 'PAID';
+        }
+      }
+    }
+
     let homeFee = 0;
-    if (serviceMode === 'HOME_VISIT' || serviceMode === 'LAB_VISIT') {
-      homeFee = labId ? 150 : 0;
+    if (isBloodTest) {
+      homeFee = visitCharges;
     }
 
     // Authoritative Server-Side Plan Resolution
@@ -570,6 +603,7 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
     }
 
     const serviceOtp = Math.floor(1000 + Math.random() * 9000).toString();
+    const policySnapshot = await buildBookingPolicySnapshot();
 
     // Create Booking Document
     const booking = await Booking.create({
@@ -578,6 +612,7 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
       createdById: customerId,
       customerId,
       customerCarePulseId: (customerUser as any)?.carePulseId,
+      policySnapshot,
       customerDetails: {
         name: customerProfile?.fullName || (customerUser as any)?.fullName || customerUser?.email?.split('@')[0] || 'Customer',
         phone: customerUser?.phone || '',
@@ -618,6 +653,8 @@ export const createOnlineBooking = async (req: AuthRequest, res: Response, next:
       pricing: {
         baseFee: planPricing.customerPricePerVisit,
         homeCollectionFee: homeFee,
+        visitCharges: visitCharges,
+        visitChargeType: visitChargeType,
         discountFee: planPricing.discountAmountPerVisit * scheduledVisitsCount,
         totalAmount,
         perVisitPrice: planPricing.customerPricePerVisit,
@@ -810,6 +847,7 @@ export const createManualBooking = async (req: AuthRequest, res: Response, next:
 
     const totalAmount = targetService.basePrice;
     const isRecurring = engagementType === 'REGULAR_RECURRING';
+    const policySnapshot = await buildBookingPolicySnapshot();
 
     const booking = await Booking.create({
       bookingNumber: generateBookingNumber(),
@@ -817,6 +855,7 @@ export const createManualBooking = async (req: AuthRequest, res: Response, next:
       createdById,
       customerId,
       customerDetails,
+      policySnapshot,
       providerId,
       clinicId,
       labId,
@@ -932,8 +971,8 @@ export const getProviderBookings = async (req: AuthRequest, res: Response, next:
     const providerCategory = providerProfile?.category;
     const servicesOffered = providerProfile?.servicesOffered || [];
 
-    // Current date string (YYYY-MM-DD) to prevent past expired orders from showing
-    const todayStr = new Date().toISOString().split('T')[0];
+    // Current date string (YYYY-MM-DD in Asia/Kolkata) to prevent past expired orders from showing
+    const todayStr = getISTDates().todayStr;
 
     // Clean up expired unassigned requests from past days
     await Booking.updateMany(
@@ -1167,24 +1206,64 @@ export const getBookingById = async (req: AuthRequest, res: Response, next: Next
     }
 
     // Attach provider profile with resolved photo and clean public details
+    let resolvedProvProf: any = null;
     if (booking.providerId) {
       const provUserId = (booking.providerId as any)._id || booking.providerId;
       const provProf = await ProviderProfile.findOne({ userId: provUserId })
         .select('-selfieDocId -aadhaarDocId -panDocId -degreeDocId -studentIdDocId -experienceCertDocId -labCertDocId -aadhaarNumber -panNumber')
+        .populate('category', 'name slug')
         .populate('servicesOffered')
         .lean();
       if (provProf) {
         provProf.photo = resolveProviderPhotoUrl(provProf) || undefined;
         delete (provProf as any).profilePhotoDocId;
+        resolvedProvProf = provProf;
         (bookingObj as any).providerProfile = provProf;
+        (bookingObj as any).providerPhotoSnapshot = booking.providerPhotoSnapshot || provProf.photo;
         if ((bookingObj as any).providerId && typeof (bookingObj as any).providerId === 'object') {
-          (bookingObj as any).providerId.photo = provProf.photo || (bookingObj as any).providerId.photo || undefined;
+          (bookingObj as any).providerId.photo = booking.providerPhotoSnapshot || provProf.photo || (bookingObj as any).providerId.photo || undefined;
           (bookingObj as any).providerId.qualification = provProf.qualification || (bookingObj as any).providerId.qualification;
           (bookingObj as any).providerId.experienceYears = provProf.experienceYears ?? (bookingObj as any).providerId.experienceYears;
           (bookingObj as any).providerId.rating = provProf.rating ?? 4.9;
           (bookingObj as any).providerId.reviewCount = provProf.reviewCount ?? 0;
           (bookingObj as any).providerId.fullName = sanitizeProviderName(provProf.fullName || (bookingObj as any).providerId.fullName);
         }
+      }
+    }
+
+    // Build authoritative assignedProfessional snapshot ("Who Is Coming" — exact visiting specialist)
+    if (!(bookingObj as any).assignedProfessional) {
+      if (booking.assignedEmployeeDetails && booking.assignedEmployeeDetails.name) {
+        (bookingObj as any).assignedProfessional = {
+          source: 'LAB_EMPLOYEE',
+          professionalId: booking.assignedEmployeeId?.toString() || '',
+          fullName: booking.assignedEmployeeDetails.name,
+          photo: booking.assignedEmployeeDetails.photo || undefined,
+          category: 'Phlebotomist',
+          qualification: booking.assignedEmployeeDetails.qualification || 'Certified Phlebotomist',
+          experienceYears: booking.assignedEmployeeDetails.experienceYears ?? 1,
+          specialization: booking.assignedEmployeeDetails.specialization || 'Home Blood Sample Collection',
+          phone: booking.assignedEmployeeDetails.phone,
+          isVerified: booking.assignedEmployeeDetails.verificationStatus !== 'REJECTED',
+          rating: 4.8,
+          reviewCount: 0,
+          employeeCode: booking.assignedEmployeeDetails.employeeId,
+        };
+      } else if (resolvedProvProf) {
+        const catName = (resolvedProvProf.category as any)?.name || (booking.serviceCategoryId as any)?.name || 'Healthcare Specialist';
+        (bookingObj as any).assignedProfessional = {
+          source: 'INDIVIDUAL_PROVIDER',
+          professionalId: ((booking.providerId as any)?._id || booking.providerId)?.toString() || '',
+          fullName: sanitizeProviderName(resolvedProvProf.fullName || (booking.providerId as any)?.fullName),
+          photo: booking.providerPhotoSnapshot || resolvedProvProf.photo || undefined,
+          category: catName,
+          qualification: resolvedProvProf.qualification || 'Certified Healthcare Specialist',
+          experienceYears: resolvedProvProf.experienceYears ?? 0,
+          specialization: catName,
+          isVerified: true,
+          rating: resolvedProvProf.rating ?? 4.9,
+          reviewCount: resolvedProvProf.reviewCount ?? 0,
+        };
       }
     }
 
@@ -1647,6 +1726,8 @@ export const getLiveBookingStatus = async (req: AuthRequest, res: Response, next
         rejectedCount,
         waitingCount,
         assignedProvider: booking.providerId,
+        assignedEmployeeDetails: booking.assignedEmployeeDetails || null,
+        assignedProfessional: booking.assignedProfessional || null,
         serviceOtp,
         serviceStartedAt: booking.serviceStartedAt,
         serviceCompletedAt: booking.serviceCompletedAt,
@@ -1778,6 +1859,31 @@ export const acceptBooking = async (req: AuthRequest, res: Response, next: NextF
     if (user?.carePulseId) {
       booking.providerCarePulseId = user.carePulseId;
     }
+
+    // Capture permanent snapshot of provider profile photo & verified identity at the moment of acceptance
+    const acceptedProviderProfile = await ProviderProfile.findOne({ userId }).populate('category', 'name');
+    if (acceptedProviderProfile) {
+      const snapPhoto = resolveProviderPhotoUrl(acceptedProviderProfile);
+      if (snapPhoto) {
+        booking.providerPhotoSnapshot = snapPhoto;
+      }
+      const catName = (acceptedProviderProfile.category as any)?.name || 'Healthcare Specialist';
+      booking.assignedProfessional = {
+        source: 'INDIVIDUAL_PROVIDER',
+        professionalId: userId,
+        fullName: sanitizeProviderName(acceptedProviderProfile.fullName || (user as any).fullName),
+        photo: snapPhoto || undefined,
+        category: catName,
+        qualification: acceptedProviderProfile.qualification || 'Certified Specialist',
+        experienceYears: acceptedProviderProfile.experienceYears || 0,
+        specialization: catName,
+        isVerified: true,
+        rating: acceptedProviderProfile.rating ?? 4.9,
+        reviewCount: acceptedProviderProfile.reviewCount ?? 0,
+        assignedAt: new Date(),
+      };
+    }
+
     booking.liveTracking = {
       isSharingActive: true,
       lastActiveAt: new Date(),
@@ -1794,9 +1900,8 @@ export const acceptBooking = async (req: AuthRequest, res: Response, next: NextF
     await booking.populate(['customerId', 'serviceCategoryId', 'serviceId']);
 
     // Real-time socket event emission for instant connected state
-    const providerProfile = await ProviderProfile.findOne({ userId });
     try {
-      await emitBookingAccepted(booking, user, providerProfile);
+      await emitBookingAccepted(booking, user, acceptedProviderProfile);
 
       // Notify other dispatched providers that this request has been claimed
       if (booking.providerResponses && booking.providerResponses.length > 0) {
@@ -2146,7 +2251,67 @@ export const updateBookingStatus = async (req: AuthRequest, res: Response, next:
   }
 };
 
-// Cancel Booking (Supports Customer cancellation for REQUESTED, SEARCHING, ACCEPTED; Blocks SERVICE_STARTED / IN_PROGRESS)
+// Provider marks arrival at patient's registered location (locks normal patient self-cancellation while keeping complaints open)
+export const markProviderArrived = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const { id } = req.params;
+    const userId = req.user!.id;
+    const userRole = req.user!.role;
+
+    const booking = await Booking.findById(id);
+    if (!booking) {
+      return res.status(404).json({ success: false, message: 'Booking record not found' });
+    }
+
+    const isAssigned =
+      userRole === UserRole.ADMIN ||
+      (booking.providerId && booking.providerId.toString() === userId) ||
+      (booking.assignedProviderId && booking.assignedProviderId.toString() === userId) ||
+      (booking.clinicId && booking.clinicId.toString() === userId) ||
+      (booking.labId && booking.labId.toString() === userId);
+
+    if (!isAssigned) {
+      return res.status(403).json({ success: false, message: 'Access denied. You are not assigned to this booking.' });
+    }
+
+    if (booking.status !== BookingStatus.ACCEPTED) {
+      return res.status(400).json({
+        success: false,
+        message: `Provider arrival can only be marked when booking is ACCEPTED (current: ${booking.status}).`,
+      });
+    }
+
+    if (!booking.providerArrivedAt) {
+      booking.providerArrivedAt = new Date();
+      booking.statusHistory.push({
+        status: booking.status,
+        changedBy: userId as any,
+        timestamp: booking.providerArrivedAt,
+        notes: 'Healthcare provider marked arrived at patient location.',
+      });
+      await booking.save();
+
+      await createNotification(
+        booking.customerId,
+        'Healthcare Provider Arrived',
+        `Your healthcare provider has arrived at your location for booking #${booking.bookingNumber}. Please verify identity and share the Start Service OTP when ready.`,
+        'PROVIDER_ARRIVED',
+        booking._id.toString()
+      );
+    }
+
+    return res.json({
+      success: true,
+      message: 'Provider arrival recorded.',
+      providerArrivedAt: booking.providerArrivedAt,
+      booking,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Cancel Booking (Supports Customer cancellation for REQUESTED, SEARCHING, PENDING, ACCEPTED prior to provider arrival; Blocks arrived / IN_PROGRESS)
 export const cancelBooking = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const { id } = req.params;
@@ -2168,9 +2333,20 @@ export const cancelBooking = async (req: AuthRequest, res: Response, next: NextF
     }
 
     // Customer Cancellation Policy:
-    // Allowed: REQUESTED, SEARCHING, PENDING, ACCEPTED
-    // NOT Allowed: IN_PROGRESS (SERVICE_STARTED) or COMPLETED / PAID
+    // Allowed: REQUESTED, SEARCHING, PENDING (₹0 free), ACCEPTED (before provider arrives)
+    // NOT Allowed normally: Once provider has arrived at patient's location, OR IN_PROGRESS, OR COMPLETED/PAID
+    // (Patient always keeps the right to raise a complaint / non-arrival dispute & refund request!)
     if (isCustomer && !isAdmin) {
+      if (booking.status === BookingStatus.ACCEPTED && booking.providerArrivedAt) {
+        return res.status(400).json({
+          success: false,
+          code: 'PROVIDER_ARRIVED_USE_DISPUTE',
+          canRaiseComplaint: true,
+          message:
+            'Normal cancellation is disabled because your healthcare provider has already arrived at your location. If the provider has not arrived or there is an issue, please raise a complaint and request a refund via Help & Support.',
+        });
+      }
+
       const allowedCustomerStatuses = [
         BookingStatus.REQUESTED,
         BookingStatus.SEARCHING,
@@ -2182,7 +2358,9 @@ export const cancelBooking = async (req: AuthRequest, res: Response, next: NextF
         if (booking.status === BookingStatus.IN_PROGRESS) {
           return res.status(400).json({
             success: false,
-            message: 'Cannot cancel an appointment once the service session has started (OTP verified). Please contact support for assistance.',
+            code: 'SERVICE_IN_PROGRESS_USE_DISPUTE',
+            canRaiseComplaint: true,
+            message: 'Cannot cancel an appointment once the service session has started (OTP verified). You may still raise a complaint or contact Help & Support.',
           });
         }
         if ([BookingStatus.COMPLETED, BookingStatus.PAYMENT_PENDING, BookingStatus.PAID].includes(booking.status as BookingStatus)) {
@@ -2570,6 +2748,10 @@ const getISTDates = () => {
   const lastDayOfLastMonth = new Date(Date.UTC(lastMonthYear, lastMonthNum, 0, 12, 0, 0)).getUTCDate();
   const lastMonthEndStr = `${lastMonthYear}-${String(lastMonthNum).padStart(2, '0')}-${String(lastDayOfLastMonth).padStart(2, '0')}`;
 
+  // This Year Start & End
+  const thisYearStartStr = `${year}-01-01`;
+  const thisYearEndStr = `${year}-12-31`;
+
   return {
     todayStr,
     yesterdayStr,
@@ -2581,6 +2763,9 @@ const getISTDates = () => {
     thisMonthEndStr,
     lastMonthStartStr,
     lastMonthEndStr,
+    thisYearStartStr,
+    thisYearEndStr,
+    currentYear: year,
   };
 };
 
@@ -2697,30 +2882,50 @@ export const getProviderAnalytics = async (req: AuthRequest, res: Response, next
     };
 
     // Overall KPI Summary
-    let totalEarnings = 0;
+    let totalEarnings = 0; // Lifetime Net Provider Earnings
+    let totalGrossEarnings = 0; // Lifetime Gross Booking Value (completed/paid)
+    let totalPlatformChargesDeducted = 0; // Lifetime Platform Commission Deducted
     let todayEarnings = 0;
+    let todayGrossEarnings = 0;
+    let todayPlatformCharges = 0;
     let thisWeekEarnings = 0;
     let thisMonthEarnings = 0;
+    let yearlyEarnings = 0;
 
     let totalBookings = bookings.length;
     let todayBookings = 0;
     let thisWeekBookings = 0;
     let thisMonthBookings = 0;
+    let yearlyBookings = 0;
 
     let completedBookingsCount = 0;
     let cancelledBookingsCount = 0;
 
     let totalCashCollected = 0;
     let totalPlatformAmountDue = 0;
+    let totalPlatformAmountSubmitted = 0;
     let totalPlatformAmountPaid = 0;
+    let totalPlatformAmountVerified = 0;
     let cashBookingsCount = 0;
 
+    const normalizeISTDateStr = (val: any): string => {
+      if (!val) return '';
+      if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val.trim())) {
+        return val.trim();
+      }
+      const parsed = new Date(val);
+      if (Number.isNaN(parsed.getTime())) return '';
+      return parsed.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    };
+
+    let todayCompletedBookings = 0;
+
     bookings.forEach((b: any) => {
-      const { netEarning, isEligible, isUpcoming, isCash, cashCollected, platformPayable, platformStatus, plan, platformFee } = getBookingEarningDetails(b);
-      const bDate = b.bookingDate;
+      const { grossAmount, netEarning, isEligible, isUpcoming, isCash, cashCollected, platformPayable, platformStatus, plan, platformFee } = getBookingEarningDetails(b);
+      const bDate = normalizeISTDateStr(b.bookingDate);
 
       const isCompleted = b.status === BookingStatus.COMPLETED || b.status === BookingStatus.PAID;
-      const isCancelled = b.status === BookingStatus.CANCELLED || b.status === BookingStatus.REJECTED;
+      const isCancelled = b.status === BookingStatus.CANCELLED || b.status === BookingStatus.REJECTED || b.status === BookingStatus.NO_SHOW;
 
       // Track by plan
       if (planBreakdown[plan]) {
@@ -2741,12 +2946,20 @@ export const getProviderAnalytics = async (req: AuthRequest, res: Response, next
       if (isCompleted && isEligible) {
         completedBookingsCount++;
         totalEarnings += netEarning;
+        totalGrossEarnings += grossAmount;
+        totalPlatformChargesDeducted += platformFee;
         if (isCash) {
           cashBookingsCount++;
           totalCashCollected += cashCollected;
-          if (platformStatus === 'DUE') {
+          if (platformStatus === 'DUE' || platformStatus === 'OVERDUE') {
             totalPlatformAmountDue += platformPayable;
-          } else if (platformStatus === 'PAID' || platformStatus === 'VERIFIED' || platformStatus === 'SUBMITTED') {
+          } else if (platformStatus === 'SUBMITTED') {
+            totalPlatformAmountSubmitted += platformPayable;
+            totalPlatformAmountPaid += platformPayable;
+          } else if (platformStatus === 'VERIFIED') {
+            totalPlatformAmountVerified += platformPayable;
+            totalPlatformAmountPaid += platformPayable;
+          } else if (platformStatus === 'PAID') {
             totalPlatformAmountPaid += platformPayable;
           }
         }
@@ -2755,22 +2968,35 @@ export const getProviderAnalytics = async (req: AuthRequest, res: Response, next
         cancelledBookingsCount++;
       }
 
-      // Today KPI
+      // Today KPI (Asia/Kolkata timezone, excluding cancelled/rejected bookings)
       if (bDate === dates.todayStr) {
-        todayBookings++;
-        if (isEligible) todayEarnings += netEarning;
+        if (!isCancelled) {
+          todayBookings++;
+        }
+        if (isCompleted && isEligible) {
+          todayCompletedBookings++;
+          todayEarnings += netEarning;
+          todayGrossEarnings += grossAmount;
+          todayPlatformCharges += platformFee;
+        }
       }
 
       // This Week KPI
       if (bDate >= dates.thisWeekStartStr && bDate <= dates.thisWeekEndStr) {
-        thisWeekBookings++;
+        if (!isCancelled) thisWeekBookings++;
         if (isEligible) thisWeekEarnings += netEarning;
       }
 
       // This Month KPI
       if (bDate >= dates.thisMonthStartStr && bDate <= dates.thisMonthEndStr) {
-        thisMonthBookings++;
+        if (!isCancelled) thisMonthBookings++;
         if (isEligible) thisMonthEarnings += netEarning;
+      }
+
+      // This Year KPI
+      if (bDate >= dates.thisYearStartStr && bDate <= dates.thisYearEndStr) {
+        if (!isCancelled) yearlyBookings++;
+        if (isEligible) yearlyEarnings += netEarning;
       }
     });
 
@@ -2809,14 +3035,21 @@ export const getProviderAnalytics = async (req: AuthRequest, res: Response, next
       filterStart = dates.lastMonthStartStr;
       filterEnd = dates.lastMonthEndStr;
       filterLabel = 'Last Month';
+    } else if (rangeType === 'this_year' || rangeType === 'yearly') {
+      filterStart = dates.thisYearStartStr;
+      filterEnd = dates.thisYearEndStr;
+      filterLabel = `Year ${dates.currentYear}`;
     } else if (rangeType === 'custom' && fromDate && toDate) {
       filterStart = String(fromDate);
       filterEnd = String(toDate);
       filterLabel = `${fromDate} to ${toDate}`;
     }
 
-    // Filter Bookings for Selected Range
-    const filteredBookings = bookings.filter((b: any) => b.bookingDate >= filterStart && b.bookingDate <= filterEnd);
+    // Filter Bookings for Selected Range (IST normalized)
+    const filteredBookings = bookings.filter((b: any) => {
+      const bDate = normalizeISTDateStr(b.bookingDate);
+      return bDate >= filterStart && bDate <= filterEnd;
+    });
 
     let rangeTotalBookings = filteredBookings.length;
     let rangeCompletedBookings = 0;
@@ -2879,7 +3112,9 @@ export const getProviderAnalytics = async (req: AuthRequest, res: Response, next
         serviceName: b.serviceId?.name || 'Healthcare Service',
         customerName: b.customerDetails?.name || 'Customer',
         customerPhone: maskedPhone,
-        bookingDate: b.bookingDate,
+        patientGender: b.customerDetails?.gender || b.patientGender || null,
+        serviceAddress: b.serviceAddress || null,
+        bookingDate: normalizeISTDateStr(b.bookingDate) || b.bookingDate,
         timeSlot: b.timeSlot,
         status: b.status,
         paymentStatus: b.paymentStatus || 'PENDING',
@@ -2966,6 +3201,34 @@ export const getProviderAnalytics = async (req: AuthRequest, res: Response, next
       });
     }
 
+    // Build Yearly Month-by-Month Breakdown (Jan-Dec of current IST year)
+    const yearlyBreakdown = monthNamesShort.map((monthName, idx) => {
+      const mPrefix = `${dates.currentYear}-${String(idx + 1).padStart(2, '0')}`;
+      const mBookings = bookings.filter((b: any) => normalizeISTDateStr(b.bookingDate).startsWith(mPrefix));
+      let mCompleted = 0;
+      let mGross = 0;
+      let mPlatformFee = 0;
+      let mNet = 0;
+      mBookings.forEach((b: any) => {
+        const { grossAmount, platformFee, netEarning, isEligible } = getBookingEarningDetails(b);
+        if ((b.status === BookingStatus.COMPLETED || b.status === BookingStatus.PAID) && isEligible) {
+          mCompleted++;
+          mGross += grossAmount;
+          mPlatformFee += platformFee;
+          mNet += netEarning;
+        }
+      });
+      return {
+        month: monthName,
+        monthPrefix: mPrefix,
+        bookings: mBookings.length,
+        completed: mCompleted,
+        gross: mGross,
+        platformCharges: mPlatformFee,
+        earnings: mNet,
+      };
+    });
+
     // Retrieve authoritative cash settlement status for provider summary
     const statusSummary = await calculateProviderSettlementStatus(userId);
 
@@ -2973,18 +3236,33 @@ export const getProviderAnalytics = async (req: AuthRequest, res: Response, next
       success: true,
       summary: {
         totalEarnings,
+        netEarnings: totalEarnings,
+        totalGrossEarnings,
+        totalEarningsTillDate: totalGrossEarnings,
+        totalPlatformChargesDeducted,
         todayEarnings,
+        todayNetEarnings: todayEarnings,
+        todayGrossEarnings,
+        todayPlatformCharges,
         thisWeekEarnings,
         thisMonthEarnings,
+        yearlyEarnings,
         totalBookings,
+        totalBookingsTillDate: totalBookings,
+        totalCompletedBookings: completedBookingsCount,
         todayBookings,
+        todayCompletedBookings,
+        todayDateIST: dates.todayStr,
         thisWeekBookings,
         thisMonthBookings,
+        yearlyBookings,
         completedBookingsCount,
         cancelledBookingsCount,
         totalCashCollected: statusSummary.totalCashCollected || totalCashCollected,
         totalPlatformAmountDue: statusSummary.totalPlatformDue,
         platformAmountDue: statusSummary.totalPlatformDue,
+        totalPlatformAmountSubmitted,
+        totalPlatformAmountVerified,
         totalPlatformAmountPaid,
         cashBookingsCount,
         overdueAmount: statusSummary.overdueAmount,
@@ -3015,6 +3293,7 @@ export const getProviderAnalytics = async (req: AuthRequest, res: Response, next
       },
       weeklyBreakdown,
       monthlyBreakdown,
+      yearlyBreakdown,
       todayEarnings,
       completedCount: rangeCompletedBookings || completedBookingsCount,
       upcomingCount: rangeUpcomingBookings || totalUpcomingVisits,

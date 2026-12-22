@@ -6,6 +6,9 @@ import {
   getMyComplaints,
   getComplaintById,
   chatWithBot,
+  getMyChatSessions,
+  getChatSessionById,
+  createChatSession,
   getAdminComplaints,
   updateAdminComplaint,
 } from '../controllers/supportController';
@@ -20,8 +23,11 @@ router.get('/config', getSupportConfig);
 // All subsequent routes require valid authentication
 router.use(authenticateToken);
 
-// 2. CarePulse AI Assistant / Chatbot Engine
+// 2. Vitlojas AI Assistant / Chatbot Engine + Persistent User-Isolated Chat History
 router.post('/chat', chatWithBot);
+router.get('/chat/sessions', getMyChatSessions);
+router.post('/chat/sessions', createChatSession);
+router.get('/chat/sessions/:sessionId', getChatSessionById);
 
 // 3. Reportable Targets (Customer's booked providers / Provider's booked patients)
 router.get('/targets', getReportableTargets);

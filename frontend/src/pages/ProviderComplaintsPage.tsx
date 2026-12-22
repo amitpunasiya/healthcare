@@ -32,6 +32,8 @@ export const ProviderComplaintsPage: React.FC = () => {
   const [selectedBookingId, setSelectedBookingId] = useState('');
   const [description, setDescription] = useState('');
   const [claimedAmount, setClaimedAmount] = useState<string>('');
+  const [attachments, setAttachments] = useState<Array<{ name: string; url: string }>>([]);
+  const [uploadingProof, setUploadingProof] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string; refId?: string } | null>(null);
 
@@ -73,6 +75,36 @@ export const ProviderComplaintsPage: React.FC = () => {
 
   const selectedTarget = reportableTargets.find((t) => t.bookingId === selectedBookingId);
 
+  const handleUploadAttachment = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (attachments.length >= 3) {
+      setFeedback({ type: 'error', message: 'You can attach up to 3 supporting images or documents.' });
+      return;
+    }
+    setUploadingProof(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('documentType', 'OTHER');
+      const res = await api.post('/documents/upload', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      const docUrl =
+        res.data?.document?.viewUrl ||
+        (res.data?.document?._id ? `/api/v1/documents/view/${res.data.document._id}` : null) ||
+        res.data?.url ||
+        file.name;
+      setAttachments((prev) => [...prev, { name: file.name, url: docUrl }]);
+    } catch {
+      // Fallback: attach filename reference if upload route rejects type
+      setAttachments((prev) => [...prev, { name: file.name, url: file.name }]);
+    } finally {
+      setUploadingProof(false);
+      e.target.value = '';
+    }
+  };
+
   const handleSubmitComplaint = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!category || !description.trim()) {
@@ -95,6 +127,7 @@ export const ProviderComplaintsPage: React.FC = () => {
         category,
         subject: `Provider Report: ${category}`,
         description: finalDescription,
+        attachments: attachments.map((a) => a.url),
       };
 
       if (selectedBookingId) {
@@ -107,10 +140,10 @@ export const ProviderComplaintsPage: React.FC = () => {
 
       const res = await api.post('/support/complaints', payload);
       if (res.data?.success) {
-        const refId = res.data.complaint?.complaintNumber || 'CP-REF';
+        const refId = res.data.complaint?.complaintNumber || 'VT-REF';
         setFeedback({
           type: 'success',
-          message: `Your complaint has been submitted successfully (Ref: ${refId}). CarePulse Administrative Compliance team will review and investigate this case promptly.`,
+          message: `Your complaint has been submitted successfully (Ref: ${refId}). Vitlojas Administrative Compliance team will review and investigate this case promptly.`,
           refId,
         });
         await fetchData();
@@ -118,6 +151,7 @@ export const ProviderComplaintsPage: React.FC = () => {
         setDescription('');
         setSelectedBookingId('');
         setClaimedAmount('');
+        setAttachments([]);
         setTimeout(() => {
           setShowNewComplaintModal(false);
           setFeedback(null);
@@ -189,7 +223,7 @@ export const ProviderComplaintsPage: React.FC = () => {
       <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '0.9rem 1.25rem', marginBottom: '1.75rem', display: 'flex', alignItems: 'flex-start', gap: '0.75rem', fontSize: '0.8rem', color: '#475569', lineHeight: 1.5 }}>
         <ShieldAlert size={20} color="#0284c7" style={{ flexShrink: 0, marginTop: '2px' }} />
         <div>
-          <strong>Vitlojas Partner Protection Policy:</strong> If a customer refuses to pay, behaves inappropriately, or breaches safety standards, submit a grievance here. Every dispute is reviewed by CarePulse Operations without automated penalties. Payment claims are cross-checked with booking snapshots and gateway logs.
+          <strong>Vitlojas Partner Protection Policy:</strong> If a customer refuses to pay, behaves inappropriately, or breaches safety standards, submit a grievance here. Every dispute is reviewed by Vitlojas Operations without automated penalties. Payment claims are cross-checked with booking snapshots and gateway logs.
         </div>
       </div>
 
@@ -375,19 +409,67 @@ export const ProviderComplaintsPage: React.FC = () => {
               )}
 
               {/* Description */}
-              <div style={{ marginBottom: '1.25rem' }}>
+              <div style={{ marginBottom: '1rem' }}>
                 <label style={{ fontSize: '0.78rem', fontWeight: 700, display: 'block', marginBottom: '0.35rem' }}>
                   3. Description of the Issue *
                 </label>
                 <textarea
                   rows={4}
                   required
-                  placeholder="Describe clearly what happened, customer communication, or payment issues..."
+                  placeholder="Describe clearly what happened, patient communication, or payment issues..."
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   className="form-input"
                   style={{ width: '100%', borderRadius: '10px', padding: '0.55rem', fontSize: '0.85rem', resize: 'vertical' }}
                 />
+              </div>
+
+              {/* Supporting Images / Documents Upload */}
+              <div style={{ marginBottom: '1.25rem' }}>
+                <label style={{ fontSize: '0.78rem', fontWeight: 700, display: 'block', marginBottom: '0.35rem' }}>
+                  4. Upload Supporting Images / Documents (Optional, max 3)
+                </label>
+                <input
+                  type="file"
+                  accept="image/*,.pdf"
+                  disabled={uploadingProof || attachments.length >= 3}
+                  onChange={handleUploadAttachment}
+                  style={{ fontSize: '0.8rem', width: '100%' }}
+                />
+                {uploadingProof && (
+                  <div style={{ fontSize: '0.75rem', color: '#0284c7', marginTop: '0.3rem', fontWeight: 700 }}>
+                    Uploading supporting proof...
+                  </div>
+                )}
+                {attachments.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginTop: '0.45rem' }}>
+                    {attachments.map((att, idx) => (
+                      <span
+                        key={idx}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.35rem',
+                          fontSize: '0.74rem',
+                          fontWeight: 700,
+                          backgroundColor: '#e0f2fe',
+                          color: '#0369a1',
+                          padding: '0.2rem 0.55rem',
+                          borderRadius: '999px',
+                        }}
+                      >
+                        📎 {att.name}
+                        <button
+                          type="button"
+                          onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                          style={{ border: 'none', background: 'none', color: '#dc2626', fontWeight: 900, cursor: 'pointer', padding: 0 }}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>

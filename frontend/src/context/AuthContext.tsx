@@ -8,8 +8,8 @@ interface AuthContextType {
   loading: boolean;
   login: (token: string, user: User) => void;
   logout: () => Promise<void>;
-  sendLoginOtp: (phone: string) => Promise<{ success: boolean; message: string; devOtp?: string; requiresAccountSelection?: boolean; accounts?: any[] }>;
-  verifyLoginOtp: (phone: string, otp?: string, accountId?: string, accountSelectionToken?: string) => Promise<{ success: boolean; token?: string; user?: User; message: string; requiresAccountSelection?: boolean; accountSelectionToken?: string; accounts?: any[] }>;
+  sendLoginOtp: (phone: string, expectedRole?: string) => Promise<{ success: boolean; message: string; devOtp?: string; requiresAccountSelection?: boolean; accounts?: any[] }>;
+  verifyLoginOtp: (phone: string, otp?: string, accountId?: string, accountSelectionToken?: string, expectedRole?: string) => Promise<{ success: boolean; token?: string; user?: User; message: string; requiresAccountSelection?: boolean; accountSelectionToken?: string; accounts?: any[] }>;
   sendRegisterPhoneOtp: (phone: string) => Promise<{ success: boolean; message: string; devOtp?: string }>;
   verifyRegisterPhoneOtp: (phone: string, otp: string) => Promise<{ success: boolean; message: string; phoneVerificationToken: string }>;
   sendRegisterEmailOtp: (email: string) => Promise<{ success: boolean; message: string; devOtp?: string }>;
@@ -20,11 +20,16 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const normalizeUserRole = (raw: any): User => ({
+  ...raw,
+  role: String(raw?.role || '').toUpperCase().trim() as User['role'],
+});
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(() => {
     try {
       const stored = localStorage.getItem('user');
-      return stored ? JSON.parse(stored) : null;
+      return stored ? normalizeUserRole(JSON.parse(stored)) : null;
     } catch {
       return null;
     }
@@ -43,8 +48,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const res = await api.get('/auth/me');
       if (res.data.success && res.data.user) {
-        setUser(res.data.user);
-        localStorage.setItem('user', JSON.stringify(res.data.user));
+        const cleanUser = normalizeUserRole(res.data.user);
+        setUser(cleanUser);
+        localStorage.setItem('user', JSON.stringify(cleanUser));
       }
     } catch (err: any) {
       if (err?.response?.status === 401 || err?.response?.status === 403) {
@@ -68,27 +74,57 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const login = (newToken: string, newUser: User) => {
+    const cleanUser = normalizeUserRole(newUser);
     localStorage.setItem('token', newToken);
-    localStorage.setItem('user', JSON.stringify(newUser));
+    localStorage.setItem('user', JSON.stringify(cleanUser));
     setToken(newToken);
-    setUser(newUser);
+    setUser(cleanUser);
   };
 
   const logout = async () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
-    sessionStorage.removeItem('pending_booking_state');
-    setToken(null);
-    setUser(null);
+    try {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+
+      // Clear user-specific cached entries without deleting unrelated device preferences
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key) continue;
+        if (
+          key.startsWith('provider_availability') ||
+          key.startsWith('carepulse_provider_availability') ||
+          key.startsWith('vitlojas_user_') ||
+          key.startsWith('vitlojas_draft_') ||
+          key.startsWith('carepulse_user_')
+        ) {
+          keysToRemove.push(key);
+        }
+      }
+      keysToRemove.forEach((k) => localStorage.removeItem(k));
+
+      // Clear transient session state (pending booking state, drafts, etc.)
+      sessionStorage.clear();
+
+      // Clear any attached Authorization header on Axios defaults
+      if (api.defaults?.headers?.common) {
+        delete api.defaults.headers.common['Authorization'];
+      }
+    } catch {
+      // ignore storage edge errors
+    } finally {
+      setToken(null);
+      setUser(null);
+    }
   };
 
-  const sendLoginOtp = async (phone: string) => {
-    const res = await api.post('/auth/login/send-otp', { phone });
+  const sendLoginOtp = async (phone: string, expectedRole?: string) => {
+    const res = await api.post('/auth/login/send-otp', { phone, expectedRole: expectedRole || undefined });
     return res.data;
   };
 
-  const verifyLoginOtp = async (phone: string, otp?: string, accountId?: string, accountSelectionToken?: string) => {
-    const res = await api.post('/auth/login/verify-otp', { phone, otp, accountId, accountSelectionToken });
+  const verifyLoginOtp = async (phone: string, otp?: string, accountId?: string, accountSelectionToken?: string, expectedRole?: string) => {
+    const res = await api.post('/auth/login/verify-otp', { phone, otp, accountId, accountSelectionToken, expectedRole: expectedRole || undefined });
     if (res.data.success && res.data.token && res.data.user) {
       login(res.data.token, res.data.user);
     }

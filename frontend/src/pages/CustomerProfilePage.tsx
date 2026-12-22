@@ -816,26 +816,26 @@ export const CustomerProfilePage: React.FC = () => {
                 width: '40px',
                 height: '40px',
                 borderRadius: '10px',
-                backgroundColor: '#fef3c7',
+                backgroundColor: '#e0f2fe',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: '#d97706',
+                color: '#0284c7',
               }}
             >
-              <KeyRound size={20} />
+              <ShieldCheck size={20} />
             </div>
             <div>
               <h3 style={{ fontSize: '1rem', fontWeight: 700, color: '#0f172a', margin: 0 }}>
-                Account Security & Password
+                Account Security & Mobile Number
               </h3>
               <p style={{ color: '#64748b', fontSize: '0.85rem', margin: 0 }}>
-                Keep your login credentials secure. Update your password anytime.
+                Your account is protected via SMS OTP authentication. Update registered number in Settings.
               </p>
             </div>
           </div>
           <Link
-            to="/auth/change-password"
+            to="/settings"
             style={{
               padding: '0.6rem 1.25rem',
               borderRadius: '8px',
@@ -847,7 +847,7 @@ export const CustomerProfilePage: React.FC = () => {
               textDecoration: 'none',
             }}
           >
-            Change Password
+            Manage Settings
           </Link>
         </div>
       </div>

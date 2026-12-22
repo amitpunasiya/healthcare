@@ -19,6 +19,7 @@ import { ServiceCategory, Service } from '../../types';
 import { Ionicons } from '@expo/vector-icons';
 import { formatDuration } from '../../utils/formatters';
 import { PreviousProvidersModal } from '../../components/common/PreviousProvidersModal';
+import { VitlojasLogo } from '../../components/common/VitlojasLogo';
 import { formatCategoryName, formatProviderName } from '../../utils/nameUtils';
 
 export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
@@ -132,18 +133,42 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     }
   };
 
+  // Belt-and-suspenders role guard: Customer Homepage must NEVER render for non-Customer roles
+  if (user && String(user.role || '').toUpperCase().trim() !== 'CUSTOMER') {
+    return null;
+  }
+
   return (
     <View style={styles.container}>
       {/* Top Header */}
       <View style={styles.topBar}>
-        <View>
+        <View style={{ flex: 1, paddingRight: 10 }}>
+          <View style={{ marginBottom: 6 }}>
+            <VitlojasLogo size="sm" variant="full" theme="light" subtitle="Your Health, Our Care." />
+          </View>
           <Text style={styles.welcomeText}>Hello, {user?.fullName || 'Patient'} 👋</Text>
           <Text style={styles.headerLocation}>
-            <Ionicons name="location-sharp" size={14} color={Colors.primary} /> Home Healthcare Services
+            <Ionicons name="location-sharp" size={14} color={Colors.primary} /> Verified Doorstep Healthcare • Indore
           </Text>
         </View>
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <TouchableOpacity
+            style={styles.profileAvatar}
+            onPress={() => navigation.navigate('Cart')}
+            accessibilityLabel="Diagnostic Cart"
+          >
+            <Ionicons name="cart-outline" size={20} color={Colors.primary} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.profileAvatar}
+            onPress={() => navigation.navigate('MyLabReports')}
+            accessibilityLabel="My Lab Reports"
+          >
+            <Ionicons name="document-text-outline" size={20} color={Colors.primary} />
+          </TouchableOpacity>
+
           <TouchableOpacity
             style={styles.profileAvatar}
             onPress={() => navigation.navigate('Notifications')}
@@ -161,7 +186,8 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
 
           <TouchableOpacity
             style={styles.profileAvatar}
-            onPress={() => navigation.navigate('Profile')}
+            onPress={() => navigation.navigate('CustomerProfileMenu')}
+            accessibilityLabel="Customer Profile Menu"
           >
             <Ionicons name="person" size={20} color={Colors.primary} />
           </TouchableOpacity>
@@ -260,9 +286,9 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
             {(activeBooking.providerContact || activeBooking.assignedProvider) ? (
               <View style={styles.customerActiveProviderBox}>
                 <View style={styles.providerAvatarSmall}>
-                  {(activeBooking.providerContact?.photo || activeBooking.assignedProvider?.photo) ? (
+                  {(activeBooking.providerPhotoSnapshot || activeBooking.providerContact?.photo || activeBooking.assignedProvider?.photo) ? (
                     <Image
-                      source={{ uri: activeBooking.providerContact?.photo || activeBooking.assignedProvider?.photo }}
+                      source={{ uri: activeBooking.providerPhotoSnapshot || activeBooking.providerContact?.photo || activeBooking.assignedProvider?.photo }}
                       style={styles.providerAvatarImg}
                     />
                   ) : (
@@ -454,14 +480,15 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
           </View>
         )}
 
-        {/* Hero Banner */}
+        {/* Hero Banner with Official Vitlojas Brand Identity */}
         <View style={styles.heroCard}>
           <View style={styles.heroBadge}>
-            <Text style={styles.heroBadgeText}>⚡ 30-MIN RESPONSE TIME</Text>
+            <Text style={styles.heroBadgeText}>⚡ VERIFIED DOORSTEP HEALTHCARE</Text>
           </View>
-          <Text style={styles.heroTitle}>Verified Healthcare{'\n'}At Your Doorstep</Text>
+          <Text style={styles.brandHeroTitle}>VITLOJAS</Text>
+          <Text style={styles.brandHeroTagline}>Your Health, Our Care.</Text>
           <Text style={styles.heroSubtitle}>
-            Certified nurses, physiotherapists, & lab technicians visiting your home.
+            Certified physiotherapists, occupational therapists, elder care attendants, & pathology labs visiting your home in Indore.
           </Text>
 
           <TouchableOpacity
@@ -529,7 +556,29 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                 <View style={styles.serviceIconBadge}>
                   <Ionicons name="medkit-outline" size={20} color={Colors.primary} />
                 </View>
-                <Text style={styles.priceTag}>₹{srv.basePrice}</Text>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={styles.priceTag}>₹{srv.basePrice}</Text>
+                  {srv.originalPrice && srv.originalPrice > srv.basePrice ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                      <Text style={styles.originalPriceTag}>₹{srv.originalPrice}</Text>
+                      <Text style={styles.discountTagText}>{srv.discountPercent || 20}% OFF</Text>
+                    </View>
+                  ) : null}
+                  {/* Visit Charges Label for Blood Tests */}
+                  {(srv.testCategory === 'Blood Test' || (typeof srv.categoryId === 'object' && ((srv.categoryId as any)?.slug?.includes('lab') || (srv.categoryId as any)?.name?.toLowerCase()?.includes('lab')))) ? (
+                    <View style={{ marginTop: 3 }}>
+                      {srv.visitChargeType === 'PAID' && (srv.visitChargeAmount || 0) > 0 ? (
+                        <View style={styles.visitChargePaidBadge}>
+                          <Text style={styles.visitChargePaidText}>Visit: ₹{srv.visitChargeAmount}</Text>
+                        </View>
+                      ) : (
+                        <View style={styles.visitChargeFreeBadge}>
+                          <Text style={styles.visitChargeFreeText}>✓ Visit Charges FREE</Text>
+                        </View>
+                      )}
+                    </View>
+                  ) : null}
+                </View>
               </View>
 
               <Text style={styles.serviceName}>{srv.name}</Text>
@@ -714,6 +763,21 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     lineHeight: 28,
   },
+  brandHeroTitle: {
+    fontSize: 26,
+    fontWeight: '900',
+    color: '#ffffff',
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+  },
+  brandHeroTagline: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#38bdf8',
+    letterSpacing: 0.2,
+    marginTop: 2,
+    marginBottom: 6,
+  },
   heroSubtitle: {
     fontSize: 13,
     color: 'rgba(255, 255, 255, 0.85)',
@@ -814,6 +878,46 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
     color: Colors.secondary,
+  },
+  originalPriceTag: {
+    fontSize: 12,
+    color: Colors.textMuted,
+    textDecorationLine: 'line-through',
+  },
+  discountTagText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#059669',
+    backgroundColor: '#ecfdf5',
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  visitChargeFreeBadge: {
+    backgroundColor: '#ecfdf5',
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: '#a7f3d0',
+  },
+  visitChargeFreeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#047857',
+  },
+  visitChargePaidBadge: {
+    backgroundColor: '#f1f5f9',
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+  },
+  visitChargePaidText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#334155',
   },
   serviceName: {
     fontSize: 15,

@@ -53,17 +53,20 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowe
   }
 
   // If specific roles are required, ensure user's role matches
-  if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(user.role)) {
+  const normalizedRole = String(user.role || '').toUpperCase().trim() as UserRole;
+  if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(normalizedRole)) {
     // Redirect unauthorized role to their respective home/dashboard
-    switch (user.role) {
+    switch (normalizedRole) {
       case 'PROVIDER':
         return <Navigate to="/provider/dashboard" replace />;
       case 'CLINIC':
         return <Navigate to="/clinic/dashboard" replace />;
       case 'LAB':
         return <Navigate to="/lab/dashboard" replace />;
+      case 'LAB_EMPLOYEE':
+        return <Navigate to="/employee/portal" replace />;
       case 'CUSTOMER':
-        return <Navigate to="/customer/dashboard" replace />;
+        return <Navigate to="/" replace />;
       case 'ADMIN':
         window.location.href = 'http://localhost:5174';
         return null;

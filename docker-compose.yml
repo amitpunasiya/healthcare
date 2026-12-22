@@ -1,52 +1,583 @@
-version: '3.8'
+# ==============================================================================
+# Vitlojas Healthcare Marketplace – Base Microservices Docker Compose
+# Orchestrates: PostgreSQL 16 (8 logical DBs), Redis 7, RabbitMQ 3.13, RustFS,
+# Nginx, API Gateway, 8 Domain Microservices, Customer/Provider Web & Admin.
+# ==============================================================================
+
+x-service-common: &service-common
+  restart: unless-stopped
+  networks:
+    - vitlojas-internal
 
 services:
-  backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: healthcare-backend
-    ports:
-      - "5000:5000"
+  # ----------------------------------------------------------------------------
+  # 1. Stateful Core Data Layer
+  # ----------------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: vitlojas-postgres
     environment:
-      - PORT=5000
-      - NODE_ENV=production
-      - MONGODB_URI=${MONGODB_URI}
-      - JWT_SECRET=${JWT_SECRET}
-      - JWT_EXPIRES_IN=${JWT_EXPIRES_IN:-1d}
-      - CORS_ORIGIN=${CORS_ORIGIN:-http://localhost:5173,http://localhost:5174}
-      - DEFAULT_ADMIN_EMAIL=${DEFAULT_ADMIN_EMAIL:-admin@vitlojas.com}
-      - DEFAULT_ADMIN_PASSWORD=${DEFAULT_ADMIN_PASSWORD}
-    restart: always
+      POSTGRES_USER: ${POSTGRES_USER:-vitlojas_postgres_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vitlojas_master_dev_pw}
+      POSTGRES_DB: postgres
+      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:-vitlojas_identity_dev_pw}
+      DIRECTORY_DB_PASSWORD: ${DIRECTORY_DB_PASSWORD:-vitlojas_directory_dev_pw}
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:-vitlojas_catalog_dev_pw}
+      BOOKING_DB_PASSWORD: ${BOOKING_DB_PASSWORD:-vitlojas_booking_dev_pw}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:-vitlojas_payment_dev_pw}
+      MEDIA_DB_PASSWORD: ${MEDIA_DB_PASSWORD:-vitlojas_media_dev_pw}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:-vitlojas_notification_dev_pw}
+      COMPLIANCE_DB_PASSWORD: ${COMPLIANCE_DB_PASSWORD:-vitlojas_compliance_dev_pw}
+    volumes:
+      - vitlojas_pg_data:/var/lib/postgresql/data
+      - ./infra/postgres/01-init-databases.sh:/docker-entrypoint-initdb.d/01-init-databases.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vitlojas_postgres_admin} -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
     networks:
-      - healthcare-net
+      - vitlojas-internal
+
+  redis:
+    image: redis:7-alpine
+    container_name: vitlojas-redis
+    command: >
+      sh -c 'exec redis-server --appendonly yes --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"'
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-vitlojas_redis_dev_pw}
+    volumes:
+      - vitlojas_redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      - vitlojas-internal
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: vitlojas-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-vitlojas_rmq_dev_pw}
+      RABBITMQ_DEFAULT_VHOST: /
+    volumes:
+      - vitlojas_rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /var/lib/rabbitmq/.erlang.cookie && rabbitmq-diagnostics -q ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+    networks:
+      - vitlojas-internal
+
+  rabbitmq-init:
+    image: rabbitmq:3.13-management-alpine
+    container_name: vitlojas-rabbitmq-init
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-vitlojas_rmq_dev_pw}
+    volumes:
+      - ./infra/rabbitmq/definitions.json:/definitions.json:ro
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        python3 - <<'PY'
+        import base64, os, sys, time, urllib.request
+        user = os.environ["RABBITMQ_DEFAULT_USER"]
+        pw = os.environ["RABBITMQ_DEFAULT_PASS"]
+        with open("/definitions.json", "rb") as f:
+          payload = f.read()
+        auth = base64.b64encode(f"{user}:{pw}".encode()).decode()
+        url = "http://rabbitmq:15672/api/definitions/%2F"
+        last_err = None
+        for attempt in range(15):
+          try:
+            req = urllib.request.Request(
+              url,
+              data=payload,
+              headers={"Content-Type": "application/json", "Authorization": f"Basic {auth}"},
+              method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+              if 200 <= resp.status < 300:
+                print(f"[RabbitMQ Init] Topology applied cleanly (HTTP {resp.status}).")
+                sys.exit(0)
+          except Exception as exc:
+            last_err = exc
+            time.sleep(2)
+        print(f"[RabbitMQ Init] Failed: {last_err}", file=sys.stderr)
+        sys.exit(1)
+        PY
+    restart: "no"
+    networks:
+      - vitlojas-internal
+
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: vitlojas-rustfs
+    security_opt:
+      - "no-new-privileges:true"
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_HEALTH_ENDPOINT_ENABLE: "true"
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:-vitlojas_rustfs_admin}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:-vitlojas_rustfs_dev_secret}
+      RUSTFS_OBS_LOGGER_LEVEL: ${RUSTFS_OBS_LOGGER_LEVEL:-info}
+    volumes:
+      - vitlojas_minio_data:/data
+      - vitlojas_rustfs_logs:/app/logs
+    healthcheck:
+      test: ["CMD-SHELL", "(command -v curl >/dev/null && curl -sf http://127.0.0.1:9000/health) || (command -v wget >/dev/null && wget -qO- http://127.0.0.1:9000/health) || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+    networks:
+      vitlojas-internal:
+        aliases:
+          - s3-storage
+
+  storage-init:
+    build:
+      context: ./infra/storage
+      dockerfile: Dockerfile
+    container_name: vitlojas-storage-init
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    environment:
+      S3_REGION: ${S3_REGION:-ap-south-1}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://rustfs:9000}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-vitlojas_rustfs_admin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-vitlojas_rustfs_dev_secret}
+      S3_BUCKET_DOCUMENTS: ${S3_BUCKET_DOCUMENTS:-vitlojas-documents}
+      S3_BUCKET_REPORTS: ${S3_BUCKET_REPORTS:-vitlojas-reports}
+    restart: "no"
+    networks:
+      - vitlojas-internal
+
+  # ----------------------------------------------------------------------------
+  # 2. 8 Isolated Domain Microservices
+  # ----------------------------------------------------------------------------
+  identity-service:
+    <<: *service-common
+    build:
+      context: .
+      dockerfile: services/identity-service/Dockerfile
+    container_name: vitlojas-identity-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      SERVICE_NAME: identity-service
+      PORT: 4001
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: postgresql://svc_identity:${IDENTITY_DB_PASSWORD:-vitlojas_identity_dev_pw}@postgres:5432/db_identity?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:-vitlojas_redis_dev_pw}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:-vitlojas_rmq_dev_pw}@rabbitmq:5672
+      JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_prod}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-dev_internal_secret}
+      BLACKSMS_API_KEY: ${BLACKSMS_API_KEY:-}
+      BLACKSMS_SENDER_ID: ${BLACKSMS_SENDER_ID:-VITLJS}
+      BLACKSMS_BASE_URL: ${BLACKSMS_BASE_URL:-https://blacksms.in/api}
+      FCM_ENABLED: ${FCM_ENABLED:-false}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}
+      FIREBASE_CLIENT_EMAIL: ${FIREBASE_CLIENT_EMAIL:-}
+      FIREBASE_PRIVATE_KEY: ${FIREBASE_PRIVATE_KEY:-}
+    networks:
+      - vitlojas-internal
+      - vitlojas-egress
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4001/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  directory-service:
+    <<: *service-common
+    build:
+      context: .
+      dockerfile: services/directory-service/Dockerfile
+    container_name: vitlojas-directory-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      SERVICE_NAME: directory-service
+      PORT: 4002
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: postgresql://svc_directory:${DIRECTORY_DB_PASSWORD:-vitlojas_directory_dev_pw}@postgres:5432/db_directory?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:-vitlojas_redis_dev_pw}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:-vitlojas_rmq_dev_pw}@rabbitmq:5672
+      JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_prod}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-dev_internal_secret}
+      IDENTITY_SERVICE_URL: http://identity-service:4001
+      CATALOG_SERVICE_URL: http://catalog-pricing-service:4003
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4002/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  catalog-pricing-service:
+    <<: *service-common
+    build:
+      context: .
+      dockerfile: services/catalog-pricing-service/Dockerfile
+    container_name: vitlojas-catalog-pricing-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      SERVICE_NAME: catalog-pricing-service
+      PORT: 4003
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: postgresql://svc_catalog:${CATALOG_DB_PASSWORD:-vitlojas_catalog_dev_pw}@postgres:5432/db_catalog?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:-vitlojas_redis_dev_pw}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:-vitlojas_rmq_dev_pw}@rabbitmq:5672
+      JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_prod}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-dev_internal_secret}
+      DIRECTORY_SERVICE_URL: http://directory-service:4002
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4003/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  booking-dispatch-service:
+    <<: *service-common
+    build:
+      context: .
+      dockerfile: services/booking-dispatch-service/Dockerfile
+    container_name: vitlojas-booking-dispatch-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      SERVICE_NAME: booking-dispatch-service
+      PORT: 4004
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: postgresql://svc_booking:${BOOKING_DB_PASSWORD:-vitlojas_booking_dev_pw}@postgres:5432/db_booking?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:-vitlojas_redis_dev_pw}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:-vitlojas_rmq_dev_pw}@rabbitmq:5672
+      JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_prod}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-dev_internal_secret}
+      DIRECTORY_SERVICE_URL: http://directory-service:4002
+      CATALOG_SERVICE_URL: http://catalog-pricing-service:4003
+      COMPLIANCE_SERVICE_URL: http://compliance-support-service:4008
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4004/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  payment-ledger-service:
+    <<: *service-common
+    build:
+      context: .
+      dockerfile: services/payment-ledger-service/Dockerfile
+    container_name: vitlojas-payment-ledger-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      SERVICE_NAME: payment-ledger-service
+      PORT: 4005
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: postgresql://svc_payment:${PAYMENT_DB_PASSWORD:-vitlojas_payment_dev_pw}@postgres:5432/db_payment?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:-vitlojas_redis_dev_pw}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:-vitlojas_rmq_dev_pw}@rabbitmq:5672
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_prod}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-dev_internal_secret}
+      BOOKING_SERVICE_URL: http://booking-dispatch-service:4004
+      CATALOG_SERVICE_URL: http://catalog-pricing-service:4003
+      DIRECTORY_SERVICE_URL: http://directory-service:4002
+    networks:
+      - vitlojas-internal
+      - vitlojas-egress
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4005/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  media-document-service:
+    <<: *service-common
+    build:
+      context: ./services/media-document-service
+      dockerfile: Dockerfile
+    container_name: vitlojas-media-document-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
+    environment:
+      SERVICE_NAME: media-document-service
+      PORT: 4006
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: postgresql://svc_media:${MEDIA_DB_PASSWORD:-vitlojas_media_dev_pw}@postgres:5432/db_media?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:-vitlojas_redis_dev_pw}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:-vitlojas_rmq_dev_pw}@rabbitmq:5672
+      S3_REGION: ${S3_REGION:-ap-south-1}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://rustfs:9000}
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-vitlojas_rustfs_admin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-vitlojas_rustfs_dev_secret}
+      S3_BUCKET_DOCUMENTS: ${S3_BUCKET_DOCUMENTS:-vitlojas-documents}
+      S3_BUCKET_REPORTS: ${S3_BUCKET_REPORTS:-vitlojas-reports}
+      JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_prod}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-dev_internal_secret}
+    networks:
+      - vitlojas-internal
+      - vitlojas-egress
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4006/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  notification-realtime-service:
+    <<: *service-common
+    build:
+      context: .
+      dockerfile: services/notification-realtime-service/Dockerfile
+    container_name: vitlojas-notification-realtime-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      SERVICE_NAME: notification-realtime-service
+      PORT: 4007
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: postgresql://svc_notification:${NOTIFICATION_DB_PASSWORD:-vitlojas_notification_dev_pw}@postgres:5432/db_notification?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:-vitlojas_redis_dev_pw}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:-vitlojas_rmq_dev_pw}@rabbitmq:5672
+      BLACKSMS_API_KEY: ${BLACKSMS_API_KEY:-}
+      BLACKSMS_SENDER_ID: ${BLACKSMS_SENDER_ID:-VITLJS}
+      BLACKSMS_BASE_URL: ${BLACKSMS_BASE_URL:-https://blacksms.in/api}
+      AWS_SES_REGION: ${AWS_SES_REGION:-ap-south-1}
+      AWS_SES_ACCESS_KEY_ID: ${AWS_SES_ACCESS_KEY_ID:-}
+      AWS_SES_SECRET_ACCESS_KEY: ${AWS_SES_SECRET_ACCESS_KEY:-}
+      SES_FROM_EMAIL: ${SES_FROM_EMAIL:-no-reply@vitlojas.com}
+      SES_ENABLED: ${SES_ENABLED:-false}
+      FCM_ENABLED: ${FCM_ENABLED:-false}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}
+      FIREBASE_CLIENT_EMAIL: ${FIREBASE_CLIENT_EMAIL:-}
+      FIREBASE_PRIVATE_KEY: ${FIREBASE_PRIVATE_KEY:-}
+      EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost,http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174}
+      JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_prod}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-dev_internal_secret}
+      DIRECTORY_SERVICE_URL: http://directory-service:4002
+    networks:
+      - vitlojas-internal
+      - vitlojas-egress
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4007/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  compliance-support-service:
+    <<: *service-common
+    build:
+      context: .
+      dockerfile: services/compliance-support-service/Dockerfile
+    container_name: vitlojas-compliance-support-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      SERVICE_NAME: compliance-support-service
+      PORT: 4008
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: postgresql://svc_compliance:${COMPLIANCE_DB_PASSWORD:-vitlojas_compliance_dev_pw}@postgres:5432/db_compliance?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:-vitlojas_redis_dev_pw}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:-vitlojas_rmq_dev_pw}@rabbitmq:5672
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-1.5-flash}
+      JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_prod}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-dev_internal_secret}
+      BOOKING_SERVICE_URL: http://booking-dispatch-service:4004
+      PAYMENT_SERVICE_URL: http://payment-ledger-service:4005
+      DIRECTORY_SERVICE_URL: http://directory-service:4002
+    networks:
+      - vitlojas-internal
+      - vitlojas-egress
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4008/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------------------------------------------------------
+  # 3. API Gateway + Reverse Proxy + Frontends
+  # ----------------------------------------------------------------------------
+  api-gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    container_name: vitlojas-api-gateway
+    depends_on:
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      identity-service:
+        condition: service_healthy
+      directory-service:
+        condition: service_healthy
+      catalog-pricing-service:
+        condition: service_healthy
+      booking-dispatch-service:
+        condition: service_healthy
+      payment-ledger-service:
+        condition: service_healthy
+      media-document-service:
+        condition: service_healthy
+      notification-realtime-service:
+        condition: service_healthy
+      compliance-support-service:
+        condition: service_healthy
+    environment:
+      PORT: 5000
+      NODE_ENV: ${NODE_ENV:-development}
+      REDIS_URL: redis://:${REDIS_PASSWORD:-vitlojas_redis_dev_pw}@redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:-vitlojas_rmq_dev_pw}@rabbitmq:5672
+      JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_prod}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost,http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-dev_internal_secret}
+      IDENTITY_SERVICE_URL: http://identity-service:4001
+      DIRECTORY_SERVICE_URL: http://directory-service:4002
+      CATALOG_SERVICE_URL: http://catalog-pricing-service:4003
+      BOOKING_SERVICE_URL: http://booking-dispatch-service:4004
+      PAYMENT_SERVICE_URL: http://payment-ledger-service:4005
+      MEDIA_SERVICE_URL: http://media-document-service:4006
+      NOTIFICATION_SERVICE_URL: http://notification-realtime-service:4007
+      COMPLIANCE_SERVICE_URL: http://compliance-support-service:4008
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5000/api/v1/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - vitlojas-edge
+      - vitlojas-internal
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    container_name: healthcare-frontend
-    ports:
-      - "5173:80"
-    depends_on:
-      - backend
-    restart: always
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api/v1}
+    container_name: vitlojas-frontend
+    restart: unless-stopped
     networks:
-      - healthcare-net
+      - vitlojas-edge
 
   admin:
     build:
       context: ./admin
       dockerfile: Dockerfile
-    container_name: healthcare-admin
-    ports:
-      - "5174:80"
-    depends_on:
-      - backend
-    restart: always
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api/v1}
+    container_name: vitlojas-admin
+    restart: unless-stopped
     networks:
-      - healthcare-net
+      - vitlojas-edge
+
+  nginx:
+    image: nginx:alpine
+    container_name: vitlojas-nginx
+    ports:
+      - "80:80"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+      frontend:
+        condition: service_started
+      admin:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - vitlojas-edge
+
+volumes:
+  vitlojas_pg_data:
+  vitlojas_redis_data:
+  vitlojas_rabbitmq_data:
+  vitlojas_minio_data:
+  vitlojas_rustfs_logs:
 
 networks:
-  healthcare-net:
+  vitlojas-edge:
+    driver: bridge
+  vitlojas-internal:
+    driver: bridge
+    internal: true
+  vitlojas-egress:
     driver: bridge

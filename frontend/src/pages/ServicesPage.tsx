@@ -271,15 +271,31 @@ export const ServicesPage: React.FC = () => {
                     <span style={{ fontSize: '0.75rem', backgroundColor: 'var(--primary-light)', color: 'var(--primary-dark)', fontWeight: 700, padding: '0.25rem 0.65rem', borderRadius: '999px' }}>
                       {catName}
                     </span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--primary)' }}>₹{srv.basePrice}</span>
-                      {srv.originalPrice && srv.originalPrice > srv.basePrice && (
-                        <>
-                          <span style={{ fontSize: '0.85rem', textDecoration: 'line-through', color: '#94a3b8', fontWeight: 500 }}>₹{srv.originalPrice}</span>
-                          <span style={{ fontSize: '0.7rem', fontWeight: 800, backgroundColor: '#dcfce7', color: '#15803d', padding: '0.15rem 0.45rem', borderRadius: '4px' }}>
-                            {srv.discountPercent ? `${srv.discountPercent}% OFF` : `${Math.round(((srv.originalPrice - srv.basePrice) / srv.originalPrice) * 100)}% OFF`}
-                          </span>
-                        </>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.2rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--primary)' }}>₹{srv.basePrice}</span>
+                        {srv.originalPrice && srv.originalPrice > srv.basePrice && (
+                          <>
+                            <span style={{ fontSize: '0.85rem', textDecoration: 'line-through', color: '#94a3b8', fontWeight: 500 }}>₹{srv.originalPrice}</span>
+                            <span style={{ fontSize: '0.7rem', fontWeight: 800, backgroundColor: '#dcfce7', color: '#15803d', padding: '0.15rem 0.45rem', borderRadius: '4px' }}>
+                              {srv.discountPercent ? `${srv.discountPercent}% OFF` : `${Math.round(((srv.originalPrice - srv.basePrice) / srv.originalPrice) * 100)}% OFF`}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      {/* Visit Charges Label for Blood Tests */}
+                      {(catName.toLowerCase().includes('lab') || srv.testCategory === 'Blood Test') && (
+                        <div style={{ marginTop: '0.2rem' }}>
+                          {srv.visitChargeType === 'PAID' && (srv.visitChargeAmount || 0) > 0 ? (
+                            <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#475569', backgroundColor: '#f1f5f9', padding: '0.15rem 0.5rem', borderRadius: '4px', border: '1px solid #e2e8f0', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                              Visit Charges: <strong style={{ color: '#0f172a' }}>₹{srv.visitChargeAmount}</strong>
+                            </span>
+                          ) : (
+                            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#15803d', backgroundColor: '#dcfce7', padding: '0.15rem 0.5rem', borderRadius: '4px', border: '1px solid #bbf7d0', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                              ✓ Visit Charges FREE
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -296,9 +312,15 @@ export const ServicesPage: React.FC = () => {
                   </div>
                 </div>
 
-                <button onClick={() => navigate(`/book/${srv._id}`)} className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }}>
-                  Book Service Now <ArrowRight size={16} />
-                </button>
+                {catName.toLowerCase().includes('lab') || srv.testCategory === 'Blood Test' || srv.testCategory ? (
+                  <button onClick={() => navigate('/labs')} className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', backgroundColor: '#0284c7' }}>
+                    Select Diagnostic Centre &amp; Add to Cart <ArrowRight size={16} />
+                  </button>
+                ) : (
+                  <button onClick={() => navigate(`/book/${srv._id}`)} className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }}>
+                    Book Service Now <ArrowRight size={16} />
+                  </button>
+                )}
               </div>
             );
           })}

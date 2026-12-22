@@ -28,6 +28,8 @@ export interface IUser extends Document {
   blockedAt?: Date | null;
   blockedReason?: string | null;
   blockedBy?: mongoose.Types.ObjectId | null;
+  tokenVersion?: number;
+  lastLogoutAllAt?: Date | null;
   passwordHash?: string;
   resetPasswordTokenHash?: string;
   resetPasswordExpires?: Date;
@@ -92,6 +94,8 @@ const UserSchema: Schema = new Schema(
     blockedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     isLegacyAccount: { type: Boolean, default: false, index: true },
     requiresVerification: { type: Boolean, default: false },
+    tokenVersion: { type: Number, default: 0 },
+    lastLogoutAllAt: { type: Date, default: null },
     passwordHash: { type: String, default: null },
     resetPasswordTokenHash: { type: String, default: null },
     resetPasswordExpires: { type: Date, default: null },

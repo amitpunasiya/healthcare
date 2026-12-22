@@ -154,7 +154,7 @@ export const GlobalUserSearchPage: React.FC = () => {
             Global User Search Console
           </h1>
           <p style={{ color: '#64748b', fontSize: '0.9rem', margin: '0.25rem 0 0 0' }}>
-            Instant search across Vitlojas IDs, MongoDB _ids, names, phones, emails, and 360° profile inspection.
+            Instant search across Vitlojas IDs, User UUIDs, names, phones, emails, and 360° profile inspection.
           </p>
         </div>
         <button
@@ -663,7 +663,7 @@ export const GlobalUserSearchPage: React.FC = () => {
                           </span>
                         </div>
                         <div>
-                          <strong style={{ color: '#64748b' }}>MongoDB _id:</strong>{' '}
+                          <strong style={{ color: '#64748b' }}>Record UUID:</strong>{' '}
                           <span style={{ fontFamily: 'monospace', color: '#475569' }}>{selectedUser._id}</span>
                         </div>
                         <div>

@@ -1,0 +1,196 @@
+import express, { Express, NextFunction, Request, Response } from 'express';
+import { GatewayConfig, loadGatewayConfig } from './config';
+import { createGatewayAuth } from './middlewares/auth';
+import { createRedisRateLimiter, GatewayRedisClient } from './middlewares/rateLimiter';
+import { buildCorsMiddleware, GatewayRequest, requestContextMiddleware, securityHeadersMiddleware } from './middlewares/security';
+import { forwardToService } from './proxy/httpProxy';
+
+export interface GatewayAppContext {
+  app: Express;
+  redis: GatewayRedisClient;
+  config: GatewayConfig;
+}
+
+export function createGatewayApp(overrides: Partial<GatewayConfig> = {}): GatewayAppContext {
+  const config = loadGatewayConfig(overrides);
+  const redis = new GatewayRedisClient(config.redisUrl);
+  const app = express();
+
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  app.use(requestContextMiddleware);
+  app.use(securityHeadersMiddleware);
+  app.use(buildCorsMiddleware(config));
+
+  const publicIpLimiter = createRedisRateLimiter(redis, {
+    tierName: 'public_ip',
+    windowMs: 15 * 60 * 1000,
+    max: 150,
+    enabled: config.rateLimitEnabled,
+  });
+
+  const authIpLimiter = createRedisRateLimiter(redis, {
+    tierName: 'auth_ip',
+    windowMs: 15 * 60 * 1000,
+    max: 60,
+    enabled: config.rateLimitEnabled,
+  });
+
+  const authUserLimiter = createRedisRateLimiter(redis, {
+    tierName: 'auth_user',
+    windowMs: 15 * 60 * 1000,
+    max: 1000,
+    enabled: config.rateLimitEnabled,
+    keyGenerator: (req) => req.user?.id || req.ip || 'anon',
+  });
+
+  const { authenticate, optionalAuthenticate, requireRoles } = createGatewayAuth(config, redis);
+
+  // Gateway health endpoints
+  app.get(['/api/health', '/api/v1/health'], publicIpLimiter, async (req: GatewayRequest, res: Response) => {
+    const redisHealthy = await redis.ping();
+    res.json({
+      status: 'ok',
+      service: 'api-gateway',
+      version: 'v1',
+      redis: redisHealthy ? 'connected' : 'degraded',
+      requestId: req.requestId,
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  // Block external access to internal service endpoints and legacy unauthenticated auth-events webhook
+  app.use(
+    [
+      '/api/v1/auth/internal',
+      '/api/v1/directory/internal',
+      '/api/v1/labs/internal',
+      '/api/v1/services/internal',
+      '/api/v1/pricing/internal',
+      '/api/v1/coupons/internal',
+      '/api/v1/bookings/internal',
+      '/api/v1/payments/internal',
+      '/api/v1/refunds/internal',
+      '/api/v1/settlements/internal',
+      '/api/v1/notifications/internal',
+      '/api/v1/policies/internal',
+    ],
+    (req: GatewayRequest, res: Response) => {
+      res.status(403).json({
+        success: false,
+        requestId: req.requestId,
+        error: 'FORBIDDEN',
+        message: 'Internal endpoints are not reachable externally.',
+      });
+    }
+  );
+  app.use('/api/v1/webhooks/auth-events', (req: GatewayRequest, res: Response) => {
+    res.status(403).json({
+      success: false,
+      requestId: req.requestId,
+      error: 'FORBIDDEN',
+      message: 'Unauthenticated auth webhook endpoint is disabled.',
+    });
+  });
+
+  // Important: stream requests directly BEFORE body-parsing so multipart uploads & raw Razorpay webhook signatures remain exact!
+  const toIdentity = forwardToService(config.services.identity, config);
+  const toDirectory = forwardToService(config.services.directory, config);
+  const toCatalog = forwardToService(config.services.catalog, config);
+  const toBooking = forwardToService(config.services.booking, config);
+  const toPayment = forwardToService(config.services.payment, config);
+  const toMedia = forwardToService(config.services.media, config);
+  const toNotification = forwardToService(config.services.notification, config);
+  const toCompliance = forwardToService(config.services.compliance, config);
+
+  // 1. Identity & Customer Profile Routes
+  app.use('/api/v1/auth/customer-profile', authenticate, requireRoles('CUSTOMER', 'ADMIN'), authUserLimiter, toDirectory);
+  app.use('/api/v1/customers', authenticate, requireRoles('CUSTOMER', 'ADMIN'), authUserLimiter, toDirectory);
+  app.use('/api/v1/auth/admin', authenticate, requireRoles('ADMIN'), authUserLimiter, toIdentity);
+  app.use(['/api/v1/auth/me', '/api/v1/auth/logout', '/api/v1/auth/logout-all', '/api/v1/auth/sessions', '/api/v1/auth/change-phone', '/api/v1/auth/deactivate-account', '/api/v1/auth/delete-account', '/api/v1/auth/verify-self'], authenticate, authUserLimiter, toIdentity);
+  app.use('/api/v1/auth', authIpLimiter, toIdentity);
+
+  // 2. Media & Document Service Routes (/api/v1/documents/*, /api/v1/reports/*)
+  app.use('/api/v1/documents/upload', optionalAuthenticate, authIpLimiter, toMedia);
+  app.use('/api/v1/documents/profile-photo', publicIpLimiter, toMedia);
+  app.use('/api/v1/documents/view', authenticate, authUserLimiter, toMedia);
+  app.use('/api/v1/documents', authenticate, authUserLimiter, toMedia);
+
+  app.post('/api/v1/reports/upload', authenticate, requireRoles('LAB', 'ADMIN'), authUserLimiter, toMedia);
+  app.use('/api/v1/reports/:id/replace', authenticate, requireRoles('LAB', 'ADMIN'), authUserLimiter, toMedia);
+  app.get('/api/v1/reports/my-reports', authenticate, requireRoles('CUSTOMER', 'ADMIN'), authUserLimiter, toMedia);
+  app.use('/api/v1/reports', authenticate, authUserLimiter, toMedia);
+
+  // 3. Directory Service Routes
+  app.use('/api/v1/verifications', authenticate, requireRoles('ADMIN'), authUserLimiter, toDirectory);
+  app.use('/api/v1/owner/bookings', authenticate, requireRoles('LAB', 'ADMIN'), authUserLimiter, toBooking);
+  app.use('/api/v1/owner', authenticate, requireRoles('LAB', 'ADMIN'), authUserLimiter, toDirectory);
+  app.use('/api/v1/employee/bookings', authenticate, requireRoles('LAB_EMPLOYEE', 'ADMIN'), authUserLimiter, toBooking);
+  app.use('/api/v1/employee', authenticate, requireRoles('LAB_EMPLOYEE', 'ADMIN'), authUserLimiter, toDirectory);
+  app.use('/api/v1/admin/notifications', authenticate, requireRoles('ADMIN'), authUserLimiter, toNotification);
+  app.post('/api/v1/admin/verify-document/:docId', authenticate, requireRoles('ADMIN'), authUserLimiter, toMedia);
+  app.use('/api/v1/admin', authenticate, requireRoles('ADMIN'), authUserLimiter, toDirectory);
+  app.use('/api/v1/users', authenticate, requireRoles('ADMIN'), authUserLimiter, toDirectory);
+  app.get(['/api/v1/provider/pending-count', '/api/v1/providers/pending-count'], authenticate, requireRoles('PROVIDER', 'CLINIC', 'ADMIN'), authUserLimiter, toBooking);
+  app.use(['/api/v1/providers/me', '/api/v1/providers/profile', '/api/v1/provider/me', '/api/v1/provider/profile', '/api/v1/providers/availability', '/api/v1/provider/availability', '/api/v1/providers/registration-progress', '/api/v1/providers/save-registration-progress', '/api/v1/providers/submit-registration', '/api/v1/providers/team', '/api/v1/providers/earnings', '/api/v1/provider/earnings'], authenticate, authUserLimiter, toDirectory);
+  app.use(['/api/v1/providers', '/api/v1/provider'], optionalAuthenticate, publicIpLimiter, toDirectory);
+  app.use('/api/v1/clinics', optionalAuthenticate, publicIpLimiter, toDirectory);
+  app.use('/api/v1/labs', optionalAuthenticate, publicIpLimiter, toDirectory);
+  app.use('/api/v1/availability', publicIpLimiter, toDirectory);
+
+  // 4. Catalog & Pricing Service Routes
+  app.post('/api/v1/pricing/preview', optionalAuthenticate, publicIpLimiter, toCatalog);
+  app.use('/api/v1/pricing', authenticate, requireRoles('ADMIN'), authUserLimiter, toCatalog);
+  app.post(['/api/v1/coupons/validate', '/api/v1/coupons/apply'], optionalAuthenticate, publicIpLimiter, toCatalog);
+  app.use('/api/v1/coupons', authenticate, requireRoles('ADMIN'), authUserLimiter, toCatalog);
+  app.get(['/api/v1/services/categories', '/api/v1/services/categories/:slug'], publicIpLimiter, toCatalog);
+  app.get('/api/v1/services', optionalAuthenticate, publicIpLimiter, toCatalog);
+  app.use('/api/v1/services', authenticate, requireRoles('ADMIN'), authUserLimiter, toCatalog);
+
+  // 5. Booking & Dispatch Service Routes (Customer self-booking + Provider/Lab personal healthcare bookings)
+  app.use('/api/v1/cart', authenticate, requireRoles('CUSTOMER', 'PROVIDER', 'LAB', 'ADMIN'), authUserLimiter, toBooking);
+  app.use('/api/v1/bookings', authenticate, authUserLimiter, toBooking);
+  app.use('/api/v1/reviews', optionalAuthenticate, publicIpLimiter, toBooking);
+
+  // 6. Payment & Ledger Service Routes (Webhooks unauthenticated HMAC upstream)
+  app.post(['/api/v1/payments/webhook', '/api/v1/settlements/webhook'], publicIpLimiter, toPayment);
+  app.use(['/api/v1/payments', '/api/v1/refunds', '/api/v1/settlements'], authenticate, authUserLimiter, toPayment);
+
+  // 7. Notifications & Compliance Routes
+  app.use('/api/v1/notifications', authenticate, authUserLimiter, toNotification);
+  app.use('/api/v1/policies', authenticate, authUserLimiter, toCompliance);
+  app.use('/api/v1/support/config', publicIpLimiter, toCompliance);
+  app.use('/api/v1/support', authenticate, authUserLimiter, toCompliance);
+  app.use('/api/v1/invites/validate', publicIpLimiter, toIdentity);
+  app.use('/api/v1/invites', authenticate, authUserLimiter, toIdentity);
+
+  // 8. Realtime Socket.IO HTTP Polling Transport (JWT verified upstream by notification-realtime-service)
+  app.use('/socket.io', publicIpLimiter, toNotification);
+
+  // Standardized 404 Handler
+  app.use((req: GatewayRequest, res: Response) => {
+    res.status(404).json({
+      success: false,
+      requestId: req.requestId,
+      error: 'NOT_FOUND',
+      message: 'The requested API endpoint does not exist.',
+    });
+  });
+
+  // Centralized Error Handler
+  app.use((err: any, req: GatewayRequest, res: Response, _next: NextFunction) => {
+    const status = err?.statusCode || 500;
+    if (status >= 500) {
+      console.error('[API Gateway Error]', { requestId: req.requestId, message: err?.message });
+    }
+    res.status(status).json({
+      success: false,
+      requestId: req.requestId,
+      error: status === 403 ? 'FORBIDDEN' : 'GATEWAY_ERROR',
+      message: err?.message || 'Gateway error',
+    });
+  });
+
+  return { app, redis, config };
+}

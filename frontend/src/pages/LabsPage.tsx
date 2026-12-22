@@ -1,9 +1,24 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import api from '../api/client';
-import { LabProfile } from '../types';
+import { LabProfile, Service } from '../types';
 import { extractCity } from '../utils/location';
-import { FlaskConical, MapPin, CheckCircle2, ShieldCheck, Home, ArrowRight, Navigation } from 'lucide-react';
+import {
+  FlaskConical,
+  MapPin,
+  CheckCircle2,
+  ShieldCheck,
+  Home,
+  ArrowRight,
+  Navigation,
+  ShoppingCart,
+  Search,
+  Plus,
+  Trash2,
+  AlertCircle,
+  Check,
+  X,
+} from 'lucide-react';
 
 export const LabsPage: React.FC = () => {
   const [labs, setLabs] = useState<LabProfile[]>([]);
@@ -176,19 +191,9 @@ export const LabsPage: React.FC = () => {
               </div>
 
               <div style={{ display: 'flex', gap: '0.75rem' }}>
-                <Link to={`/labs/${l._id}`} className="btn btn-outline btn-sm" style={{ flex: 1, justifyContent: 'center' }}>
-                  View Lab Profile
+                <Link to={`/labs/${l._id}`} className="btn btn-primary btn-sm" style={{ flex: 1, justifyContent: 'center' }}>
+                  Select Tests &amp; Book Collection <ArrowRight size={15} />
                 </Link>
-                <button
-                  onClick={() => {
-                    const lUserId = l.userId?._id || l.userId;
-                    navigate(`/book?mode=HOME_VISIT&labId=${lUserId}`);
-                  }}
-                  className="btn btn-primary btn-sm"
-                  style={{ flex: 1, justifyContent: 'center' }}
-                >
-                  Book Home Collection
-                </button>
               </div>
             </div>
           ))}
@@ -201,94 +206,406 @@ export const LabsPage: React.FC = () => {
 export const LabProfilePage: React.FC = () => {
   const { labId } = useParams<{ labId: string }>();
   const [lab, setLab] = useState<LabProfile | null>(null);
+  const [tests, setTests] = useState<Service[]>([]);
+  const [cart, setCart] = useState<any>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedSubCat, setSelectedSubCat] = useState('ALL');
   const [loading, setLoading] = useState(true);
+  const [addingId, setAddingId] = useState<string | null>(null);
+  const [notice, setNotice] = useState('');
+  const [conflictModal, setConflictModal] = useState<{
+    open: boolean;
+    message: string;
+    pendingServiceId: string;
+    existingLabName: string;
+  }>({ open: false, message: '', pendingServiceId: '', existingLabName: '' });
+
   const navigate = useNavigate();
 
-  useEffect(() => {
-    const fetchLab = async () => {
-      try {
-        const res = await api.get(`/labs/${labId}`);
-        if (res.data.success) {
-          setLab(res.data.lab);
-        }
-      } catch (err) {
-        console.error('Failed to load lab profile', err);
-      } finally {
-        setLoading(false);
+  const fetchLabData = async () => {
+    try {
+      const [labRes, servRes, cartRes] = await Promise.all([
+        api.get(`/labs/${labId}`),
+        api.get('/services'),
+        api.get('/cart').catch(() => ({ data: { cart: null } })),
+      ]);
+
+      if (labRes.data.success) {
+        setLab(labRes.data.lab);
       }
-    };
-    if (labId) fetchLab();
+
+      if (servRes.data.success) {
+        // Filter tests for lab tests
+        const labTests = servRes.data.services.filter((s: any) => {
+          const cat = typeof s.categoryId === 'object' ? s.categoryId?.slug : s.categoryId;
+          return cat === 'lab-test' || cat === 'lab-tests' || s.testCategory === 'Blood Test';
+        });
+        setTests(labTests);
+      }
+
+      if (cartRes.data?.success && cartRes.data.cart) {
+        setCart(cartRes.data.cart);
+      }
+    } catch (err) {
+      console.error('Failed to load lab profile', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (labId) fetchLabData();
   }, [labId]);
 
-  if (loading) return <div className="container" style={{ padding: '4rem', textAlign: 'center' }}>Loading diagnostic lab profile...</div>;
-  if (!lab) return <div className="container" style={{ padding: '4rem', textAlign: 'center' }}>Lab profile not found.</div>;
+  const handleAddToCart = async (serviceId: string) => {
+    if (!lab) return;
+    setAddingId(serviceId);
+    setNotice('');
+
+    try {
+      const targetLabId = lab.userId?._id || lab.userId || lab._id;
+      const res = await api.post('/cart/items', {
+        serviceId,
+        labId: targetLabId,
+      });
+
+      if (res.data?.success) {
+        setCart(res.data.cart);
+        setNotice('✓ Added to Diagnostic Cart!');
+        setTimeout(() => setNotice(''), 3000);
+      }
+    } catch (err: any) {
+      if (err.response?.status === 409 && err.response?.data?.conflict === 'DIFFERENT_CENTRE') {
+        setConflictModal({
+          open: true,
+          message: err.response.data.message,
+          pendingServiceId: serviceId,
+          existingLabName: err.response.data.existingLabName || 'Another Diagnostic Centre',
+        });
+      } else {
+        alert(err.response?.data?.message || 'Failed to add test to cart');
+      }
+    } finally {
+      setAddingId(null);
+    }
+  };
+
+  const handleResolveConflict = async () => {
+    if (!conflictModal.pendingServiceId || !lab) return;
+    try {
+      // Discard old cart
+      await api.delete('/cart');
+      const targetLabId = lab.userId?._id || lab.userId || lab._id;
+      const res = await api.post('/cart/items', {
+        serviceId: conflictModal.pendingServiceId,
+        labId: targetLabId,
+      });
+
+      if (res.data?.success) {
+        setCart(res.data.cart);
+        setNotice('✓ Replaced cart and added test from this centre!');
+        setTimeout(() => setNotice(''), 3000);
+      }
+    } catch (e: any) {
+      alert(e.response?.data?.message || 'Failed to replace cart');
+    } finally {
+      setConflictModal({ open: false, message: '', pendingServiceId: '', existingLabName: '' });
+    }
+  };
+
+  const cartServiceIds = useMemo(() => {
+    return new Set((cart?.items || []).map((it: any) => it.serviceId?.toString()));
+  }, [cart]);
+
+  const uniqueSubCategories = useMemo(() => {
+    const set = new Set<string>();
+    tests.forEach((t) => {
+      if (t.testCategory) set.add(t.testCategory.trim());
+    });
+    return Array.from(set).sort();
+  }, [tests]);
+
+  const filteredTests = useMemo(() => {
+    return tests.filter((t) => {
+      if (selectedSubCat !== 'ALL' && t.testCategory !== selectedSubCat) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        return (
+          t.name.toLowerCase().includes(q) ||
+          (t.description || '').toLowerCase().includes(q) ||
+          (t.testCategory || '').toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [tests, selectedSubCat, searchQuery]);
+
+  if (loading) return <div className="container" style={{ padding: '4rem', textAlign: 'center' }}>Loading diagnostic centre profile...</div>;
+  if (!lab) return <div className="container" style={{ padding: '4rem', textAlign: 'center' }}>Diagnostic centre profile not found.</div>;
+
+  const cartItemsCount = cart?.items?.length || 0;
+  const cartSubtotal = cart?.subtotal || 0;
+  const isCartFreeVisit = cartSubtotal > 350;
 
   return (
-    <div className="container" style={{ padding: '3.5rem 1.5rem', maxWidth: '1000px' }}>
-      <div className="card" style={{ padding: '2.5rem', marginBottom: '2rem' }}>
-        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginBottom: '0.5rem' }}>
-          <h1 style={{ fontSize: '2rem', fontWeight: 800 }}>{lab.labName}</h1>
-          <ShieldCheck size={26} color="#10b981" />
-        </div>
-        <p style={{ color: 'var(--text-muted)', fontSize: '1rem', display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '1rem' }}>
-          <MapPin size={18} color="var(--primary)" /> {lab.addressLine1}, {lab.city}, {lab.state} - {lab.pincode}
-        </p>
-
-        <div style={{ display: 'flex', gap: '1.5rem', fontSize: '0.9rem' }}>
-          <span><strong>Home Sample Collection:</strong> {lab.homeSampleCollectionAvailable ? `Available (₹${lab.homeCollectionFee})` : 'Not Available'}</span>
-          <span><strong>Contact Phone:</strong> {lab.phone}</span>
-        </div>
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '2rem' }}>
-        <div>
-          <div className="card">
-            <h3 style={{ fontSize: '1.2rem', fontWeight: 700, marginBottom: '1rem' }}>Available Test Panels</h3>
-            {lab.testsOffered && lab.testsOffered.length > 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                {lab.testsOffered.map((t) => (
-                  <div key={t._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.75rem 1rem', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid var(--border)' }}>
-                    <div>
-                      <h4 style={{ fontSize: '0.95rem', fontWeight: 700 }}>{t.name}</h4>
-                      <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{t.durationMinutes} mins turnaround</p>
-                    </div>
-                    <button onClick={() => navigate(`/book/${t._id}`)} className="btn btn-primary btn-sm">
-                      Book Test ₹{t.basePrice}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Diagnostic blood panels and pathology tests available.</p>
-            )}
-          </div>
-        </div>
-
-        <div>
-          <div className="card">
-            <h3 style={{ fontSize: '1.2rem', fontWeight: 700, marginBottom: '1rem' }}>Lab Collection Hours</h3>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.9rem' }}>
-              {lab.openingHours && lab.openingHours.map((w, idx) => (
-                <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.35rem' }}>
-                  <span style={{ fontWeight: 600 }}>{w.day}</span>
-                  {w.available ? <span style={{ color: '#16a34a', fontWeight: 600 }}>{w.startTime} - {w.endTime}</span> : <span style={{ color: '#94a3b8' }}>Closed</span>}
-                </div>
-              ))}
+    <div className="container" style={{ padding: '3rem 1.5rem 6rem', maxWidth: '1100px' }}>
+      {/* Centre Profile Header Card */}
+      <div className="card" style={{ padding: '2.5rem', marginBottom: '2rem', borderLeft: '5px solid var(--primary)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem' }}>
+          <div>
+            <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', marginBottom: '0.5rem' }}>
+              <h1 style={{ fontSize: '2.2rem', fontWeight: 800, margin: 0 }}>{lab.labName}</h1>
+              <ShieldCheck size={28} color="#10b981" />
             </div>
+            <p style={{ color: 'var(--text-muted)', fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: '0.4rem', margin: '0 0 1rem 0' }}>
+              <MapPin size={18} color="var(--primary)" /> {lab.addressLine1}, {lab.city}, {lab.state} - {lab.pincode}
+            </p>
+          </div>
 
-            <button
-              onClick={() => {
-                const lUserId = lab.userId?._id || lab.userId;
-                navigate(`/book?mode=HOME_VISIT&labId=${lUserId}`);
-              }}
-              className="btn btn-primary btn-lg"
-              style={{ width: '100%', marginTop: '1.5rem', justifyContent: 'center' }}
-            >
-              Book Home Sample Collection <ArrowRight size={18} />
-            </button>
+          <div style={{ backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', padding: '0.85rem 1.25rem', borderRadius: '12px' }}>
+            <span style={{ display: 'block', fontWeight: 800, color: '#065f46', fontSize: '0.95rem' }}>
+              ✓ Home Sample Collection Available
+            </span>
+            <span style={{ fontSize: '0.8rem', color: '#047857' }}>
+              Free collection on orders over ₹350 (or ₹30 visit charge)
+            </span>
           </div>
         </div>
+
+        <div style={{ display: 'flex', gap: '2rem', fontSize: '0.9rem', color: 'var(--text-main)', borderTop: '1px solid #f1f5f9', paddingTop: '1.25rem', marginTop: '1rem', flexWrap: 'wrap' }}>
+          <span><strong>Contact Phone:</strong> {lab.phone}</span>
+          <span><strong>Email:</strong> {lab.email}</span>
+          <span><strong>Accreditation:</strong> Verified Diagnostic Partner</span>
+        </div>
       </div>
+
+      {notice && (
+        <div style={{ backgroundColor: '#dcfce7', border: '1px solid #86efac', color: '#166534', padding: '0.75rem 1.25rem', borderRadius: '8px', marginBottom: '1.5rem', fontWeight: 700 }}>
+          {notice}
+        </div>
+      )}
+
+      {/* Main Section: Test Catalogue */}
+      <div style={{ marginBottom: '2.5rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.25rem' }}>
+          <div>
+            <h2 style={{ fontSize: '1.6rem', fontWeight: 800, margin: 0 }}>
+              Test Catalogue Menu ({filteredTests.length})
+            </h2>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: '0.25rem 0 0' }}>
+              Select blood tests to build your multi-test sample collection order
+            </p>
+          </div>
+
+          {/* Search Box */}
+          <div style={{ position: 'relative', width: '100%', maxWidth: '340px' }}>
+            <Search size={18} color="#94a3b8" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
+            <input
+              type="text"
+              placeholder="Search blood tests..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="form-control"
+              style={{ paddingLeft: '2.4rem', borderRadius: '10px' }}
+            />
+          </div>
+        </div>
+
+        {/* Subcategory Pills */}
+        {uniqueSubCategories.length > 0 && (
+          <div style={{ display: 'flex', gap: '0.5rem', overflowX: 'auto', paddingBottom: '0.75rem', marginBottom: '1.5rem' }}>
+            <button
+              onClick={() => setSelectedSubCat('ALL')}
+              className={`btn btn-sm ${selectedSubCat === 'ALL' ? 'btn-primary' : 'btn-outline'}`}
+              style={{ borderRadius: '20px', fontSize: '0.8rem', whiteSpace: 'nowrap' }}
+            >
+              All Tests ({tests.length})
+            </button>
+            {uniqueSubCategories.map((sc) => (
+              <button
+                key={sc}
+                onClick={() => setSelectedSubCat(sc)}
+                className={`btn btn-sm ${selectedSubCat === sc ? 'btn-primary' : 'btn-outline'}`}
+                style={{ borderRadius: '20px', fontSize: '0.8rem', whiteSpace: 'nowrap' }}
+              >
+                {sc}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Tests Grid */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.25rem' }}>
+          {filteredTests.map((t) => {
+            const inCart = cartServiceIds.has(t._id.toString());
+            const isAdding = addingId === t._id;
+
+            return (
+              <div
+                key={t._id}
+                className="card"
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  padding: '1.25rem',
+                  border: inCart ? '2px solid var(--primary)' : '1px solid var(--border)',
+                  backgroundColor: inCart ? '#f0f9ff' : 'white',
+                }}
+              >
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.4rem' }}>
+                    <span style={{ fontSize: '0.72rem', fontWeight: 700, backgroundColor: '#f1f5f9', color: '#475569', padding: '0.15rem 0.5rem', borderRadius: '4px' }}>
+                      {t.testCategory || 'Blood Test'}
+                    </span>
+                    <span style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--primary)' }}>
+                      ₹{t.basePrice}
+                    </span>
+                  </div>
+
+                  <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: '0.3rem 0', color: 'var(--text-main)' }}>
+                    {t.name}
+                  </h3>
+                  <p style={{ color: 'var(--text-muted)', fontSize: '0.825rem', margin: '0 0 0.75rem 0', lineHeight: 1.4 }}>
+                    {t.description || 'Certified diagnostic test panel'}
+                  </p>
+                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginBottom: '1rem' }}>
+                    ⏱️ Turnaround: {t.durationMinutes || 24} hrs
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  {inCart ? (
+                    <button
+                      onClick={() => navigate('/cart')}
+                      className="btn btn-outline btn-sm"
+                      style={{ flex: 1, justifyContent: 'center', borderColor: 'var(--primary)', color: 'var(--primary)', fontWeight: 700 }}
+                    >
+                      <Check size={16} /> In Cart (View Cart)
+                    </button>
+                  ) : (
+                    <button
+                      disabled={isAdding}
+                      onClick={() => handleAddToCart(t._id)}
+                      className="btn btn-primary btn-sm"
+                      style={{ flex: 1, justifyContent: 'center' }}
+                    >
+                      {isAdding ? 'Adding...' : <><Plus size={16} /> Add to Cart</>}
+                    </button>
+                  )}
+                  <button
+                    onClick={() => navigate(`/book/${t._id}?mode=HOME_VISIT&labId=${lab.userId?._id || lab.userId || lab._id}`)}
+                    className="btn btn-outline btn-sm"
+                    style={{ fontSize: '0.8rem' }}
+                  >
+                    Quick Book
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Floating Bottom Cart Bar (Swiggy / Zomato style) */}
+      {cartItemsCount > 0 && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: '1.5rem',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            width: '90%',
+            maxWidth: '900px',
+            backgroundColor: '#0f172a',
+            color: 'white',
+            borderRadius: '16px',
+            padding: '1rem 1.75rem',
+            boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.4)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            zIndex: 9999,
+          }}
+        >
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <ShoppingCart size={20} color="#38bdf8" />
+              <span style={{ fontWeight: 800, fontSize: '1.05rem' }}>
+                {cartItemsCount} {cartItemsCount === 1 ? 'Test' : 'Tests'} in Cart • ₹{cartSubtotal}
+              </span>
+            </div>
+            <div style={{ fontSize: '0.8rem', color: isCartFreeVisit ? '#4ade80' : '#fbbf24', marginTop: '0.2rem' }}>
+              {isCartFreeVisit
+                ? '✓ FREE Home Sample Collection applied (>₹350)'
+                : `Add ₹${351 - cartSubtotal} more for FREE Home Sample Collection!`}
+            </div>
+          </div>
+
+          <button
+            onClick={() => navigate('/cart')}
+            className="btn btn-primary"
+            style={{ fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.5rem' }}
+          >
+            View Cart & Checkout <ArrowRight size={18} />
+          </button>
+        </div>
+      )}
+
+      {/* Conflict Modal for Single-Centre Cart Constraint */}
+      {conflictModal.open && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.65)',
+            backdropFilter: 'blur(3px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1.5rem',
+            zIndex: 10000,
+          }}
+        >
+          <div
+            className="card"
+            style={{
+              maxWidth: '480px',
+              width: '100%',
+              padding: '2rem',
+              backgroundColor: 'white',
+              borderRadius: '16px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem', color: '#b45309' }}>
+              <AlertCircle size={28} />
+              <h3 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0, color: '#0f172a' }}>
+                Replace Cart Items?
+              </h3>
+            </div>
+            <p style={{ color: '#475569', fontSize: '0.95rem', lineHeight: 1.5, marginBottom: '1.5rem' }}>
+              {conflictModal.message}
+            </p>
+            <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                onClick={() => setConflictModal({ open: false, message: '', pendingServiceId: '', existingLabName: '' })}
+                className="btn btn-outline"
+              >
+                Keep Current Cart
+              </button>
+              <button
+                type="button"
+                onClick={handleResolveConflict}
+                className="btn btn-primary"
+                style={{ backgroundColor: '#dc2626', borderColor: '#dc2626' }}
+              >
+                Discard &amp; Start New Order
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

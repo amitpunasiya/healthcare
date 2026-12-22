@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import api from '../api/client';
+import api, { getApiBaseUrl } from '../api/client';
 import { Upload, FileText, CheckCircle, AlertCircle, RefreshCw, X, Eye } from 'lucide-react';
 
 interface FileUploadProps {
@@ -159,7 +159,7 @@ export const FileUploadComponent: React.FC<FileUploadProps> = ({
 
           <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
             <a
-              href={`${typeof window !== 'undefined' && window.location.hostname ? `http://${window.location.hostname}:5000` : 'http://localhost:5000'}/api/v1/documents/view/${effectiveDocId}`}
+              href={`${getApiBaseUrl().replace(/\/+$/, '')}/documents/view/${effectiveDocId}`}
               target="_blank"
               rel="noreferrer"
               className="btn btn-outline btn-sm"

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -22,10 +23,12 @@ interface ChatMessage {
   sender: 'bot' | 'user';
   text: string;
   timestamp: string;
+  actions?: Array<{ type: string; label: string; payload?: any }>;
 }
 
 export const ProviderHelpSupportPage: React.FC = () => {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [supportPhone, setSupportPhone] = useState<string>('+918120966578');
   const [supportEmail, setSupportEmail] = useState<string>('support@vitlojas.com');
   const [supportHours, setSupportHours] = useState<string>('24/7 Helpline Available');
@@ -34,12 +37,16 @@ export const ProviderHelpSupportPage: React.FC = () => {
     {
       id: 'welcome',
       sender: 'bot',
-      text: 'Namaste Partner! 🙏 Welcome to the CarePulse Healthcare Provider Help Center. I can assist you with booking requests, doorstep OTP verification, cash settlements, commission queries, and partner safety.',
+      text: 'Namaste Partner! 🙏 Welcome to the Vitlojas Healthcare Provider Help Center. I can assist you with registration progress, document verification, booking requests, ONLINE/OFFLINE availability, doorstep OTP verification, earnings, settlements, bank details, and partner safety.',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [chatSessions, setChatSessions] = useState<any[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -50,6 +57,15 @@ export const ProviderHelpSupportPage: React.FC = () => {
   useEffect(() => {
     scrollToBottom();
   }, [messages]);
+
+  const fetchChatSessions = async () => {
+    try {
+      const res = await api.get('/support/chat/sessions');
+      if (res.data?.success && Array.isArray(res.data.sessions)) {
+        setChatSessions(res.data.sessions);
+      }
+    } catch (_) {}
+  };
 
   useEffect(() => {
     const fetchConfig = async () => {
@@ -65,33 +81,111 @@ export const ProviderHelpSupportPage: React.FC = () => {
       }
     };
     fetchConfig();
+    fetchChatSessions();
   }, []);
+
+  const handleStartNewChat = async () => {
+    setShowHistory(false);
+    setSessionId(null);
+    setMessages([
+      {
+        id: `welcome_${Date.now()}`,
+        sender: 'bot',
+        text: 'Namaste Partner! 🙏 Started a new Provider Support conversation. Ask about registration, document verification, bookings, earnings, settlements, or bank details.',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      },
+    ]);
+    try {
+      const res = await api.post('/support/chat/sessions', { title: 'Provider Support Chat' });
+      if (res.data?.success && res.data.session?._id) {
+        setSessionId(res.data.session._id);
+        fetchChatSessions();
+      }
+    } catch (_) {}
+  };
+
+  const handleOpenSession = async (targetSessionId: string) => {
+    setLoadingHistory(true);
+    try {
+      const res = await api.get(`/support/chat/sessions/${targetSessionId}`);
+      if (res.data?.success && res.data.session) {
+        setSessionId(res.data.session._id);
+        const mapped: ChatMessage[] = (res.data.session.messages || []).map((m: any, idx: number) => ({
+          id: m._id || `hist_${idx}`,
+          sender: m.sender === 'USER' ? 'user' : 'bot',
+          text: m.text,
+          timestamp: m.createdAt
+            ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            : '',
+          actions: m.actions || [],
+        }));
+        setMessages(mapped);
+        setShowHistory(false);
+      }
+    } catch (_) {}
+    finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  const handleActionClick = (action: { type: string; label: string; payload?: any }) => {
+    switch (action.type) {
+      case 'CALL_EMERGENCY':
+        window.location.href = 'tel:112';
+        break;
+      case 'CALL_SUPPORT':
+        window.location.href = `tel:${action.payload?.number || supportPhone}`;
+        break;
+      case 'OPEN_REGISTRATION':
+        navigate('/provider/complete-registration');
+        break;
+      case 'OPEN_EARNINGS':
+        navigate('/provider/earnings');
+        break;
+      case 'OPEN_PROFILE':
+        navigate('/provider/profile');
+        break;
+      case 'OPEN_DASHBOARD':
+        navigate('/provider/dashboard');
+        break;
+      case 'REPORT_PROVIDER':
+      case 'REPORT_SAFETY':
+      case 'CREATE_TICKET':
+        navigate('/provider/complaints');
+        break;
+      case 'VIEW_BOOKING':
+        navigate('/provider/bookings');
+        break;
+      default:
+        break;
+    }
+  };
 
   // Quick FAQ Prompts
   const PROVIDER_FAQS = [
     {
+      label: 'How do I check registration & document verification?',
+      answer: 'Open Profile → Registration Progress to see your completion percentage, missing fields, and document review status.',
+    },
+    {
       label: 'How do I receive & accept bookings?',
-      answer: 'When a patient within your service radius requests a home visit, you receive a real-time notification alert. Navigate to "My Bookings" or "Dashboard" and tap "Accept Visit". Note: Your account must be in VERIFIED status to accept bookings.',
+      answer: 'Turn your ONLINE/OFFLINE toggle ON on the Provider Dashboard. When a patient within your 5 km radius requests a home visit, tap "Accept". Note: Your account must be VERIFIED by Admin.',
     },
     {
       label: 'How does Start OTP work?',
-      answer: 'For your security, every patient is assigned a unique 4-digit Start OTP. When you arrive at the doorstep, ask the patient for this OTP and enter it in "Enter Start OTP" before starting the clinical session.',
+      answer: 'For your security, every patient is assigned a unique 4-digit Start OTP. When you arrive at the doorstep, ask the patient for this OTP and enter it in "Arrived (OTP)" before starting the clinical session.',
     },
     {
-      label: 'How does cash settlement work?',
-      answer: 'For cash bookings, you collect the total gross payment from the patient at doorstep. In accordance with CarePulse 24-hour settlement rules, you remit CarePulse\'s fixed platform fee within 24 hours. Settling dues keeps your account in good standing.',
+      label: 'How does cash settlement & earnings work?',
+      answer: 'For cash bookings, you collect the total gross payment from the patient at doorstep and remit Vitlojas\'s fixed platform fee within 24 hours. Settling dues keeps your account in good standing.',
     },
     {
-      label: 'How are platform charges calculated?',
-      answer: 'CarePulse uses transparent category-wise pricing snapshots (e.g. fixed ₹100 platform fee for single physiotherapy sessions). Commission rates are locked at the time of booking and never deducted using arbitrary percentages.',
-    },
-    {
-      label: 'How do I upload or re-upload documents?',
-      answer: 'Go to "My Profile" > "Submitted Documents". Click "Upload" or "Re-upload" on any required document. Re-uploaded documents are audited by Vitlojas compliance administrators.',
+      label: 'How do I update my Bank Details?',
+      answer: 'Go to Profile → Bank Details or Registration Progress (Step 4) to add or review your settlement bank account. Account numbers are securely masked.',
     },
     {
       label: 'What should I do if a customer refuses to pay?',
-      answer: 'Do not escalate in person. Open "Complaints" from your menu, select the booking, and file a "Customer refusing to pay" dispute. Our administrative team will investigate the audit logs and follow up.',
+      answer: 'Do not escalate in person. Open "Complaints" from your menu, select the booking, and file a dispute. Our administrative team will investigate and follow up.',
     },
   ];
 
@@ -110,16 +204,22 @@ export const ProviderHelpSupportPage: React.FC = () => {
     if (!textToSend) setInputText('');
     setSending(true);
 
-    // Check if query matches local provider FAQ first for instant honest response
     const matchingFaq = PROVIDER_FAQS.find((f) =>
       query.toLowerCase().includes(f.label.toLowerCase()) || f.label.toLowerCase().includes(query.toLowerCase())
     );
 
     try {
       let botResponse = '';
-      const res = await api.post('/support/chat', { message: query });
+      let botActions: Array<{ type: string; label: string; payload?: any }> = [];
+      const res = await api.post('/support/chat', {
+        message: query,
+        sessionId: sessionId || undefined,
+      });
       if (res.data?.success && res.data.reply) {
+        if (res.data.sessionId) setSessionId(res.data.sessionId);
         botResponse = res.data.reply;
+        botActions = res.data.actions || [];
+        fetchChatSessions();
       } else if (matchingFaq) {
         botResponse = matchingFaq.answer;
       } else {
@@ -132,6 +232,7 @@ export const ProviderHelpSupportPage: React.FC = () => {
         sender: 'bot',
         text: botResponse,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        actions: botActions,
       };
       setMessages((prev) => [...prev, botMsg]);
     } catch {
@@ -213,16 +314,76 @@ export const ProviderHelpSupportPage: React.FC = () => {
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.5rem' }}>
         {/* SECTION A: SUPPORT CHATBOT */}
-        <div className="card" style={{ padding: '1.25rem', borderRadius: '18px', border: '1px solid #e2e8f0', backgroundColor: '#ffffff', display: 'flex', flexDirection: 'column', height: '520px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.75rem' }}>
-            <div style={{ width: '32px', height: '32px', borderRadius: '50%', backgroundColor: '#e0f2fe', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Bot size={18} color="#0284c7" />
+        <div className="card" style={{ padding: '1.25rem', borderRadius: '18px', border: '1px solid #e2e8f0', backgroundColor: '#ffffff', display: 'flex', flexDirection: 'column', height: '560px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', marginBottom: '0.85rem', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.75rem', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <div style={{ width: '32px', height: '32px', borderRadius: '50%', backgroundColor: '#e0f2fe', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Bot size={18} color="#0284c7" />
+              </div>
+              <div>
+                <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a' }}>Vitlojas Partner Bot</div>
+                <div style={{ fontSize: '0.7rem', color: '#16a34a', fontWeight: 700 }}>● Online • Provider Support Assistant</div>
+              </div>
             </div>
-            <div>
-              <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a' }}>Vitlojas Support Bot</div>
-              <div style={{ fontSize: '0.7rem', color: '#16a34a', fontWeight: 700 }}>● Online • Instant FAQ & Guidance</div>
+
+            <div style={{ display: 'flex', gap: '0.4rem' }}>
+              <button
+                type="button"
+                onClick={handleStartNewChat}
+                style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.3rem 0.6rem', borderRadius: '8px', border: 'none', backgroundColor: '#0284c7', color: '#fff', cursor: 'pointer' }}
+              >
+                + New Chat
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowHistory(!showHistory);
+                  if (!showHistory) fetchChatSessions();
+                }}
+                style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.3rem 0.6rem', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: showHistory ? '#e0f2fe' : '#f8fafc', color: '#0f172a', cursor: 'pointer' }}
+              >
+                History ({chatSessions.length})
+              </button>
             </div>
           </div>
+
+          {showHistory && (
+            <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '0.65rem', marginBottom: '0.75rem', maxHeight: '150px', overflowY: 'auto' }}>
+              <div style={{ fontSize: '0.74rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.4rem' }}>
+                Previous Partner Conversations
+              </div>
+              {loadingHistory ? (
+                <div style={{ fontSize: '0.76rem', color: '#64748b' }}>Loading conversation...</div>
+              ) : chatSessions.length === 0 ? (
+                <div style={{ fontSize: '0.76rem', color: '#64748b' }}>No previous conversations yet.</div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                  {chatSessions.map((s) => (
+                    <button
+                      key={s._id}
+                      type="button"
+                      onClick={() => handleOpenSession(s._id)}
+                      style={{
+                        textAlign: 'left',
+                        backgroundColor: sessionId === s._id ? '#e0f2fe' : '#ffffff',
+                        border: sessionId === s._id ? '1px solid #0284c7' : '1px solid #e2e8f0',
+                        borderRadius: '8px',
+                        padding: '0.45rem 0.65rem',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ fontSize: '0.76rem', fontWeight: 800, color: '#0f172a' }}>{s.title}</div>
+                      {s.lastMessagePreview && (
+                        <div style={{ fontSize: '0.7rem', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {s.lastMessagePreview}
+                        </div>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Messages Container */}
           <div style={{ flex: 1, overflowY: 'auto', padding: '0.5rem 0', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
@@ -236,7 +397,7 @@ export const ProviderHelpSupportPage: React.FC = () => {
               >
                 <div
                   style={{
-                    maxWidth: '82%',
+                    maxWidth: '84%',
                     padding: '0.75rem 1rem',
                     borderRadius: m.sender === 'user' ? '14px 14px 2px 14px' : '14px 14px 14px 2px',
                     backgroundColor: m.sender === 'user' ? '#0284c7' : '#f8fafc',
@@ -244,9 +405,33 @@ export const ProviderHelpSupportPage: React.FC = () => {
                     border: m.sender === 'user' ? 'none' : '1px solid #e2e8f0',
                     fontSize: '0.82rem',
                     lineHeight: 1.5,
+                    whiteSpace: 'pre-line',
                   }}
                 >
                   <div>{m.text}</div>
+                  {m.actions && m.actions.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.55rem' }}>
+                      {m.actions.map((act, aIdx) => (
+                        <button
+                          key={aIdx}
+                          type="button"
+                          onClick={() => handleActionClick(act)}
+                          style={{
+                            fontSize: '0.72rem',
+                            fontWeight: 800,
+                            padding: '0.3rem 0.65rem',
+                            borderRadius: '8px',
+                            border: '1px solid #bae6fd',
+                            backgroundColor: '#e0f2fe',
+                            color: '#0369a1',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {act.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <div
                     style={{
                       fontSize: '0.65rem',

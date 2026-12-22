@@ -25,17 +25,23 @@ import { ProviderHeader } from '../../components/provider/ProviderHeader';
 import { SlideToComplete } from '../../components/provider/SlideToComplete';
 import { LiveTrackingMap } from '../../components/common/LiveTrackingMap';
 import { useLiveLocationTracking } from '../../hooks/useLiveLocationTracking';
+import { ProviderKpiSheetType } from '../../components/provider/ProviderSummaryGrid';
+import { ProviderKpiSheetModal } from '../../components/provider/ProviderKpiSheetModal';
 
 export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const { user, token, refreshUser } = useAuth();
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [analytics, setAnalytics] = useState<any>(null);
+  const [cashPayables, setCashPayables] = useState<any[]>([]);
+  const [cashSummary, setCashSummary] = useState<any>(null);
+  const [activeKpiSheet, setActiveKpiSheet] = useState<ProviderKpiSheetType | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [verificationStatus, setVerificationStatus] = useState<string>(
     user?.verificationStatus || 'PENDING_VERIFICATION'
   );
   const [rejectionReason, setRejectionReason] = useState<string | null>(null);
+  const [regBreakdown, setRegBreakdown] = useState<any>(null);
 
   // Active Ongoing Booking (Persistence until PAID or CANCELLED)
   const [activeBooking, setActiveBooking] = useState<any | null>(null);
@@ -136,12 +142,23 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
   // Main Data Loader
   const loadProviderData = useCallback(async () => {
     try {
-      const [bRes, aRes, availRes, actRes] = await Promise.all([
+      const [bRes, aRes, availRes, actRes, regRes, payRes] = await Promise.all([
         api.get('/bookings/provider'),
         api.get('/bookings/provider/analytics?range=today').catch(() => ({ data: { success: false } })),
         api.get('/provider/availability').catch(() => null),
         api.get('/bookings/active').catch(() => ({ data: { success: false } })),
+        api.get('/providers/registration-progress').catch(() => null),
+        api.get('/settlements/cash-payables').catch(() => null),
       ]);
+
+      if (payRes?.data?.success) {
+        setCashPayables(payRes.data.cashSettlements || []);
+        setCashSummary(payRes.data.summary || null);
+      }
+
+      if (regRes?.data?.success && regRes.data.breakdown) {
+        setRegBreakdown(regRes.data.breakdown);
+      }
 
       let currentAvail = isAvailable;
       if (availRes?.data?.success && availRes.data.isAvailable !== undefined) {
@@ -342,6 +359,13 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
 
   // Accept Booking Request (from Popup or from Screen Card)
   const handleAcceptRequest = async (booking: any, fromPopup = false) => {
+    if (verificationStatus !== 'VERIFIED' && user?.verificationStatus !== 'VERIFIED') {
+      Alert.alert(
+        'Verification Required',
+        'Your provider account must be verified by Admin before accepting booking requests.'
+      );
+      return;
+    }
     const id = booking._id;
     setAcceptingId(id);
 
@@ -431,6 +455,12 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
   // Helper extraction for Summary Data
   const summary = analytics?.summary || analytics || {};
   const filtered = analytics?.filteredAnalytics || {};
+  const todayBookingsList: any[] = filtered.bookingsList || [];
+
+  const todayBookingsCount =
+    typeof summary.todayBookings === 'number'
+      ? summary.todayBookings
+      : todayBookingsList.filter((b: any) => !b.isCancelled).length;
 
   const todayNet =
     summary.todayEarnings ??
@@ -438,24 +468,107 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
     analytics?.todayEarnings ??
     0;
 
+  const todayPlatformCommission = filtered.totalPlatformFee ?? 0;
+
   const platformDue =
+    cashSummary?.totalPlatformFeeDue ??
     summary.totalPlatformAmountDue ??
     summary.platformAmountDue ??
     filtered.platformFeeDue ??
     analytics?.platformAmountDue ??
     0;
 
-  // ONLY NEW REQUESTS that require provider action (REQUESTED, SEARCHING, PENDING)
-  const newRequests = bookings.filter(
+  // Deduplicate bookings strictly into non-overlapping buckets
+  const uniqueBookingsMap = new Map<string, any>();
+  bookings.forEach((b: any) => {
+    if (b?._id) uniqueBookingsMap.set(b._id, b);
+  });
+  const uniqueBookings = Array.from(uniqueBookingsMap.values());
+
+  // 1. Incoming Booking Requests (strictly REQUESTED, SEARCHING, PENDING)
+  const newRequests = uniqueBookings.filter(
     (b: any) => b.status === 'REQUESTED' || b.status === 'SEARCHING' || b.status === 'PENDING'
   );
   const pendingRequestsCount = newRequests.length;
 
+  // 2. Active Bookings (strictly ACCEPTED, IN_PROGRESS, PAYMENT_PENDING — NEVER Completed/Paid)
+  const ongoingActiveBookings = uniqueBookings.filter((b: any) =>
+    ['ACCEPTED', 'IN_PROGRESS', 'PAYMENT_PENDING'].includes(b.status)
+  );
+  // Ensure primary activeBooking (if valid and non-completed) is first without duplication
+  const activeBookingIsOngoing =
+    activeBooking && ['ACCEPTED', 'IN_PROGRESS', 'PAYMENT_PENDING'].includes(activeBooking.status);
+  const activeBookingsDisplayList = activeBookingIsOngoing
+    ? [
+        activeBooking,
+        ...ongoingActiveBookings.filter((b: any) => b._id !== activeBooking._id),
+      ]
+    : ongoingActiveBookings;
+
+  // 3. Completed Bookings (strictly COMPLETED, PAID — zero overlap with Active)
+  const completedBookings = uniqueBookings.filter(
+    (b: any) => b.status === 'COMPLETED' || b.status === 'PAID'
+  );
+
+  // Service-Specific Operational Labels (Part 3 Section 1 Parity)
+  const rawSpecLabel =
+    (typeof user?.profile?.category === 'object' ? user?.profile?.category?.name : '') ||
+    user?.profile?.qualification ||
+    'Healthcare Specialist';
+  const normSpec = rawSpecLabel.toLowerCase();
+  const serviceLabels = normSpec.includes('physio')
+    ? {
+        sectionTitle: 'Physiotherapy Operations',
+        todayLabel: "Today's Physio",
+        pendingLabel: 'Pending Physio',
+        activeLabel: 'Active Sessions',
+      }
+    : normSpec.includes('occupational') || normSpec === 'ot'
+    ? {
+        sectionTitle: 'Occupational Therapy Operations',
+        todayLabel: "Today's OT",
+        pendingLabel: 'Pending OT',
+        activeLabel: 'Active OT',
+      }
+    : normSpec.includes('elder') || normSpec.includes('caregiver') || normSpec.includes('adult')
+    ? {
+        sectionTitle: 'Elder Care Operations',
+        todayLabel: "Today's Elder Care",
+        pendingLabel: 'Pending Requests',
+        activeLabel: 'Active Services',
+      }
+    : {
+        sectionTitle: `${rawSpecLabel} Operations`,
+        todayLabel: "Today's Bookings",
+        pendingLabel: 'Pending Requests',
+        activeLabel: 'Active Sessions',
+      };
+
+  const todayCompletedCount =
+    summary.todayCompletedBookings ?? todayBookingsList.filter((b: any) => b.isCompleted).length;
+  const submittedPlatformFee =
+    cashSummary?.totalPlatformFeeSubmitted ?? summary.totalPlatformAmountSubmitted ?? 0;
+  const verifiedPlatformFee =
+    cashSummary?.totalPlatformFeePaid ?? summary.totalPlatformAmountVerified ?? summary.totalPlatformAmountPaid ?? 0;
+  const dueDateLabel =
+    cashSummary?.earliestDeadline || summary.earliestDeadline
+      ? new Date(cashSummary?.earliestDeadline || summary.earliestDeadline).toLocaleDateString('en-IN', {
+          day: 'numeric',
+          month: 'short',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : 'No pending deadline';
+
+  const isVerifiedProvider =
+    verificationStatus === 'VERIFIED' || user?.verificationStatus === 'VERIFIED';
   const isPendingVerification =
-    verificationStatus === 'PENDING_VERIFICATION' ||
-    user?.verificationStatus === 'PENDING_VERIFICATION';
+    !isVerifiedProvider &&
+    (verificationStatus === 'PENDING_VERIFICATION' ||
+      user?.verificationStatus === 'PENDING_VERIFICATION');
   const isRejected =
-    verificationStatus === 'REJECTED' || user?.verificationStatus === 'REJECTED';
+    !isVerifiedProvider &&
+    (verificationStatus === 'REJECTED' || user?.verificationStatus === 'REJECTED');
 
   const selfieDocId =
     user?.profile?.selfieDocId?._id ||
@@ -463,103 +576,7 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
   const selfieUri =
     selfieDocId && token ? `${getApiBaseUrl()}/documents/view/${selfieDocId}` : null;
 
-  // Unverified Screen
-  if (isPendingVerification) {
-    return (
-      <View style={styles.container}>
-        <ProviderHeader
-          title="Vitlojas Specialist"
-          subtitle={`Duty Portal • ${user?.fullName || 'Staff'}`}
-          navigation={navigation}
-          currentRoute="ProviderHome"
-          onRefreshTrigger={loadProviderData}
-        />
-        <ScrollView contentContainerStyle={styles.pendingContainer} showsVerticalScrollIndicator={false}>
-          <View style={styles.pendingCard}>
-            <View style={styles.pendingIconCircle}>
-              <Ionicons name="hourglass-outline" size={44} color="#d97706" />
-            </View>
-            <View style={styles.pendingStatusPill}>
-              <Ionicons name="time" size={13} color="#b45309" />
-              <Text style={styles.pendingStatusPillText}>PENDING ADMIN APPROVAL</Text>
-            </View>
-            <Text style={styles.pendingTitle}>Account Under Verification</Text>
-            <Text style={styles.pendingSubtitleHindi}>सत्यापन प्रक्रियाधीन है (प्रतीक्षा करें)</Text>
-            <Text style={styles.pendingDesc}>
-              नमस्ते <Text style={{ fontWeight: '800', color: Colors.textMain }}>{user?.fullName || 'Staff'}</Text>, आपके प्रोफ़ाइल और दस्तावेज़ Admin समीक्षा के लिए प्राप्त हो गए हैं।
-            </Text>
-            {selfieUri ? (
-              <View style={styles.pendingSelfieRow}>
-                <Image
-                  source={{ uri: selfieUri, headers: { Authorization: `Bearer ${token}` } }}
-                  style={styles.pendingSelfieThumb}
-                  resizeMode="cover"
-                />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.pendingSelfieTitle}>Provider Live Selfie</Text>
-                  <Text style={styles.pendingSelfieDesc}>Front camera selfie attached & secured</Text>
-                </View>
-                <Ionicons name="shield-checkmark" size={20} color={Colors.success} />
-              </View>
-            ) : null}
-            <TouchableOpacity
-              style={styles.checkStatusBtn}
-              onPress={async () => {
-                setActionLoading(true);
-                await refreshUser?.();
-                await loadProviderData();
-                setActionLoading(false);
-              }}
-              disabled={actionLoading}
-              activeOpacity={0.8}
-            >
-              {actionLoading ? (
-                <ActivityIndicator color="#ffffff" />
-              ) : (
-                <>
-                  <Ionicons name="sync" size={18} color="#ffffff" />
-                  <Text style={styles.btnTextWhite}>Check Approval Status</Text>
-                </>
-              )}
-            </TouchableOpacity>
-          </View>
-        </ScrollView>
-      </View>
-    );
-  }
-
-  // Rejected Screen
-  if (isRejected) {
-    return (
-      <View style={styles.container}>
-        <ProviderHeader
-          title="Vitlojas Specialist"
-          subtitle={`Duty Portal • ${user?.fullName || 'Staff'}`}
-          navigation={navigation}
-          currentRoute="ProviderHome"
-          onRefreshTrigger={loadProviderData}
-        />
-        <View style={[styles.pendingContainer, { justifyContent: 'center' }]}>
-          <View style={[styles.pendingCard, { borderColor: '#fca5a5' }]}>
-            <View style={[styles.pendingIconCircle, { backgroundColor: '#fee2e2' }]}>
-              <Ionicons name="close-circle" size={48} color={Colors.danger} />
-            </View>
-            <Text style={[styles.pendingTitle, { color: Colors.danger }]}>Application Rejected</Text>
-            <Text style={styles.pendingDesc}>
-              {rejectionReason || user?.rejectionReason || 'Your uploaded documents did not meet verification criteria.'}
-            </Text>
-            <TouchableOpacity
-              style={[styles.checkStatusBtn, { backgroundColor: Colors.danger }]}
-              onPress={() => Linking.openURL('tel:8120966578')}
-            >
-              <Ionicons name="call" size={18} color="#ffffff" />
-              <Text style={styles.btnTextWhite}>Contact Admin Support</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </View>
-    );
-  }
+  // Unverified and Rejected statuses are presented via prominent non-blocking banners inside the main dashboard below
 
   // Active Popup Helper Details
   const activeServiceTitle = activePopupRequest
@@ -599,13 +616,43 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
 
   return (
     <View style={styles.container}>
-      {/* 1. Header Bar with ☰ Hamburger Menu & Badge */}
+      {/* 1. Header Bar with ☰ Hamburger Menu, Badge & Prominent Online/Offline Toggle */}
       <ProviderHeader
         title="Vitlojas Specialist"
         subtitle={`Duty Portal • ${user?.fullName || 'Provider'}`}
         navigation={navigation}
         currentRoute="ProviderHome"
         onRefreshTrigger={loadProviderData}
+        rightComponent={
+          <TouchableOpacity
+            style={[
+              styles.headerAvailabilityPill,
+              {
+                backgroundColor: isAvailable ? '#dcfce7' : '#f1f5f9',
+                borderColor: isAvailable ? '#86efac' : '#cbd5e1',
+              },
+            ]}
+            onPress={() => handleToggleAvailability(!isAvailable)}
+            disabled={availabilityUpdating}
+            activeOpacity={0.7}
+            accessibilityLabel="Toggle Online Offline Availability"
+          >
+            <View
+              style={[
+                styles.headerAvailabilityDot,
+                { backgroundColor: isAvailable ? '#16a34a' : '#94a3b8' },
+              ]}
+            />
+            <Text
+              style={[
+                styles.headerAvailabilityText,
+                { color: isAvailable ? '#15803d' : '#64748b' },
+              ]}
+            >
+              {availabilityUpdating ? '...' : isAvailable ? 'ONLINE' : 'OFFLINE'}
+            </Text>
+          </TouchableOpacity>
+        }
       />
 
       {/* 2. ENTIRE HOME DASHBOARD IS SCROLLABLE (Smooth Up & Down Scrolling) */}
@@ -617,6 +664,63 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[Colors.primary]} />
         }
       >
+        {/* VERIFICATION PENDING BANNER */}
+        {isPendingVerification && (
+          <View style={styles.dashboardVerPendingBanner}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <Ionicons name="time" size={24} color="#d97706" />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.dashboardVerPendingTitle}>Verification Pending Admin Review</Text>
+                <Text style={styles.dashboardVerPendingSub}>
+                  Your profile and documents have been submitted. Once verified by admin, you will receive bookings.
+                </Text>
+              </View>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+              <TouchableOpacity
+                style={styles.dashboardVerActionBtn}
+                onPress={() => navigation.navigate('RegistrationCompletionDashboard')}
+              >
+                <Ionicons name="clipboard-outline" size={15} color="#ffffff" />
+                <Text style={styles.dashboardVerActionBtnText}>Registration Status</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.dashboardVerActionBtn, { backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#d97706' }]}
+                onPress={async () => {
+                  setActionLoading(true);
+                  if (refreshUser) await refreshUser();
+                  await loadProviderData();
+                  setActionLoading(false);
+                }}
+              >
+                <Ionicons name="sync" size={15} color="#d97706" />
+                <Text style={[styles.dashboardVerActionBtnText, { color: '#d97706' }]}>Check Status</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        {/* APPLICATION REJECTED BANNER */}
+        {isRejected && (
+          <View style={styles.dashboardVerRejectedBanner}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <Ionicons name="alert-circle" size={24} color="#dc2626" />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.dashboardVerRejectedTitle}>Application Action Required</Text>
+                <Text style={styles.dashboardVerRejectedSub}>
+                  {rejectionReason || user?.rejectionReason || 'Please review your uploaded documents or contact support.'}
+                </Text>
+              </View>
+            </View>
+            <TouchableOpacity
+              style={[styles.dashboardVerActionBtn, { backgroundColor: '#dc2626', marginTop: 10 }]}
+              onPress={() => navigation.navigate('RegistrationCompletionDashboard', { step: 3 })}
+            >
+              <Ionicons name="cloud-upload-outline" size={15} color="#ffffff" />
+              <Text style={styles.dashboardVerActionBtnText}>Re-upload Rejected Documents</Text>
+            </TouchableOpacity>
+          </View>
+        )}
         {/* OVERDUE RESTRICTION WARNING BANNER */}
         {(analytics?.summary?.isRestricted || analytics?.isRestricted) && (
           <View
@@ -699,206 +803,7 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
             </View>
           )}
 
-        {/* ACTIVE BOOKING CARD (PERSISTENT UNTIL PAID OR CANCELLED) */}
-        {activeBooking && (
-          <View style={styles.providerActiveCard}>
-            <View style={styles.providerActiveHeader}>
-              <View style={styles.activePillLive}>
-                <View style={styles.activePillLiveDot} />
-                <Text style={styles.activePillLiveText}>ACTIVE BOOKING</Text>
-              </View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <View
-                  style={[
-                    styles.activeStatusBadge,
-                    activeBooking.status === 'ACCEPTED' && { backgroundColor: '#dcfce7' },
-                    activeBooking.status === 'IN_PROGRESS' && { backgroundColor: '#e0f2fe' },
-                    activeBooking.status === 'PAYMENT_PENDING' && { backgroundColor: '#ffedd5' },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.activeStatusBadgeText,
-                      activeBooking.status === 'ACCEPTED' && { color: '#16a34a' },
-                      activeBooking.status === 'IN_PROGRESS' && { color: '#0284c7' },
-                      activeBooking.status === 'PAYMENT_PENDING' && { color: '#ea580c' },
-                    ]}
-                  >
-                    {activeBooking.status === 'ACCEPTED'
-                      ? 'Ready to Start'
-                      : activeBooking.status === 'IN_PROGRESS'
-                      ? 'Service in Progress'
-                      : 'Payment Pending'}
-                  </Text>
-                </View>
-
-                {/* Direct Details Navigation */}
-                <TouchableOpacity
-                  onPress={() => {
-                    navigation.navigate('ProviderBookingDetails', {
-                      bookingId: activeBooking._id,
-                    });
-                  }}
-                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                  activeOpacity={0.7}
-                  style={styles.activeCardDetailsBtn}
-                >
-                  <Ionicons name="chevron-forward" size={16} color={Colors.primary} />
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            {/* Service & Patient Row */}
-            <Text style={styles.providerActiveServiceTitle}>
-              {activeBooking.serviceId?.name || activeBooking.serviceCategoryId?.name || 'Healthcare Visit'}
-            </Text>
-
-            {/* Live Real-time Tracking Map & Contact Card */}
-            {['ACCEPTED', 'IN_PROGRESS'].includes(activeBooking.status) && (
-              <LiveTrackingMap
-                userRole="PROVIDER"
-                bookingId={activeBooking._id}
-                bookingStatus={activeBooking.status}
-                providerLocation={liveTracking.myLocation}
-                customerLocation={liveTracking.otherLocation}
-                destinationAddress={activeBooking.serviceAddress || activeBooking.address}
-                distanceFormatted={liveTracking.distanceFormatted}
-                distanceMeters={liveTracking.distanceMeters}
-                connectionStatus={liveTracking.connectionStatus}
-                lastUpdatedAt={liveTracking.lastUpdatedAt}
-                isStale={liveTracking.isStale}
-                contactName={
-                  liveTracking.contact?.name ||
-                  activeBooking.customerContact?.name ||
-                  activeBooking.customer?.fullName ||
-                  activeBooking.customerDetails?.name ||
-                  'Patient'
-                }
-                contactPhone={
-                  liveTracking.contact?.phone ||
-                  activeBooking.customerContact?.phone ||
-                  activeBooking.customer?.phone ||
-                  activeBooking.customerDetails?.phone
-                }
-                contactCarePulseId={
-                  liveTracking.contact?.carePulseId ||
-                  activeBooking.customerContact?.carePulseId ||
-                  activeBooking.customerCarePulseId
-                }
-                locationPermissionDenied={liveTracking.permissionDenied}
-                onRequestPermission={liveTracking.requestPermission}
-              />
-            )}
-
-            <View style={styles.providerActivePatientRow}>
-              <Ionicons name="person" size={15} color={Colors.primary} />
-              <Text style={styles.providerActivePatientText}>
-                Patient: {activeBooking.customer?.fullName || activeBooking.customerDetails?.name || 'Patient'}
-                {(activeBooking.customer?.phone || activeBooking.customerDetails?.phone)
-                  ? ` (${activeBooking.customer?.phone || activeBooking.customerDetails?.phone})`
-                  : ''}
-              </Text>
-            </View>
-
-            {/* Complete Structured Address */}
-            <View style={styles.providerActiveAddressBox}>
-              <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-                <Ionicons name="location-sharp" size={18} color={Colors.primary} style={{ marginTop: 2, marginRight: 6 }} />
-                <View style={{ flex: 1 }}>
-                  {(() => {
-                    const addr = activeBooking.serviceAddress || activeBooking.address;
-                    const { houseBuilding, streetArea, landmark, cityStatePin } = getFullAddressLines(addr);
-                    return (
-                      <>
-                        {houseBuilding ? <Text style={styles.addressLineText}>{houseBuilding}</Text> : null}
-                        {streetArea ? <Text style={styles.addressLineText}>{streetArea}</Text> : null}
-                        {landmark ? <Text style={styles.addressSubText}>{landmark}</Text> : null}
-                        <Text style={styles.addressBoldText}>{cityStatePin}</Text>
-                      </>
-                    );
-                  })()}
-                </View>
-              </View>
-
-              {/* View on Google Maps Button with real Lat/Lng */}
-              <TouchableOpacity
-                style={styles.googleMapsBtn}
-                onPress={() => openGoogleMaps(activeBooking.serviceAddress || activeBooking.address)}
-                activeOpacity={0.8}
-              >
-                <Ionicons name="navigate" size={15} color="#ffffff" />
-                <Text style={styles.googleMapsBtnText}>📍 View on Google Maps</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Date, Time & Amount Row */}
-            <View style={styles.providerActiveMetaRow}>
-              <View style={styles.metaCol}>
-                <Ionicons name="calendar-outline" size={14} color={Colors.textMuted} />
-                <Text style={styles.metaColText}>
-                  {activeBooking.bookingDate ? new Date(activeBooking.bookingDate).toDateString() : 'Today'}
-                  {activeBooking.timeSlot?.startTime ? ` • ${activeBooking.timeSlot.startTime}` : ''}
-                </Text>
-              </View>
-              <Text style={styles.providerActiveAmountText}>
-                ₹{activeBooking.pricing?.totalAmount || activeBooking.totalAmount || 450}
-              </Text>
-            </View>
-
-            {/* Contextual Action on Active Card */}
-            {activeBooking.status === 'ACCEPTED' && (
-              <TouchableOpacity
-                style={styles.cardStartDutyBtn}
-                onPress={() => {
-                  setSelectedBookingId(activeBooking._id);
-                  setOtpCode('');
-                  setOtpModalVisible(true);
-                }}
-                activeOpacity={0.85}
-              >
-                <Ionicons name="play-circle" size={18} color="#ffffff" />
-                <Text style={styles.cardStartDutyBtnText}>Start Service (Enter Patient OTP)</Text>
-              </TouchableOpacity>
-            )}
-
-            {activeBooking.status === 'IN_PROGRESS' && (
-              <View style={{ marginTop: 8 }}>
-                <SlideToComplete
-                  onComplete={async () => {
-                    setActionLoading(true);
-                    try {
-                      const res = await api.patch(`/bookings/${activeBooking._id}/complete`);
-                      if (res.data?.success) {
-                        Alert.alert('Service Completed', 'Session completed! Post-service payment is now due from the patient.');
-                        await loadProviderData();
-                      } else {
-                        Alert.alert('Error', res.data?.message || 'Could not complete service');
-                      }
-                    } catch (err: any) {
-                      Alert.alert('Error', err.response?.data?.message || 'Failed to complete service');
-                    } finally {
-                      setActionLoading(false);
-                    }
-                  }}
-                  loading={actionLoading}
-                  label="Slide or Tap to Complete"
-                  completedLabel="Service Completed ✓"
-                />
-              </View>
-            )}
-
-            {activeBooking.status === 'PAYMENT_PENDING' && (
-              <View style={styles.cardPaymentPendingNote}>
-                <Ionicons name="time-outline" size={16} color="#ea580c" />
-                <Text style={styles.cardPaymentPendingText}>
-                  Service session complete. Awaiting patient payment of ₹{activeBooking.pricing?.totalAmount || activeBooking.totalAmount || 450}.
-                </Text>
-              </View>
-            )}
-          </View>
-        )}
-
-        {/* Prominent Ready to Work Card */}
+        {/* 1. PROMINENT READY TO WORK / ONLINE-OFFLINE TOGGLE CARD */}
         <View style={styles.availabilityCard}>
           <View style={styles.availabilityMainRow}>
             <View style={styles.availabilityTextContainer}>
@@ -969,94 +874,392 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
           ) : null}
         </View>
 
-        {/* 3. THREE SUMMARY BOXES — VERY SMALL & COMPACT IN ONE ROW (~70-80px Height) */}
-        <View style={styles.miniSummaryRow}>
-          {/* Box 1: Today's Earnings */}
+        {/* 1. SERVICE-SPECIFIC OPERATIONAL SECTION (Physiotherapy / OT / Elder Care) */}
+        <View style={{ paddingHorizontal: 16, marginTop: 10 }}>
+          <Text style={{ fontSize: 13, fontWeight: '900', color: '#0f172a', marginBottom: 8 }}>
+            {serviceLabels.sectionTitle}
+          </Text>
+          <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+            <TouchableOpacity
+              style={{ flex: 1, backgroundColor: '#eff6ff', borderWidth: 1.5, borderColor: '#bfdbfe', borderRadius: 14, padding: 11 }}
+              activeOpacity={0.8}
+              onPress={() => setActiveKpiSheet('today_bookings')}
+            >
+              <Ionicons name="calendar-outline" size={18} color="#2563eb" />
+              <Text style={{ fontSize: 20, fontWeight: '900', color: '#1d4ed8', marginTop: 5 }}>{todayBookingsCount}</Text>
+              <Text style={{ fontSize: 11, fontWeight: '800', color: '#0f172a', marginTop: 2 }} numberOfLines={2}>
+                {serviceLabels.todayLabel}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={{ flex: 1, backgroundColor: '#fff7ed', borderWidth: 1.5, borderColor: '#fed7aa', borderRadius: 14, padding: 11 }}
+              activeOpacity={0.8}
+              onPress={() => setActiveKpiSheet('pending_bookings')}
+            >
+              <Ionicons name="time-outline" size={18} color="#ea580c" />
+              <Text style={{ fontSize: 20, fontWeight: '900', color: '#c2410c', marginTop: 5 }}>{pendingRequestsCount}</Text>
+              <Text style={{ fontSize: 11, fontWeight: '800', color: '#0f172a', marginTop: 2 }} numberOfLines={2}>
+                {serviceLabels.pendingLabel}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={{ flex: 1, backgroundColor: '#f0f9ff', borderWidth: 1.5, borderColor: '#bae6fd', borderRadius: 14, padding: 11 }}
+              activeOpacity={0.8}
+              onPress={() => navigation.navigate('ProviderBookings')}
+            >
+              <Ionicons name="shield-checkmark-outline" size={18} color="#0284c7" />
+              <Text style={{ fontSize: 20, fontWeight: '900', color: '#0369a1', marginTop: 5 }}>{activeBookingsDisplayList.length}</Text>
+              <Text style={{ fontSize: 11, fontWeight: '800', color: '#0f172a', marginTop: 2 }} numberOfLines={2}>
+                {serviceLabels.activeLabel}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* 2. TOTAL EARNINGS TODAY (PROMINENT GREEN CARD) */}
           <TouchableOpacity
-            style={styles.miniSummaryBox}
-            activeOpacity={0.7}
+            activeOpacity={0.82}
             onPress={() => navigation.navigate('ProviderEarnings')}
-          >
-            <View style={styles.miniSummaryTop}>
-              <Text style={styles.miniSummaryEmoji}>💰</Text>
-              <Text style={styles.miniSummaryTitle} numberOfLines={1}>Today</Text>
-            </View>
-            <Text style={[styles.miniSummaryValue, { color: '#059669' }]} numberOfLines={1}>
-              ₹{todayNet}
-            </Text>
-          </TouchableOpacity>
-
-          {/* Box 2: Pending Requests */}
-          <TouchableOpacity
-            style={styles.miniSummaryBox}
-            activeOpacity={0.7}
-            onPress={() => navigation.navigate('ProviderPendingBookings')}
-          >
-            <View style={styles.miniSummaryTop}>
-              <Text style={styles.miniSummaryEmoji}>⏳</Text>
-              <Text style={styles.miniSummaryTitle} numberOfLines={1}>Pending</Text>
-            </View>
-            <Text style={[styles.miniSummaryValue, { color: '#d97706' }]} numberOfLines={1}>
-              {pendingRequestsCount}
-            </Text>
-          </TouchableOpacity>
-
-          {/* Box 3: Due Platform Fee */}
-          <TouchableOpacity
-            style={styles.miniSummaryBox}
-            activeOpacity={0.7}
-            onPress={() => {
-              if (platformDue > 0) setPayDueModalVisible(true);
-              else navigation.navigate('ProviderEarnings');
+            style={{
+              backgroundColor: '#ecfdf5',
+              borderWidth: 1.5,
+              borderColor: '#86efac',
+              borderRadius: 16,
+              padding: 14,
+              marginBottom: 14,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
             }}
           >
-            <View style={styles.miniSummaryTop}>
-              <Text style={styles.miniSummaryEmoji}>💳</Text>
-              <Text style={styles.miniSummaryTitle} numberOfLines={1}>Due</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+              <View style={{ width: 44, height: 44, borderRadius: 13, backgroundColor: '#16a34a', alignItems: 'center', justifyContent: 'center' }}>
+                <Ionicons name="wallet-outline" size={22} color="#ffffff" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 10, fontWeight: '900', color: '#15803d', letterSpacing: 0.5 }}>TOTAL EARNINGS TODAY</Text>
+                <Text style={{ fontSize: 24, fontWeight: '900', color: '#047857', marginTop: 1 }}>
+                  ₹{Math.round(todayNet).toLocaleString('en-IN')}
+                </Text>
+                <Text style={{ fontSize: 11, fontWeight: '600', color: '#166534', marginTop: 2 }}>
+                  Net after fees • {todayCompletedCount} Completed Today
+                </Text>
+              </View>
             </View>
-            <Text
-              style={[
-                styles.miniSummaryValue,
-                { color: platformDue > 0 ? '#dc2626' : Colors.textMain },
-              ]}
-              numberOfLines={1}
-            >
-              ₹{platformDue}
+            <Ionicons name="chevron-forward" size={20} color="#059669" />
+          </TouchableOpacity>
+        </View>
+
+        {/* 3. CURRENT BOOKINGS (STRICTLY ACCEPTED / IN_PROGRESS / PAYMENT_PENDING — NEVER COMPLETED) */}
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionHeaderTitle}>Current Bookings</Text>
+          <View style={[styles.requestCountBadge, { backgroundColor: '#dbeafe' }]}>
+            <Text style={[styles.requestCountBadgeText, { color: '#1d4ed8' }]}>
+              {activeBookingsDisplayList.length} Active
+            </Text>
+          </View>
+        </View>
+
+        {activeBookingsDisplayList.length === 0 ? (
+          <View style={[styles.emptyRequestsCard, { borderStyle: 'dashed', marginBottom: 14 }]}>
+            <Ionicons name="shield-checkmark-outline" size={30} color="#16a34a" />
+            <Text style={[styles.emptyRequestsTitle, { marginTop: 8 }]}>No current active visits</Text>
+            <Text style={styles.emptyRequestsSubtitle}>
+              Accepted visits and in-progress sessions appear here with Maps navigation, OTP verification, and session controls.
+            </Text>
+          </View>
+        ) : (
+          activeBookingsDisplayList.map((actItem: any, idx: number) => {
+            const isPrimaryTracked = idx === 0 && activeBooking && actItem._id === activeBooking._id;
+            return (
+              <View key={actItem._id} style={styles.providerActiveCard}>
+                <View style={styles.providerActiveHeader}>
+                  <View style={styles.activePillLive}>
+                    <View style={styles.activePillLiveDot} />
+                    <Text style={styles.activePillLiveText}>CURRENT BOOKING</Text>
+                  </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <View
+                      style={[
+                        styles.activeStatusBadge,
+                        actItem.status === 'ACCEPTED' && { backgroundColor: '#dcfce7' },
+                        actItem.status === 'IN_PROGRESS' && { backgroundColor: '#e0f2fe' },
+                        actItem.status === 'PAYMENT_PENDING' && { backgroundColor: '#ffedd5' },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.activeStatusBadgeText,
+                          actItem.status === 'ACCEPTED' && { color: '#16a34a' },
+                          actItem.status === 'IN_PROGRESS' && { color: '#0284c7' },
+                          actItem.status === 'PAYMENT_PENDING' && { color: '#ea580c' },
+                        ]}
+                      >
+                        {actItem.status === 'ACCEPTED'
+                          ? 'Ready to Start'
+                          : actItem.status === 'IN_PROGRESS'
+                          ? 'Service in Progress'
+                          : 'Payment Pending'}
+                      </Text>
+                    </View>
+
+                    <TouchableOpacity
+                      onPress={() => {
+                        navigation.navigate('ProviderBookingDetails', {
+                          bookingId: actItem._id,
+                        });
+                      }}
+                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                      activeOpacity={0.7}
+                      style={styles.activeCardDetailsBtn}
+                    >
+                      <Ionicons name="chevron-forward" size={16} color={Colors.primary} />
+                    </TouchableOpacity>
+                  </View>
+                </View>
+
+                <Text style={styles.providerActiveServiceTitle}>
+                  {actItem.serviceId?.name || actItem.serviceCategoryId?.name || 'Healthcare Visit'}
+                </Text>
+
+                {isPrimaryTracked && ['ACCEPTED', 'IN_PROGRESS'].includes(actItem.status) && (
+                  <LiveTrackingMap
+                    userRole="PROVIDER"
+                    bookingId={actItem._id}
+                    bookingStatus={actItem.status}
+                    providerLocation={liveTracking.myLocation}
+                    customerLocation={liveTracking.otherLocation}
+                    destinationAddress={actItem.serviceAddress || actItem.address}
+                    distanceFormatted={liveTracking.distanceFormatted}
+                    distanceMeters={liveTracking.distanceMeters}
+                    connectionStatus={liveTracking.connectionStatus}
+                    lastUpdatedAt={liveTracking.lastUpdatedAt}
+                    isStale={liveTracking.isStale}
+                    contactName={
+                      liveTracking.contact?.name ||
+                      actItem.customerContact?.name ||
+                      actItem.customer?.fullName ||
+                      actItem.customerDetails?.name ||
+                      'Patient'
+                    }
+                    contactPhone={
+                      liveTracking.contact?.phone ||
+                      actItem.customerContact?.phone ||
+                      actItem.customer?.phone ||
+                      actItem.customerDetails?.phone
+                    }
+                    contactCarePulseId={
+                      liveTracking.contact?.carePulseId ||
+                      actItem.customerContact?.carePulseId ||
+                      actItem.customerCarePulseId
+                    }
+                    locationPermissionDenied={liveTracking.permissionDenied}
+                    onRequestPermission={liveTracking.requestPermission}
+                  />
+                )}
+
+                <View style={styles.providerActivePatientRow}>
+                  <Ionicons name="person" size={15} color={Colors.primary} />
+                  <Text style={styles.providerActivePatientText}>
+                    Patient: {actItem.customer?.fullName || actItem.customerDetails?.name || 'Patient'}
+                    {(actItem.customer?.phone || actItem.customerDetails?.phone)
+                      ? ` (${actItem.customer?.phone || actItem.customerDetails?.phone})`
+                      : ''}
+                  </Text>
+                </View>
+
+                <View style={styles.providerActiveAddressBox}>
+                  <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+                    <Ionicons name="location-sharp" size={18} color={Colors.primary} style={{ marginTop: 2, marginRight: 6 }} />
+                    <View style={{ flex: 1 }}>
+                      {(() => {
+                        const addr = actItem.serviceAddress || actItem.address;
+                        const { houseBuilding, streetArea, landmark, cityStatePin } = getFullAddressLines(addr);
+                        return (
+                          <>
+                            {houseBuilding ? <Text style={styles.addressLineText}>{houseBuilding}</Text> : null}
+                            {streetArea ? <Text style={styles.addressLineText}>{streetArea}</Text> : null}
+                            {landmark ? <Text style={styles.addressSubText}>{landmark}</Text> : null}
+                            <Text style={styles.addressBoldText}>{cityStatePin}</Text>
+                          </>
+                        );
+                      })()}
+                    </View>
+                  </View>
+
+                  <TouchableOpacity
+                    style={styles.googleMapsBtn}
+                    onPress={() => openGoogleMaps(actItem.serviceAddress || actItem.address)}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons name="navigate" size={15} color="#ffffff" />
+                    <Text style={styles.googleMapsBtnText}>📍 View on Google Maps</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.providerActiveMetaRow}>
+                  <View style={styles.metaCol}>
+                    <Ionicons name="calendar-outline" size={14} color={Colors.textMuted} />
+                    <Text style={styles.metaColText}>
+                      {actItem.bookingDate ? new Date(actItem.bookingDate).toDateString() : 'Today'}
+                      {actItem.timeSlot?.startTime ? ` • ${actItem.timeSlot.startTime}` : ''}
+                    </Text>
+                  </View>
+                  <Text style={styles.providerActiveAmountText}>
+                    ₹{actItem.pricing?.totalAmount || actItem.totalAmount || 450}
+                  </Text>
+                </View>
+
+                {actItem.status === 'ACCEPTED' && (
+                  <TouchableOpacity
+                    style={styles.cardStartDutyBtn}
+                    onPress={() => {
+                      setSelectedBookingId(actItem._id);
+                      setOtpCode('');
+                      setOtpModalVisible(true);
+                    }}
+                    activeOpacity={0.85}
+                  >
+                    <Ionicons name="play-circle" size={18} color="#ffffff" />
+                    <Text style={styles.cardStartDutyBtnText}>Start Service (Enter Patient OTP)</Text>
+                  </TouchableOpacity>
+                )}
+
+                {actItem.status === 'IN_PROGRESS' && (
+                  <View style={{ marginTop: 8 }}>
+                    <SlideToComplete
+                      onComplete={async () => {
+                        setActionLoading(true);
+                        try {
+                          const res = await api.patch(`/bookings/${actItem._id}/complete`);
+                          if (res.data?.success) {
+                            Alert.alert('Service Completed', 'Session completed! Post-service payment is now due from the patient.');
+                            await loadProviderData();
+                          } else {
+                            Alert.alert('Error', res.data?.message || 'Could not complete service');
+                          }
+                        } catch (err: any) {
+                          Alert.alert('Error', err.response?.data?.message || 'Failed to complete service');
+                        } finally {
+                          setActionLoading(false);
+                        }
+                      }}
+                      loading={actionLoading}
+                      label="Slide or Tap to Complete"
+                      completedLabel="Service Completed ✓"
+                    />
+                  </View>
+                )}
+
+                {actItem.status === 'PAYMENT_PENDING' && (
+                  <View style={styles.cardPaymentPendingNote}>
+                    <Ionicons name="time-outline" size={16} color="#ea580c" />
+                    <Text style={styles.cardPaymentPendingText}>
+                      Service session complete. Awaiting patient payment of ₹{actItem.pricing?.totalAmount || actItem.totalAmount || 450}.
+                    </Text>
+                  </View>
+                )}
+              </View>
+            );
+          })
+        )}
+
+        {/* 4. PAYMENT DUE CARD (PROMINENT RED/ORANGE — TAPS TO COMPLETE HISTORY) */}
+        <View style={{ paddingHorizontal: 16, marginTop: 6, marginBottom: 14 }}>
+          <TouchableOpacity
+            activeOpacity={0.82}
+            onPress={() => setActiveKpiSheet('due_payment')}
+            style={{
+              backgroundColor: '#fef2f2',
+              borderWidth: 1.5,
+              borderColor: platformDue > 0 ? '#fca5a5' : '#fed7aa',
+              borderRadius: 16,
+              padding: 14,
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: platformDue > 0 ? '#dc2626' : '#ea580c', alignItems: 'center', justifyContent: 'center' }}>
+                  <Ionicons name="card-outline" size={20} color="#ffffff" />
+                </View>
+                <View>
+                  <Text style={{ fontSize: 10, fontWeight: '900', color: '#b91c1c', letterSpacing: 0.4 }}>
+                    PAYMENT DUE (PLATFORM CHARGES)
+                  </Text>
+                  <Text style={{ fontSize: 22, fontWeight: '900', color: platformDue > 0 ? '#dc2626' : '#0f172a' }}>
+                    ₹{Math.round(platformDue).toLocaleString('en-IN')}
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={19} color="#dc2626" />
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#fecaca' }}>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: '#b91c1c' }}>Pending: ₹{Math.round(platformDue)}</Text>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: '#0369a1' }}>Submitted: ₹{Math.round(submittedPlatformFee)}</Text>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803d' }}>Verified: ₹{Math.round(verifiedPlatformFee)}</Text>
+            </View>
+            <Text style={{ fontSize: 11, fontWeight: '700', color: '#c2410c', marginTop: 4 }}>
+              Due Date: {dueDateLabel}
             </Text>
           </TouchableOpacity>
         </View>
 
-        {/* 4. SECTION: NEW BOOKING REQUESTS (ONLY ACTIONABLE REQUESTS) */}
+        {/* 5. INCOMING BOOKING REQUESTS */}
         <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionHeaderTitle}>New Booking Requests</Text>
+          <Text style={styles.sectionHeaderTitle}>Incoming Booking Requests</Text>
           {newRequests.length > 0 && (
             <View style={styles.requestCountBadge}>
-              <Text style={styles.requestCountBadgeText}>{newRequests.length} New</Text>
+              <Text style={styles.requestCountBadgeText}>{newRequests.length} Pending</Text>
             </View>
           )}
         </View>
 
+        {/* Partner Policies Reminder Bar */}
+        <TouchableOpacity
+          onPress={() => navigation.navigate('ProviderPolicies')}
+          activeOpacity={0.8}
+          style={{
+            backgroundColor: '#f8fafc',
+            borderWidth: 1,
+            borderColor: '#cbd5e1',
+            borderRadius: 10,
+            padding: 10,
+            marginBottom: 10,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          <View style={{ flex: 1, marginRight: 8 }}>
+            <Text style={{ fontSize: 11, fontWeight: '800', color: '#0369a1' }}>Partner Policy Reminder</Text>
+            <Text style={{ fontSize: 11, color: '#475569', marginTop: 1 }}>
+              Accept only bookings you can fulfill on time, verify Start OTP at patient address, and follow Vitlojas safety rules.
+            </Text>
+          </View>
+          <Text style={{ fontSize: 11, fontWeight: '800', color: '#0284c7' }}>View →</Text>
+        </TouchableOpacity>
+
         {loading ? (
-          <ActivityIndicator color={Colors.primary} style={{ marginTop: 24 }} />
+          <ActivityIndicator color={Colors.primary} style={{ marginTop: 16, marginBottom: 16 }} />
         ) : newRequests.length === 0 ? (
-          /* Clean Empty State */
           <View style={styles.emptyRequestsCard}>
             <View style={styles.emptyIconCircle}>
               <Ionicons
                 name={isAvailable ? 'radio-outline' : 'moon-outline'}
-                size={32}
-                color={isAvailable ? Colors.primary : Colors.textLight}
+                size={30}
+                color={isAvailable ? '#ea580c' : Colors.textLight}
               />
             </View>
-            <Text style={styles.emptyRequestsTitle}>No new booking requests</Text>
+            <Text style={styles.emptyRequestsTitle}>No pending incoming requests</Text>
             <Text style={styles.emptyRequestsSubtitle}>
               {isAvailable
-                ? "You're online. You will be alerted instantly when a new patient request arrives."
+                ? "You're online. New nearby patient requests will appear here instantly."
                 : "Ready to Work is OFF. Turn ON above to start receiving new patient visits."}
             </Text>
           </View>
         ) : (
-          /* List of Actionable New Request Cards */
           <View style={styles.requestsListContainer}>
             {newRequests.map((item) => {
               const patientName =
@@ -1064,11 +1267,8 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
                 item.customerDetails?.name ||
                 item.customerName ||
                 'Patient';
-              const patientPhone =
-                (typeof item.customerId === 'object' && item.customerId?.phone) ||
-                item.customerDetails?.phone ||
-                item.customerPhone ||
-                '';
+              const patientGender =
+                item.customerDetails?.gender || (item as any).patientGender || null;
               const serviceTitle =
                 (typeof item.serviceId === 'object' && item.serviceId?.name) ||
                 (typeof item.serviceCategoryId === 'object' && item.serviceCategoryId?.name) ||
@@ -1083,7 +1283,10 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
               const distanceDisplay = (item as any).distanceKm
                 ? `📍 ${(item as any).distanceKm} km • ${fullAddress}`
                 : `📍 ${fullAddress}`;
-              const grossAmount = item.pricing?.totalAmount ?? item.totalAmount ?? 450;
+              const estEarning =
+                (item.pricing as any)?.providerAmount ||
+                (item.pricing as any)?.providerEarning ||
+                Math.round((item.pricing?.totalAmount ?? item.totalAmount ?? 450) * 0.9);
               const dateDisplay = `${item.bookingDate ? new Date(item.bookingDate).toDateString() : 'Today'} • ${item.timeSlot?.startTime || 'Day'}`;
 
               const isAcceptingThis = acceptingId === item._id;
@@ -1091,22 +1294,20 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
 
               return (
                 <View key={item._id} style={styles.requestCard}>
-                  {/* Card Header */}
                   <View style={styles.requestCardHeader}>
                     <View style={{ flex: 1, paddingRight: 8 }}>
                       <Text style={styles.requestServiceTitle} numberOfLines={1}>
                         {serviceTitle}
                       </Text>
                       <Text style={styles.requestPatientText} numberOfLines={1}>
-                        Patient: {patientName} {patientPhone ? `(${patientPhone})` : ''}
+                        Patient: {patientName}{patientGender ? ` (${patientGender})` : ''}
                       </Text>
                     </View>
                     <View style={styles.requestAmountPill}>
-                      <Text style={styles.requestAmountText}>₹{grossAmount}</Text>
+                      <Text style={styles.requestAmountText}>₹{estEarning}</Text>
                     </View>
                   </View>
 
-                  {/* Location & Time info */}
                   <View style={styles.requestInfoRow}>
                     <Ionicons name="location-sharp" size={14} color={Colors.primary} />
                     <Text style={styles.requestInfoText} numberOfLines={1}>
@@ -1115,13 +1316,12 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
                   </View>
 
                   <View style={styles.requestInfoRow}>
-                    <Ionicons name="calendar-sharp" size={14} color={Colors.textMuted} />
+                    <Ionicons name="calendar-sharp" size={14} color="#ea580c" />
                     <Text style={styles.requestInfoText} numberOfLines={1}>
                       {dateDisplay}
                     </Text>
                   </View>
 
-                  {/* Accept / Reject Buttons */}
                   <View style={styles.requestActionRow}>
                     <TouchableOpacity
                       style={styles.cardRejectBtn}
@@ -1158,6 +1358,53 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
                 </View>
               );
             })}
+          </View>
+        )}
+
+        {/* 5. RECENT COMPLETED BOOKINGS */}
+        {completedBookings.length > 0 && (
+          <View style={{ marginTop: 18 }}>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionHeaderTitle}>Recent Completed Bookings</Text>
+              <TouchableOpacity onPress={() => navigation.navigate('ProviderBookings')}>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: Colors.primary }}>View All →</Text>
+              </TouchableOpacity>
+            </View>
+            {completedBookings.slice(0, 5).map((b: any) => (
+              <TouchableOpacity
+                key={b._id}
+                style={{
+                  backgroundColor: '#ffffff',
+                  borderRadius: 12,
+                  padding: 12,
+                  marginBottom: 8,
+                  borderWidth: 1,
+                  borderColor: '#e2e8f0',
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                }}
+                activeOpacity={0.75}
+                onPress={() => navigation.navigate('ProviderBookingDetails', { bookingId: b._id })}
+              >
+                <View style={{ flex: 1, paddingRight: 8 }}>
+                  <Text style={{ fontSize: 14, fontWeight: '800', color: '#0f172a' }} numberOfLines={1}>
+                    {b.serviceId?.name || 'Healthcare Visit'}
+                  </Text>
+                  <Text style={{ fontSize: 12, color: '#64748b', marginTop: 2 }} numberOfLines={1}>
+                    Patient: {b.customerDetails?.name || 'Patient'} • #{b.bookingNumber}
+                  </Text>
+                </View>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={{ fontSize: 14, fontWeight: '900', color: '#15803d' }}>
+                    ₹{b.pricing?.providerEarning || b.pricing?.totalAmount || 0}
+                  </Text>
+                  <Text style={{ fontSize: 10, fontWeight: '700', color: '#16a34a', marginTop: 2 }}>
+                    {b.status}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            ))}
           </View>
         )}
 
@@ -1426,6 +1673,25 @@ export const ProviderDashboardScreen: React.FC<{ navigation: any }> = ({ navigat
           </View>
         </View>
       </Modal>
+
+      {/* 8. KPI DETAIL SHEET MODAL (Today's Bookings, Today's Earnings, Pending Bookings, Due Payment) */}
+      <ProviderKpiSheetModal
+        visibleType={activeKpiSheet}
+        onClose={() => setActiveKpiSheet(null)}
+        todayBookingsList={todayBookingsList}
+        todayEarningsTotal={todayNet}
+        todayPlatformCommission={todayPlatformCommission}
+        pendingRequests={newRequests}
+        cashPayables={cashPayables}
+        totalDueAmount={platformDue}
+        acceptingId={acceptingId}
+        rejectingId={rejectingId}
+        onAcceptRequest={(item) => handleAcceptRequest(item, false)}
+        onRejectRequest={(item) => handleRejectRequest(item, false)}
+        onOpenPayDue={() => setPayDueModalVisible(true)}
+        onOpenEarnings={() => navigation.navigate('ProviderEarnings')}
+        onOpenBookings={() => navigation.navigate('ProviderBookings')}
+      />
     </View>
   );
 };
@@ -2352,5 +2618,78 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
     color: Colors.primary,
+  },
+  headerAvailabilityPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    marginRight: 6,
+  },
+  headerAvailabilityDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  headerAvailabilityText: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+  },
+  dashboardVerPendingBanner: {
+    backgroundColor: '#fffbeb',
+    borderWidth: 1,
+    borderColor: '#fde68a',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 14,
+  },
+  dashboardVerPendingTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#92400e',
+  },
+  dashboardVerPendingSub: {
+    fontSize: 12,
+    color: '#b45309',
+    marginTop: 2,
+    lineHeight: 16,
+  },
+  dashboardVerActionBtn: {
+    backgroundColor: '#d97706',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 8,
+  },
+  dashboardVerActionBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#ffffff',
+  },
+  dashboardVerRejectedBanner: {
+    backgroundColor: '#fef2f2',
+    borderWidth: 1,
+    borderColor: '#fca5a5',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 14,
+  },
+  dashboardVerRejectedTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#991b1b',
+  },
+  dashboardVerRejectedSub: {
+    fontSize: 12,
+    color: '#b91c1c',
+    marginTop: 2,
+    lineHeight: 16,
   },
 });

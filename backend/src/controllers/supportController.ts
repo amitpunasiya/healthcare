@@ -7,6 +7,8 @@ import User from '../models/User';
 import Notification from '../models/Notification';
 import Service from '../models/Service';
 import ServiceCategory from '../models/ServiceCategory';
+import ProviderProfile from '../models/ProviderProfile';
+import SupportChatSession from '../models/SupportChatSession';
 import { env } from '../config/env';
 
 // Force model registration in Mongoose
@@ -141,7 +143,8 @@ export const createComplaintOrTicket = async (req: AuthRequest, res: Response, n
       const isCustomer = booking.customerId?.toString() === userId.toString();
       const isProvider =
         booking.providerId?.toString() === userId.toString() ||
-        booking.assignedProviderId?.toString() === userId.toString();
+        booking.assignedProviderId?.toString() === userId.toString() ||
+        booking.labId?.toString() === userId.toString();
 
       if (!isCustomer && !isProvider && userRole !== 'ADMIN') {
         return res.status(403).json({
@@ -287,21 +290,167 @@ export const getComplaintById = async (req: AuthRequest, res: Response, next: Ne
   }
 };
 
-// 6. Vitlojas AI Assistant / Context-Aware Chatbot Engine
+// 6. Vitlojas AI Assistant / Context-Aware Role-Isolated Chatbot Engine with Persistent History
+const getRoleWelcomeMessage = (role: string) => {
+  if (role === 'PROVIDER') {
+    return 'Namaste Partner! 🙏 I am Vitlojas Provider Support Assistant. I can help you with registration progress, document verification, bookings, ONLINE/OFFLINE availability, earnings, settlements, bank details, and partner safety.';
+  }
+  return 'Namaste! 🙏 I am Vitlojas AI Support Assistant. I can help you with home healthcare bookings, blood tests & lab reports, payments & refunds, Start OTP, account settings, and complaints.';
+};
+
+export const getMyChatSessions = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.id;
+    const sessions = await SupportChatSession.find({ userId })
+      .sort({ lastMessageAt: -1 })
+      .limit(30)
+      .lean();
+
+    const formatted = sessions.map((s) => {
+      const lastMsg = s.messages && s.messages.length > 0 ? s.messages[s.messages.length - 1] : null;
+      return {
+        _id: s._id,
+        title: s.title || 'Vitlojas Support Chat',
+        userRole: s.userRole,
+        messageCount: s.messages?.length || 0,
+        lastMessagePreview: lastMsg?.text?.slice(0, 90) || '',
+        lastMessageAt: s.lastMessageAt || s.updatedAt,
+        createdAt: s.createdAt,
+      };
+    });
+
+    return res.json({ success: true, sessions: formatted });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getChatSessionById = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.id;
+    const { sessionId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(sessionId)) {
+      return res.status(400).json({ success: false, message: 'Invalid chat session ID.' });
+    }
+
+    const session = await SupportChatSession.findById(sessionId).lean();
+    if (!session) {
+      return res.status(404).json({ success: false, message: 'Chat session not found.' });
+    }
+    if (session.userId.toString() !== userId.toString()) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. You can only view your own support chat history.',
+      });
+    }
+
+    return res.json({ success: true, session });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const createChatSession = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.id;
+    const userRole = req.user!.role;
+    const welcomeText = getRoleWelcomeMessage(userRole);
+
+    const session = await SupportChatSession.create({
+      userId,
+      userRole,
+      title: req.body?.title?.trim() || (userRole === 'PROVIDER' ? 'Provider Support Chat' : 'Customer Support Chat'),
+      messages: [
+        {
+          sender: 'BOT',
+          text: welcomeText,
+          createdAt: new Date(),
+        },
+      ],
+      lastMessageAt: new Date(),
+    });
+
+    return res.status(201).json({ success: true, session });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const chatWithBot = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.id;
     const userRole = req.user!.role;
-    const { message, conversationHistory = [] } = req.body;
+    const { message, sessionId } = req.body;
 
     if (!message || typeof message !== 'string' || !message.trim()) {
       return res.status(400).json({ success: false, message: 'Message is required.' });
     }
 
-    const cleanMsg = message.trim().toLowerCase();
+    const rawMsg = message.trim();
+    const cleanMsg = rawMsg.toLowerCase();
 
-    // 1. Fetch Safe Authenticated User Context (Active Booking)
+    // Resolve or create strictly user-owned persistent chat session
+    let sessionDoc: any = null;
+    if (sessionId && mongoose.Types.ObjectId.isValid(sessionId)) {
+      const existing = await SupportChatSession.findById(sessionId);
+      if (existing && existing.userId.toString() === userId.toString()) {
+        sessionDoc = existing;
+      } else if (existing && existing.userId.toString() !== userId.toString()) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied. Cannot post to another user\'s support conversation.',
+        });
+      }
+    }
+
+    if (!sessionDoc) {
+      sessionDoc = await SupportChatSession.create({
+        userId,
+        userRole,
+        title: rawMsg.slice(0, 48) + (rawMsg.length > 48 ? '...' : ''),
+        messages: [
+          {
+            sender: 'BOT',
+            text: getRoleWelcomeMessage(userRole),
+            createdAt: new Date(),
+          },
+        ],
+        lastMessageAt: new Date(),
+      });
+    } else if (
+      sessionDoc.title === 'New Support Chat' ||
+      sessionDoc.title === 'Provider Support Chat' ||
+      sessionDoc.title === 'Customer Support Chat'
+    ) {
+      sessionDoc.title = rawMsg.slice(0, 48) + (rawMsg.length > 48 ? '...' : '');
+    }
+
+    const persistAndRespond = async (
+      reply: string,
+      actions: Array<{ type: string; label: string; payload?: any }>,
+      context: any
+    ) => {
+      const now = new Date();
+      sessionDoc.messages.push({ sender: 'USER', text: rawMsg, createdAt: now });
+      sessionDoc.messages.push({ sender: 'BOT', text: reply, actions, createdAt: new Date() });
+      sessionDoc.lastMessageAt = new Date();
+      await sessionDoc.save();
+
+      return res.json({
+        success: true,
+        reply,
+        actions,
+        action: actions[0] || null,
+        role: userRole,
+        sessionId: sessionDoc._id,
+        sessionTitle: sessionDoc.title,
+        context,
+      });
+    };
+
+    // 1. Fetch Safe Authenticated User Context (Active Booking & Provider Profile Summary)
     let activeBookingContext: any = null;
+    let providerContext: any = null;
     try {
       if (userRole === 'CUSTOMER') {
         const found = await Booking.findOne({
@@ -328,14 +477,25 @@ export const chatWithBot = async (req: AuthRequest, res: Response, next: NextFun
           };
         }
       } else if (userRole === 'PROVIDER') {
-        const found = await Booking.findOne({
-          $or: [{ providerId: userId }, { assignedProviderId: userId }],
-          status: { $in: ['ACCEPTED', 'IN_PROGRESS', 'PAYMENT_PENDING'] },
-        })
-          .populate('customerId', 'fullName phone')
-          .populate('serviceId', 'name')
-          .sort({ createdAt: -1 })
-          .lean();
+        const [found, pProfile, pUser] = await Promise.all([
+          Booking.findOne({
+            $or: [{ providerId: userId }, { assignedProviderId: userId }],
+            status: { $in: ['ACCEPTED', 'IN_PROGRESS', 'PAYMENT_PENDING'] },
+          })
+            .populate('customerId', 'fullName phone')
+            .populate('serviceId', 'name')
+            .sort({ createdAt: -1 })
+            .lean(),
+          ProviderProfile.findOne({ userId }).lean(),
+          User.findById(userId).select('verificationStatus').lean(),
+        ]);
+
+        providerContext = {
+          verificationStatus: pUser?.verificationStatus || 'PENDING_VERIFICATION',
+          registrationProgress: pProfile?.registrationProgress ?? 0,
+          isAvailable: Boolean(pProfile?.isAvailable),
+          hasBankDetails: Boolean(pProfile?.bankDetails?.accountNumber),
+        };
 
         if (found) {
           activeBookingContext = {
@@ -355,11 +515,11 @@ export const chatWithBot = async (req: AuthRequest, res: Response, next: NextFun
       // safe fallback
     }
 
-    // 2. Intelligent Intent & Knowledge Matching
+    // 2. Intelligent Role-Aware Intent & Knowledge Matching
     let botReply = '';
     let actions: Array<{ type: string; label: string; payload?: any }> = [];
 
-    // Check Safety / Emergency first
+    // Check Safety / Emergency first (Both Roles)
     if (
       cleanMsg.includes('danger') ||
       cleanMsg.includes('emergency') ||
@@ -375,10 +535,97 @@ export const chatWithBot = async (req: AuthRequest, res: Response, next: NextFun
         { type: 'CALL_SUPPORT', label: '📞 Call Vitlojas Support', payload: { number: env.SUPPORT_PHONE_NUMBER } },
         { type: 'REPORT_SAFETY', label: '📝 File Urgent Safety Complaint', payload: { category: 'SAFETY_CONCERN' } },
       ];
-      return res.json({ success: true, reply: botReply, actions, context: activeBookingContext });
+      return await persistAndRespond(botReply, actions, activeBookingContext);
     }
 
-    // Check Provider Complaints / Issues
+    // =========================================================================
+    // PROVIDER-SPECIFIC INTENTS (Registration, Verification, Earnings, Settlements, Availability, Bank)
+    // =========================================================================
+    if (userRole === 'PROVIDER') {
+      if (
+        cleanMsg.includes('registration') ||
+        cleanMsg.includes('verification') ||
+        cleanMsg.includes('verify') ||
+        cleanMsg.includes('document') ||
+        cleanMsg.includes('aadhaar') ||
+        cleanMsg.includes('degree') ||
+        cleanMsg.includes('approve')
+      ) {
+        const pct = providerContext?.registrationProgress ?? 0;
+        const ver = providerContext?.verificationStatus || 'PENDING_VERIFICATION';
+        botReply = `Your Provider Registration & Verification Status:\n• Verification Status: ${ver}\n• Registration Completion: ${pct}%\n\nYou can complete pending sections or re-upload any rejected documents directly from your Registration Progress dashboard. Admin reviews submissions promptly.`;
+        actions = [
+          { type: 'OPEN_REGISTRATION', label: '📋 Open Registration Dashboard', payload: {} },
+          { type: 'OPEN_PROFILE', label: '📄 View Uploaded Documents', payload: {} },
+        ];
+        return await persistAndRespond(botReply, actions, activeBookingContext);
+      }
+
+      if (
+        cleanMsg.includes('earning') ||
+        cleanMsg.includes('payout') ||
+        cleanMsg.includes('settlement') ||
+        cleanMsg.includes('commission') ||
+        cleanMsg.includes('platform fee') ||
+        cleanMsg.includes('due') ||
+        cleanMsg.includes('bank') ||
+        cleanMsg.includes('payment')
+      ) {
+        botReply =
+          'Vitlojas Provider Earnings & Settlements:\n• View Today\'s Earnings, Total Earnings, and outstanding Platform Fees under Profile → Payments & Earnings.\n• For cash visits, remit the fixed Vitlojas platform fee within 24 hours to keep receiving new booking requests.\n• Online payouts are settled directly to your verified Bank Details (masked for security in your profile).';
+        actions = [
+          { type: 'OPEN_EARNINGS', label: '💰 Open Payments & Earnings', payload: {} },
+          { type: 'OPEN_PROFILE', label: '🏦 Check Bank Details', payload: {} },
+          { type: 'CALL_SUPPORT', label: '📞 Partner Finance Support', payload: { number: env.SUPPORT_PHONE_NUMBER } },
+        ];
+        return await persistAndRespond(botReply, actions, activeBookingContext);
+      }
+
+      if (
+        cleanMsg.includes('online') ||
+        cleanMsg.includes('offline') ||
+        cleanMsg.includes('available') ||
+        cleanMsg.includes('availability') ||
+        cleanMsg.includes('not receiving') ||
+        cleanMsg.includes('no requests')
+      ) {
+        const statusStr = providerContext?.isAvailable ? 'ONLINE (Ready to Work)' : 'OFFLINE';
+        botReply = `Your current duty status is: ${statusStr}.\n• Switch the ONLINE/OFFLINE toggle on your Provider Dashboard to ON to receive nearby patient requests within 5 km.\n• Note: Your account must also be VERIFIED by Admin and free of overdue cash settlements to accept bookings.`;
+        actions = [{ type: 'OPEN_DASHBOARD', label: '🟢 Open Provider Dashboard', payload: {} }];
+        return await persistAndRespond(botReply, actions, activeBookingContext);
+      }
+
+      if (cleanMsg.includes('account') || cleanMsg.includes('profile') || cleanMsg.includes('password') || cleanMsg.includes('phone')) {
+        botReply =
+          'You can update your bio, session charges, doorstep service address, profile photo, and review your masked Aadhaar/PAN & bank details under Profile → My Profile & Professional Details.';
+        actions = [{ type: 'OPEN_PROFILE', label: '👤 Open Provider Profile', payload: {} }];
+        return await persistAndRespond(botReply, actions, activeBookingContext);
+      }
+    }
+
+    // =========================================================================
+    // CUSTOMER-SPECIFIC INTENTS (Lab Reports, Account/Profile, Refer & Earn)
+    // =========================================================================
+    if (userRole === 'CUSTOMER') {
+      if (cleanMsg.includes('report') || cleanMsg.includes('blood test') || cleanMsg.includes('pdf') || cleanMsg.includes('diagnostic')) {
+        botReply =
+          'Your digital pathology & blood test reports are uploaded securely by the diagnostic centre once sample processing completes. You can view and download PDF reports anytime under My Lab Reports.';
+        actions = [
+          { type: 'OPEN_REPORTS', label: '🧪 Open My Lab Reports', payload: {} },
+          { type: 'CALL_SUPPORT', label: '📞 Lab Support Desk', payload: { number: env.SUPPORT_PHONE_NUMBER } },
+        ];
+        return await persistAndRespond(botReply, actions, activeBookingContext);
+      }
+
+      if (cleanMsg.includes('account') || cleanMsg.includes('profile') || cleanMsg.includes('address') || cleanMsg.includes('emergency contact')) {
+        botReply =
+          'You can update your name, profile photo, gender, date of birth, Indore doorstep addresses, and emergency contact details anytime under Profile → My Profile.';
+        actions = [{ type: 'OPEN_PROFILE', label: '👤 Open My Profile', payload: {} }];
+        return await persistAndRespond(botReply, actions, activeBookingContext);
+      }
+    }
+
+    // Check Provider/Customer Complaints / Issues
     if (
       cleanMsg.includes('provider nahi aaya') ||
       cleanMsg.includes("didn't come") ||
@@ -394,29 +641,29 @@ export const chatWithBot = async (req: AuthRequest, res: Response, next: NextFun
       cleanMsg.includes('complaint')
     ) {
       if (activeBookingContext) {
-        botReply = `I understand your concern regarding your appointment (${activeBookingContext.bookingNumber} - ${activeBookingContext.serviceName}).\n\nI can help you officially report this provider right now so our operations supervisor investigates immediately.`;
+        botReply = `I understand your concern regarding your appointment (${activeBookingContext.bookingNumber} - ${activeBookingContext.serviceName}).\n\nI can help you officially file a complaint right now so our operations supervisor investigates immediately.`;
         actions = [
           {
             type: 'REPORT_PROVIDER',
-            label: '🚨 Report This Provider',
+            label: userRole === 'PROVIDER' ? '🚨 File Patient Dispute' : '🚨 Report This Provider',
             payload: {
               bookingId: activeBookingContext.id,
               bookingNumber: activeBookingContext.bookingNumber,
               providerName: activeBookingContext.providerName,
-              category: cleanMsg.includes('late') ? 'Provider was late' : 'Provider did not arrive',
+              category: cleanMsg.includes('late') ? 'Provider was late' : 'Service issue',
             },
           },
           { type: 'CALL_SUPPORT', label: '📞 Call Vitlojas Support', payload: { number: env.SUPPORT_PHONE_NUMBER } },
         ];
       } else {
         botReply =
-          'I apologize for the inconvenience. You can file an official complaint against any past or current provider, and our operations team will review it within 2 hours.';
+          'I apologize for the inconvenience. You can file an official complaint or dispute, and our operations team will review it within 2 hours.';
         actions = [
-          { type: 'REPORT_PROVIDER', label: '🚨 Select & Report Provider', payload: {} },
+          { type: 'REPORT_PROVIDER', label: '🚨 File Official Complaint', payload: {} },
           { type: 'CALL_SUPPORT', label: '📞 Call Support Desk', payload: { number: env.SUPPORT_PHONE_NUMBER } },
         ];
       }
-      return res.json({ success: true, reply: botReply, actions, context: activeBookingContext });
+      return await persistAndRespond(botReply, actions, activeBookingContext);
     }
 
     // Active Booking Query (Contextual)
@@ -427,7 +674,8 @@ export const chatWithBot = async (req: AuthRequest, res: Response, next: NextFun
       cleanMsg.includes('where is my provider') ||
       cleanMsg.includes('provider kab aayega') ||
       cleanMsg.includes('current booking') ||
-      cleanMsg.includes('appointment')
+      cleanMsg.includes('appointment') ||
+      cleanMsg.includes('booking')
     ) {
       if (activeBookingContext) {
         if (userRole === 'CUSTOMER') {
@@ -451,18 +699,23 @@ export const chatWithBot = async (req: AuthRequest, res: Response, next: NextFun
             ];
           }
         } else {
-          // Provider context
           botReply = `You have an active patient visit for ${activeBookingContext.patientName}.\n• Status: ${activeBookingContext.status}\n• Time: ${activeBookingContext.timeSlot}\n• Amount: ₹${activeBookingContext.totalAmount}`;
           actions = [{ type: 'VIEW_BOOKING', label: 'Open Active Duty Card', payload: { bookingId: activeBookingContext.id } }];
         }
       } else {
-        botReply = 'You do not have any active appointments in progress at this moment. You can browse our services or book a new home visit anytime!';
-        actions = [{ type: 'BOOK_SERVICE', label: '📅 Book a Healthcare Visit', payload: {} }];
+        botReply =
+          userRole === 'PROVIDER'
+            ? 'You do not have any active patient visit in progress right now. Turn your ONLINE toggle ON on your Provider Dashboard to receive nearby requests.'
+            : 'You do not have any active appointments in progress at this moment. You can browse our services or book a new home visit anytime!';
+        actions =
+          userRole === 'PROVIDER'
+            ? [{ type: 'OPEN_DASHBOARD', label: '🟢 Open Provider Dashboard', payload: {} }]
+            : [{ type: 'BOOK_SERVICE', label: '📅 Book a Healthcare Visit', payload: {} }];
       }
-      return res.json({ success: true, reply: botReply, actions, context: activeBookingContext });
+      return await persistAndRespond(botReply, actions, activeBookingContext);
     }
 
-    // Payment Rules & Help
+    // Payment Rules & Help (Customer)
     if (
       cleanMsg.includes('payment') ||
       cleanMsg.includes('pay') ||
@@ -485,29 +738,29 @@ export const chatWithBot = async (req: AuthRequest, res: Response, next: NextFun
           { type: 'CREATE_TICKET', label: '📝 Payment Dispute Ticket', payload: { category: 'PAYMENT_ISSUE' } },
         ];
       }
-      return res.json({ success: true, reply: botReply, actions, context: activeBookingContext });
+      return await persistAndRespond(botReply, actions, activeBookingContext);
     }
 
     // OTP Policy & Help
     if (cleanMsg.includes('otp') || cleanMsg.includes('start code') || cleanMsg.includes('verification code')) {
       botReply =
-        'Vitlojas uses a Single 4-Digit Start OTP:\n1. When the verified specialist reaches your doorstep, you share your 4-digit OTP shown in your app.\n2. The specialist enters it to begin treatment.\n3. Upon completion, the specialist simply uses "Slide to Complete". There is NO second completion OTP.';
+        'Vitlojas uses a Single 4-Digit Start OTP:\n1. When the verified specialist reaches the doorstep, the patient shares their 4-digit OTP shown in their app.\n2. The specialist enters it to begin treatment.\n3. Upon completion, the specialist simply uses "Slide to Complete". There is NO second completion OTP.';
       if (activeBookingContext && activeBookingContext.status === 'ACCEPTED' && activeBookingContext.serviceOtp) {
         botReply += `\n\nYour active appointment start OTP is: **${activeBookingContext.serviceOtp}**`;
       }
       actions = [{ type: 'VIEW_BOOKING', label: 'View Active Appointment', payload: {} }];
-      return res.json({ success: true, reply: botReply, actions, context: activeBookingContext });
+      return await persistAndRespond(botReply, actions, activeBookingContext);
     }
 
     // Cancellation Policy & Help
-    if (cleanMsg.includes('cancel') || cleanMsg.includes('cancellation') || cleanMsg.includes('cancel booking')) {
+    if (cleanMsg.includes('cancel') || cleanMsg.includes('cancellation')) {
       botReply =
         'Cancellation Policy:\n• You can cancel your visit anytime BEFORE a specialist accepts without any fee.\n• If cancelled after specialist acceptance or while en route, a minimal nominal cancellation fee may apply.\n• To cancel, open your active booking card and tap "Cancel Visit".';
       actions = [
         { type: 'VIEW_BOOKING', label: 'Open Booking to Cancel', payload: {} },
         { type: 'CALL_SUPPORT', label: '📞 Help with Cancellation', payload: { number: env.SUPPORT_PHONE_NUMBER } },
       ];
-      return res.json({ success: true, reply: botReply, actions, context: activeBookingContext });
+      return await persistAndRespond(botReply, actions, activeBookingContext);
     }
 
     // Services & Home Visit Info
@@ -523,7 +776,7 @@ export const chatWithBot = async (req: AuthRequest, res: Response, next: NextFun
       botReply =
         'Vitlojas delivers verified specialized healthcare directly to your home:\n• Home Physiotherapy (Pain relief, post-surgery rehabilitation, stroke recovery)\n• Occupational Therapy (Sensory, motor function & daily living training)\n• Elder Care (Senior care assistance, geriatric nursing, vital checks)\n• Lab Tests (Doorstep sample collection with certified lab reports)';
       actions = [{ type: 'BOOK_SERVICE', label: '📅 Book Home Visit', payload: {} }];
-      return res.json({ success: true, reply: botReply, actions, context: activeBookingContext });
+      return await persistAndRespond(botReply, actions, activeBookingContext);
     }
 
     // Human Support Escalation
@@ -541,23 +794,20 @@ export const chatWithBot = async (req: AuthRequest, res: Response, next: NextFun
         { type: 'CALL_SUPPORT', label: '📞 Call Support Team', payload: { number: env.SUPPORT_PHONE_NUMBER } },
         { type: 'CREATE_TICKET', label: '📝 Create Support Ticket', payload: {} },
       ];
-      return res.json({ success: true, reply: botReply, actions, context: activeBookingContext });
+      return await persistAndRespond(botReply, actions, activeBookingContext);
     }
 
-    // Default Fallback
+    // Role-Aware Default Fallback
     botReply =
-      'I am Vitlojas Assistant. I can help with booking home visits, active appointment status, payments, OTP verification, and provider complaints.\n\nWould you like to speak directly with our support team?';
+      userRole === 'PROVIDER'
+        ? 'I am Vitlojas Provider Assistant. Ask me about registration progress, document verification, bookings, ONLINE/OFFLINE availability, earnings, settlements, or bank details.\n\nWould you like to speak directly with our partner support desk?'
+        : 'I am Vitlojas Assistant. I can help with booking home visits, active appointment status, lab reports, payments, OTP verification, and complaints.\n\nWould you like to speak directly with our support team?';
     actions = [
       { type: 'CALL_SUPPORT', label: '📞 Call Support Now', payload: { number: env.SUPPORT_PHONE_NUMBER } },
       { type: 'CREATE_TICKET', label: '📝 Submit Support Request', payload: {} },
     ];
 
-    return res.json({
-      success: true,
-      reply: botReply,
-      actions,
-      context: activeBookingContext,
-    });
+    return await persistAndRespond(botReply, actions, activeBookingContext);
   } catch (error) {
     next(error);
   }

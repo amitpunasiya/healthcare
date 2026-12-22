@@ -5,6 +5,9 @@ export const getAdminApiBaseUrl = () => {
   if (envMeta && envMeta.VITE_API_BASE_URL) {
     return envMeta.VITE_API_BASE_URL;
   }
+  if (envMeta && envMeta.PROD) {
+    return '/api/v1';
+  }
   if (typeof window !== 'undefined' && window.location && window.location.hostname) {
     return `http://${window.location.hostname}:5000/api/v1`;
   }

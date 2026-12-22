@@ -4,6 +4,7 @@ import ProviderProfile from '../models/ProviderProfile';
 import ClinicProfile from '../models/ClinicProfile';
 import LabProfile from '../models/LabProfile';
 import { UserRole, VerificationStatus } from '../constants/enums';
+import { calculateRegistrationBreakdown } from './providerController';
 
 export const getPendingVerifications = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -15,6 +16,7 @@ export const getPendingVerifications = async (req: Request, res: Response, next:
     const result = await Promise.all(
       pendingUsers.map(async (u) => {
         let profile = null;
+        let registrationBreakdown = null;
         if (u.role === UserRole.PROVIDER) {
           profile = await ProviderProfile.findOne({ userId: u._id })
             .populate('category')
@@ -24,6 +26,10 @@ export const getPendingVerifications = async (req: Request, res: Response, next:
             .populate('studentIdDocId')
             .populate('aadhaarDocId')
             .populate('panDocId');
+
+          if (profile) {
+            registrationBreakdown = await calculateRegistrationBreakdown(profile, u);
+          }
         } else if (u.role === UserRole.CLINIC) {
           profile = await ClinicProfile.findOne({ userId: u._id });
         } else if (u.role === UserRole.LAB) {
@@ -33,6 +39,7 @@ export const getPendingVerifications = async (req: Request, res: Response, next:
         return {
           user: u,
           profile,
+          registrationBreakdown,
         };
       })
     );
@@ -73,6 +80,13 @@ export const updateVerificationStatus = async (req: Request, res: Response, next
     }
 
     await user.save();
+
+    if (user.role === UserRole.LAB) {
+      await LabProfile.findOneAndUpdate(
+        { userId: user._id },
+        { isVerifiedByAdmin: status === VerificationStatus.VERIFIED }
+      );
+    }
 
     console.log(`[Admin Verification] User ${user.email} (${user.role}) status updated to ${status}`);
 

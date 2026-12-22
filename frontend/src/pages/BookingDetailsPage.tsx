@@ -6,6 +6,7 @@ import { Booking } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
 import { RazorpayCheckoutModal } from '../components/payment/RazorpayCheckoutModal';
 import { LiveTrackingWebCard } from '../components/LiveTrackingWebCard';
+import { AssignedProfessionalCard } from '../components/AssignedProfessionalCard';
 import { Calendar, Clock, MapPin, Repeat, ArrowLeft, XCircle, ShieldCheck, UserCheck, Activity, Star, User } from 'lucide-react';
 import { getProviderPhotoUrl } from '../utils/photoUtils';
 
@@ -17,6 +18,11 @@ export const BookingDetailsPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [cancelling, setCancelling] = useState(false);
   const [showCheckoutModal, setShowCheckoutModal] = useState(false);
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelPreviewLoading, setCancelPreviewLoading] = useState(false);
+  const [cancelPreview, setCancelPreview] = useState<any>(null);
+  const [selectedCancelReason, setSelectedCancelReason] = useState('Change of plans / no longer needed');
+  const [customCancelNote, setCustomCancelNote] = useState('');
   const navigate = useNavigate();
 
   const fetchDetails = async () => {
@@ -43,14 +49,39 @@ export const BookingDetailsPage: React.FC = () => {
     if (bookingId) fetchDetails();
   }, [user, bookingId]);
 
-  const handleCancelBooking = async () => {
-    if (!window.confirm('Are you sure you want to cancel this booking/plan?')) return;
+  const openCancelModal = async () => {
+    setShowCancelModal(true);
+    setCancelPreviewLoading(true);
+    try {
+      const res = await api.get(`/policies/booking/${bookingId}/cancellation-preview`);
+      if (res.data?.success) {
+        setCancelPreview(res.data);
+        if (Array.isArray(res.data.cancellationReasons) && res.data.cancellationReasons.length > 0) {
+          setSelectedCancelReason(res.data.cancellationReasons[0]);
+        }
+      }
+    } catch (err) {
+      setCancelPreview(null);
+    } finally {
+      setCancelPreviewLoading(false);
+    }
+  };
+
+  const handleConfirmCancelBooking = async () => {
+    const finalReason =
+      selectedCancelReason === 'Other reason' && customCancelNote.trim()
+        ? customCancelNote.trim()
+        : customCancelNote.trim()
+        ? `${selectedCancelReason} — ${customCancelNote.trim()}`
+        : selectedCancelReason;
+
     setCancelling(true);
     try {
       const res = await api.patch(`/bookings/${bookingId}/cancel`, {
-        cancellationReason: 'Cancelled by user from booking details page',
+        cancellationReason: finalReason || 'Cancelled by user from booking details page',
       });
       if (res.data.success) {
+        setShowCancelModal(false);
         fetchDetails();
       }
     } catch (err: any) {
@@ -217,73 +248,28 @@ export const BookingDetailsPage: React.FC = () => {
                   <strong>Prep:</strong> {booking.serviceId.prepInstructions}
                 </div>
               )}
+
+              {/* Multi-Test Diagnostic Items Breakdown */}
+              {(booking as any).items && (booking as any).items.length > 0 && (
+                <div style={{ marginTop: '0.5rem', paddingTop: '0.5rem', borderTop: '1px solid #f1f5f9' }}>
+                  <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
+                    Ordered Diagnostic Tests ({(booking as any).items.length}):
+                  </span>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '4px' }}>
+                    {(booking as any).items.map((it: any, idx: number) => (
+                      <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', padding: '2px 0' }}>
+                        <span>• {it.name}</span>
+                        <strong>₹{it.price}</strong>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
-          {booking.providerId && (
-            <div className="card" style={{ marginBottom: '1.5rem', border: '1.5px solid #bbf7d0', backgroundColor: '#f0fdf4' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', borderBottom: '1px solid #dcfce7', paddingBottom: '0.5rem' }}>
-                <h3 style={{ fontSize: '1.15rem', fontWeight: 800, color: '#166534', margin: 0 }}>
-                  Assigned Healthcare Specialist
-                </h3>
-                <span style={{ fontSize: '0.72rem', backgroundColor: '#dcfce7', color: '#15803d', padding: '0.2rem 0.55rem', borderRadius: '6px', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                  <ShieldCheck size={12} /> VERIFIED ✓
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                <div
-                  style={{
-                    width: '60px',
-                    height: '60px',
-                    borderRadius: '50%',
-                    backgroundColor: '#ffffff',
-                    border: '2px solid #16a34a',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    overflow: 'hidden',
-                    flexShrink: 0,
-                    boxShadow: '0 4px 10px rgba(22, 163, 74, 0.15)',
-                  }}
-                >
-                  {getProviderPhotoUrl((booking.providerId as any)?.photo || (booking as any).providerProfile?.photo) ? (
-                    <img
-                      src={getProviderPhotoUrl((booking.providerId as any)?.photo || (booking as any).providerProfile?.photo)!}
-                      alt={(booking.providerId as any)?.fullName || 'Specialist'}
-                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                      onError={(e) => {
-                        (e.target as HTMLElement).style.display = 'none';
-                      }}
-                    />
-                  ) : (
-                    <span style={{ fontWeight: 800, color: '#16a34a', fontSize: '1.3rem' }}>
-                      {(booking.providerId as any)?.fullName ? (booking.providerId as any).fullName.charAt(0) : <User size={28} />}
-                    </span>
-                  )}
-                </div>
-
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <h4 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-main)' }}>
-                    {(booking.providerId as any)?.fullName || 'Specialist'}
-                  </h4>
-                  <p style={{ margin: '0.15rem 0', fontSize: '0.825rem', color: '#475569' }}>
-                    {(booking.providerId as any)?.qualification || (booking as any).providerProfile?.qualification || 'Certified Specialist'}
-                    {((booking.providerId as any)?.experienceYears || (booking as any).providerProfile?.experienceYears)
-                      ? ` • ${(booking.providerId as any)?.experienceYears || (booking as any).providerProfile?.experienceYears}+ Yrs Exp`
-                      : ''}
-                  </p>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.78rem', color: '#854d0e', fontWeight: 700 }}>
-                    <Star size={12} fill="#eab308" color="#eab308" />
-                    <span>{((booking.providerId as any)?.rating || (booking as any).providerProfile?.rating || 4.9).toFixed(1)}</span>
-                    <span style={{ color: '#a16207', fontWeight: 600 }}>
-                      ({(booking.providerId as any)?.reviewCount || (booking as any).providerProfile?.reviewCount || 0} reviews)
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
+          {/* WHO IS COMING — Verified Assigned Healthcare Professional (Individual Provider, Team Member, or Lab Phlebotomist) */}
+          <AssignedProfessionalCard booking={booking} />
 
           <div className="card" style={{ marginBottom: '1.5rem' }}>
             <h3 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '1rem', borderBottom: '1px solid var(--border)', paddingBottom: '0.5rem' }}>
@@ -382,15 +368,74 @@ export const BookingDetailsPage: React.FC = () => {
               ))}
             </div>
 
-            {['REQUESTED', 'SEARCHING', 'PENDING', 'ACCEPTED'].includes(booking.status) && (
-              <button
-                onClick={handleCancelBooking}
-                disabled={cancelling}
-                className="btn btn-danger btn-sm"
-                style={{ width: '100%', marginTop: '1.5rem', justifyContent: 'center' }}
+            {/* Booking Policy Snapshot Info */}
+            <div
+              data-testid="booking-details-policy-box"
+              style={{
+                marginTop: '1.25rem',
+                padding: '0.85rem 1rem',
+                backgroundColor: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                borderRadius: '10px',
+                fontSize: '0.78rem',
+                color: '#334155',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.35rem', flexWrap: 'wrap' }}>
+                <strong style={{ color: '#0369a1' }}>Applicable Cancellation &amp; Refund Policy</strong>
+                <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#0369a1', backgroundColor: '#e0f2fe', padding: '0.1rem 0.45rem', borderRadius: '999px' }}>
+                  v{(booking as any).policySnapshot?.cancellationPolicyVersion || '1.0'}
+                </span>
+              </div>
+              <p style={{ margin: '0 0 0.45rem', color: '#475569', lineHeight: 1.45 }}>
+                {(booking as any).policySnapshot?.summary ||
+                  'Free cancellation (₹0) before provider acceptance. Clear charges apply after acceptance until provider arrival.'}
+              </p>
+              <Link
+                to={user?.role === 'PROVIDER' ? '/provider/policies' : '/customer/policies'}
+                style={{ color: '#0284c7', fontWeight: 700, textDecoration: 'underline', fontSize: '0.76rem' }}
               >
-                <XCircle size={16} /> {cancelling ? 'Cancelling...' : 'Cancel Booking'}
-              </button>
+                View Full Vitlojas Policies →
+              </Link>
+            </div>
+
+            {['REQUESTED', 'SEARCHING', 'PENDING', 'ACCEPTED'].includes(booking.status) && (
+              (booking as any).providerArrivedAt && user?.role === 'CUSTOMER' ? (
+                <div
+                  data-testid="booking-arrived-cancel-disabled"
+                  style={{
+                    marginTop: '1rem',
+                    padding: '0.9rem 1rem',
+                    backgroundColor: '#fffbeb',
+                    border: '1px solid #fcd34d',
+                    borderRadius: '10px',
+                    fontSize: '0.82rem',
+                    color: '#92400e',
+                  }}
+                >
+                  <strong>Provider Arrived at Location:</strong> Normal cancellation is disabled once your provider has arrived. If the provider did not actually arrive or you face any issue, you can still raise a complaint and request a refund.
+                  <div style={{ marginTop: '0.6rem' }}>
+                    <Link
+                      to="/complaints"
+                      className="btn btn-outline btn-sm"
+                      style={{ borderColor: '#d97706', color: '#b45309', fontSize: '0.78rem', width: '100%', justifyContent: 'center' }}
+                    >
+                      Report Non-Arrival / Raise Complaint
+                    </Link>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="open-cancel-booking-modal-btn"
+                  onClick={openCancelModal}
+                  disabled={cancelling}
+                  className="btn btn-danger btn-sm"
+                  style={{ width: '100%', marginTop: '1rem', justifyContent: 'center' }}
+                >
+                  <XCircle size={16} /> {cancelling ? 'Cancelling...' : 'Cancel Booking'}
+                </button>
+              )
             )}
 
             {booking.status === 'CANCELLED' && (
@@ -466,6 +511,187 @@ export const BookingDetailsPage: React.FC = () => {
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {showCancelModal && booking && (
+        <div
+          className="modal-overlay"
+          data-testid="cancel-confirmation-modal"
+          onClick={() => !cancelling && setShowCancelModal(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem',
+            zIndex: 1000,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              backgroundColor: '#ffffff',
+              borderRadius: '18px',
+              maxWidth: '520px',
+              width: '100%',
+              padding: '1.5rem',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              boxShadow: '0 20px 50px rgba(15, 23, 42, 0.25)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+              <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 900, color: '#0f172a' }}>
+                Cancellation Confirmation
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowCancelModal(false)}
+                style={{ background: 'none', border: 'none', fontSize: '1.2rem', cursor: 'pointer', color: '#64748b' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {cancelPreviewLoading ? (
+              <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b', fontSize: '0.88rem' }}>
+                Checking cancellation charges &amp; refund eligibility...
+              </div>
+            ) : (
+              <>
+                {/* Charge & Refund Breakdown Box */}
+                <div
+                  style={{
+                    backgroundColor: cancelPreview?.canCancelNormally === false ? '#fffbeb' : '#f8fafc',
+                    border: `1px solid ${cancelPreview?.canCancelNormally === false ? '#fcd34d' : '#e2e8f0'}`,
+                    borderRadius: '12px',
+                    padding: '1rem',
+                    marginBottom: '1rem',
+                    fontSize: '0.84rem',
+                  }}
+                >
+                  {cancelPreview?.canCancelNormally === false ? (
+                    <div style={{ color: '#92400e', lineHeight: 1.5 }}>
+                      <strong>Normal Cancellation Unavailable:</strong>{' '}
+                      {cancelPreview.blockReason}
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span style={{ color: '#475569' }}>Applicable Cancellation Charge:</span>
+                        <strong style={{ color: (cancelPreview?.cancellationCharge || 0) === 0 ? '#15803d' : '#dc2626' }}>
+                          ₹{cancelPreview?.cancellationCharge ?? 0}
+                          {cancelPreview?.beforeProviderAcceptance ? ' (Free before acceptance)' : ''}
+                        </strong>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span style={{ color: '#475569' }}>Refund Eligibility:</span>
+                        <strong style={{ color: '#0f172a' }}>
+                          {cancelPreview?.isPaidOnline
+                            ? cancelPreview?.refundEligible
+                              ? `Eligible — ₹${cancelPreview.refundAmount} (${cancelPreview.refundPercentage}%)`
+                              : 'Not Eligible'
+                            : 'No advance paid (₹0 due)'}
+                        </strong>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
+                        <span style={{ color: '#475569' }}>Expected Refund Time:</span>
+                        <strong style={{ color: '#0369a1', textAlign: 'right' }}>
+                          {cancelPreview?.expectedRefundProcessingTime || '3–5 business days'}
+                        </strong>
+                      </div>
+                      <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: '#475569', borderTop: '1px dashed #cbd5e1', paddingTop: '0.45rem' }}>
+                        {cancelPreview?.policyNotes || 'Cancellation follows the Vitlojas Cancellation & Refund Policy active at booking time.'}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {cancelPreview?.canCancelNormally !== false ? (
+                  <>
+                    <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.4rem' }}>
+                      Select Cancellation Reason *
+                    </label>
+                    <select
+                      value={selectedCancelReason}
+                      onChange={(e) => setSelectedCancelReason(e.target.value)}
+                      className="form-input"
+                      style={{ marginBottom: '0.75rem', width: '100%' }}
+                    >
+                      {(
+                        cancelPreview?.cancellationReasons || [
+                          'Change of plans / no longer needed',
+                          'Booked by mistake or wrong time slot',
+                          'Need to reschedule to another date/time',
+                          'Provider delayed / taking too long',
+                          'Other reason',
+                        ]
+                      ).map((r: string) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </select>
+
+                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#475569', marginBottom: '0.35rem' }}>
+                      Additional Details (Optional)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={customCancelNote}
+                      onChange={(e) => setCustomCancelNote(e.target.value)}
+                      placeholder="Optional note for Vitlojas support..."
+                      className="form-input"
+                      style={{ width: '100%', marginBottom: '1rem' }}
+                    />
+
+                    <div style={{ display: 'flex', gap: '0.65rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        onClick={() => setShowCancelModal(false)}
+                        className="btn btn-outline btn-sm"
+                        disabled={cancelling}
+                      >
+                        Keep Booking
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="confirm-cancel-booking-btn"
+                        onClick={handleConfirmCancelBooking}
+                        disabled={cancelling}
+                        className="btn btn-danger btn-sm"
+                      >
+                        {cancelling ? 'Cancelling...' : 'Confirm Cancellation'}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <div style={{ display: 'flex', gap: '0.65rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() => setShowCancelModal(false)}
+                      className="btn btn-outline btn-sm"
+                    >
+                      Close
+                    </button>
+                    <Link to="/complaints" className="btn btn-primary btn-sm">
+                      Report Non-Arrival / Raise Complaint
+                    </Link>
+                  </div>
+                )}
+
+                <div style={{ marginTop: '0.9rem', paddingTop: '0.75rem', borderTop: '1px solid #f1f5f9', fontSize: '0.76rem', color: '#64748b', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+                  <span>Provider did not arrive?</span>
+                  <Link to="/complaints" style={{ color: '#0284c7', fontWeight: 700, textDecoration: 'underline' }}>
+                    Raise Complaint &amp; Refund Request →
+                  </Link>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       )}
 

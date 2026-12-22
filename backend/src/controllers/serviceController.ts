@@ -129,6 +129,22 @@ export const seedDefaultServices = async () => {
       }
     }
 
+    // Strictly deactivate legacy Child Care categories & services
+    const childCats = await ServiceCategory.find({
+      $or: [{ slug: 'child-care' }, { name: /^child/i }],
+    });
+    if (childCats.length > 0) {
+      const childCatIds = childCats.map((c) => c._id);
+      await Service.updateMany(
+        { categoryId: { $in: childCatIds } },
+        { $set: { isActive: false } }
+      );
+      for (const cc of childCats) {
+        cc.isActive = false;
+        await cc.save();
+      }
+    }
+
     // 1. Physiotherapy Services (ALL set to ₹450 with 25% discount from ₹600)
     const physioServices = [
       {
@@ -186,6 +202,22 @@ export const seedDefaultServices = async () => {
         originalPrice: 600,
         discountPercent: 25,
         durationMinutes: 50,
+      },
+      {
+        name: 'Orthopedic Physiotherapy Session',
+        description: 'Specialized therapy for bone, muscle, ligament and joint recovery.',
+        basePrice: 450,
+        originalPrice: 600,
+        discountPercent: 25,
+        durationMinutes: 60,
+      },
+      {
+        name: 'Neuro Rehabilitation Session',
+        description: 'Rehabilitation therapy for neurological conditions and stroke recovery.',
+        basePrice: 450,
+        originalPrice: 600,
+        discountPercent: 25,
+        durationMinutes: 60,
       },
     ];
 
@@ -278,6 +310,14 @@ export const seedDefaultServices = async () => {
         discountPercent: 27,
         durationMinutes: 60,
       },
+      {
+        name: 'Adult Functional Therapy',
+        description: 'Comprehensive occupational therapy for adult independence and function.',
+        basePrice: 550,
+        originalPrice: 750,
+        discountPercent: 27,
+        durationMinutes: 60,
+      },
     ];
 
     for (const srv of otServices) {
@@ -337,6 +377,14 @@ export const seedDefaultServices = async () => {
         discountPercent: 20,
         durationMinutes: 60,
       },
+      {
+        name: 'Geriatric Nursing & Daily Assistance',
+        description: 'Compassionate assistance with daily living, monitoring and senior care.',
+        basePrice: 600,
+        originalPrice: 750,
+        discountPercent: 20,
+        durationMinutes: 120,
+      },
     ];
 
     for (const srv of elderServices) {
@@ -375,62 +423,19 @@ export const seedDefaultServices = async () => {
       }
     }
 
-    // 4. Lab Test Services
+    // 4. Lab Test Services: Clean replacement with exact 146 Blood Tests from RATE_LIST
     const targetLabCategoryId = canonicalLabId || catMap['lab-tests'] || catMap['lab-test'];
+    const validTestNames = new Set(rawLabTestsCatalog.map((t) => t.name));
 
-    const coreLabBundles = [
-      {
-        name: 'Full Body Health Checkup Panel',
-        description: 'Complete blood count, lipid profile, liver function, kidney function, and blood sugar test.',
-        basePrice: 1199,
-        originalPrice: 1499,
-        discountPercent: 20,
-        testCategory: 'Comprehensive Panel',
-        durationMinutes: 30,
-      },
-      {
-        name: 'Thyroid & Diabetes Profile',
-        description: 'TSH, T3, T4, HbA1c, Fasting Blood Sugar test.',
-        basePrice: 639,
-        originalPrice: 799,
-        discountPercent: 20,
-        testCategory: 'Profiles',
-        durationMinutes: 30,
-      },
-      {
-        name: 'Complete Blood Count (CBC)',
-        description: 'Essential 24-parameter blood test profile',
-        basePrice: 280,
-        originalPrice: 350,
-        discountPercent: 20,
-        testCategory: 'Haematology',
-        durationMinutes: 15,
-      },
-    ];
+    // Remove obsolete blood tests not in the 146 catalog
+    await Service.deleteMany({
+      categoryId: targetLabCategoryId,
+      name: { $nin: Array.from(validTestNames) },
+    });
 
-    for (const bundle of coreLabBundles) {
-      await Service.findOneAndUpdate(
-        { categoryId: targetLabCategoryId, name: bundle.name },
-        {
-          categoryId: targetLabCategoryId,
-          name: bundle.name,
-          description: bundle.description,
-          basePrice: bundle.basePrice,
-          originalPrice: bundle.originalPrice,
-          discountPercent: bundle.discountPercent,
-          testCategory: bundle.testCategory,
-          durationMinutes: bundle.durationMinutes,
-          serviceModesSupported: [ServiceMode.HOME_VISIT],
-          engagementTypesSupported: [EngagementType.ONE_TIME],
-          isActive: true,
-        },
-        { upsert: true, new: true }
-      );
-    }
-
-    // Comprehensive catalog of 307 Lab Tests with 20% Discount
+    // Bulk upsert all 146 Blood Tests with exact 20% Discount
     const labTestOps = rawLabTestsCatalog.map((t) => {
-      const discountedPrice = Math.round(t.originalPrice * 0.8);
+      const discountedPrice = Math.round(t.originalPrice * 0.8 * 100) / 100;
       return {
         updateOne: {
           filter: { categoryId: targetLabCategoryId, name: t.name },
@@ -438,16 +443,20 @@ export const seedDefaultServices = async () => {
             $set: {
               categoryId: targetLabCategoryId,
               name: t.name,
-              description: `Diagnostic pathology lab test (${t.category}). MRP ₹${t.originalPrice} with 20% discount applied.`,
+              description: `Diagnostic pathology blood test (${t.name}). MRP ₹${t.originalPrice} with 20% discount applied.`,
               basePrice: discountedPrice,
               originalPrice: t.originalPrice,
               discountPercent: 20,
-              testCategory: t.category,
+              testCategory: 'Blood Test',
               durationMinutes: 15,
-              serviceModesSupported: [ServiceMode.HOME_VISIT],
+              serviceModesSupported: [ServiceMode.HOME_VISIT, ServiceMode.LAB_VISIT],
               engagementTypesSupported: [EngagementType.ONE_TIME],
               sampleCollectionInfo: 'Hygienic home sample collection or visit accredited laboratory center.',
               isActive: true,
+            },
+            $setOnInsert: {
+              visitChargeType: 'FREE' as const,
+              visitChargeAmount: 0,
             },
           },
           upsert: true,
@@ -456,7 +465,7 @@ export const seedDefaultServices = async () => {
     });
 
     if (labTestOps.length > 0) {
-      await Service.bulkWrite(labTestOps);
+      await Service.bulkWrite(labTestOps as any);
     }
 
     // Associate all lab tests with verified labs
@@ -480,10 +489,6 @@ export const seedDefaultServices = async () => {
         $or: [
           { categoryId: { $exists: false } },
           { categoryId: null },
-          { name: 'Orthopedic Physiotherapy Session' },
-          { name: 'Neuro Rehabilitation Session' },
-          { name: 'Adult Functional Therapy' },
-          { name: 'Geriatric Nursing & Daily Assistance' },
           { name: 'Comprehensive Lipid Profile' },
           { name: 'HbA1c Diabetes Profile Test' },
         ],
@@ -736,6 +741,9 @@ export const updateService = async (req: Request, res: Response, next: NextFunct
       providerPayout,
       planPricing,
       reason,
+      visitChargeType,
+      visitChargeAmount,
+      serviceModesSupported,
     } = req.body;
 
     const service = await Service.findById(id);
@@ -748,6 +756,8 @@ export const updateService = async (req: Request, res: Response, next: NextFunct
       basePrice: service.basePrice,
       originalPrice: service.originalPrice,
       discountPercent: service.discountPercent,
+      visitChargeType: service.visitChargeType,
+      visitChargeAmount: service.visitChargeAmount,
       commissionType: service.commissionType,
       commissionValue: service.commissionValue,
       platformCommission: service.platformCommission,
@@ -761,6 +771,20 @@ export const updateService = async (req: Request, res: Response, next: NextFunct
     if (testCategory !== undefined) service.testCategory = testCategory;
     if (durationMinutes !== undefined) service.durationMinutes = Number(durationMinutes);
     if (isActive !== undefined) service.isActive = Boolean(isActive);
+
+    // Individual Visit Charges Handling
+    if (visitChargeType !== undefined) {
+      service.visitChargeType = visitChargeType === 'PAID' ? 'PAID' : 'FREE';
+      if (service.visitChargeType === 'FREE') {
+        service.visitChargeAmount = 0;
+      }
+    }
+    if (visitChargeAmount !== undefined) {
+      service.visitChargeAmount = Math.max(0, Number(visitChargeAmount) || 0);
+      if (service.visitChargeAmount > 0) {
+        service.visitChargeType = 'PAID';
+      }
+    }
 
     const newBase = basePrice !== undefined ? Number(basePrice) : service.basePrice;
     let newOrig = originalPrice !== undefined ? Number(originalPrice) : service.originalPrice;
@@ -818,8 +842,12 @@ export const updateService = async (req: Request, res: Response, next: NextFunct
     service.pricingVersion = (service.pricingVersion || 1) + 1;
     service.pricingEffectiveDate = new Date();
 
-    // Preserve home visit mode
-    service.serviceModesSupported = [ServiceMode.HOME_VISIT];
+    // Preserve or update service modes supported
+    if (Array.isArray(serviceModesSupported) && serviceModesSupported.length > 0) {
+      service.serviceModesSupported = serviceModesSupported as any;
+    } else if (!service.serviceModesSupported || service.serviceModesSupported.length === 0) {
+      service.serviceModesSupported = [ServiceMode.HOME_VISIT];
+    }
 
     await service.save();
 
@@ -837,6 +865,8 @@ export const updateService = async (req: Request, res: Response, next: NextFunct
         basePrice: service.basePrice,
         originalPrice: service.originalPrice,
         discountPercent: service.discountPercent,
+        visitChargeType: service.visitChargeType,
+        visitChargeAmount: service.visitChargeAmount,
         finalCustomerPrice: financials.finalCustomerPrice,
         commissionType: service.commissionType,
         commissionValue: service.commissionValue,
@@ -850,6 +880,89 @@ export const updateService = async (req: Request, res: Response, next: NextFunct
     });
 
     return res.json({ success: true, message: 'Service and pricing updated successfully', service, financials });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Admin: Bulk update Visit Charges for multiple blood tests / services
+export const bulkUpdateVisitCharges = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { serviceIds, visitChargeType, visitChargeAmount, updates, reason } = req.body;
+
+    if (Array.isArray(updates) && updates.length > 0) {
+      const ops = updates.map((u: any) => {
+        const type: 'FREE' | 'PAID' = u.visitChargeType === 'PAID' ? 'PAID' : 'FREE';
+        const amt = type === 'PAID' ? Math.max(0, Number(u.visitChargeAmount) || 0) : 0;
+        return {
+          updateOne: {
+            filter: { _id: u.serviceId },
+            update: {
+              $set: {
+                visitChargeType: type,
+                visitChargeAmount: amt,
+              },
+            },
+          },
+        };
+      });
+      await Service.bulkWrite(ops as any);
+
+      const adminUser = (req as any).user;
+      await PricingAuditLog.create({
+        adminId: adminUser?._id,
+        adminName: adminUser?.name || 'Administrator',
+        adminEmail: adminUser?.email,
+        targetType: 'SERVICE',
+        targetId: adminUser?._id,
+        targetName: `Bulk Update (${updates.length} services)`,
+        oldValues: {},
+        newValues: { updatesCount: updates.length },
+        reason: reason || `Batch updated visit charges for ${updates.length} services`,
+      });
+
+      return res.json({
+        success: true,
+        message: `Successfully updated visit charges for ${updates.length} services.`,
+        updatedCount: updates.length,
+      });
+    }
+
+    if (!Array.isArray(serviceIds) || serviceIds.length === 0) {
+      return res.status(400).json({ success: false, message: 'Please provide serviceIds array or updates array.' });
+    }
+
+    const type = visitChargeType === 'PAID' ? 'PAID' : 'FREE';
+    const amt = type === 'PAID' ? Math.max(0, Number(visitChargeAmount) || 0) : 0;
+
+    const result = await Service.updateMany(
+      { _id: { $in: serviceIds } },
+      {
+        $set: {
+          visitChargeType: type,
+          visitChargeAmount: amt,
+        },
+      }
+    );
+
+    const adminUser = (req as any).user;
+    await PricingAuditLog.create({
+      adminId: adminUser?._id,
+      adminName: adminUser?.name || 'Administrator',
+      adminEmail: adminUser?.email,
+      targetType: 'SERVICE',
+      targetId: adminUser?._id,
+      targetName: `Bulk Update (${result.modifiedCount} services)`,
+      oldValues: {},
+      newValues: { serviceIdsCount: serviceIds.length, modifiedCount: result.modifiedCount, visitChargeType: type, visitChargeAmount: amt },
+      reason: reason || `Bulk set visit charges to ${type} (₹${amt}) for ${result.modifiedCount} services`,
+    });
+
+    return res.json({
+      success: true,
+      message: `Successfully set visit charges to ${type}${type === 'PAID' ? ` (₹${amt})` : ''} for ${result.modifiedCount} services.`,
+      modifiedCount: result.modifiedCount,
+    });
   } catch (error) {
     next(error);
   }

@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { UserRole, ServiceCategory } from '../types';
 
 export const LoginPage: React.FC = () => {
+  const [selectedAccountType, setSelectedAccountType] = useState<'ALL' | 'CUSTOMER' | 'PROVIDER' | 'LAB' | 'LAB_EMPLOYEE'>('ALL');
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
@@ -17,7 +18,7 @@ export const LoginPage: React.FC = () => {
   const [selectedAccountId, setSelectedAccountId] = useState<string>('');
   const [accountSelectionToken, setAccountSelectionToken] = useState<string>('');
 
-  const { sendLoginOtp, verifyLoginOtp } = useAuth();
+  const { user, token, loading: authLoading, sendLoginOtp, verifyLoginOtp } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirectPath = searchParams.get('redirect') || '/';
@@ -31,18 +32,42 @@ export const LoginPage: React.FC = () => {
   }, [countdown]);
 
   const navigateAfterAuth = (role?: string) => {
-    if (role === 'CUSTOMER' || !role) {
+    const normalizedRole = String(role || '').toUpperCase().trim();
+    if (normalizedRole === 'PROVIDER') {
+      const target = redirectPath.startsWith('/provider') ? redirectPath : '/provider/dashboard';
+      navigate(target, { replace: true });
+    } else if (normalizedRole === 'CLINIC') {
+      navigate('/clinic/dashboard', { replace: true });
+    } else if (normalizedRole === 'LAB') {
+      navigate('/lab/dashboard', { replace: true });
+    } else if (normalizedRole === 'LAB_EMPLOYEE') {
+      navigate('/employee/portal', { replace: true });
+    } else if (normalizedRole === 'ADMIN') {
+      window.location.href = 'http://localhost:5174';
+    } else {
       const hasPendingBooking = sessionStorage.getItem('pending_booking_state');
       if (hasPendingBooking || redirectPath.includes('/book')) {
-        navigate('/book');
+        navigate('/book', { replace: true });
       } else {
-        navigate(redirectPath === '/' ? '/customer/dashboard' : redirectPath);
+        const safeCustomerTarget =
+          redirectPath &&
+          !redirectPath.startsWith('/provider') &&
+          !redirectPath.startsWith('/lab') &&
+          !redirectPath.startsWith('/clinic') &&
+          !redirectPath.startsWith('/employee')
+            ? redirectPath
+            : '/';
+        navigate(safeCustomerTarget, { replace: true });
       }
-    } else if (role === 'PROVIDER') navigate('/provider/dashboard');
-    else if (role === 'CLINIC') navigate('/clinic/dashboard');
-    else if (role === 'LAB') navigate('/lab/dashboard');
-    else if (role === 'ADMIN') window.location.href = 'http://localhost:5174';
+    }
   };
+
+  // Redirect already authenticated users away from /auth/login directly to their role homepage
+  useEffect(() => {
+    if (!authLoading && token && user?.role) {
+      navigateAfterAuth(user.role);
+    }
+  }, [authLoading, token, user?.role]);
 
   const handlePhoneChange = (val: string) => {
     setErrorMsg('');
@@ -77,7 +102,8 @@ export const LoginPage: React.FC = () => {
     setAccountSelectionToken('');
 
     try {
-      const res = await sendLoginOtp(cleanNumber);
+      const roleParam = selectedAccountType !== 'ALL' ? selectedAccountType : undefined;
+      const res = await sendLoginOtp(cleanNumber, roleParam);
       if (res.success) {
         setOtpSent(true);
         setCountdown(60);
@@ -124,11 +150,13 @@ export const LoginPage: React.FC = () => {
     setErrorMsg('');
 
     try {
+      const roleParam = selectedAccountType !== 'ALL' ? selectedAccountType : undefined;
       const res = await verifyLoginOtp(
         cleanNumber,
         otp ? otp.trim() : undefined,
         selectedAccountId || undefined,
-        accountSelectionToken || undefined
+        accountSelectionToken || undefined,
+        roleParam
       );
       if (res.requiresAccountSelection && Array.isArray(res.accounts)) {
         setAccounts(res.accounts);
@@ -171,8 +199,48 @@ export const LoginPage: React.FC = () => {
             Vitlojas Secure Login
           </h2>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem' }}>
-            Login using your registered mobile number via Phone OTP
+            Select your account type and sign in via Phone OTP
           </p>
+        </div>
+
+        {/* Account Type Selector (Patient, Healthcare Provider, Lab Owner, Lab Employee) */}
+        <div
+          data-testid="login-account-type-selector"
+          style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.45rem', marginBottom: '1.15rem' }}
+        >
+          {(
+            [
+              { id: 'CUSTOMER', label: 'Patient' },
+              { id: 'PROVIDER', label: 'Healthcare Provider' },
+              { id: 'LAB', label: 'Lab Owner' },
+              { id: 'LAB_EMPLOYEE', label: 'Lab Employee' },
+            ] as const
+          ).map((opt) => {
+            const active = selectedAccountType === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                data-testid={`login-role-${opt.id.toLowerCase()}`}
+                onClick={() => {
+                  setSelectedAccountType(active ? 'ALL' : opt.id);
+                  setErrorMsg('');
+                }}
+                style={{
+                  padding: '0.55rem 0.6rem',
+                  borderRadius: '10px',
+                  border: active ? '1.5px solid #0284c7' : '1px solid #e2e8f0',
+                  backgroundColor: active ? '#e0f2fe' : '#f8fafc',
+                  color: active ? '#0369a1' : '#334155',
+                  fontSize: '0.8rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
         </div>
 
         {emailWarning && (
@@ -563,6 +631,8 @@ export const RegisterPage: React.FC = () => {
 
   // Lab Owner Details
   const [ownerFullName, setOwnerFullName] = useState('');
+  const [ownerDob, setOwnerDob] = useState('');
+  const [ownerPhotoDocId, setOwnerPhotoDocId] = useState<string | null>(null);
   const [ownerAadhaarDocId, setOwnerAadhaarDocId] = useState<string | null>(null);
   const [ownerPanDocId, setOwnerPanDocId] = useState<string | null>(null);
 
@@ -895,6 +965,9 @@ export const RegisterPage: React.FC = () => {
           state: state.trim(),
           pincode: pincode.trim(),
           ownerFullName: ownerFullName.trim(),
+          ownerDob: ownerDob || undefined,
+          ownerPhotoDocId: ownerPhotoDocId || undefined,
+          profilePhotoDocId: ownerPhotoDocId || undefined,
           ownerAadhaarDocId,
           ownerPanDocId,
           dmltQualification: dmltQualification.trim(),
@@ -912,7 +985,7 @@ export const RegisterPage: React.FC = () => {
       if (res.data.success) {
         login(res.data.token, res.data.user);
         if (selectedType === 'PATIENT') {
-          navigate('/customer/dashboard');
+          navigate('/');
         } else if (selectedType === 'LAB_TEST') {
           navigate('/lab/dashboard');
         } else {
@@ -1487,10 +1560,25 @@ export const RegisterPage: React.FC = () => {
                 <h4 style={{ fontSize: '1rem', fontWeight: 800, marginBottom: '1rem', color: '#0f172a' }}>
                   👤 Laboratory Owner Identity Details
                 </h4>
-                <div className="form-group">
-                  <label className="form-label">Owner Full Name *</label>
-                  <input type="text" value={ownerFullName} onChange={(e) => setOwnerFullName(e.target.value)} className="form-input" placeholder="Lab Owner Name" />
-                  {renderFieldError('ownerFullName')}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label">Owner Full Name *</label>
+                    <input type="text" value={ownerFullName} onChange={(e) => setOwnerFullName(e.target.value)} className="form-input" placeholder="Lab Owner Name" />
+                    {renderFieldError('ownerFullName')}
+                  </div>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label">Owner Date of Birth (Optional)</label>
+                    <input type="date" value={ownerDob} onChange={(e) => setOwnerDob(e.target.value)} className="form-input" />
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: '1rem' }}>
+                  <FileUploadComponent
+                    label="Owner Real Profile Photograph (Automatically linked to your Lab Profile)"
+                    documentType="PROFILE_PHOTO"
+                    currentDocId={ownerPhotoDocId}
+                    onUploadSuccess={(docId) => setOwnerPhotoDocId(docId)}
+                  />
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>

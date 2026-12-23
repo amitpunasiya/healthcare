@@ -42,6 +42,10 @@ export function validateNotificationProductionConfig(env: NodeJS.ProcessEnv = pr
   if (!blackSmsKey || blackSmsKey.length < 8 || PLACEHOLDER_SECRET_RE.test(blackSmsKey) || !blackSmsSender) {
     throw new Error('[notification-realtime-service] BLACKSMS_API_KEY and BLACKSMS_SENDER_ID required in production.');
   }
+  const blackSmsUrl = (env.BLACKSMS_BASE_URL || 'https://blacksms.in').trim();
+  if (!/^https:\/\/[^/\s]+/i.test(blackSmsUrl)) {
+    throw new Error('[notification-realtime-service] BLACKSMS_BASE_URL must use https:// in production.');
+  }
 
   if (env.SES_ENABLED === 'true') {
     const sesRegion = (env.AWS_SES_REGION || env.AWS_REGION || '').trim();
@@ -87,7 +91,9 @@ export const notificationConfig = {
   directoryServiceUrl: (process.env.DIRECTORY_SERVICE_URL || 'http://127.0.0.1:4002').replace(/\/$/, ''),
   blackSmsApiKey: process.env.BLACKSMS_API_KEY || '',
   blackSmsSenderId: process.env.BLACKSMS_SENDER_ID || 'VITLJS',
-  blackSmsBaseUrl: process.env.BLACKSMS_BASE_URL || 'https://blacksms.in/api',
+  blackSmsBaseUrl: process.env.BLACKSMS_BASE_URL || 'https://blacksms.in',
+  blackSmsTemplateId: process.env.BLACKSMS_NOTIFY_TEMPLATE_ID || process.env.BLACKSMS_TEMPLATE_ID || '',
+  blackSmsRoute: process.env.BLACKSMS_ROUTE || '',
   sesRegion: process.env.AWS_SES_REGION || process.env.AWS_REGION || 'ap-south-1',
   sesAccessKeyId: process.env.AWS_SES_ACCESS_KEY_ID || '',
   sesSecretAccessKey: process.env.AWS_SES_SECRET_ACCESS_KEY || '',

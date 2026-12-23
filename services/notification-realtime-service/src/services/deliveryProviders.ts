@@ -337,22 +337,59 @@ export class NotificationDeliveryService {
         if (!notificationConfig.blackSmsApiKey) {
           status = DeliveryStatus.SKIPPED;
         } else {
-          const r = await fetch(`${notificationConfig.blackSmsBaseUrl}/send`, {
+          const cleanBase = notificationConfig.blackSmsBaseUrl.trim().replace(/\/+$/, '');
+          const templateId = notificationConfig.blackSmsTemplateId.trim();
+          const endpoint = /\/(dlt-sms|quick-sms|sms)$/i.test(cleanBase)
+            ? cleanBase
+            : `${cleanBase.replace(/\/api(?:\/send)?$/i, '')}/${templateId ? 'dlt-sms' : 'sms'}`;
+          const digits = String(jobData.recipient || '').replace(/\D/g, '');
+          const numbers = digits.length >= 10 ? digits.slice(-10) : digits;
+          const parsedRoute = notificationConfig.blackSmsRoute.trim()
+            ? Number(notificationConfig.blackSmsRoute.trim())
+            : NaN;
+          const payload: Record<string, unknown> = templateId
+            ? {
+                sender_id: notificationConfig.blackSmsSenderId,
+                message_id: templateId,
+                numbers,
+                variables_values: jobData.message,
+              }
+            : {
+                sender_id: notificationConfig.blackSmsSenderId,
+                variables_values: jobData.message,
+                numbers,
+              };
+          if (Number.isInteger(parsedRoute) && parsedRoute >= 1 && parsedRoute <= 9) {
+            payload.route = parsedRoute;
+          }
+
+          const r = await fetch(endpoint, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               Authorization: notificationConfig.blackSmsApiKey,
             },
-            body: JSON.stringify({
-              sender_id: notificationConfig.blackSmsSenderId,
-              numbers: jobData.recipient,
-              message: jobData.message,
-            }),
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(10_000),
           });
-          if (!r.ok) throw new Error(`BlackSMS HTTP ${r.status}`);
-          const d: any = await r.json().catch(() => ({}));
+          const rawText = await r.text().catch(() => '');
+          let d: any = {};
+          try {
+            d = rawText ? JSON.parse(rawText) : {};
+          } catch {
+            d = {};
+          }
+          const explicitFail =
+            d?.success === false ||
+            d?.return === false ||
+            String(d?.status || '').toLowerCase() === 'error' ||
+            String(d?.status || '').toLowerCase() === 'false';
+          if (!r.ok || explicitFail) {
+            const msg = typeof d?.message === 'string' && d.message.trim() ? d.message.trim() : `HTTP ${r.status}`;
+            throw new Error(`BlackSMS error: ${msg}`);
+          }
           status = DeliveryStatus.SENT;
-          providerMsgId = d?.request_id || d?.id || 'blacksms';
+          providerMsgId = String(d?.message_id || d?.request_id || d?.id || 'blacksms');
         }
       } else if (jobData.channel === DeliveryChannel.AMAZON_SES) {
         const sesRes = await activeEmailTransport.sendEmail({

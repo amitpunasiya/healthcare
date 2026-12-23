@@ -18,7 +18,7 @@ export function validateIdentityProductionConfig(env: NodeJS.ProcessEnv = proces
   assertProdRequired('INTERNAL_SERVICE_SECRET', env.INTERNAL_SERVICE_SECRET || '', 16, true);
   assertProdRequired('BLACKSMS_API_KEY', env.BLACKSMS_API_KEY || '', 8, true);
   assertProdRequired('BLACKSMS_SENDER_ID', env.BLACKSMS_SENDER_ID || '', 3, false);
-  const smsUrl = (env.BLACKSMS_BASE_URL || 'https://blacksms.in/api').trim();
+  const smsUrl = (env.BLACKSMS_BASE_URL || 'https://blacksms.in').trim();
   if (!/^https:\/\/[^/\s]+/i.test(smsUrl)) {
     throw new Error('CRITICAL: BLACKSMS_BASE_URL must use https:// in production for identity-service.');
   }
@@ -46,7 +46,9 @@ export const identityConfig = {
     (process.env.NODE_ENV === 'production' ? '' : 'dev_internal_secret'),
   blacksmsApiKey: process.env.BLACKSMS_API_KEY || '',
   blacksmsSenderId: process.env.BLACKSMS_SENDER_ID || 'VITLJS',
-  blacksmsBaseUrl: process.env.BLACKSMS_BASE_URL || 'https://blacksms.in/api',
+  blacksmsBaseUrl: process.env.BLACKSMS_BASE_URL || 'https://blacksms.in',
+  blacksmsTemplateId: process.env.BLACKSMS_OTP_TEMPLATE_ID || process.env.BLACKSMS_TEMPLATE_ID || '',
+  blacksmsRoute: process.env.BLACKSMS_ROUTE || '',
   fcmEnabled: process.env.FCM_ENABLED === 'true',
   firebaseProjectId: process.env.FIREBASE_PROJECT_ID || '',
   firebaseClientEmail: process.env.FIREBASE_CLIENT_EMAIL || '',

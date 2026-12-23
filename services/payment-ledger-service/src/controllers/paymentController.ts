@@ -17,6 +17,36 @@ import {
 export class PaymentController {
   constructor(private readonly prisma: PrismaClient) {}
 
+  private async ensureOnlineSettlementTx(tx: any, pay: any, paidAt: Date) {
+    const existingSettlement = await tx.settlement.findUnique({ where: { bookingId: pay.bookingId } });
+    if (existingSettlement) return;
+    const beneficiaryUserId = pay.providerId || pay.labId || pay.clinicId || pay.customerId;
+    const entityRole: EntityRole = pay.labId
+      ? EntityRole.LAB
+      : pay.clinicId
+        ? EntityRole.CLINIC
+        : EntityRole.PROVIDER;
+    await tx.settlement.create({
+      data: {
+        settlementId: `STL-${paidAt.toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+        bookingId: pay.bookingId,
+        entityRole,
+        entityUserId: beneficiaryUserId,
+        grossAmount: pay.totalAmount,
+        platformFee: pay.platformFee,
+        platformCommission: pay.platformCommission,
+        netEarning: pay.providerAmount,
+        providerAmount: pay.providerAmount,
+        paymentMethod: pay.paymentMethod,
+        cashCollectedByProvider: 0,
+        platformPayableAmount: 0,
+        platformSettlementStatus: PlatformSettlementStatus.NOT_APPLICABLE,
+        status: SettlementStatus.SETTLED,
+        settledAt: paidAt,
+      },
+    });
+  }
+
   initiatePayment = async (req: PaymentAuthRequest, res: Response, next: NextFunction) => {
     try {
       const { bookingId, paymentMethod } = req.body || {};
@@ -73,7 +103,10 @@ export class PaymentController {
           }),
         });
         if (!rzpRes.ok) {
-          return res.status(502).json({ success: false, message: 'Failed to create Razorpay order' });
+          const rzpErr: any = await rzpRes.json().catch(() => ({}));
+          const desc = rzpErr?.error?.description || `HTTP ${rzpRes.status}`;
+          console.error('[payment-ledger-service] Razorpay create-order error:', desc);
+          return res.status(502).json({ success: false, message: `Failed to create Razorpay order: ${desc}` });
         }
         const rzpJson: any = await rzpRes.json();
         gatewayOrderId = rzpJson.id;
@@ -204,35 +237,7 @@ export class PaymentController {
           },
         });
 
-        const beneficiaryUserId = pay.providerId || pay.labId || pay.clinicId || pay.customerId;
-        const entityRole: EntityRole = pay.labId
-          ? EntityRole.LAB
-          : pay.clinicId
-            ? EntityRole.CLINIC
-            : EntityRole.PROVIDER;
-
-        const existingSettlement = await tx.settlement.findUnique({ where: { bookingId: pay.bookingId } });
-        if (!existingSettlement) {
-          await tx.settlement.create({
-            data: {
-              settlementId: `STL-${paidAt.toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
-              bookingId: pay.bookingId,
-              entityRole,
-              entityUserId: beneficiaryUserId,
-              grossAmount: pay.totalAmount,
-              platformFee: pay.platformFee,
-              platformCommission: pay.platformCommission,
-              netEarning: pay.providerAmount,
-              providerAmount: pay.providerAmount,
-              paymentMethod: pay.paymentMethod,
-              cashCollectedByProvider: 0,
-              platformPayableAmount: 0,
-              platformSettlementStatus: PlatformSettlementStatus.NOT_APPLICABLE,
-              status: SettlementStatus.SETTLED,
-              settledAt: paidAt,
-            },
-          });
-        }
+        await this.ensureOnlineSettlementTx(tx, pay, paidAt);
 
         await tx.paymentAuditLog.create({
           data: {
@@ -286,7 +291,8 @@ export class PaymentController {
 
       const eventName = String(req.body?.event || '');
       const entity = req.body?.payload?.payment?.entity || {};
-      const orderId = entity.order_id ? String(entity.order_id) : null;
+      const orderEntity = req.body?.payload?.order?.entity || {};
+      const orderId = entity.order_id ? String(entity.order_id) : orderEntity.id ? String(orderEntity.id) : null;
       const gatewayPaymentId = entity.id ? String(entity.id) : null;
       const webhookEventKey = String(req.headers['x-razorpay-event-id'] || `${eventName}:${gatewayPaymentId || orderId}`);
 
@@ -309,8 +315,9 @@ export class PaymentController {
 
       const updatedLogs = [...existingLogs, { eventKey: webhookEventKey, event: eventName, receivedAt: new Date().toISOString() }];
 
-      if (eventName === 'payment.captured') {
+      if (eventName === 'payment.captured' || eventName === 'order.paid') {
         const paidAt = new Date();
+        let transitionedToPaid = false;
         await this.prisma.$transaction(async (tx) => {
           await tx.payment.update({
             where: { id: paymentRecord.id },
@@ -322,7 +329,10 @@ export class PaymentController {
             },
           });
 
+          await this.ensureOnlineSettlementTx(tx, paymentRecord, paidAt);
+
           if (paymentRecord.status !== PaymentStatus.PAID) {
+            transitionedToPaid = true;
             await writeOutboxEvent(tx, {
               eventType: 'payment.verified',
               aggregateId: paymentRecord.bookingId,
@@ -338,6 +348,9 @@ export class PaymentController {
             });
           }
         });
+        if (transitionedToPaid) {
+          await notifyBookingPaymentPaid(paymentRecord.bookingId, orderId, gatewayPaymentId || '').catch(() => {});
+        }
       } else if (eventName === 'payment.failed') {
         await this.prisma.payment.update({
           where: { id: paymentRecord.id },

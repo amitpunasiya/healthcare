@@ -1,6 +1,46 @@
 import React, { useState } from 'react';
 import api from '../../api/client';
+import { useAuth } from '../../context/AuthContext';
 import { CreditCard, ShieldCheck, CheckCircle2, AlertCircle, Lock, Banknote, QrCode } from 'lucide-react';
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, any>) => {
+      open: () => void;
+      on: (event: string, cb: (resp: any) => void) => void;
+    };
+  }
+}
+
+let razorpayScriptPromise: Promise<void> | null = null;
+
+function loadRazorpayCheckoutScript(): Promise<void> {
+  if (typeof window !== 'undefined' && window.Razorpay) {
+    return Promise.resolve();
+  }
+  if (razorpayScriptPromise) return razorpayScriptPromise;
+
+  razorpayScriptPromise = new Promise<void>((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+    if (existing) {
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener('error', () => reject(new Error('Failed to load Razorpay Checkout script.')), { once: true });
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      razorpayScriptPromise = null;
+      reject(new Error('Unable to load Razorpay Checkout. Check your internet connection or ad blocker.'));
+    };
+    document.body.appendChild(script);
+  });
+
+  return razorpayScriptPromise;
+}
 
 interface RazorpayCheckoutModalProps {
   bookingId: string;
@@ -17,6 +57,7 @@ export const RazorpayCheckoutModal: React.FC<RazorpayCheckoutModalProps> = ({
   onSuccess,
   onClose,
 }) => {
+  const { user } = useAuth();
   const [paymentMode, setPaymentMode] = useState<'ONLINE' | 'CASH'>('ONLINE');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -28,39 +69,96 @@ export const RazorpayCheckoutModal: React.FC<RazorpayCheckoutModalProps> = ({
     setErrorMsg('');
 
     try {
-      // Step 1: Create Order Server-Side
-      const orderRes = await api.post('/payments/create-order', { bookingId });
-      if (!orderRes.data.success) {
-        setErrorMsg(orderRes.data.message || 'Failed to create payment order.');
+      // Step 1: Load official Razorpay Checkout script & create Order server-side
+      const [, orderRes] = await Promise.all([
+        loadRazorpayCheckoutScript(),
+        api.post('/payments/create-order', { bookingId }),
+      ]);
+
+      if (!orderRes.data?.success) {
+        setErrorMsg(orderRes.data?.message || 'Failed to create payment order.');
         setLoading(false);
         return;
       }
 
-      const { orderId } = orderRes.data;
-      const mockPaymentId = `pay_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`;
-      const mockSignature = `sig_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`;
+      const order = orderRes.data.order || {};
+      const orderId = String(order.id || orderRes.data.payment?.gatewayOrderId || '').trim();
+      const keyId = String(order.keyId || '').trim();
 
-      // Step 2: Verify Payment Server-Side
-      const verifyRes = await api.post('/payments/verify', {
-        bookingId,
-        razorpay_order_id: orderId,
-        razorpay_payment_id: mockPaymentId,
-        razorpay_signature: mockSignature,
+      if (!orderId || !keyId || !window.Razorpay) {
+        setErrorMsg('Razorpay gateway is not configured on the server (missing Key ID or Order ID).');
+        setLoading(false);
+        return;
+      }
+
+      const cleanContact = String(user?.phone || '').replace(/\D/g, '').slice(-10);
+
+      // Step 2: Launch Razorpay Checkout modal
+      const rzp = new window.Razorpay({
+        key: keyId,
+        amount: order.amount || Math.round(totalAmount * 100),
+        currency: order.currency || 'INR',
+        name: 'Vitlojas Healthcare',
+        description: `Payment for Booking #${bookingNumber}`,
+        order_id: orderId,
+        prefill: {
+          name: user?.fullName || '',
+          email: user?.email || '',
+          contact: cleanContact.length === 10 ? `+91${cleanContact}` : '',
+        },
+        notes: {
+          bookingId,
+          bookingNumber,
+        },
+        theme: { color: '#0284c7' },
+        handler: async (rzpResponse: any) => {
+          try {
+            const verifyRes = await api.post('/payments/verify', {
+              bookingId,
+              razorpay_order_id: rzpResponse.razorpay_order_id,
+              razorpay_payment_id: rzpResponse.razorpay_payment_id,
+              razorpay_signature: rzpResponse.razorpay_signature,
+            });
+
+            if (verifyRes.data?.success) {
+              setSuccessMsg('Online Payment Verified & Completed!');
+              setPaymentSuccess(true);
+              setTimeout(() => {
+                onSuccess(verifyRes.data.payment);
+              }, 1200);
+            } else {
+              const msg = verifyRes.data?.message || 'Payment verification failed.';
+              setErrorMsg(msg);
+              alert(msg);
+            }
+          } catch (verifyErr: any) {
+            const msg = verifyErr?.response?.data?.message || 'Payment verification failed. Contact support if money was debited.';
+            setErrorMsg(msg);
+            alert(msg);
+          } finally {
+            setLoading(false);
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setLoading(false);
+          },
+        },
       });
 
-      if (verifyRes.data.success) {
-        setSuccessMsg('Online Payment Verified & Completed!');
-        setPaymentSuccess(true);
-        setTimeout(() => {
-          onSuccess(verifyRes.data.payment);
-        }, 1200);
-      } else {
-        setErrorMsg(verifyRes.data.message || 'Payment verification failed.');
-      }
+      rzp.on('payment.failed', (failResp: any) => {
+        const msg = failResp?.error?.description || 'Payment failed at Razorpay. Please try again.';
+        setErrorMsg(msg);
+        alert(msg);
+        setLoading(false);
+      });
+
+      rzp.open();
     } catch (err: any) {
       console.error('Payment checkout error', err);
-      setErrorMsg(err.response?.data?.message || 'Payment processing error. Please try again.');
-    } finally {
+      const msg = err?.response?.data?.message || err?.message || 'Payment processing error. Please try again.';
+      setErrorMsg(msg);
+      alert(msg);
       setLoading(false);
     }
   };

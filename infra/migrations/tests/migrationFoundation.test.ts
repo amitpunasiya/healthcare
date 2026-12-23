@@ -11,7 +11,7 @@ import {
 } from '../src/lib/idMapper';
 import { EtlCheckpointStore, runWithCheckpoint } from '../src/lib/etlCheckpoint';
 import { COLLECTION_MIGRATION_INVENTORY } from '../src/lib/schemaMapping';
-import { scanLocalUploads } from '../src/migrateUploadsToS3';
+import { extractLegacyFilename, scanLocalUploads } from '../src/migrateUploadsToS3';
 import {
   compareFinancialTotals,
   computeValidPolicyAcceptanceParity,
@@ -468,6 +468,13 @@ async function runAsyncMigrationUnitChecks() {
     check(
       !unexpectedExtraKey.matched && unexpectedExtraKey.extraKeys.includes('carepulse_id_UNEXPECTED'),
       'Reconciler rejects unexpected non-canonical counter keys beyond carepulse_id_LAB_EMPLOYEE'
+    );
+
+    check(
+      extractLegacyFilename('D:\\Healthcare\\backend\\uploads\\documents\\DOC-123.png', 'documents/fallback.png') ===
+        'DOC-123.png' &&
+        extractLegacyFilename(null, 'documents/pre-auth/DOC-456.pdf') === 'DOC-456.pdf',
+      'Extracts filename reliably from Windows backslash legacy paths on Linux hosts'
     );
   } finally {
     if (fs.existsSync(tmpCheckpoint)) fs.unlinkSync(tmpCheckpoint);

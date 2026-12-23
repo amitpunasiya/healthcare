@@ -8,6 +8,10 @@ import dotenv from 'dotenv';
 
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
 
+export function extractLegacyFilename(legacyFilePath: unknown, s3Key: unknown): string {
+  return path.win32.basename(String(legacyFilePath || s3Key || ''));
+}
+
 export interface FileAuditEntry {
   category: 'document' | 'report';
   localPath: string;
@@ -156,7 +160,7 @@ export async function verifyDbLinkedS3Readiness() {
     const repRes = await pool.query(`SELECT COUNT(*)::int AS cnt FROM public.diagnostic_reports`);
     const diskInventory = scanLocalUploads(rootDir);
     const dbFileBasenames = new Set(
-      docRes.rows.map((r) => path.basename(String(r.legacy_file_path || r.s3_key || '')))
+      docRes.rows.map((r) => extractLegacyFilename(r.legacy_file_path, r.s3_key))
     );
     const unmatchedDisk = diskInventory.filter((entry) => !dbFileBasenames.has(entry.fileName));
 
@@ -175,7 +179,7 @@ export async function verifyDbLinkedS3Readiness() {
       if (row.user_id) ownedCount++;
       else nullableUserCount++;
 
-      const fileName = path.basename(String(row.legacy_file_path || row.s3_key));
+      const fileName = extractLegacyFilename(row.legacy_file_path, row.s3_key);
       const diskPath = path.join(rootDir, 'backend/uploads/documents', fileName);
       if (!fs.existsSync(diskPath)) {
         shaMismatches++;
@@ -311,7 +315,7 @@ export async function migrateDbLinkedUploadsToPostgres(overrideDocsDir?: string)
     const invalidFiles: string[] = [];
 
     for (const row of docRes.rows) {
-      const fileName = path.basename(String(row.legacy_file_path || row.s3_key || ''));
+      const fileName = extractLegacyFilename(row.legacy_file_path, row.s3_key);
       const fullPath = path.join(docsDir, fileName);
       if (!fileName || !fs.existsSync(fullPath)) {
         missingFiles.push(fileName || row.id);

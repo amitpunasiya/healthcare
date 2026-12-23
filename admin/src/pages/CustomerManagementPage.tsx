@@ -315,11 +315,11 @@ export const CustomerManagementPage: React.FC = () => {
                   <h3 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                     <MapPin size={18} color="#0284c7" /> Saved Addresses ({customerDetail.customer.addresses?.length || 0})
                   </h3>
-                  {customerDetail.customer.addresses?.length === 0 ? (
+                  {!customerDetail.customer.addresses?.length ? (
                     <p style={{ color: '#64748b', fontSize: '0.85rem' }}>No saved addresses found.</p>
                   ) : (
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem' }}>
-                      {customerDetail.customer.addresses?.map((addr: any, idx: number) => (
+                      {(customerDetail.customer.addresses || []).map((addr: any, idx: number) => (
                         <div key={idx} style={{ padding: '0.85rem', border: '1px solid #e2e8f0', borderRadius: '8px', backgroundColor: 'white' }}>
                           <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#0284c7', background: '#e0f2fe', padding: '2px 6px', borderRadius: '4px' }}>{addr.label || 'Home'}</span>
                           <p style={{ fontSize: '0.85rem', fontWeight: 600, marginTop: '0.35rem' }}>{addr.addressLine1}</p>
@@ -336,7 +336,7 @@ export const CustomerManagementPage: React.FC = () => {
                   <h3 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                     <Calendar size={18} color="#0284c7" /> Booking History ({customerDetail.bookings?.length || 0})
                   </h3>
-                  {customerDetail.bookings?.length === 0 ? (
+                  {!customerDetail.bookings?.length ? (
                     <p style={{ color: '#64748b', fontSize: '0.85rem' }}>No bookings created yet.</p>
                   ) : (
                     <table className="data-table">
@@ -351,7 +351,7 @@ export const CustomerManagementPage: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody>
-                        {customerDetail.bookings.map((b: any) => (
+                        {(customerDetail.bookings || []).map((b: any) => (
                           <tr key={b._id}>
                             <td style={{ fontWeight: 700 }}>#{b.bookingNumber}</td>
                             <td>
@@ -367,7 +367,7 @@ export const CustomerManagementPage: React.FC = () => {
                             </td>
                             <td style={{ fontWeight: 700 }}>₹{b.pricing?.totalAmount}</td>
                             <td>
-                              <span className={`badge badge-${b.status.toLowerCase()}`}>{b.status}</span>
+                              <span className={`badge badge-${String(b.status || 'pending').toLowerCase()}`}>{b.status}</span>
                             </td>
                           </tr>
                         ))}

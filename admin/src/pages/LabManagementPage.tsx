@@ -554,7 +554,7 @@ export const LabManagementPage: React.FC = () => {
                   <h4 style={{ fontSize: '0.95rem', fontWeight: 700, marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                     <Calendar size={16} color="#0284c7" /> Lab Test Bookings ({labDetail.bookings?.length || 0})
                   </h4>
-                  {labDetail.bookings?.length === 0 ? (
+                  {!labDetail.bookings?.length ? (
                     <p style={{ color: '#64748b', fontSize: '0.85rem' }}>No lab orders placed yet.</p>
                   ) : (
                     <table className="data-table">
@@ -569,7 +569,7 @@ export const LabManagementPage: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody>
-                        {labDetail.bookings.map((b: any) => (
+                        {(labDetail.bookings || []).map((b: any) => (
                           <tr key={b._id}>
                             <td style={{ fontWeight: 700 }}>#{b.bookingNumber}</td>
                             <td>
@@ -585,7 +585,7 @@ export const LabManagementPage: React.FC = () => {
                             </td>
                             <td style={{ fontWeight: 700 }}>₹{b.pricing?.totalAmount}</td>
                             <td>
-                              <span className={`badge badge-${b.status.toLowerCase()}`}>{b.status}</span>
+                              <span className={`badge badge-${String(b.status || 'pending').toLowerCase()}`}>{b.status}</span>
                             </td>
                           </tr>
                         ))}

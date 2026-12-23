@@ -184,7 +184,7 @@ export const NotificationManagementPage: React.FC = () => {
         },
       });
       if (res.data?.success) {
-        setHistoryItems(res.data.broadcasts || []);
+        setHistoryItems(res.data.broadcasts || res.data.history || []);
       }
     } catch (err) {
       console.error('Failed to load notification history:', err);

@@ -55,13 +55,24 @@ export class AdminNotificationController {
           const list = data?.providers || data?.customers || [];
           for (const item of list) {
             const uid = item.userId || item.id;
-            if (uid && !byUser.has(uid)) {
+            if (!uid) continue;
+            const existing = byUser.get(uid);
+            const enriched = {
+              name: item.fullName || item.name || existing?.name || 'User',
+              carePulseId: item.carePulseId || existing?.carePulseId || null,
+              phone: item.phone || existing?.phone || null,
+              category: item.category || existing?.category || null,
+              verificationStatus: item.verificationStatus || existing?.verificationStatus || null,
+              status: item.isActive === false ? 'INACTIVE' : 'ACTIVE',
+            };
+            if (existing) {
+              byUser.set(uid, { ...existing, ...enriched });
+            } else {
               byUser.set(uid, {
                 userId: uid,
-                name: item.name || item.fullName,
-                carePulseId: item.carePulseId || null,
                 role: role || 'CUSTOMER',
                 hasActiveDevice: false,
+                ...enriched,
               });
             }
           }

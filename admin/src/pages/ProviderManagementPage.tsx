@@ -580,7 +580,7 @@ export const ProviderManagementPage: React.FC<ProviderManagementPageProps> = ({
                   <h4 style={{ fontSize: '0.95rem', fontWeight: 700, marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                     <Calendar size={16} color="#0284c7" /> Patient Appointments History ({providerDetail.bookings?.length || 0})
                   </h4>
-                  {providerDetail.bookings?.length === 0 ? (
+                  {!providerDetail.bookings?.length ? (
                     <p style={{ color: '#64748b', fontSize: '0.85rem' }}>No booking records linked to this provider.</p>
                   ) : (
                     <table className="data-table">
@@ -595,7 +595,7 @@ export const ProviderManagementPage: React.FC<ProviderManagementPageProps> = ({
                         </tr>
                       </thead>
                       <tbody>
-                        {providerDetail.bookings.map((b: any) => (
+                        {(providerDetail.bookings || []).map((b: any) => (
                           <tr key={b._id}>
                             <td style={{ fontWeight: 700 }}>#{b.bookingNumber}</td>
                             <td>
@@ -612,7 +612,7 @@ export const ProviderManagementPage: React.FC<ProviderManagementPageProps> = ({
                             </td>
                             <td style={{ fontWeight: 700 }}>₹{b.pricing?.totalAmount}</td>
                             <td>
-                              <span className={`badge badge-${b.status.toLowerCase()}`}>{b.status}</span>
+                              <span className={`badge badge-${String(b.status || 'pending').toLowerCase()}`}>{b.status}</span>
                             </td>
                           </tr>
                         ))}

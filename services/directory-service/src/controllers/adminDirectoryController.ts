@@ -215,6 +215,7 @@ export class AdminDirectoryController {
         return res.status(404).json({ success: false, message: 'Customer account not found' });
       }
 
+      const bookings = await this.fetchUserBookingsBestEffort(userRef.userId);
       return res.json({
         success: true,
         customer: {
@@ -227,8 +228,10 @@ export class AdminDirectoryController {
           isActive: userRef.isActive,
           isBlocked: userRef.isBlocked,
           createdAt: userRef.createdAt,
+          addresses: profile?.addresses || [],
           profile: profile ? { ...profile, _id: profile.id } : null,
         },
+        bookings,
       });
     } catch (err) {
       return next(err);
@@ -314,6 +317,7 @@ export class AdminDirectoryController {
         return res.status(404).json({ success: false, message: 'Provider account not found' });
       }
 
+      const bookings = await this.fetchUserBookingsBestEffort(userRef.userId);
       return res.json({
         success: true,
         provider: {
@@ -329,6 +333,7 @@ export class AdminDirectoryController {
           photo: resolveProviderPhotoUrl(m) || m.photo,
           rating: toNum(m.rating, 4.9),
         })),
+        bookings,
       });
     } catch (err) {
       return next(err);
@@ -431,6 +436,7 @@ export class AdminDirectoryController {
         return res.status(404).json({ success: false, message: 'Lab account not found' });
       }
 
+      const bookings = await this.fetchUserBookingsBestEffort(userRef.userId);
       return res.json({
         success: true,
         lab: {
@@ -445,6 +451,7 @@ export class AdminDirectoryController {
           _id: e.id,
           photo: resolveProviderPhotoUrl(e) || e.photo,
         })),
+        bookings,
       });
     } catch (err) {
       return next(err);
@@ -847,6 +854,28 @@ export class AdminDirectoryController {
     }
   };
 
+  private async fetchUserBookingsFromBookingService(userId: string): Promise<{ ok: boolean; bookings: any[] }> {
+    try {
+      const resp = await fetch(
+        `${directoryConfig.bookingServiceUrl}/api/v1/bookings/internal/user-bookings/${encodeURIComponent(userId)}`,
+        {
+          headers: { 'x-internal-service-secret': directoryConfig.internalServiceSecret },
+          signal: AbortSignal.timeout(3_500),
+        }
+      );
+      if (!resp.ok) return { ok: false, bookings: [] };
+      const data: any = await resp.json().catch(() => ({}));
+      return { ok: true, bookings: Array.isArray(data?.bookings) ? data.bookings : [] };
+    } catch {
+      return { ok: false, bookings: [] };
+    }
+  }
+
+  private async fetchUserBookingsBestEffort(userId: string): Promise<any[]> {
+    const res = await this.fetchUserBookingsFromBookingService(userId);
+    return res.bookings;
+  }
+
   getAdminUserBookings = async (req: DirectoryAuthRequest, res: Response, next: NextFunction) => {
     try {
       const identifier = req.params.carePulseId || req.params.id;
@@ -854,20 +883,14 @@ export class AdminDirectoryController {
       if (!userRef) {
         return res.status(404).json({ success: false, message: `User not found for identifier: ${identifier}` });
       }
-      const resp = await fetch(
-        `${directoryConfig.bookingServiceUrl}/api/v1/bookings/internal/user-bookings/${encodeURIComponent(userRef.userId)}`,
-        {
-          headers: { 'x-internal-service-secret': directoryConfig.internalServiceSecret },
-        }
-      );
-      if (!resp.ok) {
+      const bookingRes = await this.fetchUserBookingsFromBookingService(userRef.userId);
+      if (!bookingRes.ok) {
         return res.status(502).json({ success: false, message: 'Failed to retrieve user bookings from booking service' });
       }
-      const data: any = await resp.json();
       return res.json({
         success: true,
-        count: data.count ?? (data.bookings?.length || 0),
-        bookings: data.bookings || [],
+        count: bookingRes.bookings.length,
+        bookings: bookingRes.bookings,
       });
     } catch (err) {
       return next(err);

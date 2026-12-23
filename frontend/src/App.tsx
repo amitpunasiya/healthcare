@@ -174,6 +174,14 @@ export const App: React.FC = () => {
                 }
               />
               <Route
+                path="/my-bookings"
+                element={
+                  <ProtectedRoute>
+                    <MyBookingsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
                 path="/bookings/:bookingId"
                 element={
                   <ProtectedRoute>

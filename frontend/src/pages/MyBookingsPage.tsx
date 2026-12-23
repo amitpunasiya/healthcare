@@ -28,7 +28,7 @@ export const MyBookingsPage: React.FC = () => {
 
   useEffect(() => {
     if (!user) {
-      navigate('/auth/login?redirect=/bookings');
+      navigate('/auth/login?redirect=/my-bookings');
       return;
     }
     if (user.role === 'PROVIDER') {
@@ -93,6 +93,7 @@ export const MyBookingsPage: React.FC = () => {
 
   const filteredBookings = bookings.filter((b) => {
     if (selectedFilter === 'ALL') return true;
+    if (selectedFilter === 'PENDING') return ['PENDING', 'REQUESTED', 'SEARCHING'].includes(b.status);
     if (selectedFilter === 'RECURRING_PLANS') return b.isRecurringParent;
     return b.status === selectedFilter;
   });
@@ -235,7 +236,11 @@ export const MyBookingsPage: React.FC = () => {
 
               {/* Row 2: Service Name */}
               <h3 style={{ fontSize: '0.95rem', fontWeight: 800, color: 'var(--text-main)', margin: 0, lineHeight: 1.3 }}>
-                {b.serviceId?.name || 'Healthcare Service'}
+                {(b as any).serviceName ||
+                  (typeof b.serviceId === 'object' ? b.serviceId?.name : undefined) ||
+                  (Array.isArray((b as any).items) && (b as any).items.length > 0
+                    ? (b as any).items.map((it: any) => it.name || it.serviceName).filter(Boolean).join(', ')
+                    : 'Healthcare Service')}
               </h3>
 
               {/* Row 3: Date & Time */}

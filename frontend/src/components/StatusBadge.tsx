@@ -38,5 +38,5 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status }) => {
     }
   };
 
-  return <span className={`badge ${getBadgeClass(status)}`}>{status.replace('_', ' ')}</span>;
+  return <span className={`badge ${getBadgeClass(status)}`}>{String(status || 'PENDING').replace(/_/g, ' ')}</span>;
 };

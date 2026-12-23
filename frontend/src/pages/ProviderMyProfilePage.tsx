@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { ProviderDocumentItem, DocumentStatus } from '../types';
 import { INDIAN_STATES_AND_UTS } from '../utils/location';
 import { DocumentViewerModal } from '../components/DocumentViewerModal';
+import { showValidationAlert } from '../utils/formValidationAlert';
 import {
   User,
   ShieldCheck,
@@ -130,7 +131,26 @@ export const ProviderMyProfilePage: React.FC = () => {
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!uploadFile) {
-      setUploadFeedback({ type: 'error', message: 'Please select a PDF, PNG, or JPG document file to upload.' });
+      const msg = 'Please select a PDF, PNG, JPG, or WEBP document file to upload.';
+      setUploadFeedback({ type: 'error', message: msg });
+      showValidationAlert([msg]);
+      return;
+    }
+
+    if (uploadFile.size > 10 * 1024 * 1024) {
+      const msg = 'File exceeds maximum allowed 10 MB limit.';
+      setUploadFeedback({ type: 'error', message: msg });
+      showValidationAlert([msg]);
+      return;
+    }
+
+    const lowerName = (uploadFile.name || '').toLowerCase();
+    const declaredMime = String(uploadFile.type || '').trim().toLowerCase();
+    const allowedMimes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!/\.(pdf|jpe?g|png|webp)$/i.test(lowerName) || (declaredMime && declaredMime !== 'application/octet-stream' && !allowedMimes.includes(declaredMime))) {
+      const msg = 'Invalid file format. Please upload PDF, JPG, JPEG, PNG, or WEBP.';
+      setUploadFeedback({ type: 'error', message: msg });
+      showValidationAlert([msg]);
       return;
     }
 
@@ -145,7 +165,25 @@ export const ProviderMyProfilePage: React.FC = () => {
       const res = await api.post('/documents/upload', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
-      if (res.data?.success) {
+      const uploadedDoc = res.data?.document;
+      const docId = uploadedDoc?.docId || uploadedDoc?.id || uploadedDoc?._id;
+      if (res.data?.success && docId) {
+        const updatePayload: any = {};
+        if (selectedDocType === 'AADHAAR') updatePayload.aadhaarDocId = docId;
+        else if (selectedDocType === 'PAN') updatePayload.panDocId = docId;
+        else if (selectedDocType === 'DEGREE') updatePayload.degreeDocId = docId;
+        else if (selectedDocType === 'STUDENT_ID') updatePayload.studentIdDocId = docId;
+        else if (selectedDocType === 'EXPERIENCE_CERT') updatePayload.experienceCertDocId = docId;
+        else if (selectedDocType === 'PROFILE_PHOTO') updatePayload.profilePhotoDocId = docId;
+        else if (selectedDocType === 'SELFIE') updatePayload.selfieDocId = docId;
+        else if (selectedDocType === 'LAB_CERT') updatePayload.labCertDocId = docId;
+        else if (selectedDocType === 'NURSING_DEGREE') updatePayload.nursingDetails = { degreeDocId: docId };
+        else if (selectedDocType === 'NURSING_REG') updatePayload.nursingDetails = { registrationDocId: docId };
+
+        if (Object.keys(updatePayload).length > 0 && user?.role !== 'LAB') {
+          await api.post('/providers/save-registration-progress', updatePayload);
+        }
+
         setUploadFeedback({
           type: 'success',
           message: 'Document uploaded successfully! It is now UNDER REVIEW by Vitlojas compliance administrators.',
@@ -153,13 +191,21 @@ export const ProviderMyProfilePage: React.FC = () => {
         await fetchFullProfile();
         setTimeout(() => {
           setShowUploadModal(false);
-        }, 1800);
+        }, 1400);
+      } else {
+        const msg = res.data?.message || 'Document upload failed without a valid document ID.';
+        setUploadFeedback({ type: 'error', message: msg });
+        showValidationAlert([msg]);
       }
     } catch (err: any) {
+      const msg =
+        err.response?.data?.message ||
+        'Failed to upload document. Please ensure format is PDF, PNG, JPG, or WEBP under 10MB.';
       setUploadFeedback({
         type: 'error',
-        message: err.response?.data?.message || 'Failed to upload document. Please ensure format is PDF or PNG/JPG under 10MB.',
+        message: msg,
       });
+      showValidationAlert([msg]);
     } finally {
       setUploading(false);
     }
@@ -842,7 +888,7 @@ export const ProviderMyProfilePage: React.FC = () => {
                   {uploadFile ? uploadFile.name : 'Click to select document file'}
                 </div>
                 <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.2rem' }}>
-                  Supported Formats: PDF, JPG, PNG (Max 10 MB)
+                  Supported Formats: PDF, JPG, PNG, WEBP (Max 10 MB)
                 </div>
                 <input
                   id="doc-file-input"

@@ -2,7 +2,11 @@ import { CourseStatus, ExperienceType, GenderType, PrismaClient } from '@prisma/
 import { DomainEventEnvelope, RabbitMqClient, RedisIdempotencyStore } from '@vitlojas/shared-messaging';
 import { createClient, RedisClientType } from 'redis';
 import { directoryConfig } from '../config';
-import { UUID_REGEX } from '../utils/directoryUtils';
+import {
+  claimDocumentsInMediaService,
+  fetchCatalogCategoriesMap,
+  UUID_REGEX,
+} from '../utils/directoryUtils';
 
 export class IdentitySyncService {
   private redisClient: RedisClientType | null = null;
@@ -77,6 +81,20 @@ export class IdentitySyncService {
           const userId = String(p.userId || event.aggregateId);
           if (!UUID_REGEX.test(userId)) break;
 
+          const prof = p.profilePayload || {};
+          const role = String(p.role || '').toUpperCase();
+          const asUuid = (v: unknown): string | null =>
+            typeof v === 'string' && UUID_REGEX.test(v.trim()) ? v.trim() : null;
+
+          let resolvedProviderCategoryId = asUuid(prof.categoryId) || asUuid(prof.category);
+          if (role === 'PROVIDER' && !resolvedProviderCategoryId) {
+            const catMap = await fetchCatalogCategoriesMap();
+            const firstCat = catMap.values().next().value;
+            if (firstCat?.id) resolvedProviderCategoryId = firstCat.id;
+          }
+
+          const claimedDocIds: string[] = [];
+
           await this.prisma.$transaction(async (tx) => {
             await tx.directoryUserRef.upsert({
               where: { userId },
@@ -100,9 +118,6 @@ export class IdentitySyncService {
               },
             });
 
-            const prof = p.profilePayload || {};
-            const role = String(p.role || '').toUpperCase();
-
             if (role === 'CUSTOMER') {
               await tx.customerProfile.upsert({
                 where: { userId },
@@ -114,41 +129,136 @@ export class IdentitySyncService {
                 },
                 update: {},
               });
-            } else if (role === 'PROVIDER' && UUID_REGEX.test(String(prof.categoryId || ''))) {
+            } else if (role === 'PROVIDER' && resolvedProviderCategoryId) {
+              const aadhaarDocId = asUuid(prof.aadhaarDocId);
+              const panDocId = asUuid(prof.panDocId);
+              const degreeDocId = asUuid(prof.degreeDocId);
+              const studentIdDocId = asUuid(prof.studentIdDocId);
+              const profilePhotoDocId = asUuid(prof.profilePhotoDocId);
+              const selfieDocId = asUuid(prof.selfieDocId);
+              const experienceCertDocId = asUuid(prof.experienceCertDocId);
+              const labCertDocId = asUuid(prof.labCertDocId);
+              const nursingDegreeDocId = asUuid(prof.nursingDetails?.degreeDocId);
+              const nursingRegistrationDocId = asUuid(prof.nursingDetails?.registrationDocId);
+
+              for (const id of [
+                aadhaarDocId,
+                panDocId,
+                degreeDocId,
+                studentIdDocId,
+                profilePhotoDocId,
+                selfieDocId,
+                experienceCertDocId,
+                labCertDocId,
+                nursingDegreeDocId,
+                nursingRegistrationDocId,
+              ]) {
+                if (id) claimedDocIds.push(id);
+              }
+
+              const workplacesCreate = Array.isArray(prof.experienceWorkplaces)
+                ? prof.experienceWorkplaces
+                    .filter((wp: any) => wp && String(wp.facilityName || '').trim().length > 0)
+                    .map((wp: any) => {
+                      const certId = asUuid(wp.certificateDocId);
+                      if (certId) claimedDocIds.push(certId);
+                      return {
+                        facilityName: String(wp.facilityName).trim().slice(0, 200),
+                        fromYear: Number(wp.fromYear) || new Date().getFullYear(),
+                        toYear: Number(wp.toYear) || new Date().getFullYear(),
+                        certificateDocId: certId,
+                      };
+                    })
+                : [];
+
+              const rawCourseStatus = String(prof.education?.courseStatus || 'COMPLETED').toUpperCase();
+              const resolvedCourseStatus =
+                rawCourseStatus === 'CURRENTLY_STUDYING' ? CourseStatus.CURRENTLY_STUDYING : CourseStatus.COMPLETED;
+
+              const rawExpType = String(prof.experienceType || 'YEARS').toUpperCase();
+              const resolvedExpType =
+                rawExpType === 'FRESHER'
+                  ? ExperienceType.FRESHER
+                  : rawExpType === 'MONTHS'
+                    ? ExperienceType.MONTHS
+                    : ExperienceType.YEARS;
+
               await tx.providerProfile.upsert({
                 where: { userId },
                 create: {
                   userId,
                   fullName: String(prof.fullName || String(p.email || 'Provider').split('@')[0]),
-                  categoryId: String(prof.categoryId),
+                  categoryId: resolvedProviderCategoryId,
                   qualification: String(prof.qualification || 'Medical Professional'),
-                  experienceYears: Number(prof.experienceYears || 0),
-                  experienceType: (prof.experienceType as ExperienceType) || ExperienceType.YEARS,
-                  experienceValue: Number(prof.experienceValue || prof.experienceYears || 0),
-                  courseStatus: (prof.courseStatus as CourseStatus) || CourseStatus.COMPLETED,
+                  experienceYears: Number(prof.experienceYears ?? prof.experienceValue ?? 0),
+                  experienceType: resolvedExpType,
+                  experienceValue: Number(prof.experienceValue ?? prof.experienceYears ?? 0),
+                  collegeName: prof.education?.collegeName ? String(prof.education.collegeName).trim() : null,
+                  studentIdNumber: prof.education?.studentIdNumber ? String(prof.education.studentIdNumber).trim() : null,
+                  courseName: prof.education?.courseName ? String(prof.education.courseName).trim() : null,
+                  courseStartYear: prof.education?.startYear ? Number(prof.education.startYear) : null,
+                  courseCompletionYear: prof.education?.completionYear ? Number(prof.education.completionYear) : null,
+                  courseStatus: resolvedCourseStatus,
+                  degreeDocId,
+                  studentIdDocId,
+                  profilePhotoDocId,
+                  selfieDocId,
+                  experienceCertDocId,
+                  labCertDocId,
+                  aadhaarDocId,
+                  panDocId,
+                  isNurse: Boolean(prof.isNurse),
+                  nursingQualification: prof.nursingDetails?.qualification ? String(prof.nursingDetails.qualification).trim() : null,
+                  nursingRegistrationNumber: prof.nursingDetails?.registrationNumber
+                    ? String(prof.nursingDetails.registrationNumber).trim()
+                    : null,
+                  nursingDegreeDocId,
+                  nursingRegistrationDocId,
                   gender: (['MALE', 'FEMALE', 'OTHER', 'UNDISCLOSED'].includes(String(prof.gender || '').toUpperCase())
                     ? String(prof.gender).toUpperCase()
                     : 'UNDISCLOSED') as GenderType,
                   city: prof.city ? String(prof.city) : null,
                   address: prof.address ? String(prof.address) : null,
                   chargesPerSession: Number(prof.chargesPerSession || 450),
+                  homeVisitAvailable: prof.homeVisitAvailable !== undefined ? Boolean(prof.homeVisitAvailable) : true,
+                  clinicVisitAvailable: prof.clinicVisitAvailable !== undefined ? Boolean(prof.clinicVisitAvailable) : false,
+                  workplaceExperiences: workplacesCreate.length > 0 ? { create: workplacesCreate } : undefined,
                 },
                 update: {},
               });
             } else if (role === 'LAB') {
+              const labCertDocId = asUuid(prof.labCertDocId);
+              const ownerPhotoDocId = asUuid(prof.ownerPhotoDocId || prof.profilePhotoDocId);
+              const ownerAadhaarDocId = asUuid(prof.ownerAadhaarDocId);
+              const ownerPanDocId = asUuid(prof.ownerPanDocId);
+              const dmltCertDocId = asUuid(prof.dmltCertDocId);
+              for (const id of [labCertDocId, ownerPhotoDocId, ownerAadhaarDocId, ownerPanDocId, dmltCertDocId]) {
+                if (id) claimedDocIds.push(id);
+              }
               await tx.labProfile.upsert({
                 where: { userId },
                 create: {
                   userId,
                   labName: String(prof.labName || `${prof.fullName || 'Vitlojas'} Diagnostic Centre`),
+                  labCertNumber: prof.labCertNumber ? String(prof.labCertNumber).trim() : null,
+                  labCertDocId,
                   contactPerson: String(prof.contactPerson || prof.fullName || 'Lab Director'),
                   ownerFullName: prof.ownerFullName ? String(prof.ownerFullName) : String(prof.fullName || ''),
+                  ownerDob: prof.ownerDob ? String(prof.ownerDob) : null,
+                  ownerPhotoDocId,
+                  ownerAadhaarDocId,
+                  ownerPanDocId,
+                  dmltQualification: prof.dmltQualification ? String(prof.dmltQualification).trim() : null,
+                  dmltCertNumber: prof.dmltCertNumber ? String(prof.dmltCertNumber).trim() : null,
+                  dmltCertDocId,
                   phone: String(p.phone || prof.phone || ''),
                   email: String(p.email || ''),
                   addressLine1: String(prof.addressLine1 || prof.address || 'Address Pending'),
                   city: String(prof.city || 'Indore'),
+                  district: prof.district ? String(prof.district) : null,
                   state: String(prof.state || 'Madhya Pradesh'),
                   pincode: String(prof.pincode || '452001'),
+                  homeCollectionFee: Number(prof.homeCollectionFee || 50),
                 },
                 update: {},
               });
@@ -170,6 +280,10 @@ export class IdentitySyncService {
               });
             }
           });
+
+          if (claimedDocIds.length > 0) {
+            await claimDocumentsInMediaService(userId, claimedDocIds);
+          }
           break;
         }
         case 'identity.user.phone_changed': {

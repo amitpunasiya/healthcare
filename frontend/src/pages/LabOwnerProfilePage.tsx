@@ -4,6 +4,7 @@ import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { getProviderPhotoUrl } from '../utils/photoUtils';
 import { DocumentViewerModal } from '../components/DocumentViewerModal';
+import { showValidationAlert } from '../utils/formValidationAlert';
 import {
   User,
   Building2,
@@ -207,15 +208,22 @@ export const LabOwnerProfilePage: React.FC = () => {
       const upRes = await api.post('/documents/upload', fd, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
-      const docId = upRes.data?.document?.docId;
+      const doc = upRes.data?.document;
+      const docId = doc?.docId || doc?.id || doc?._id;
       if (docId) {
         await api.put('/owner/profile', { ownerPhotoDocId: docId });
         await loadAllData();
         if (refreshUser) await refreshUser();
         flashMessage('success', 'Owner profile photo updated and synced across Vitlojas.');
+      } else {
+        const msg = 'Profile photo upload did not return a valid document ID.';
+        flashMessage('error', msg);
+        showValidationAlert([msg]);
       }
     } catch (err: any) {
-      flashMessage('error', err?.response?.data?.message || 'Failed to upload profile photo. Use JPG, PNG or WEBP.');
+      const msg = err?.response?.data?.message || 'Failed to upload profile photo. Use JPG, PNG or WEBP.';
+      flashMessage('error', msg);
+      showValidationAlert([msg]);
     } finally {
       setPhotoUploading(false);
       e.target.value = '';
@@ -340,20 +348,27 @@ export const LabOwnerProfilePage: React.FC = () => {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       const doc = res.data?.document;
-      if (doc?.docId) {
+      const docId = doc?.docId || doc?.id || doc?._id;
+      if (docId) {
         if (docType === 'TEAM_PHOTO') {
-          setStaffPhotoDocId(doc.docId);
-          setStaffPhotoPreview(doc.photoUrl || `/api/v1/documents/profile-photo/${doc.docId}`);
+          setStaffPhotoDocId(docId);
+          setStaffPhotoPreview(doc.photoUrl || `/api/v1/documents/profile-photo/${docId}`);
         } else if (docType === 'DMLT_CERT') {
-          setStaffDmltDocId(doc.docId);
+          setStaffDmltDocId(docId);
         } else if (docType === 'TEAM_QUALIFICATION') {
-          setStaffQualDocId(doc.docId);
+          setStaffQualDocId(docId);
         } else {
-          setStaffIdDocId(doc.docId);
+          setStaffIdDocId(docId);
         }
+      } else {
+        const msg = 'Staff document upload failed without a valid document ID.';
+        flashMessage('error', msg);
+        showValidationAlert([msg]);
       }
     } catch (err: any) {
-      flashMessage('error', err?.response?.data?.message || 'Failed to upload staff document.');
+      const msg = err?.response?.data?.message || 'Failed to upload staff document.';
+      flashMessage('error', msg);
+      showValidationAlert([msg]);
     } finally {
       setUploadingStaffAsset(null);
     }

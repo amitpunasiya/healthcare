@@ -242,6 +242,7 @@ services:
       INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-dev_internal_secret}
       IDENTITY_SERVICE_URL: http://identity-service:4001
       CATALOG_SERVICE_URL: http://catalog-pricing-service:4003
+      MEDIA_SERVICE_URL: http://media-document-service:4006
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4002/health || exit 1"]
       interval: 15s

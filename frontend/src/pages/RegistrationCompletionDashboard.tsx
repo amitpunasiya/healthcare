@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { showValidationAlert } from '../utils/formValidationAlert';
 import {
   CheckCircle2,
   AlertCircle,
@@ -79,9 +80,9 @@ export const RegistrationCompletionDashboard: React.FC = () => {
           courseName: p.education?.courseName || '',
           experienceType: p.experienceType || 'YEARS',
           experienceValue: p.experienceValue || 1,
-          aadhaarDocId: '',
-          panDocId: '',
-          degreeDocId: '',
+          aadhaarDocId: p.aadhaarDocId || '',
+          panDocId: p.panDocId || '',
+          degreeDocId: p.degreeDocId || '',
           accountHolderName: b.accountHolderName || '',
           accountNumber: '',
           ifscCode: b.ifscCode || '',
@@ -116,7 +117,27 @@ export const RegistrationCompletionDashboard: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    if (file.size > 10 * 1024 * 1024) {
+      const msg = 'Document file size exceeds the 10 MB limit.';
+      setErrorMsg(msg);
+      showValidationAlert([msg]);
+      e.target.value = '';
+      return;
+    }
+
+    const lowerName = (file.name || '').toLowerCase();
+    const declaredMime = String(file.type || '').trim().toLowerCase();
+    const allowedMimes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!/\.(pdf|jpe?g|png|webp)$/i.test(lowerName) || (declaredMime && declaredMime !== 'application/octet-stream' && !allowedMimes.includes(declaredMime))) {
+      const msg = 'Invalid file format. Please upload PDF, JPG, JPEG, PNG, or WEBP.';
+      setErrorMsg(msg);
+      showValidationAlert([msg]);
+      e.target.value = '';
+      return;
+    }
+
     setUploadingDoc(docType);
+    setErrorMsg('');
     try {
       const uploadForm = new FormData();
       uploadForm.append('document', file);
@@ -126,8 +147,9 @@ export const RegistrationCompletionDashboard: React.FC = () => {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
 
-      if (res.data?.success) {
-        const uploadedDocId = res.data.document._id;
+      const uploadedDoc = res.data?.document;
+      const uploadedDocId = uploadedDoc?.docId || uploadedDoc?.id || uploadedDoc?._id;
+      if (res.data?.success && uploadedDocId) {
         // Save to backend immediately
         const updatePayload: any = { step: 3 };
         if (docType === 'AADHAAR') updatePayload.aadhaarDocId = uploadedDocId;
@@ -143,11 +165,18 @@ export const RegistrationCompletionDashboard: React.FC = () => {
             : 'Document uploaded and progress saved successfully!'
         );
         setTimeout(() => setSuccessMsg(''), 3000);
+      } else {
+        const msg = res.data?.message || 'Document upload failed without a valid reference ID.';
+        setErrorMsg(msg);
+        showValidationAlert([msg]);
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to upload document');
+      const msg = err.response?.data?.message || 'Failed to upload document. Please check file format (PDF/JPG/PNG/WEBP under 10MB).';
+      setErrorMsg(msg);
+      showValidationAlert([msg]);
     } finally {
       setUploadingDoc(null);
+      e.target.value = '';
     }
   };
 
@@ -697,32 +726,38 @@ export const RegistrationCompletionDashboard: React.FC = () => {
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
                 {/* Aadhaar Upload */}
-                <div style={{ border: '1px dashed #cbd5e1', padding: '1rem', borderRadius: '12px', textAlign: 'center' }}>
-                  <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '0.5rem' }}>Aadhaar Card</div>
+                <div style={{ border: `1px ${formData.aadhaarDocId ? 'solid #86efac' : 'dashed #cbd5e1'}`, backgroundColor: formData.aadhaarDocId ? '#f0fdf4' : 'transparent', padding: '1rem', borderRadius: '12px', textAlign: 'center' }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '0.5rem' }}>
+                    Aadhaar Card {formData.aadhaarDocId && <span style={{ color: '#15803d' }}>✓ Uploaded</span>}
+                  </div>
                   <label className="btn btn-outline btn-sm" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                     <Upload size={14} />
-                    <span>{uploadingDoc === 'AADHAAR' ? 'Uploading...' : 'Upload Aadhaar'}</span>
-                    <input type="file" accept=".pdf,image/*" onChange={(e) => handleFileUpload(e, 'AADHAAR')} style={{ display: 'none' }} />
+                    <span>{uploadingDoc === 'AADHAAR' ? 'Uploading...' : formData.aadhaarDocId ? 'Replace Aadhaar' : 'Upload Aadhaar'}</span>
+                    <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(e) => handleFileUpload(e, 'AADHAAR')} style={{ display: 'none' }} />
                   </label>
                 </div>
 
                 {/* PAN Upload */}
-                <div style={{ border: '1px dashed #cbd5e1', padding: '1rem', borderRadius: '12px', textAlign: 'center' }}>
-                  <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '0.5rem' }}>PAN Card</div>
+                <div style={{ border: `1px ${formData.panDocId ? 'solid #86efac' : 'dashed #cbd5e1'}`, backgroundColor: formData.panDocId ? '#f0fdf4' : 'transparent', padding: '1rem', borderRadius: '12px', textAlign: 'center' }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '0.5rem' }}>
+                    PAN Card {formData.panDocId && <span style={{ color: '#15803d' }}>✓ Uploaded</span>}
+                  </div>
                   <label className="btn btn-outline btn-sm" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                     <Upload size={14} />
-                    <span>{uploadingDoc === 'PAN' ? 'Uploading...' : 'Upload PAN'}</span>
-                    <input type="file" accept=".pdf,image/*" onChange={(e) => handleFileUpload(e, 'PAN')} style={{ display: 'none' }} />
+                    <span>{uploadingDoc === 'PAN' ? 'Uploading...' : formData.panDocId ? 'Replace PAN' : 'Upload PAN'}</span>
+                    <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(e) => handleFileUpload(e, 'PAN')} style={{ display: 'none' }} />
                   </label>
                 </div>
 
                 {/* Degree Upload */}
-                <div style={{ border: '1px dashed #cbd5e1', padding: '1rem', borderRadius: '12px', textAlign: 'center' }}>
-                  <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '0.5rem' }}>Degree / Student ID</div>
+                <div style={{ border: `1px ${formData.degreeDocId ? 'solid #86efac' : 'dashed #cbd5e1'}`, backgroundColor: formData.degreeDocId ? '#f0fdf4' : 'transparent', padding: '1rem', borderRadius: '12px', textAlign: 'center' }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '0.5rem' }}>
+                    Degree / Student ID {formData.degreeDocId && <span style={{ color: '#15803d' }}>✓ Uploaded</span>}
+                  </div>
                   <label className="btn btn-outline btn-sm" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                     <Upload size={14} />
-                    <span>{uploadingDoc === 'DEGREE' ? 'Uploading...' : 'Upload Degree'}</span>
-                    <input type="file" accept=".pdf,image/*" onChange={(e) => handleFileUpload(e, 'DEGREE')} style={{ display: 'none' }} />
+                    <span>{uploadingDoc === 'DEGREE' ? 'Uploading...' : formData.degreeDocId ? 'Replace Degree' : 'Upload Degree'}</span>
+                    <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(e) => handleFileUpload(e, 'DEGREE')} style={{ display: 'none' }} />
                   </label>
                 </div>
               </div>

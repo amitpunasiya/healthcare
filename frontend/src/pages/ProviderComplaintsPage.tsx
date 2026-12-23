@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { showValidationAlert } from '../utils/formValidationAlert';
 import {
   AlertTriangle,
   FileText,
@@ -85,20 +86,23 @@ export const ProviderComplaintsPage: React.FC = () => {
     setUploadingProof(true);
     try {
       const formData = new FormData();
-      formData.append('file', file);
-      formData.append('documentType', 'OTHER');
+      formData.append('document', file);
+      formData.append('documentType', 'OTHER_DOCUMENT');
       const res = await api.post('/documents/upload', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
+      const doc = res.data?.document;
+      const docId = doc?.docId || doc?.id || doc?._id;
       const docUrl =
-        res.data?.document?.viewUrl ||
-        (res.data?.document?._id ? `/api/v1/documents/view/${res.data.document._id}` : null) ||
+        doc?.viewUrl ||
+        (docId ? `/api/v1/documents/view/${docId}` : null) ||
         res.data?.url ||
         file.name;
       setAttachments((prev) => [...prev, { name: file.name, url: docUrl }]);
-    } catch {
-      // Fallback: attach filename reference if upload route rejects type
-      setAttachments((prev) => [...prev, { name: file.name, url: file.name }]);
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || 'Failed to upload complaint attachment (PDF, JPG, PNG, WEBP under 10MB).';
+      setFeedback({ type: 'error', message: msg });
+      showValidationAlert([msg]);
     } finally {
       setUploadingProof(false);
       e.target.value = '';

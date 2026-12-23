@@ -1,4 +1,5 @@
 import { DirectoryUserRef, LabProfile, ProviderProfile } from '@prisma/client';
+import { directoryConfig } from '../config';
 
 export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -293,5 +294,204 @@ export function sanitizePublicProvider(p: any, userRef?: DirectoryUserRef | null
     state: p.state,
     pincode: p.pincode,
     workingHours: p.workingHours || [],
+  };
+}
+
+export const PROVIDER_DOCUMENT_SLOTS = [
+  { documentType: 'DEGREE', field: 'degreeDocId', label: 'Degree Certificate' },
+  { documentType: 'STUDENT_ID', field: 'studentIdDocId', label: 'College Student ID' },
+  { documentType: 'EXPERIENCE_CERT', field: 'experienceCertDocId', label: 'Experience Certificate' },
+  { documentType: 'AADHAAR', field: 'aadhaarDocId', label: 'Aadhaar Card' },
+  { documentType: 'PAN', field: 'panDocId', label: 'PAN Card' },
+  { documentType: 'PROFILE_PHOTO', field: 'profilePhotoDocId', label: 'Profile Photograph' },
+  { documentType: 'SELFIE', field: 'selfieDocId', label: 'Verification Selfie' },
+  { documentType: 'NURSING_DEGREE', field: 'nursingDegreeDocId', label: 'Nursing Degree' },
+  { documentType: 'NURSING_REG', field: 'nursingRegistrationDocId', label: 'Nursing Registration' },
+  { documentType: 'LAB_CERT', field: 'labCertDocId', label: 'Lab Registration Certificate' },
+] as const;
+
+export function collectProviderDocIds(profile: any): string[] {
+  if (!profile) return [];
+  const ids = new Set<string>();
+  for (const slot of PROVIDER_DOCUMENT_SLOTS) {
+    const val = profile[slot.field];
+    if (typeof val === 'string' && UUID_REGEX.test(val)) ids.add(val);
+  }
+  if (Array.isArray(profile.workplaceExperiences)) {
+    for (const wp of profile.workplaceExperiences) {
+      if (typeof wp?.certificateDocId === 'string' && UUID_REGEX.test(wp.certificateDocId)) {
+        ids.add(wp.certificateDocId);
+      }
+    }
+  }
+  return Array.from(ids);
+}
+
+export function collectLabDocIds(lab: any): string[] {
+  if (!lab) return [];
+  const ids = new Set<string>();
+  for (const slot of LAB_DOCUMENT_SLOTS) {
+    const val = lab[slot.profileField];
+    if (typeof val === 'string' && UUID_REGEX.test(val)) ids.add(val);
+  }
+  if (typeof lab.ownerPhotoDocId === 'string' && UUID_REGEX.test(lab.ownerPhotoDocId)) {
+    ids.add(lab.ownerPhotoDocId);
+  }
+  return Array.from(ids);
+}
+
+async function callDirectoryInternalJson<T = any>(url: string, init: RequestInit = {}, timeoutMs = 2000): Promise<T | null> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const res = await fetch(url, {
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-internal-service-secret': directoryConfig.internalServiceSecret,
+        ...(init.headers || {}),
+      },
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    return (await res.json().catch(() => null)) as T | null;
+  } catch {
+    return null;
+  }
+}
+
+export async function claimDocumentsInMediaService(userId: string, docIds: string[]): Promise<void> {
+  const validIds = Array.from(new Set(docIds.filter((id) => UUID_REGEX.test(String(id || '')))));
+  if (!UUID_REGEX.test(userId) || validIds.length === 0) return;
+  await callDirectoryInternalJson(`${directoryConfig.mediaServiceUrl}/api/v1/documents/internal/claim`, {
+    method: 'POST',
+    body: JSON.stringify({ userId, docIds: validIds }),
+  });
+}
+
+export async function fetchDocumentsMetaFromMedia(params: {
+  userId?: string;
+  docIds?: string[];
+}): Promise<any[]> {
+  const docIds = Array.from(new Set((params.docIds || []).filter((id) => UUID_REGEX.test(String(id || '')))));
+  const userId = params.userId && UUID_REGEX.test(params.userId) ? params.userId : undefined;
+  if (!userId && docIds.length === 0) return [];
+  const data = await callDirectoryInternalJson<{ success?: boolean; documents?: any[] }>(
+    `${directoryConfig.mediaServiceUrl}/api/v1/documents/internal/meta`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ userId, docIds }),
+    }
+  );
+  return Array.isArray(data?.documents) ? data!.documents : [];
+}
+
+export async function fetchCatalogCategoriesMap(): Promise<Map<string, { _id: string; id: string; name: string; slug: string }>> {
+  const map = new Map<string, { _id: string; id: string; name: string; slug: string }>();
+  const data = await callDirectoryInternalJson<{ success?: boolean; categories?: any[] }>(
+    `${directoryConfig.catalogServiceUrl}/api/v1/services/categories`,
+    { method: 'GET' },
+    1500
+  );
+  for (const cat of data?.categories || []) {
+    const id = String(cat.id || cat._id || '');
+    if (UUID_REGEX.test(id)) {
+      map.set(id, { _id: id, id, name: String(cat.name || 'Healthcare'), slug: String(cat.slug || '') });
+    }
+  }
+  return map;
+}
+
+export function buildProviderDocumentsList(profile: any, mediaDocs: any[]): any[] {
+  const byId = new Map<string, any>();
+  for (const doc of mediaDocs || []) {
+    const id = String(doc.id || doc._id || doc.docId || '');
+    if (id) byId.set(id, { ...doc, _id: id, id, docId: id });
+  }
+
+  const byType = new Map<string, any>();
+  // First seed from profile fields so any attached doc ID shows even if media metadata was delayed
+  for (const slot of PROVIDER_DOCUMENT_SLOTS) {
+    const docId = profile?.[slot.field];
+    if (typeof docId === 'string' && UUID_REGEX.test(docId)) {
+      const matched = byId.get(docId);
+      byType.set(
+        slot.documentType,
+        matched || {
+          _id: docId,
+          id: docId,
+          docId,
+          documentType: slot.documentType,
+          originalName: slot.label,
+          mimeType: 'application/pdf',
+          status: 'UNDER_REVIEW',
+          rejectionReason: null,
+          uploadedAt: profile?.updatedAt || new Date().toISOString(),
+        }
+      );
+    }
+  }
+
+  // Merge user's uploaded media rows (newest first in mediaDocs -> preserve newest per type)
+  for (const doc of mediaDocs || []) {
+    const type = String(doc.documentType || '');
+    if (!type || byType.has(type)) continue;
+    const id = String(doc.id || doc._id || doc.docId || '');
+    if (id) byType.set(type, { ...doc, _id: id, id, docId: id });
+  }
+
+  return Array.from(byType.values());
+}
+
+export function buildProviderNestedDetails(
+  profile: any,
+  categoryMap?: Map<string, { _id: string; id: string; name: string; slug: string }>,
+  mediaDocsById?: Map<string, any>
+) {
+  const resolveDocBadgeVal = (docId?: string | null) => {
+    if (!docId) return null;
+    const found = mediaDocsById?.get(docId);
+    return found ? { _id: found.id, id: found.id, originalName: found.originalName, status: found.status } : docId;
+  };
+
+  const workplaces = Array.isArray(profile?.workplaceExperiences)
+    ? profile.workplaceExperiences.map((wp: any) => ({
+        ...wp,
+        certificateDocId: mediaDocsById ? resolveDocBadgeVal(wp.certificateDocId) : wp.certificateDocId,
+      }))
+    : [];
+
+  return {
+    category: (profile?.categoryId && categoryMap?.get(profile.categoryId)) || undefined,
+    education: {
+      collegeName: profile?.collegeName || '',
+      studentIdNumber: profile?.studentIdNumber || '',
+      courseName: profile?.courseName || '',
+      startYear: profile?.courseStartYear || null,
+      completionYear: profile?.courseCompletionYear || null,
+      courseStatus: profile?.courseStatus || 'COMPLETED',
+    },
+    experienceWorkplaces: workplaces,
+    nursingDetails: profile?.isNurse
+      ? {
+          qualification: profile?.nursingQualification || '',
+          registrationNumber: profile?.nursingRegistrationNumber || '',
+          degreeDocId: mediaDocsById ? resolveDocBadgeVal(profile?.nursingDegreeDocId) : profile?.nursingDegreeDocId,
+          registrationDocId: mediaDocsById
+            ? resolveDocBadgeVal(profile?.nursingRegistrationDocId)
+            : profile?.nursingRegistrationDocId,
+        }
+      : undefined,
+    ...(mediaDocsById
+      ? {
+          degreeDocId: resolveDocBadgeVal(profile?.degreeDocId),
+          studentIdDocId: resolveDocBadgeVal(profile?.studentIdDocId),
+          aadhaarDocId: resolveDocBadgeVal(profile?.aadhaarDocId),
+          panDocId: resolveDocBadgeVal(profile?.panDocId),
+          profilePhotoDocId: resolveDocBadgeVal(profile?.profilePhotoDocId),
+          selfieDocId: resolveDocBadgeVal(profile?.selfieDocId),
+        }
+      : {}),
   };
 }

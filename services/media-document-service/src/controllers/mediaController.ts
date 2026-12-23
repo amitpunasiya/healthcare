@@ -205,6 +205,8 @@ export class MediaController {
         success: true,
         document: {
           id: doc.id,
+          _id: doc.id,
+          docId: doc.id,
           documentType: doc.documentType,
           originalName: doc.originalName,
           mimeType: doc.mimeType,
@@ -212,6 +214,9 @@ export class MediaController {
           status: doc.status,
           sha256Checksum: doc.sha256Checksum,
           uploadedAt: doc.uploadedAt,
+          ...(PUBLIC_PHOTO_TYPES.has(doc.documentType)
+            ? { photoUrl: `/api/v1/documents/profile-photo/${doc.id}` }
+            : {}),
           viewUrl: PUBLIC_PHOTO_TYPES.has(doc.documentType)
             ? `/api/v1/documents/profile-photo/${doc.id}`
             : `/api/v1/documents/view/${doc.id}`,
@@ -749,6 +754,60 @@ export class MediaController {
         success: true,
         message: `Document status updated to ${statusRaw} successfully`,
         document: { ...updated, _id: updated.id },
+      });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  claimDocumentsInternal = async (req: MediaAuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = String(req.body?.userId || '').trim();
+      const rawIds = Array.isArray(req.body?.docIds) ? req.body.docIds : [];
+      const docIds = rawIds.map((id: unknown) => String(id || '').trim()).filter((id: string) => UUID_REGEX.test(id));
+      if (!UUID_REGEX.test(userId) || docIds.length === 0) {
+        return res.json({ success: true, claimedCount: 0 });
+      }
+      const updated = await this.prisma.document.updateMany({
+        where: {
+          id: { in: docIds },
+          userId: null,
+        },
+        data: { userId },
+      });
+      return res.json({ success: true, claimedCount: updated.count });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  getDocumentsMetaInternal = async (req: MediaAuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = typeof req.body?.userId === 'string' && UUID_REGEX.test(req.body.userId) ? req.body.userId : null;
+      const rawIds = Array.isArray(req.body?.docIds) ? req.body.docIds : [];
+      const docIds = rawIds.map((id: unknown) => String(id || '').trim()).filter((id: string) => UUID_REGEX.test(id));
+
+      if (!userId && docIds.length === 0) {
+        return res.json({ success: true, documents: [] });
+      }
+
+      const orFilters: Array<Record<string, unknown>> = [];
+      if (userId) orFilters.push({ userId });
+      if (docIds.length > 0) orFilters.push({ id: { in: docIds } });
+
+      const docs = await this.prisma.document.findMany({
+        where: { OR: orFilters as any },
+        select: DOCUMENT_META_SELECT,
+        orderBy: { uploadedAt: 'desc' },
+      });
+
+      return res.json({
+        success: true,
+        documents: docs.map((d) => ({
+          ...d,
+          _id: d.id,
+          docId: d.id,
+        })),
       });
     } catch (err) {
       return next(err);

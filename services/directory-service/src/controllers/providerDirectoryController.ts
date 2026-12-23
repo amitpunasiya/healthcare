@@ -4,7 +4,13 @@ import { NextFunction, Response } from 'express';
 import { directoryConfig } from '../config';
 import { DirectoryAuthRequest } from '../middlewares/contextAuth';
 import {
+  buildProviderDocumentsList,
+  buildProviderNestedDetails,
   calculateProviderRegistrationBreakdown,
+  claimDocumentsInMediaService,
+  collectProviderDocIds,
+  fetchCatalogCategoriesMap,
+  fetchDocumentsMetaFromMedia,
   maskBankAccountNumber,
   resolveProviderPhotoUrl,
   sanitizePublicProvider,
@@ -87,7 +93,7 @@ export class ProviderDirectoryController {
   getOwnProviderProfile = async (req: DirectoryAuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user!.id;
-      const [profile, userRef] = await Promise.all([
+      let [profile, userRef] = await Promise.all([
         this.prisma.providerProfile.findUnique({
           where: { userId },
           include: { workingHours: true, workplaceExperiences: true },
@@ -95,16 +101,37 @@ export class ProviderDirectoryController {
         this.prisma.directoryUserRef.findUnique({ where: { userId } }),
       ]);
 
+      // Brief retry in case registration outbox delivery is still completing immediately after signup
+      if (!profile) {
+        await new Promise((r) => setTimeout(r, 450));
+        [profile, userRef] = await Promise.all([
+          this.prisma.providerProfile.findUnique({
+            where: { userId },
+            include: { workingHours: true, workplaceExperiences: true },
+          }),
+          this.prisma.directoryUserRef.findUnique({ where: { userId } }),
+        ]);
+      }
+
       if (!profile) {
         return res.status(404).json({ success: false, message: 'Provider profile not found' });
       }
 
+      const [mediaDocs, categoryMap] = await Promise.all([
+        fetchDocumentsMetaFromMedia({ userId, docIds: collectProviderDocIds(profile) }),
+        fetchCatalogCategoriesMap(),
+      ]);
+      const documents = buildProviderDocumentsList(profile, mediaDocs);
+      const nested = buildProviderNestedDetails(profile, categoryMap);
       const resolvedPhoto = resolveProviderPhotoUrl(profile);
+      const userObj = userRef || { id: userId, _id: userId, email: req.user?.email, role: req.user!.role };
+
       return res.json({
         success: true,
         profile: {
           ...profile,
           _id: profile.id,
+          ...nested,
           photo: resolvedPhoto || profile.photo,
           chargesPerSession: toNum(profile.chargesPerSession),
           rating: toNum(profile.rating, 5.0),
@@ -115,8 +142,10 @@ export class ProviderDirectoryController {
             bankName: profile.bankName || '',
             isSubmitted: profile.bankIsSubmitted,
           },
-          user: userRef || { id: userId, email: req.user?.email, role: req.user!.role },
+          user: userObj,
         },
+        documents,
+        user: { ...userObj, _id: userId },
       });
     } catch (err) {
       return next(err);
@@ -311,16 +340,29 @@ export class ProviderDirectoryController {
   getRegistrationProgress = async (req: DirectoryAuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user!.id;
-      const [profile, userRef] = await Promise.all([
+      let [profile, userRef] = await Promise.all([
         this.prisma.providerProfile.findUnique({ where: { userId } }),
         this.prisma.directoryUserRef.findUnique({ where: { userId } }),
       ]);
 
       if (!profile) {
+        await new Promise((r) => setTimeout(r, 450));
+        [profile, userRef] = await Promise.all([
+          this.prisma.providerProfile.findUnique({ where: { userId } }),
+          this.prisma.directoryUserRef.findUnique({ where: { userId } }),
+        ]);
+      }
+
+      if (!profile) {
         return res.status(404).json({ success: false, message: 'Provider profile not found' });
       }
 
-      const breakdown = calculateProviderRegistrationBreakdown(profile, userRef);
+      const [breakdown, mediaDocs] = await Promise.all([
+        Promise.resolve(calculateProviderRegistrationBreakdown(profile, userRef)),
+        fetchDocumentsMetaFromMedia({ userId, docIds: collectProviderDocIds(profile) }),
+      ]);
+      const documents = buildProviderDocumentsList(profile, mediaDocs);
+
       await this.prisma.providerProfile.update({
         where: { id: profile.id },
         data: {
@@ -332,6 +374,7 @@ export class ProviderDirectoryController {
       return res.json({
         success: true,
         breakdown,
+        documents,
         profile: {
           id: profile.id,
           _id: profile.id,
@@ -339,6 +382,12 @@ export class ProviderDirectoryController {
           gender: profile.gender,
           qualification: profile.qualification,
           categoryId: profile.categoryId,
+          aadhaarDocId: profile.aadhaarDocId,
+          panDocId: profile.panDocId,
+          degreeDocId: profile.degreeDocId,
+          studentIdDocId: profile.studentIdDocId,
+          profilePhotoDocId: profile.profilePhotoDocId,
+          experienceCertDocId: profile.experienceCertDocId,
           education: {
             collegeName: profile.collegeName,
             courseName: profile.courseName,
@@ -442,6 +491,22 @@ export class ProviderDirectoryController {
           completedSteps: breakdown.completedSections,
         },
       });
+
+      const docIdsToClaim = [
+        b.aadhaarDocId,
+        b.panDocId,
+        b.degreeDocId,
+        b.studentIdDocId,
+        b.profilePhotoDocId,
+        b.selfieDocId,
+        b.experienceCertDocId,
+        b.labCertDocId,
+        b.nursingDetails?.degreeDocId,
+        b.nursingDetails?.registrationDocId,
+      ].filter((id: unknown): id is string => typeof id === 'string' && UUID_REGEX.test(id));
+      if (docIdsToClaim.length > 0) {
+        await claimDocumentsInMediaService(userId, docIdsToClaim);
+      }
 
       return res.json({
         success: true,

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import { getProviderPhotoUrl } from '../utils/photoUtils';
 import { DocumentViewerModal } from '../components/DocumentViewerModal';
+import { showValidationAlert } from '../utils/formValidationAlert';
 import {
   Users,
   PlusCircle,
@@ -75,18 +76,25 @@ export const ProviderTeamPage: React.FC = () => {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       const doc = res.data?.document;
-      if (doc?.docId) {
+      const docId = doc?.docId || doc?.id || doc?._id;
+      if (docId) {
         if (docType === 'TEAM_PHOTO') {
-          setPhotoDocId(doc.docId);
-          setPhotoUrl(doc.photoUrl || `/api/v1/documents/profile-photo/${doc.docId}`);
+          setPhotoDocId(docId);
+          setPhotoUrl(doc.photoUrl || `/api/v1/documents/profile-photo/${docId}`);
         } else if (docType === 'TEAM_QUALIFICATION') {
-          setQualDocId(doc.docId);
+          setQualDocId(docId);
         } else {
-          setIdProofDocId(doc.docId);
+          setIdProofDocId(docId);
         }
+      } else {
+        const msg = 'Document upload completed without a valid document ID.';
+        flash('error', msg);
+        showValidationAlert([msg]);
       }
     } catch (err: any) {
-      flash('error', err?.response?.data?.message || 'File upload failed.');
+      const msg = err?.response?.data?.message || 'File upload failed.';
+      flash('error', msg);
+      showValidationAlert([msg]);
     } finally {
       setUploadingField(null);
     }

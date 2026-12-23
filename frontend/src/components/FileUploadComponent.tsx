@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import api, { getApiBaseUrl } from '../api/client';
+import React, { useEffect, useRef, useState } from 'react';
+import api from '../api/client';
+import { showValidationAlert } from '../utils/formValidationAlert';
 import { Upload, FileText, CheckCircle, AlertCircle, RefreshCw, X, Eye } from 'lucide-react';
 
 interface FileUploadProps {
@@ -30,6 +31,22 @@ export const FileUploadComponent: React.FC<FileUploadProps> = ({
   const [error, setError] = useState<string>('');
   const [uploadedDocId, setUploadedDocId] = useState<string | null>(currentDocId || null);
   const [uploadedFileName, setUploadedFileName] = useState<string>('');
+  const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
+  const localPreviewRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (currentDocId && currentDocId !== uploadedDocId) {
+      setUploadedDocId(currentDocId);
+    }
+  }, [currentDocId]);
+
+  useEffect(() => {
+    return () => {
+      if (localPreviewRef.current) {
+        URL.revokeObjectURL(localPreviewRef.current);
+      }
+    };
+  }, []);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -37,14 +54,23 @@ export const FileUploadComponent: React.FC<FileUploadProps> = ({
 
     // Validate size (max 10MB)
     if (file.size > 10 * 1024 * 1024) {
-      setError('File size exceeds maximum allowed limit of 10 MB.');
+      const msg = `${label}: File size exceeds maximum allowed limit of 10 MB.`;
+      setError(msg);
+      showValidationAlert([msg]);
+      e.target.value = '';
       return;
     }
 
-    // Validate file extension / mime-type
-    const allowedMimeTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
-    if (!allowedMimeTypes.includes(file.type)) {
-      setError('Invalid file format. Please upload PDF, JPG, JPEG, or PNG document.');
+    // Validate file extension / mime-type (supports mobile browsers omitting MIME type)
+    const allowedMimeTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    const lowerName = (file.name || '').toLowerCase();
+    const hasAllowedExt = /\.(pdf|jpe?g|png|webp)$/i.test(lowerName);
+    const declaredMime = String(file.type || '').trim().toLowerCase();
+    if (!hasAllowedExt || (declaredMime && declaredMime !== 'application/octet-stream' && !allowedMimeTypes.includes(declaredMime))) {
+      const msg = `${label}: Invalid file format. Please upload PDF, JPG, JPEG, PNG, or WEBP.`;
+      setError(msg);
+      showValidationAlert([msg]);
+      e.target.value = '';
       return;
     }
 
@@ -62,20 +88,58 @@ export const FileUploadComponent: React.FC<FileUploadProps> = ({
         headers: { 'Content-Type': 'multipart/form-data' },
       });
 
-      if (res.data.success && res.data.document) {
+      const doc = res.data?.document;
+      const resolvedId = doc?.docId || doc?.id || doc?._id;
+      if (res.data?.success && resolvedId) {
+        if (localPreviewRef.current) URL.revokeObjectURL(localPreviewRef.current);
+        const objUrl = URL.createObjectURL(file);
+        localPreviewRef.current = objUrl;
+        setLocalPreviewUrl(objUrl);
         setProgress(100);
-        setUploadedDocId(res.data.document.docId);
-        setUploadedFileName(res.data.document.originalName);
-        onUploadSuccess(res.data.document.docId, res.data.document.originalName);
+        setUploadedDocId(resolvedId);
+        setUploadedFileName(doc.originalName || file.name);
+        onUploadSuccess(resolvedId, doc.originalName || file.name);
+      } else {
+        const msg = res.data?.message || `${label}: Upload completed without a valid document ID. Please try again.`;
+        setError(msg);
+        showValidationAlert([msg]);
       }
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Document upload failed. Please try again.');
+      const msg = err.response?.data?.message || `${label}: Document upload failed. Please try again.`;
+      setError(msg);
+      showValidationAlert([msg]);
     } finally {
       setUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handlePreview = async () => {
+    if (localPreviewUrl) {
+      window.open(localPreviewUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    const effectiveId = uploadedDocId || currentDocId;
+    if (!effectiveId) return;
+    try {
+      const res = await api.get(`/documents/view/${effectiveId}`, { responseType: 'blob' });
+      const blobUrl = URL.createObjectURL(res.data);
+      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+    } catch (err: any) {
+      const msg = err?.response?.status === 401
+        ? 'Preview of previously uploaded files requires signing in first. Your file is already attached.'
+        : (err?.response?.data?.message || 'Unable to preview document.');
+      showValidationAlert([msg]);
     }
   };
 
   const handleRemove = () => {
+    if (localPreviewRef.current) {
+      URL.revokeObjectURL(localPreviewRef.current);
+      localPreviewRef.current = null;
+    }
+    setLocalPreviewUrl(null);
     setUploadedDocId(null);
     setUploadedFileName('');
     setError('');
@@ -158,15 +222,14 @@ export const FileUploadComponent: React.FC<FileUploadProps> = ({
           </div>
 
           <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-            <a
-              href={`${getApiBaseUrl().replace(/\/+$/, '')}/documents/view/${effectiveDocId}`}
-              target="_blank"
-              rel="noreferrer"
+            <button
+              type="button"
+              onClick={handlePreview}
               className="btn btn-outline btn-sm"
               style={{ fontSize: '0.75rem', padding: '4px 8px', borderRadius: '6px' }}
             >
               <Eye size={14} /> Preview
-            </a>
+            </button>
             <button
               type="button"
               onClick={handleRemove}
@@ -195,7 +258,7 @@ export const FileUploadComponent: React.FC<FileUploadProps> = ({
           >
             <input
               type="file"
-              accept=".pdf,.jpg,.jpeg,.png"
+              accept=".pdf,.jpg,.jpeg,.png,.webp"
               onChange={handleFileChange}
               disabled={uploading}
               style={{ display: 'none' }}

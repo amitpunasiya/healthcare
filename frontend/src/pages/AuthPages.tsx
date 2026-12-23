@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams, Link, useParams } from 'react-router-dom'
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { UserRole, ServiceCategory } from '../types';
+import { showValidationAlert } from '../utils/formValidationAlert';
 import { getAdminPortalUrl } from '../utils/adminUrl';
 
 export const LoginPage: React.FC = () => {
@@ -673,7 +674,9 @@ export const RegisterPage: React.FC = () => {
     const digitsOnly = phone.replace(/\D/g, '');
     const cleanNumber = digitsOnly.length > 10 ? digitsOnly.slice(-10) : digitsOnly;
     if (cleanNumber.length !== 10) {
-      setPhoneError('Please enter a valid 10-digit Indian mobile number.');
+      const msg = 'Please enter a valid 10-digit Indian mobile number.';
+      setPhoneError(msg);
+      showValidationAlert([msg]);
       return;
     }
 
@@ -687,7 +690,9 @@ export const RegisterPage: React.FC = () => {
         if (res.devOtp) setPhoneDevOtp(res.devOtp);
       }
     } catch (err: any) {
-      setPhoneError(err.response?.data?.message || 'Failed to send phone OTP. This number might already be registered.');
+      const msg = err.response?.data?.message || 'Failed to send phone OTP. This number might already be registered.';
+      setPhoneError(msg);
+      showValidationAlert([msg]);
     } finally {
       setPhoneLoading(false);
     }
@@ -696,7 +701,9 @@ export const RegisterPage: React.FC = () => {
   const handleVerifyPhoneOtp = async () => {
     setPhoneError('');
     if (!phoneOtp || phoneOtp.trim().length < 4) {
-      setPhoneError('Enter the 6-digit OTP sent to your mobile number.');
+      const msg = 'Enter the 6-digit OTP sent to your mobile number.';
+      setPhoneError(msg);
+      showValidationAlert([msg]);
       return;
     }
 
@@ -710,7 +717,9 @@ export const RegisterPage: React.FC = () => {
         setPhoneVerificationToken(res.phoneVerificationToken);
       }
     } catch (err: any) {
-      setPhoneError(err.response?.data?.message || 'Invalid or expired phone OTP.');
+      const msg = err.response?.data?.message || 'Invalid or expired phone OTP.';
+      setPhoneError(msg);
+      showValidationAlert([msg]);
     } finally {
       setPhoneLoading(false);
     }
@@ -841,6 +850,9 @@ export const RegisterPage: React.FC = () => {
       if (courseStatus === 'COMPLETED' && !degreeDocId) {
         errors.degreeDocId = 'Physiotherapy/Degree Document upload is required for completed status';
       }
+      if (courseStatus === 'CURRENTLY_STUDYING' && !studentIdDocId) {
+        errors.degreeDocId = 'College / Student ID Document upload is required for currently studying status';
+      }
 
       if (!aadhaarDocId) errors.aadhaarDocId = 'Aadhaar Card document upload is required';
       if (!panDocId) errors.panDocId = 'PAN Card document upload is required';
@@ -867,7 +879,13 @@ export const RegisterPage: React.FC = () => {
     }
 
     setFieldErrors(errors);
-    return Object.keys(errors).length === 0;
+    const messages = Object.values(errors);
+    if (messages.length > 0) {
+      setErrorMsg(messages[0]);
+      showValidationAlert(messages);
+      return false;
+    }
+    return true;
   };
 
   const handleRegister = async (e: React.FormEvent) => {
@@ -875,7 +893,9 @@ export const RegisterPage: React.FC = () => {
     setErrorMsg('');
 
     if (!phoneVerified) {
-      setErrorMsg('Mobile number must be verified via Phone SMS OTP before registration.');
+      const msg = 'Mobile number must be verified via Phone SMS OTP before registration.';
+      setErrorMsg(msg);
+      showValidationAlert([msg]);
       return;
     }
 
@@ -906,18 +926,33 @@ export const RegisterPage: React.FC = () => {
         if (selectedType === 'OCCUPATIONAL_THERAPY') targetCategorySlug = 'occupational-therapy';
         if (selectedType === 'ELDER_CARE') targetCategorySlug = 'elder-care';
 
-        const matchedCategory = categories.find(
+        let catList = categories;
+        if (!catList || catList.length === 0) {
+          try {
+            const catRes = await api.get('/services/categories');
+            if (catRes.data?.success && Array.isArray(catRes.data.categories)) {
+              catList = catRes.data.categories;
+              setCategories(catList);
+            }
+          } catch {
+            // Best-effort category lookup fallback handled on directory sync
+          }
+        }
+
+        const matchedCategory = catList.find(
           (c) =>
             c.slug === targetCategorySlug ||
             c.slug.includes(targetCategorySlug.split('-')[0]) ||
             c.name.toLowerCase().includes(targetCategorySlug.split('-')[0])
         );
+        const resolvedCatId = matchedCategory?._id || catList[0]?._id;
 
         payload = {
           email: cleanEmail,
           fullName: fullName.trim(),
           phone: cleanNumber,
-          category: matchedCategory?._id || categories[0]?._id,
+          category: resolvedCatId,
+          categoryId: resolvedCatId,
           qualification: courseName || selectedType.replace(/_/g, ' '),
           education: {
             collegeName: collegeName.trim(),
@@ -994,11 +1029,9 @@ export const RegisterPage: React.FC = () => {
         }
       }
     } catch (err: any) {
-      if (err.response?.data?.message) {
-        setErrorMsg(err.response.data.message);
-      } else {
-        setErrorMsg('Registration failed. Please check mandatory fields and try again.');
-      }
+      const msg = err.response?.data?.message || 'Registration failed. Please check mandatory fields and try again.';
+      setErrorMsg(msg);
+      showValidationAlert([msg]);
     } finally {
       setLoading(false);
     }
@@ -1634,6 +1667,12 @@ export const RegisterPage: React.FC = () => {
             </>
           )}
 
+          {errorMsg && (
+            <div style={{ backgroundColor: '#fee2e2', color: '#991b1b', padding: '0.75rem 1rem', borderRadius: '10px', marginTop: '1rem', fontSize: '0.875rem', fontWeight: 600 }}>
+              ⚠️ {errorMsg}
+            </div>
+          )}
+
           <button
             type="submit"
             disabled={loading}
@@ -1774,6 +1813,12 @@ export const ChangePasswordPage: React.FC = () => {
               placeholder="Re-enter new password"
             />
           </div>
+
+          {errorMsg && (
+            <div style={{ backgroundColor: '#fee2e2', color: '#991b1b', padding: '0.75rem 1rem', borderRadius: '10px', marginTop: '1rem', fontSize: '0.875rem', fontWeight: 600 }}>
+              ⚠️ {errorMsg}
+            </div>
+          )}
 
           <button
             type="submit"

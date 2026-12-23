@@ -88,3 +88,15 @@ export function authorizeMediaRoles(...allowedRoles: string[]) {
     return next();
   };
 }
+
+export function requireInternalServiceSecret(req: MediaAuthRequest, res: Response, next: NextFunction) {
+  const secretHeader = String(req.headers['x-internal-service-secret'] || '');
+  if (!secretHeader || !timingSafeMatch(secretHeader, mediaConfig.internalServiceSecret)) {
+    return res.status(403).json({
+      success: false,
+      requestId: req.requestId,
+      message: 'Forbidden: Invalid internal service secret.',
+    });
+  }
+  return next();
+}

@@ -6,7 +6,12 @@ import { DirectoryAuthRequest } from '../middlewares/contextAuth';
 import { IdentitySyncService } from '../services/identitySyncService';
 import {
   buildLabDocumentSlots,
+  buildProviderNestedDetails,
   calculateProviderRegistrationBreakdown,
+  collectLabDocIds,
+  collectProviderDocIds,
+  fetchCatalogCategoriesMap,
+  fetchDocumentsMetaFromMedia,
   resolveLabOwnerPhotoUrl,
   resolveProviderPhotoUrl,
   toNum,
@@ -29,30 +34,72 @@ export class AdminDirectoryController {
         orderBy: { createdAt: 'desc' },
       });
 
-      const pendingVerifications = await Promise.all(
-        pendingUsers.map(async (u) => {
-          let profile: any = null;
-          let registrationBreakdown: any = null;
-          if (u.role === 'PROVIDER') {
-            const p = await this.prisma.providerProfile.findUnique({ where: { userId: u.userId } });
-            if (p) {
-              profile = { ...p, _id: p.id, photo: resolveProviderPhotoUrl(p) || p.photo };
-              registrationBreakdown = calculateProviderRegistrationBreakdown(p, u);
+      const userIds = pendingUsers.map((u) => u.userId);
+      const [providers, clinics, labs, categoryMap] = await Promise.all([
+        this.prisma.providerProfile.findMany({
+          where: { userId: { in: userIds } },
+          include: { workplaceExperiences: true },
+        }),
+        this.prisma.clinicProfile.findMany({ where: { userId: { in: userIds } } }),
+        this.prisma.labProfile.findMany({ where: { userId: { in: userIds } } }),
+        fetchCatalogCategoriesMap(),
+      ]);
+
+      const providerByUserId = new Map(providers.map((p) => [p.userId, p]));
+      const clinicByUserId = new Map(clinics.map((c) => [c.userId, c]));
+      const labByUserId = new Map(labs.map((l) => [l.userId, l]));
+
+      const allDocIds = [
+        ...providers.flatMap((p) => collectProviderDocIds(p)),
+        ...labs.flatMap((l) => collectLabDocIds(l)),
+      ];
+      const mediaDocs = await fetchDocumentsMetaFromMedia({ docIds: allDocIds });
+      const mediaById = new Map(mediaDocs.map((d) => [String(d.id || d.docId), d]));
+
+      const pendingVerifications = pendingUsers.map((u) => {
+        let profile: any = null;
+        let registrationBreakdown: any = null;
+        if (u.role === 'PROVIDER') {
+          const p = providerByUserId.get(u.userId);
+          if (p) {
+            const nested = buildProviderNestedDetails(p, categoryMap, mediaById);
+            profile = { ...p, _id: p.id, ...nested, photo: resolveProviderPhotoUrl(p) || p.photo };
+            registrationBreakdown = calculateProviderRegistrationBreakdown(p, u);
+            const rejectedDocs = collectProviderDocIds(p)
+              .map((id) => mediaById.get(id))
+              .filter((d) => d && d.status === 'REJECTED');
+            if (rejectedDocs.length > 0) {
+              registrationBreakdown.rejectedDocuments = rejectedDocs;
             }
-          } else if (u.role === 'CLINIC') {
-            const c = await this.prisma.clinicProfile.findUnique({ where: { userId: u.userId } });
-            if (c) profile = { ...c, _id: c.id };
-          } else if (u.role === 'LAB') {
-            const l = await this.prisma.labProfile.findUnique({ where: { userId: u.userId } });
-            if (l) profile = { ...l, _id: l.id, ownerPhoto: resolveLabOwnerPhotoUrl(l) };
           }
-          return {
-            user: { ...u, _id: u.userId, id: u.userId },
-            profile,
-            registrationBreakdown,
-          };
-        })
-      );
+        } else if (u.role === 'CLINIC') {
+          const c = clinicByUserId.get(u.userId);
+          if (c) profile = { ...c, _id: c.id };
+        } else if (u.role === 'LAB') {
+          const l = labByUserId.get(u.userId);
+          if (l) {
+            const resolveLabDoc = (docId?: string | null) => {
+              if (!docId) return null;
+              const found = mediaById.get(docId);
+              return found ? { _id: found.id, id: found.id, originalName: found.originalName, status: found.status } : docId;
+            };
+            profile = {
+              ...l,
+              _id: l.id,
+              ownerPhoto: resolveLabOwnerPhotoUrl(l),
+              labCertDocId: resolveLabDoc(l.labCertDocId),
+              ownerAadhaarDocId: resolveLabDoc(l.ownerAadhaarDocId),
+              ownerPanDocId: resolveLabDoc(l.ownerPanDocId),
+              dmltCertDocId: resolveLabDoc(l.dmltCertDocId),
+            };
+          }
+        }
+        return {
+          user: { ...u, _id: u.userId, id: u.userId },
+          profile,
+          registrationBreakdown,
+        };
+      });
 
       return res.json({
         success: true,

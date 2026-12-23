@@ -34,6 +34,10 @@ export const directoryConfig = {
   catalogServiceUrl: (process.env.CATALOG_SERVICE_URL || 'http://127.0.0.1:4003').replace(/\/$/, ''),
   bookingServiceUrl: (process.env.BOOKING_SERVICE_URL || 'http://127.0.0.1:4004').replace(/\/$/, ''),
   paymentServiceUrl: (process.env.PAYMENT_SERVICE_URL || 'http://127.0.0.1:4005').replace(/\/$/, ''),
+  mediaServiceUrl: (
+    process.env.MEDIA_SERVICE_URL ||
+    (process.env.NODE_ENV === 'production' ? 'http://media-document-service:4006' : 'http://127.0.0.1:4006')
+  ).replace(/\/$/, ''),
   complianceServiceUrl: (process.env.COMPLIANCE_SERVICE_URL || 'http://127.0.0.1:4008').replace(/\/$/, ''),
   maxTeamMembersPerProvider: 10,
   maxActiveEmployeesPerLab: 10,

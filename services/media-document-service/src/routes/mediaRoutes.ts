@@ -3,7 +3,7 @@ import multer from 'multer';
 import path from 'path';
 import { mediaConfig } from '../config';
 import { MediaController } from '../controllers/mediaController';
-import { authenticateMediaRequest, authorizeMediaRoles, optionalMediaAuth } from '../middlewares/contextAuth';
+import { authenticateMediaRequest, authorizeMediaRoles, optionalMediaAuth, requireInternalServiceSecret } from '../middlewares/contextAuth';
 import { ALLOWED_DECLARED_MIMES, ALLOWED_EXTENSIONS } from '../utils/fileSecurity';
 
 function createMemoryUploader(maxBytes: number) {
@@ -12,7 +12,8 @@ function createMemoryUploader(maxBytes: number) {
     limits: { fileSize: maxBytes, files: 1 },
     fileFilter: (_req, file, cb) => {
       const ext = path.extname(file.originalname || '').toLowerCase();
-      if (ALLOWED_DECLARED_MIMES.has(file.mimetype) && ALLOWED_EXTENSIONS.has(ext)) {
+      const mime = String(file.mimetype || '').trim().toLowerCase();
+      if (ALLOWED_EXTENSIONS.has(ext) && (!mime || mime === 'application/octet-stream' || ALLOWED_DECLARED_MIMES.has(mime))) {
         return cb(null, true);
       }
       const err: any = new Error('Invalid file format or extension. Only PDF, JPG, JPEG, PNG, and WEBP files are allowed.');
@@ -26,6 +27,10 @@ export function buildMediaRoutes(controller: MediaController): Router {
   const router = Router();
   const docUpload = createMemoryUploader(mediaConfig.maxDocumentBytes);
   const reportUpload = createMemoryUploader(mediaConfig.maxReportBytes);
+
+  // Internal service-to-service document endpoints
+  router.post('/documents/internal/claim', requireInternalServiceSecret, controller.claimDocumentsInternal);
+  router.post('/documents/internal/meta', requireInternalServiceSecret, controller.getDocumentsMetaInternal);
 
   // Document endpoints
   router.post('/documents/upload', optionalMediaAuth, docUpload.single('document'), controller.uploadDocument);

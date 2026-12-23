@@ -24,7 +24,7 @@ export interface NotificationItem {
 }
 
 export const NotificationBell: React.FC = () => {
-  const { user, token } = useAuth();
+  const { user, token, refreshUser, updateUser } = useAuth();
   const navigate = useNavigate();
   const [isOpen, setIsOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -82,6 +82,13 @@ export const NotificationBell: React.FC = () => {
       setNotifications((prev) => [notif, ...prev.filter((n) => n._id !== notif._id)]);
       setUnreadCount((prev) => prev + 1);
 
+      if (notif?.type === 'ACCOUNT_VERIFIED' || notif?.type === 'ACCOUNT_REJECTED') {
+        const liveStatus = notif.type === 'ACCOUNT_VERIFIED' ? 'VERIFIED' : 'REJECTED';
+        updateUser({ verificationStatus: liveStatus as any });
+        refreshUser().catch(() => {});
+        window.dispatchEvent(new CustomEvent('vitlojas:verification-updated', { detail: { verificationStatus: liveStatus } }));
+      }
+
       // Web browser native notification if permitted
       if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
         try {
@@ -95,12 +102,23 @@ export const NotificationBell: React.FC = () => {
       }
     });
 
+    socket.on('user:verification_updated', (payload: any) => {
+      if (payload?.verificationStatus) {
+        updateUser({
+          verificationStatus: payload.verificationStatus,
+          rejectionReason: payload.rejectionReason ?? undefined,
+        });
+      }
+      refreshUser().catch(() => {});
+      window.dispatchEvent(new CustomEvent('vitlojas:verification-updated', { detail: payload }));
+    });
+
     return () => {
       if (unsubscribeFcm) unsubscribeFcm();
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [token, user]);
+  }, [token, user?.id]);
 
   // Close popover on outside click
   useEffect(() => {

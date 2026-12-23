@@ -917,7 +917,7 @@ export const RegisterPage: React.FC = () => {
           phone: cleanNumber,
           fullName: fullName.trim(),
           phoneVerificationToken,
-          phoneOtp,
+          ...(phoneOtp && /^\d{6}$/.test(phoneOtp.trim()) ? { phoneOtp: phoneOtp.trim() } : {}),
         };
       } else if (selectedType === 'PHYSIOTHERAPY' || selectedType === 'OCCUPATIONAL_THERAPY' || selectedType === 'ELDER_CARE') {
         endpoint = '/auth/register/provider';
@@ -984,7 +984,7 @@ export const RegisterPage: React.FC = () => {
           clinicVisitAvailable: true,
           gender: providerGender,
           phoneVerificationToken,
-          phoneOtp,
+          ...(phoneOtp && /^\d{6}$/.test(phoneOtp.trim()) ? { phoneOtp: phoneOtp.trim() } : {}),
         };
       } else if (selectedType === 'LAB_TEST') {
         endpoint = '/auth/register/lab';
@@ -1013,7 +1013,7 @@ export const RegisterPage: React.FC = () => {
           labVisitAvailable: true,
           homeCollectionFee: 150,
           phoneVerificationToken,
-          phoneOtp,
+          ...(phoneOtp && /^\d{6}$/.test(phoneOtp.trim()) ? { phoneOtp: phoneOtp.trim() } : {}),
         };
       }
 

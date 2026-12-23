@@ -201,6 +201,13 @@ export const useProviderBookingAlerts = ({
       }
     });
 
+    socket.on('user:verification_updated', (data: any) => {
+      window.dispatchEvent(new CustomEvent('vitlojas:verification-updated', { detail: data }));
+      if (onRefreshNeededRef.current) {
+        onRefreshNeededRef.current();
+      }
+    });
+
     socket.on('disconnect', (reason) => {
       console.log('[Socket.IO Provider Alerts] Disconnected:', reason);
     });

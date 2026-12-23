@@ -87,9 +87,19 @@ export class NotificationEventConsumer {
     });
 
     this.socketService.emitToUser(params.userId, 'notification:new', { ...notif, _id: notif.id });
-    if (params.socketEvent && params.bookingId) {
-      this.socketService.emitToUser(params.userId, params.socketEvent, params.socketPayload || { bookingId: params.bookingId });
-      this.socketService.emitToBooking(params.bookingId, params.socketEvent, params.socketPayload || { bookingId: params.bookingId });
+    if (params.socketEvent) {
+      this.socketService.emitToUser(
+        params.userId,
+        params.socketEvent,
+        params.socketPayload || (params.bookingId ? { bookingId: params.bookingId } : {})
+      );
+      if (params.bookingId) {
+        this.socketService.emitToBooking(
+          params.bookingId,
+          params.socketEvent,
+          params.socketPayload || { bookingId: params.bookingId }
+        );
+      }
     }
 
     const pref = await this.prisma.notificationPreference.findUnique({ where: { userId: params.userId } });
@@ -279,6 +289,34 @@ export class NotificationEventConsumer {
             });
           }
           break;
+
+        case 'directory.user.verified':
+        case 'directory.user.rejected': {
+          const targetUserId = String(p.userId || event.aggregateId || '');
+          if (UUID_REGEX.test(targetUserId)) {
+            const isVerified =
+              event.eventType === 'directory.user.verified' ||
+              String(p.verificationStatus || '').toUpperCase() === 'VERIFIED';
+            const resolvedStatus = isVerified ? 'VERIFIED' : 'REJECTED';
+            await this.notifyRecipient({
+              eventId: event.eventId,
+              userId: targetUserId,
+              title: isVerified ? 'Account Verified!' : 'Verification Update',
+              message: isVerified
+                ? 'Your healthcare partner profile has been verified by Admin. You can now go online and accept requests.'
+                : `Your account verification was declined${p.rejectionReason ? `: ${p.rejectionReason}` : '.'}`,
+              type: isVerified ? 'ACCOUNT_VERIFIED' : 'ACCOUNT_REJECTED',
+              socketEvent: 'user:verification_updated',
+              socketPayload: {
+                userId: targetUserId,
+                role: p.role,
+                verificationStatus: resolvedStatus,
+                rejectionReason: p.rejectionReason || null,
+              },
+            });
+          }
+          break;
+        }
 
         default:
           if (p.userId && UUID_REGEX.test(String(p.userId)) && p.title && p.message) {

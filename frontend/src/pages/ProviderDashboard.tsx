@@ -34,7 +34,7 @@ import {
 } from 'lucide-react';
 
 export const ProviderDashboard: React.FC = () => {
-  const { user, refreshUser } = useAuth();
+  const { user, refreshUser, updateUser } = useAuth();
   const navigate = useNavigate();
 
   const [bookings, setBookings] = useState<Booking[]>([]);
@@ -150,6 +150,23 @@ export const ProviderDashboard: React.FC = () => {
     return () => clearInterval(timer);
   }, [analyticsData?.summary?.earliestDeadline, analyticsData?.earliestDeadline]);
 
+  const fetchAvailability = async () => {
+    try {
+      const res = await api.get('/provider/availability');
+      if (res.data?.success) {
+        if (res.data.isAvailable !== undefined) {
+          setIsAvailable(Boolean(res.data.isAvailable));
+        }
+        if (res.data.verificationStatus && res.data.verificationStatus !== user?.verificationStatus) {
+          updateUser({ verificationStatus: res.data.verificationStatus });
+          if (refreshUser) refreshUser().catch(() => {});
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to load provider availability from backend:', err);
+    }
+  };
+
   // Real-Time Socket Provider Booking Alerts Hook
   const {
     activePopupRequest,
@@ -162,25 +179,17 @@ export const ProviderDashboard: React.FC = () => {
     onRefreshNeeded: () => {
       fetchBookings();
       fetchAnalytics();
+      fetchAvailability();
+      if (refreshUser) refreshUser().catch(() => {});
     },
   });
 
   // Load persisted provider availability from backend database
   useEffect(() => {
-    const fetchAvailability = async () => {
-      try {
-        const res = await api.get('/provider/availability');
-        if (res.data?.success && res.data.isAvailable !== undefined) {
-          setIsAvailable(Boolean(res.data.isAvailable));
-        }
-      } catch (err) {
-        console.warn('Failed to load provider availability from backend:', err);
-      }
-    };
     if (user && (user.role === 'PROVIDER' || user.role === 'ADMIN')) {
       fetchAvailability();
     }
-  }, [user]);
+  }, [user?.id, user?.verificationStatus]);
 
   // Persist Ready to Work toggle update in database
   const handleToggleAvailability = async (newVal: boolean) => {
@@ -273,9 +282,13 @@ export const ProviderDashboard: React.FC = () => {
     const interval = setInterval(() => {
       fetchBookings();
       fetchAnalytics();
+      if (user.verificationStatus !== 'VERIFIED') {
+        fetchAvailability();
+        if (refreshUser) refreshUser().catch(() => {});
+      }
     }, 12000);
     return () => clearInterval(interval);
-  }, [user]);
+  }, [user?.id, user?.role, user?.verificationStatus]);
 
   const handlePayPlatformFeeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -322,8 +335,19 @@ export const ProviderDashboard: React.FC = () => {
 
   const handleAcceptRequest = async (bookingId: string) => {
     if (user?.verificationStatus !== 'VERIFIED') {
-      alert('Your account is currently PENDING VERIFICATION. Account verification must be approved before accepting patient booking requests.');
-      throw new Error('Account pending verification');
+      if (refreshUser) await refreshUser();
+      await fetchAvailability();
+      let latestStatus: string | undefined = user?.verificationStatus;
+      try {
+        const stored = localStorage.getItem('user');
+        if (stored) latestStatus = JSON.parse(stored)?.verificationStatus || latestStatus;
+      } catch {
+        // ignore storage parse fallback
+      }
+      if (latestStatus !== 'VERIFIED') {
+        alert('Your account is currently PENDING VERIFICATION. Account verification must be approved before accepting patient booking requests.');
+        return null;
+      }
     }
     setProcessingId(bookingId);
     try {
@@ -723,6 +747,8 @@ export const ProviderDashboard: React.FC = () => {
             onClick={() => {
               fetchBookings();
               fetchAnalytics();
+              fetchAvailability();
+              if (refreshUser) refreshUser().catch(() => {});
             }}
             title="Refresh Data"
             className="btn btn-outline btn-sm"

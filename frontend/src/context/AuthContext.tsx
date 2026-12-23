@@ -65,14 +65,61 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     fetchCurrentUser();
 
+    let lastFocusSyncAt = 0;
+    const syncOnFocus = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastFocusSyncAt < 8000) return;
+      lastFocusSyncAt = now;
+      if (localStorage.getItem('token')) {
+        fetchCurrentUser();
+      }
+    };
+
+    const handleLiveVerification = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.verificationStatus) {
+        setUser((prev) => {
+          if (!prev) return prev;
+          const merged = {
+            ...prev,
+            verificationStatus: detail.verificationStatus,
+            rejectionReason: detail.rejectionReason ?? prev.rejectionReason,
+          };
+          localStorage.setItem('user', JSON.stringify(merged));
+          return merged;
+        });
+      }
+      if (localStorage.getItem('token')) {
+        fetchCurrentUser();
+      }
+    };
+
     const handleUnauthorized = () => {
       logout();
     };
     window.addEventListener('auth:unauthorized', handleUnauthorized);
+    window.addEventListener('focus', syncOnFocus);
+    document.addEventListener('visibilitychange', syncOnFocus);
+    window.addEventListener('vitlojas:verification-updated', handleLiveVerification);
     return () => {
       window.removeEventListener('auth:unauthorized', handleUnauthorized);
+      window.removeEventListener('focus', syncOnFocus);
+      document.removeEventListener('visibilitychange', syncOnFocus);
+      window.removeEventListener('vitlojas:verification-updated', handleLiveVerification);
     };
   }, []);
+
+  // Poll /auth/me while a partner account is still pending Admin verification
+  useEffect(() => {
+    if (!token || !user?.id) return;
+    const status = String(user.verificationStatus || '').toUpperCase();
+    if (status !== 'PENDING_VERIFICATION' && status !== 'PENDING') return;
+    const timer = setInterval(() => {
+      fetchCurrentUser();
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [token, user?.id, user?.verificationStatus]);
 
   const login = (newToken: string, newUser: User) => {
     const cleanUser = normalizeUserRole(newUser);

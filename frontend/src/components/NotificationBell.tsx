@@ -4,6 +4,11 @@ import { Bell, CheckCheck, ExternalLink, Clock, Sparkles } from 'lucide-react';
 import { io, Socket } from 'socket.io-client';
 import api, { getApiBaseUrl } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import {
+  enableWebPushNotifications,
+  registerWebPushIfPermitted,
+  subscribeForegroundWebPush,
+} from '../services/webPushService';
 
 export interface NotificationItem {
   _id: string;
@@ -53,6 +58,16 @@ export const NotificationBell: React.FC = () => {
     }
 
     fetchNotifications();
+    registerWebPushIfPermitted().catch(() => {});
+
+    let unsubscribeFcm: (() => void) | null = null;
+    subscribeForegroundWebPush(() => {
+      fetchNotifications();
+    })
+      .then((unsub) => {
+        unsubscribeFcm = unsub;
+      })
+      .catch(() => {});
 
     // Establish Socket.IO listener for real-time notification pushes
     const socketUrl = getApiBaseUrl().replace(/\/api(\/v1)?\/?$/, '');
@@ -81,6 +96,7 @@ export const NotificationBell: React.FC = () => {
     });
 
     return () => {
+      if (unsubscribeFcm) unsubscribeFcm();
       socket.disconnect();
       socketRef.current = null;
     };
@@ -157,10 +173,12 @@ export const NotificationBell: React.FC = () => {
     }
   };
 
-  // Ask for browser notification permission when user clicks bell
+  // Ask for browser notification permission and register Web FCM token when user clicks bell
   const handleToggleOpen = () => {
-    if (!isOpen && typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
-      Notification.requestPermission().catch(() => {});
+    if (!isOpen && typeof window !== 'undefined' && 'Notification' in window) {
+      if (Notification.permission === 'default' || Notification.permission === 'granted') {
+        enableWebPushNotifications().catch(() => {});
+      }
     }
     setIsOpen((prev) => !prev);
   };

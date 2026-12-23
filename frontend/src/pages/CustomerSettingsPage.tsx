@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
+import { enableWebPushNotifications, unregisterWebPushToken } from '../services/webPushService';
 import {
   ArrowLeft,
   User as UserIcon,
@@ -214,6 +215,13 @@ export const CustomerSettingsPage: React.FC = () => {
         push: nextPush,
       });
       if (res.data?.success) {
+        if (key === 'push') {
+          if (nextPush) {
+            enableWebPushNotifications().catch(() => {});
+          } else {
+            unregisterWebPushToken().catch(() => {});
+          }
+        }
         setPrefSuccess(true);
         updateUser({
           preferences: {

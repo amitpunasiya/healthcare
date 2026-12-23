@@ -1,5 +1,6 @@
 import { DeliveryChannel, DevicePlatform, PrismaClient, PushTokenType, UserRole } from '@prisma/client';
 import { NextFunction, Response } from 'express';
+import { getPublicWebPushConfig } from '../config';
 import { NotificationAuthRequest } from '../middlewares/contextAuth';
 import { detectPushChannel, NotificationDeliveryService } from '../services/deliveryProviders';
 import { RealtimeSocketService } from '../services/realtimeSocketService';
@@ -94,6 +95,13 @@ export class NotificationController {
     } catch (err) {
       return next(err);
     }
+  };
+
+  getWebPushConfig = (_req: NotificationAuthRequest, res: Response) => {
+    return res.json({
+      success: true,
+      ...getPublicWebPushConfig(),
+    });
   };
 
   registerDeviceToken = async (req: NotificationAuthRequest, res: Response, next: NextFunction) => {

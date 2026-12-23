@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { DeliveryStatus } from '@prisma/client';
-import { validateNotificationProductionConfig } from '../src/config';
+import { getPublicWebPushConfig, validateNotificationProductionConfig } from '../src/config';
 import { AwsSesEmailTransport, FirebaseFcmPushTransport } from '../src/services/deliveryProviders';
 
 const baseProdEnv: NodeJS.ProcessEnv = {
@@ -77,7 +77,29 @@ async function runTransportTests() {
   });
   assert.equal(pushRes.status, DeliveryStatus.SKIPPED);
 
-  console.log('notification-realtime-service optionalConfig tests: PASS (9 assertions)');
+  const webOff = getPublicWebPushConfig({ ...baseProdEnv, FCM_ENABLED: 'false' });
+  assert.equal(webOff.enabled, false);
+  assert.equal(webOff.config, null);
+
+  const webOn: any = getPublicWebPushConfig({
+    ...baseProdEnv,
+    FCM_ENABLED: 'true',
+    FIREBASE_PROJECT_ID: 'demo-proj',
+    FIREBASE_CLIENT_EMAIL: 'sa@demo.iam.gserviceaccount.com',
+    FIREBASE_PRIVATE_KEY: 'secret-private-key',
+    FIREBASE_WEB_API_KEY: 'AIzaDemoKey',
+    FIREBASE_WEB_AUTH_DOMAIN: 'demo-proj.firebaseapp.com',
+    FIREBASE_WEB_STORAGE_BUCKET: 'demo-proj.firebasestorage.app',
+    FIREBASE_WEB_MESSAGING_SENDER_ID: '1234567890',
+    FIREBASE_WEB_APP_ID: '1:1234567890:web:abc',
+    FIREBASE_WEB_VAPID_KEY: 'BDemoVapid',
+  });
+  assert.equal(webOn.enabled, true);
+  assert.equal(webOn.config.projectId, 'demo-proj');
+  assert.equal(webOn.config.privateKey, undefined);
+  assert.equal(webOn.config.clientEmail, undefined);
+
+  console.log('notification-realtime-service optionalConfig tests: PASS (14 assertions)');
 }
 
 runTransportTests().catch((err) => {

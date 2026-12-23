@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { enableWebPushNotifications, unregisterWebPushToken } from '../services/webPushService';
 import {
   User,
   GraduationCap,
@@ -225,6 +226,13 @@ export const ProviderSettingsPage: React.FC = () => {
         push: nextPush,
       });
       if (res.data?.success) {
+        if (key === 'push') {
+          if (nextPush) {
+            enableWebPushNotifications().catch(() => {});
+          } else {
+            unregisterWebPushToken().catch(() => {});
+          }
+        }
         setPrefSuccess(true);
         if (updateUser) {
           updateUser({

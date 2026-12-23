@@ -18,6 +18,7 @@ export function buildNotificationRoutes(ctrl: NotificationController): Router {
   router.get('/unread-count', ctrl.getUnreadCount);
   router.patch('/read-all', ctrl.markAllAsRead);
   router.patch('/:id/read', ctrl.markAsRead);
+  router.get('/web-push-config', ctrl.getWebPushConfig);
   router.post('/device-token', ctrl.registerDeviceToken);
   router.delete('/device-token', ctrl.unregisterDeviceToken);
   router.get('/preferences', ctrl.getNotificationPreferences);

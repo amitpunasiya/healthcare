@@ -71,6 +71,33 @@ export function validateNotificationProductionConfig(env: NodeJS.ProcessEnv = pr
   }
 }
 
+export function getPublicWebPushConfig(env: NodeJS.ProcessEnv = process.env) {
+  const fcmEnabled = env.FCM_ENABLED === 'true';
+  const apiKey = (env.FIREBASE_WEB_API_KEY || '').trim();
+  const projectId = (env.FIREBASE_PROJECT_ID || env.FIREBASE_WEB_PROJECT_ID || '').trim();
+  const authDomain = (env.FIREBASE_WEB_AUTH_DOMAIN || (projectId ? `${projectId}.firebaseapp.com` : '')).trim();
+  const storageBucket = (env.FIREBASE_WEB_STORAGE_BUCKET || (projectId ? `${projectId}.firebasestorage.app` : '')).trim();
+  const messagingSenderId = (env.FIREBASE_WEB_MESSAGING_SENDER_ID || '').trim();
+  const appId = (env.FIREBASE_WEB_APP_ID || '').trim();
+  const vapidKey = (env.FIREBASE_WEB_VAPID_KEY || '').trim();
+
+  const enabled = fcmEnabled && Boolean(apiKey && projectId && messagingSenderId && appId && vapidKey);
+  return {
+    enabled,
+    config: enabled
+      ? {
+          apiKey,
+          authDomain,
+          projectId,
+          storageBucket,
+          messagingSenderId,
+          appId,
+          vapidKey,
+        }
+      : null,
+  };
+}
+
 validateNotificationProductionConfig();
 
 export const notificationConfig = {
@@ -103,5 +130,11 @@ export const notificationConfig = {
   firebaseProjectId: process.env.FIREBASE_PROJECT_ID || '',
   firebaseClientEmail: process.env.FIREBASE_CLIENT_EMAIL || '',
   firebasePrivateKey: (process.env.FIREBASE_PRIVATE_KEY || '').replace(/\\n/g, '\n'),
+  firebaseWebApiKey: process.env.FIREBASE_WEB_API_KEY || '',
+  firebaseWebAuthDomain: process.env.FIREBASE_WEB_AUTH_DOMAIN || '',
+  firebaseWebStorageBucket: process.env.FIREBASE_WEB_STORAGE_BUCKET || '',
+  firebaseWebMessagingSenderId: process.env.FIREBASE_WEB_MESSAGING_SENDER_ID || '',
+  firebaseWebAppId: process.env.FIREBASE_WEB_APP_ID || '',
+  firebaseWebVapidKey: process.env.FIREBASE_WEB_VAPID_KEY || '',
   expoAccessToken: process.env.EXPO_ACCESS_TOKEN || '',
 };

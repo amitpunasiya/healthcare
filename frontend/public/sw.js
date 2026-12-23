@@ -1,5 +1,5 @@
-// CarePulse Progressive Web App Service Worker
-const CACHE_NAME = 'carepulse-shell-v1';
+// Vitlojas Progressive Web App & FCM Web Push Service Worker
+const CACHE_NAME = 'vitlojas-shell-v2';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -109,4 +109,60 @@ self.addEventListener('fetch', (event) => {
       })
     );
   }
+});
+
+// Background Web Push (FCM) notification handler
+self.addEventListener('push', (event) => {
+  if (!event.data) return;
+  let payload = {};
+  try {
+    payload = event.data.json() || {};
+  } catch {
+    payload = { notification: { title: 'Vitlojas Health', body: event.data.text() } };
+  }
+
+  const notif = payload.notification || {};
+  const data = payload.data || {};
+  const title = notif.title || data.title || 'Vitlojas Health';
+  const body = notif.body || data.body || 'You have a new healthcare update.';
+  const rawActionUrl = data.actionUrl || payload.fcmOptions?.link || '/notifications';
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: notif.icon || '/vitlojas-icon.png',
+      badge: '/pwa-192.png',
+      tag: data.notificationId ? `vitlojas-notif-${data.notificationId}` : undefined,
+      data: { actionUrl: rawActionUrl },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const rawUrl = (event.notification.data && event.notification.data.actionUrl) || '/';
+  let targetUrl = '/';
+  try {
+    const resolved = new URL(rawUrl, self.location.origin);
+    targetUrl = resolved.origin === self.location.origin ? resolved.href : self.location.origin;
+  } catch {
+    targetUrl = self.location.origin;
+  }
+
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        if ('focus' in client) {
+          if ('navigate' in client && client.url !== targetUrl) {
+            return client.navigate(targetUrl).then((c) => (c ? c.focus() : client.focus())).catch(() => client.focus());
+          }
+          return client.focus();
+        }
+      }
+      if (clients.openWindow) {
+        return clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
+  );
 });

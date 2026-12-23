@@ -2,7 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import express, { NextFunction, Request, Response } from 'express';
 import multer from 'multer';
 import { v4 as uuidv4 } from 'uuid';
-import { mediaConfig } from './config';
+import { mediaConfig, MediaStorageMode } from './config';
 import { MediaController } from './controllers/mediaController';
 import { buildMediaRoutes } from './routes/mediaRoutes';
 import { S3StorageService } from './services/s3StorageService';
@@ -13,7 +13,11 @@ export interface MediaAppContext {
   s3: S3StorageService;
 }
 
-export function createMediaApp(prisma = new PrismaClient(), s3 = new S3StorageService()): MediaAppContext {
+export function createMediaApp(
+  prisma = new PrismaClient(),
+  s3 = new S3StorageService(),
+  storageMode: MediaStorageMode = mediaConfig.storageMode
+): MediaAppContext {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
@@ -24,20 +28,24 @@ export function createMediaApp(prisma = new PrismaClient(), s3 = new S3StorageSe
     next();
   });
 
-  const controller = new MediaController(prisma, s3);
+  const controller = new MediaController(prisma, s3, storageMode);
 
   app.get('/health', async (_req: Request, res: Response) => {
     try {
       await prisma.$queryRaw`SELECT 1`;
-      const [docsOk, reportsOk] = await Promise.all([
-        s3.checkBucketAccessible(mediaConfig.documentsBucket),
-        s3.checkBucketAccessible(mediaConfig.reportsBucket),
-      ]);
+      const [docsOk, reportsOk] =
+        storageMode === 'postgres'
+          ? [true, true]
+          : await Promise.all([
+              s3.checkBucketAccessible(mediaConfig.documentsBucket),
+              s3.checkBucketAccessible(mediaConfig.reportsBucket),
+            ]);
       res.json({
         status: docsOk && reportsOk ? 'ok' : 'degraded',
         service: mediaConfig.serviceName,
         db: 'connected',
-        storageRegion: mediaConfig.s3Region,
+        storageMode,
+        storageRegion: storageMode === 'postgres' ? 'postgres-db' : mediaConfig.s3Region,
         buckets: {
           documents: docsOk,
           reports: reportsOk,

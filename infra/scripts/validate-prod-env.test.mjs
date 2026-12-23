@@ -110,3 +110,20 @@ test('validateProdEnvObject enforces SES and Firebase credentials when SES_ENABL
   assert.equal(map.get('AWS_SES_ACCESS_KEY_ID'), 'missing');
   assert.equal(map.get('FIREBASE_PRIVATE_KEY'), 'missing');
 });
+
+test('validateProdEnvObject allows self-hosted MEDIA_STORAGE_MODE=postgres without AWS S3 keys while keeping core secrets required', () => {
+  const pgMedia = makeValidProdEnv();
+  pgMedia.MEDIA_STORAGE_MODE = 'postgres';
+  pgMedia.AWS_S3_ACCESS_KEY_ID = '';
+  pgMedia.AWS_S3_SECRET_ACCESS_KEY = '';
+  pgMedia.S3_ENDPOINT = '';
+  const okRes = validateProdEnvObject(pgMedia);
+  assert.equal(okRes.valid, true);
+  assert.equal(okRes.failedCount, 0);
+
+  const missingBlackSms = { ...pgMedia, BLACKSMS_API_KEY: '' };
+  const badRes = validateProdEnvObject(missingBlackSms);
+  assert.equal(badRes.valid, false);
+  const map = new Map(badRes.failures.map((f) => [f.key, f.reason]));
+  assert.equal(map.get('BLACKSMS_API_KEY'), 'missing');
+});

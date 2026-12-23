@@ -5,6 +5,12 @@ dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 const PLACEHOLDER_SECRET_RE = /(dev_jwt_secret|dev_internal_secret|vitlojas_rustfs_dev_secret|change_me|your_|example|placeholder)/i;
 
+export type MediaStorageMode = 's3' | 'postgres';
+
+export function resolveMediaStorageMode(raw?: string): MediaStorageMode {
+  return String(raw || 's3').trim().toLowerCase() === 'postgres' ? 'postgres' : 's3';
+}
+
 export function validateMediaProductionConfig(env: NodeJS.ProcessEnv = process.env) {
   if ((env.NODE_ENV || 'development') !== 'production') return;
   const jwt = (env.JWT_SECRET || '').trim();
@@ -15,6 +21,9 @@ export function validateMediaProductionConfig(env: NodeJS.ProcessEnv = process.e
   if (!internal || internal.length < 16 || PLACEHOLDER_SECRET_RE.test(internal)) {
     throw new Error('CRITICAL: Valid INTERNAL_SERVICE_SECRET (min 16 chars, non-placeholder) is required in production for media-document-service.');
   }
+  const storageMode = resolveMediaStorageMode(env.MEDIA_STORAGE_MODE);
+  if (storageMode === 'postgres') return;
+
   const s3Key = (env.S3_ACCESS_KEY || '').trim();
   const s3Secret = (env.S3_SECRET_KEY || '').trim();
   const s3Endpoint = (env.S3_ENDPOINT || '').trim();
@@ -33,6 +42,8 @@ export const mediaConfig = {
   serviceName: process.env.SERVICE_NAME || 'media-document-service',
   port: Number(process.env.PORT || 4006),
   nodeEnv: process.env.NODE_ENV || 'development',
+  storageMode: resolveMediaStorageMode(process.env.MEDIA_STORAGE_MODE),
+  publicBaseUrl: String(process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, ''),
   databaseUrl:
     process.env.DATABASE_URL ||
     'postgresql://svc_media:vitlojas_media_dev_pw@127.0.0.1:5432/db_media?schema=public',

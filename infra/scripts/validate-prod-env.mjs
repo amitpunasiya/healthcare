@@ -22,13 +22,13 @@ const REQUIRED_PROD_RULES = [
   { key: 'JWT_SECRET', minLen: 32, secret: true },
   { key: 'INTERNAL_SERVICE_SECRET', minLen: 16, secret: true },
   { key: 'CORS_ORIGIN', check: 'httpsList', secret: false },
-  { key: 'S3_REGION', exact: 'ap-south-1', secret: false },
-  { key: 'S3_ENDPOINT', exact: 'https://s3.ap-south-1.amazonaws.com', secret: false },
-  { key: 'S3_FORCE_PATH_STYLE', exact: 'false', secret: false },
-  { key: 'AWS_S3_ACCESS_KEY_ID', minLen: 16, secret: true },
-  { key: 'AWS_S3_SECRET_ACCESS_KEY', minLen: 20, secret: true },
-  { key: 'S3_BUCKET_DOCUMENTS', minLen: 3, secret: false },
-  { key: 'S3_BUCKET_REPORTS', minLen: 3, secret: false },
+  { key: 'S3_REGION', exact: 'ap-south-1', secret: false, unlessStoragePostgres: true },
+  { key: 'S3_ENDPOINT', exact: 'https://s3.ap-south-1.amazonaws.com', secret: false, unlessStoragePostgres: true },
+  { key: 'S3_FORCE_PATH_STYLE', exact: 'false', secret: false, unlessStoragePostgres: true },
+  { key: 'AWS_S3_ACCESS_KEY_ID', minLen: 16, secret: true, unlessStoragePostgres: true },
+  { key: 'AWS_S3_SECRET_ACCESS_KEY', minLen: 20, secret: true, unlessStoragePostgres: true },
+  { key: 'S3_BUCKET_DOCUMENTS', minLen: 3, secret: false, unlessStoragePostgres: true },
+  { key: 'S3_BUCKET_REPORTS', minLen: 3, secret: false, unlessStoragePostgres: true },
   { key: 'RAZORPAY_KEY_ID', check: 'razorpayLiveKey', secret: true },
   { key: 'RAZORPAY_KEY_SECRET', minLen: 16, secret: true },
   { key: 'RAZORPAY_WEBHOOK_SECRET', minLen: 16, secret: true },
@@ -86,6 +86,13 @@ export function validateProdEnvObject(env) {
   for (const rule of REQUIRED_PROD_RULES) {
     if (rule.whenFlag && String(env[rule.whenFlag] ?? '').trim().toLowerCase() !== 'true') {
       results.push({ key: rule.key, ok: true, reason: `skipped_${rule.whenFlag.toLowerCase()}_disabled` });
+      continue;
+    }
+    if (
+      rule.unlessStoragePostgres &&
+      String(env.MEDIA_STORAGE_MODE ?? '').trim().toLowerCase() === 'postgres'
+    ) {
+      results.push({ key: rule.key, ok: true, reason: 'skipped_media_storage_postgres' });
       continue;
     }
     const raw = String(env[rule.key] ?? '').trim();

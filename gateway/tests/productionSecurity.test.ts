@@ -126,7 +126,13 @@ function run() {
     S3_BUCKET_DOCUMENTS: 'vitlojas-documents',
     S3_BUCKET_REPORTS: 'vitlojas-reports',
   });
-  console.log('  ✓ PASS: Media Document production JWT_SECRET + AWS S3 HTTPS guards');
+  validateMediaProductionConfig({
+    NODE_ENV: 'production',
+    MEDIA_STORAGE_MODE: 'postgres',
+    JWT_SECRET: '9d2f4e1a'.repeat(8),
+    INTERNAL_SERVICE_SECRET: '8c1a3f5d'.repeat(4),
+  });
+  console.log('  ✓ PASS: Media Document production JWT_SECRET, AWS S3 HTTPS & Postgres storage mode guards');
 
   // 4. Notification Service enforces CORS_ORIGIN, BLACKSMS_*, and conditional AWS_SES_* / FIREBASE_*
   assert.throws(

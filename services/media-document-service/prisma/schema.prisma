@@ -65,6 +65,7 @@ model Document {
   s3Key            String         @map("s3_key") @db.VarChar(512)
   sha256Checksum   String?        @map("sha256_checksum") @db.VarChar(64)
   legacyFilePath   String?        @map("legacy_file_path")
+  fileData         Bytes?         @map("file_data")
   status           DocumentStatus @default(UNDER_REVIEW)
   rejectionReason  String?        @map("rejection_reason")
   uploadedAt       DateTime       @default(now()) @map("uploaded_at") @db.Timestamptz(6)
@@ -90,6 +91,7 @@ model DiagnosticReport {
   s3Key             String                    @map("s3_key") @db.VarChar(512)
   sha256Checksum    String?                   @map("sha256_checksum") @db.VarChar(64)
   legacyFilePath    String?                   @map("legacy_file_path")
+  fileData          Bytes?                    @map("file_data")
   fileType          String                    @map("file_type") @db.VarChar(100)
   fileSize          Int                       @map("file_size")
   uploadedByUserId  String                    @map("uploaded_by_user_id") @db.Uuid

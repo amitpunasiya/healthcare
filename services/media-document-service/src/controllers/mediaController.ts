@@ -1,7 +1,8 @@
 import { DocumentStatus, DocumentType, MediaAccessAction, PrismaClient, ReportStatus } from '@prisma/client';
 import { NextFunction, Response } from 'express';
+import jwt from 'jsonwebtoken';
 import { v4 as uuidv4 } from 'uuid';
-import { mediaConfig } from '../config';
+import { mediaConfig, MediaStorageMode } from '../config';
 import { MediaAuthRequest } from '../middlewares/contextAuth';
 import { S3StorageService } from '../services/s3StorageService';
 import { sanitizeFilename, validateBufferMagicBytes } from '../utils/fileSecurity';
@@ -12,12 +13,94 @@ const PUBLIC_PHOTO_TYPES = new Set<DocumentType>([
   DocumentType.SELFIE,
   DocumentType.TEAM_PHOTO,
 ]);
+const POSTGRES_BUCKET_MARKER = 'postgres-db';
+
+function toPrismaBytes(buf: Buffer): Uint8Array<ArrayBuffer> {
+  return new Uint8Array(buf);
+}
+
+const DOCUMENT_META_SELECT = {
+  id: true,
+  legacyMongoId: true,
+  userId: true,
+  documentType: true,
+  originalName: true,
+  mimeType: true,
+  fileSize: true,
+  s3Bucket: true,
+  s3Key: true,
+  sha256Checksum: true,
+  legacyFilePath: true,
+  status: true,
+  rejectionReason: true,
+  uploadedAt: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+const REPORT_META_SELECT = {
+  id: true,
+  legacyMongoId: true,
+  bookingId: true,
+  customerId: true,
+  labId: true,
+  labOwnerUserId: true,
+  serviceId: true,
+  testName: true,
+  fileName: true,
+  s3Bucket: true,
+  s3Key: true,
+  sha256Checksum: true,
+  legacyFilePath: true,
+  fileType: true,
+  fileSize: true,
+  uploadedByUserId: true,
+  version: true,
+  status: true,
+  notes: true,
+  previousReportId: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
 
 export class MediaController {
   constructor(
     private readonly prisma: PrismaClient,
-    private readonly s3: S3StorageService
+    private readonly s3: S3StorageService,
+    private readonly storageMode: MediaStorageMode = mediaConfig.storageMode
   ) {}
+
+  private resolveOriginBase(req: MediaAuthRequest): string {
+    const fHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    const fProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+    if (fHost) return `${fProto}://${fHost}`;
+    return mediaConfig.publicBaseUrl || '';
+  }
+
+  private issueShortLivedViewToken(req: MediaAuthRequest, expiresInSeconds: number): string {
+    const authHeader = req.headers.authorization;
+    const rawQueryToken = typeof req.query?.token === 'string' ? req.query.token : null;
+    const rawToken =
+      (authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null) || rawQueryToken;
+    let tokenVersion = 0;
+    if (rawToken) {
+      const decoded = jwt.decode(rawToken) as { tokenVersion?: unknown } | null;
+      if (decoded && typeof decoded.tokenVersion === 'number') {
+        tokenVersion = decoded.tokenVersion;
+      }
+    }
+    return jwt.sign(
+      {
+        id: req.user!.id,
+        role: req.user!.role,
+        email: req.user!.email || '',
+        tokenVersion,
+        scope: 'media_read',
+      },
+      mediaConfig.jwtSecret,
+      { expiresIn: expiresInSeconds }
+    );
+  }
 
   private async logAudit(
     req: MediaAuthRequest,
@@ -83,18 +166,21 @@ export class MediaController {
       const safeName = sanitizeFilename(file.originalname);
       const ownerPrefix = req.user?.id ? `users/${req.user.id}` : 'pre-auth';
       const s3Key = `${ownerPrefix}/documents/${docId}-${safeName}`;
+      const storeInPg = this.storageMode === 'postgres';
 
-      await this.s3.uploadPrivateObject({
-        bucket: mediaConfig.documentsBucket,
-        key: s3Key,
-        body: file.buffer,
-        contentType: contentCheck.detectedMimeType,
-        sha256: contentCheck.sha256,
-        metadata: {
-          documentType: rawType,
-          ownerId: req.user?.id || 'pre-auth',
-        },
-      });
+      if (!storeInPg) {
+        await this.s3.uploadPrivateObject({
+          bucket: mediaConfig.documentsBucket,
+          key: s3Key,
+          body: file.buffer,
+          contentType: contentCheck.detectedMimeType,
+          sha256: contentCheck.sha256,
+          metadata: {
+            documentType: rawType,
+            ownerId: req.user?.id || 'pre-auth',
+          },
+        });
+      }
 
       const doc = await this.prisma.document.create({
         data: {
@@ -104,11 +190,13 @@ export class MediaController {
           originalName: safeName,
           mimeType: contentCheck.detectedMimeType,
           fileSize: file.size,
-          s3Bucket: mediaConfig.documentsBucket,
+          s3Bucket: storeInPg ? POSTGRES_BUCKET_MARKER : mediaConfig.documentsBucket,
           s3Key,
           sha256Checksum: contentCheck.sha256,
+          fileData: storeInPg ? toPrismaBytes(file.buffer) : null,
           status: 'UNDER_REVIEW',
         },
+        select: DOCUMENT_META_SELECT,
       });
 
       await this.logAudit(req, { resourceType: 'DOCUMENT', resourceId: doc.id, action: 'UPLOAD' });
@@ -140,7 +228,7 @@ export class MediaController {
       if (!UUID_REGEX.test(docId)) {
         return res.status(400).json({ success: false, message: 'Invalid document ID.' });
       }
-      const doc = await this.prisma.document.findUnique({ where: { id: docId } });
+      const doc = await this.prisma.document.findUnique({ where: { id: docId }, select: DOCUMENT_META_SELECT });
       if (!doc) return res.status(404).json({ success: false, message: 'Document not found.' });
 
       if (!this.canAccessDocument(doc, req.user)) {
@@ -149,15 +237,28 @@ export class MediaController {
       }
 
       const inline = req.query.inline !== 'false';
-      const ttl = req.query.ttl ? Number(req.query.ttl) : mediaConfig.signedUrlTtlSeconds;
-      const { signedUrl, expiresInSeconds } = await this.s3.createPresignedDownloadUrl({
-        bucket: doc.s3Bucket,
-        key: doc.s3Key,
-        fileName: doc.originalName,
-        contentType: doc.mimeType,
-        inline,
-        expiresInSeconds: ttl,
-      });
+      const rawTtl = req.query.ttl ? Number(req.query.ttl) : mediaConfig.signedUrlTtlSeconds;
+      const clampedTtl = Math.min(900, Math.max(30, Number.isFinite(rawTtl) ? rawTtl : mediaConfig.signedUrlTtlSeconds));
+      let signedUrl: string;
+      let expiresInSeconds: number;
+
+      if (this.storageMode === 'postgres') {
+        const viewToken = this.issueShortLivedViewToken(req, clampedTtl);
+        const dlFlag = inline ? '' : '&download=true';
+        signedUrl = `${this.resolveOriginBase(req)}/api/v1/documents/view/${doc.id}?token=${encodeURIComponent(viewToken)}${dlFlag}`;
+        expiresInSeconds = clampedTtl;
+      } else {
+        const presigned = await this.s3.createPresignedDownloadUrl({
+          bucket: doc.s3Bucket,
+          key: doc.s3Key,
+          fileName: doc.originalName,
+          contentType: doc.mimeType,
+          inline,
+          expiresInSeconds: clampedTtl,
+        });
+        signedUrl = presigned.signedUrl;
+        expiresInSeconds = presigned.expiresInSeconds;
+      }
 
       await this.logAudit(req, { resourceType: 'DOCUMENT', resourceId: doc.id, action: 'SIGNED_URL_ISSUED' });
 
@@ -186,8 +287,30 @@ export class MediaController {
         return res.status(403).json({ success: false, message: 'Access denied: Insufficient permissions to view this document.' });
       }
 
-      const { stream } = await this.s3.getObjectStream(doc.s3Bucket, doc.s3Key);
       const isDownload = req.query.download === 'true';
+      if (doc.fileData) {
+        const binary = Buffer.from(doc.fileData);
+        await this.logAudit(req, {
+          resourceType: 'DOCUMENT',
+          resourceId: doc.id,
+          action: isDownload ? 'DOWNLOAD' : 'VIEW_INLINE',
+        });
+        res.setHeader('Content-Type', doc.mimeType);
+        res.setHeader(
+          'Content-Disposition',
+          `${isDownload ? 'attachment' : 'inline'}; filename="${encodeURIComponent(doc.originalName)}"`
+        );
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
+        res.setHeader('Content-Length', String(binary.length));
+        return res.end(binary);
+      }
+
+      if (this.storageMode === 'postgres') {
+        return res.status(404).json({ success: false, message: 'Document file binary is not stored in PostgreSQL.' });
+      }
+
+      const { stream } = await this.s3.getObjectStream(doc.s3Bucket, doc.s3Key);
       await this.logAudit(req, {
         resourceType: 'DOCUMENT',
         resourceId: doc.id,
@@ -222,6 +345,19 @@ export class MediaController {
           success: false,
           message: 'Private KYC documents cannot be accessed via public profile photo route.',
         });
+      }
+
+      if (doc.fileData) {
+        const binary = Buffer.from(doc.fileData);
+        res.setHeader('Content-Type', doc.mimeType);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.setHeader('Content-Length', String(binary.length));
+        return res.end(binary);
+      }
+
+      if (this.storageMode === 'postgres') {
+        return res.status(404).json({ success: false, message: 'Photo binary not found in PostgreSQL.' });
       }
 
       const { stream } = await this.s3.getObjectStream(doc.s3Bucket, doc.s3Key);
@@ -260,18 +396,21 @@ export class MediaController {
       const reportId = uuidv4();
       const safeName = sanitizeFilename(file.originalname);
       const s3Key = `reports/${bookingId}/${reportId}-${safeName}`;
+      const storeInPg = this.storageMode === 'postgres';
 
-      await this.s3.uploadPrivateObject({
-        bucket: mediaConfig.reportsBucket,
-        key: s3Key,
-        body: file.buffer,
-        contentType: contentCheck.detectedMimeType,
-        sha256: contentCheck.sha256,
-        metadata: {
-          bookingId: String(bookingId),
-          customerId: String(customerId),
-        },
-      });
+      if (!storeInPg) {
+        await this.s3.uploadPrivateObject({
+          bucket: mediaConfig.reportsBucket,
+          key: s3Key,
+          body: file.buffer,
+          contentType: contentCheck.detectedMimeType,
+          sha256: contentCheck.sha256,
+          metadata: {
+            bookingId: String(bookingId),
+            customerId: String(customerId),
+          },
+        });
+      }
 
       const report = await this.prisma.diagnosticReport.create({
         data: {
@@ -282,14 +421,16 @@ export class MediaController {
           labOwnerUserId: req.user!.id,
           testName: resolvedTestName,
           fileName: safeName,
-          s3Bucket: mediaConfig.reportsBucket,
+          s3Bucket: storeInPg ? POSTGRES_BUCKET_MARKER : mediaConfig.reportsBucket,
           s3Key,
           sha256Checksum: contentCheck.sha256,
+          fileData: storeInPg ? toPrismaBytes(file.buffer) : null,
           fileType: contentCheck.detectedMimeType,
           fileSize: file.size,
           uploadedByUserId: req.user!.id,
           notes: notes ? String(notes).slice(0, 500) : null,
         },
+        select: REPORT_META_SELECT,
       });
 
       await this.logAudit(req, { resourceType: 'REPORT', resourceId: report.id, action: 'UPLOAD' });
@@ -305,7 +446,7 @@ export class MediaController {
       const { id } = req.params;
       if (!UUID_REGEX.test(id)) return res.status(400).json({ success: false, message: 'Invalid report ID.' });
 
-      const report = await this.prisma.diagnosticReport.findUnique({ where: { id } });
+      const report = await this.prisma.diagnosticReport.findUnique({ where: { id }, select: REPORT_META_SELECT });
       if (!report) return res.status(404).json({ success: false, message: 'Report not found.' });
 
       if (!this.canAccessReport(report, req.user)) {
@@ -314,13 +455,24 @@ export class MediaController {
       }
 
       const inline = req.query.inline === 'true';
-      const { signedUrl, expiresInSeconds } = await this.s3.createPresignedDownloadUrl({
-        bucket: report.s3Bucket,
-        key: report.s3Key,
-        fileName: report.fileName,
-        contentType: report.fileType,
-        inline,
-      });
+      let signedUrl: string;
+      let expiresInSeconds: number;
+
+      if (this.storageMode === 'postgres') {
+        expiresInSeconds = mediaConfig.signedUrlTtlSeconds;
+        const viewToken = this.issueShortLivedViewToken(req, expiresInSeconds);
+        signedUrl = `${this.resolveOriginBase(req)}/api/v1/reports/${report.id}/download?inline=${inline}&token=${encodeURIComponent(viewToken)}`;
+      } else {
+        const presigned = await this.s3.createPresignedDownloadUrl({
+          bucket: report.s3Bucket,
+          key: report.s3Key,
+          fileName: report.fileName,
+          contentType: report.fileType,
+          inline,
+        });
+        signedUrl = presigned.signedUrl;
+        expiresInSeconds = presigned.expiresInSeconds;
+      }
 
       await this.logAudit(req, { resourceType: 'REPORT', resourceId: report.id, action: 'SIGNED_URL_ISSUED' });
       return res.json({ success: true, reportId: report.id, signedUrl, expiresInSeconds });
@@ -342,6 +494,26 @@ export class MediaController {
         return res.status(403).json({ success: false, message: 'Access denied to this diagnostic report.' });
       }
 
+      const disposition = inline ? 'inline' : 'attachment';
+      if (report.fileData) {
+        const binary = Buffer.from(report.fileData);
+        await this.logAudit(req, {
+          resourceType: 'REPORT',
+          resourceId: report.id,
+          action: inline ? 'VIEW_INLINE' : 'DOWNLOAD',
+        });
+        res.setHeader('Content-Type', report.fileType || 'application/pdf');
+        res.setHeader('Content-Disposition', `${disposition}; filename="${encodeURIComponent(report.fileName)}"`);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader('Content-Length', String(binary.length));
+        return res.end(binary);
+      }
+
+      if (this.storageMode === 'postgres') {
+        return res.status(404).json({ success: false, message: 'Report file binary is not stored in PostgreSQL.' });
+      }
+
       const { stream, contentLength } = await this.s3.getObjectStream(report.s3Bucket, report.s3Key);
       await this.logAudit(req, {
         resourceType: 'REPORT',
@@ -349,13 +521,12 @@ export class MediaController {
         action: inline ? 'VIEW_INLINE' : 'DOWNLOAD',
       });
 
-      const disposition = inline ? 'inline' : 'attachment';
       res.setHeader('Content-Type', report.fileType || 'application/pdf');
       res.setHeader('Content-Disposition', `${disposition}; filename="${encodeURIComponent(report.fileName)}"`);
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'private, no-store');
       if (contentLength) res.setHeader('Content-Length', String(contentLength));
-      stream.pipe(res);
+      return stream.pipe(res);
     } catch (err) {
       return next(err);
     }
@@ -379,6 +550,7 @@ export class MediaController {
 
       const reports = await this.prisma.diagnosticReport.findMany({
         where,
+        select: REPORT_META_SELECT,
         orderBy: { createdAt: 'desc' },
         take: 100,
       });
@@ -406,6 +578,7 @@ export class MediaController {
 
       const reports = await this.prisma.diagnosticReport.findMany({
         where: { bookingId, status: ReportStatus.ACTIVE },
+        select: REPORT_META_SELECT,
         orderBy: { createdAt: 'desc' },
       });
 
@@ -453,7 +626,7 @@ export class MediaController {
         return res.status(400).json({ success: false, message: contentCheck.error || 'Report magic-byte validation failed.' });
       }
 
-      const oldReport = await this.prisma.diagnosticReport.findUnique({ where: { id } });
+      const oldReport = await this.prisma.diagnosticReport.findUnique({ where: { id }, select: REPORT_META_SELECT });
       if (!oldReport) {
         return res.status(404).json({ success: false, message: 'Original report not found.' });
       }
@@ -468,19 +641,22 @@ export class MediaController {
       const newReportId = uuidv4();
       const safeName = sanitizeFilename(file.originalname);
       const s3Key = `reports/${oldReport.bookingId}/${newReportId}-${safeName}`;
+      const storeInPg = this.storageMode === 'postgres';
 
-      await this.s3.uploadPrivateObject({
-        bucket: mediaConfig.reportsBucket,
-        key: s3Key,
-        body: file.buffer,
-        contentType: contentCheck.detectedMimeType,
-        sha256: contentCheck.sha256,
-        metadata: {
-          bookingId: oldReport.bookingId,
-          customerId: oldReport.customerId,
-          replacedFrom: oldReport.id,
-        },
-      });
+      if (!storeInPg) {
+        await this.s3.uploadPrivateObject({
+          bucket: mediaConfig.reportsBucket,
+          key: s3Key,
+          body: file.buffer,
+          contentType: contentCheck.detectedMimeType,
+          sha256: contentCheck.sha256,
+          metadata: {
+            bookingId: oldReport.bookingId,
+            customerId: oldReport.customerId,
+            replacedFrom: oldReport.id,
+          },
+        });
+      }
 
       const cleanReason = String(reason).trim().slice(0, 500);
       const newReport = await this.prisma.$transaction(async (tx) => {
@@ -509,9 +685,10 @@ export class MediaController {
             serviceId: oldReport.serviceId,
             testName: oldReport.testName,
             fileName: safeName,
-            s3Bucket: mediaConfig.reportsBucket,
+            s3Bucket: storeInPg ? POSTGRES_BUCKET_MARKER : mediaConfig.reportsBucket,
             s3Key,
             sha256Checksum: contentCheck.sha256!,
+            fileData: storeInPg ? toPrismaBytes(file.buffer) : null,
             fileType: contentCheck.detectedMimeType!,
             fileSize: file.size,
             uploadedByUserId: req.user!.id,
@@ -520,6 +697,7 @@ export class MediaController {
             notes: notes ? String(notes).slice(0, 500) : `Replaced v${oldReport.version}: ${cleanReason}`,
             previousReportId: oldReport.id,
           },
+          select: REPORT_META_SELECT,
         });
       });
 
@@ -551,7 +729,7 @@ export class MediaController {
         return res.status(400).json({ success: false, message: 'Rejection reason is mandatory when rejecting a document.' });
       }
 
-      const existing = await this.prisma.document.findUnique({ where: { id: docId } });
+      const existing = await this.prisma.document.findUnique({ where: { id: docId }, select: { id: true } });
       if (!existing) {
         return res.status(404).json({ success: false, message: 'Document not found.' });
       }
@@ -562,6 +740,7 @@ export class MediaController {
           status: statusRaw as DocumentStatus,
           rejectionReason: statusRaw === 'REJECTED' ? rejectionReason : null,
         },
+        select: DOCUMENT_META_SELECT,
       });
 
       await this.logAudit(req, { resourceType: 'DOCUMENT', resourceId: updated.id, action: 'VIEW_INLINE' });

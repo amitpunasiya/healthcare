@@ -281,7 +281,97 @@ export async function verifyDbLinkedS3Readiness() {
   }
 }
 
+function resolveMediaPool(): Pool {
+  const mediaDbUrl = process.env.MEDIA_DATABASE_URL || process.env.DATABASE_URL;
+  if (mediaDbUrl) return new Pool({ connectionString: mediaDbUrl });
+  return new Pool({
+    host: process.env.POSTGRES_HOST || '127.0.0.1',
+    port: Number(process.env.POSTGRES_PORT || 5432),
+    database: 'db_media',
+    user: 'svc_media',
+    password: process.env.MEDIA_DB_PASSWORD || 'vitlojas_media_dev_pw',
+  });
+}
+
+export async function migrateDbLinkedUploadsToPostgres(overrideDocsDir?: string) {
+  const rootDir = path.resolve(__dirname, '../../../');
+  const docsDir = overrideDocsDir || path.join(rootDir, 'backend/uploads/documents');
+  const pool = resolveMediaPool();
+
+  try {
+    const docRes = await pool.query(
+      `SELECT id, legacy_mongo_id, user_id, document_type, original_name, mime_type, file_size, s3_bucket, s3_key, sha256_checksum, legacy_file_path, (file_data IS NOT NULL) AS has_pg_binary
+       FROM public.documents
+       ORDER BY created_at ASC`
+    );
+
+    let updated = 0;
+    let alreadyPresent = 0;
+    const missingFiles: string[] = [];
+    const invalidFiles: string[] = [];
+
+    for (const row of docRes.rows) {
+      const fileName = path.basename(String(row.legacy_file_path || row.s3_key || ''));
+      const fullPath = path.join(docsDir, fileName);
+      if (!fileName || !fs.existsSync(fullPath)) {
+        missingFiles.push(fileName || row.id);
+        continue;
+      }
+
+      const magic = detectMimeAndSafety(fullPath);
+      if (!magic.valid) {
+        invalidFiles.push(fileName);
+        continue;
+      }
+
+      const buf = fs.readFileSync(fullPath);
+      const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+      if (row.has_pg_binary && row.sha256_checksum === sha256) {
+        alreadyPresent++;
+        continue;
+      }
+
+      await pool.query(
+        `UPDATE public.documents
+         SET file_data = $1,
+             file_size = $2,
+             mime_type = COALESCE(NULLIF($3, ''), mime_type),
+             sha256_checksum = $4,
+             s3_bucket = 'postgres-db',
+             updated_at = NOW()
+         WHERE id = $5`,
+        [buf, buf.length, magic.mime || row.mime_type, sha256, row.id]
+      );
+      updated++;
+    }
+
+    const summary = {
+      mode: 'POSTGRES_DB_LINKED_BINARY_SYNC',
+      docsDir,
+      totalDbDocuments: docRes.rows.length,
+      updated,
+      alreadyPresent,
+      missingFilesCount: missingFiles.length,
+      missingFiles,
+      invalidFilesCount: invalidFiles.length,
+      invalidFiles,
+    };
+    console.log(JSON.stringify(summary, null, 2));
+
+    if (missingFiles.length > 0 || invalidFiles.length > 0) {
+      throw new Error(`PostgreSQL media binary sync incomplete: missing=${missingFiles.length}, invalid=${invalidFiles.length}`);
+    }
+    return summary;
+  } finally {
+    await pool.end();
+  }
+}
+
 export async function runUploadMigration() {
+  if (process.argv.includes('--to-postgres')) {
+    const dirArg = process.argv.find((a) => a.startsWith('--dir='))?.split('=')[1];
+    return migrateDbLinkedUploadsToPostgres(dirArg);
+  }
   if (process.argv.includes('--verify-db-linked')) {
     return verifyDbLinkedS3Readiness();
   }

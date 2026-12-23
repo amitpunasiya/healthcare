@@ -2,6 +2,7 @@ import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { UserRole } from '../types';
+import { getAdminPortalUrl } from '../utils/adminUrl';
 
 interface ProtectedRouteProps {
   children: React.ReactElement;
@@ -68,7 +69,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowe
       case 'CUSTOMER':
         return <Navigate to="/" replace />;
       case 'ADMIN':
-        window.location.href = 'http://localhost:5174';
+        window.location.href = getAdminPortalUrl();
         return null;
       default:
         return <Navigate to="/" replace />;

@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams, Link, useParams } from 'react-router-dom'
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { UserRole, ServiceCategory } from '../types';
+import { getAdminPortalUrl } from '../utils/adminUrl';
 
 export const LoginPage: React.FC = () => {
   const [selectedAccountType, setSelectedAccountType] = useState<'ALL' | 'CUSTOMER' | 'PROVIDER' | 'LAB' | 'LAB_EMPLOYEE'>('ALL');
@@ -43,7 +44,7 @@ export const LoginPage: React.FC = () => {
     } else if (normalizedRole === 'LAB_EMPLOYEE') {
       navigate('/employee/portal', { replace: true });
     } else if (normalizedRole === 'ADMIN') {
-      window.location.href = 'http://localhost:5174';
+      window.location.href = getAdminPortalUrl();
     } else {
       const hasPendingBooking = sessionStorage.getItem('pending_booking_state');
       if (hasPendingBooking || redirectPath.includes('/book')) {

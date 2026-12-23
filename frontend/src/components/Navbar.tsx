@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { NotificationBell } from './NotificationBell';
 import { VitlojasLogo } from './VitlojasLogo';
+import { getAdminPortalUrl } from '../utils/adminUrl';
 
 export const Navbar: React.FC = () => {
   const { user, logout } = useAuth();
@@ -104,7 +105,7 @@ export const Navbar: React.FC = () => {
     }
 
     if (normalizedRole === 'ADMIN') {
-      window.location.href = 'http://localhost:5174';
+      window.location.href = getAdminPortalUrl();
       return;
     }
 

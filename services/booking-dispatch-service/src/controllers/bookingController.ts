@@ -130,8 +130,15 @@ export class BookingController {
         couponCode,
       } = req.body || {};
 
-      const resolvedCategory = serviceCategoryId || categoryId || (Array.isArray(multiTestItems) && multiTestItems[0]?.serviceId);
-      if (!serviceId && !resolvedCategory && (!Array.isArray(multiTestItems) || multiTestItems.length === 0)) {
+      const validCatUuid =
+        serviceCategoryId && UUID_REGEX.test(String(serviceCategoryId))
+          ? String(serviceCategoryId)
+          : categoryId && UUID_REGEX.test(String(categoryId))
+            ? String(categoryId)
+            : undefined;
+      const validSvcUuid = serviceId && UUID_REGEX.test(String(serviceId)) ? String(serviceId) : undefined;
+      const resolvedCategory = validCatUuid || (Array.isArray(multiTestItems) ? multiTestItems[0]?.serviceId : undefined);
+      if (!validSvcUuid && !resolvedCategory && (!Array.isArray(multiTestItems) || multiTestItems.length === 0)) {
         return res.status(400).json({ success: false, message: 'serviceId, categoryId, or multiTestItems is required' });
       }
 
@@ -147,7 +154,7 @@ export class BookingController {
       );
 
       const quoteRes = await fetchCatalogQuote({
-        serviceId: serviceId ? String(serviceId) : undefined,
+        serviceId: validSvcUuid || (serviceId && !resolvedCategory ? String(serviceId) : undefined),
         categoryId: resolvedCategory ? String(resolvedCategory) : undefined,
         labId: labId ? String(labId) : undefined,
         plan: resolvedPlan,
@@ -237,11 +244,22 @@ export class BookingController {
       });
     }
 
-    const rawCategoryId = serviceCategoryId || serviceId || (Array.isArray(multiTestItems) && multiTestItems[0]?.serviceId);
+    const validCategoryUuid =
+      serviceCategoryId && UUID_REGEX.test(String(serviceCategoryId)) ? String(serviceCategoryId) : null;
+    const validServiceUuid =
+      serviceId && UUID_REGEX.test(String(serviceId)) ? String(serviceId) : null;
+    const validMultiFirstUuid =
+      Array.isArray(multiTestItems) &&
+      multiTestItems[0] &&
+      UUID_REGEX.test(String(multiTestItems[0]?.serviceId || multiTestItems[0]))
+        ? String(multiTestItems[0]?.serviceId || multiTestItems[0])
+        : null;
+
+    const rawCategoryId = validCategoryUuid || validServiceUuid || validMultiFirstUuid;
     if (!rawCategoryId || !UUID_REGEX.test(String(rawCategoryId))) {
       return res.status(400).json({ success: false, message: 'Valid serviceCategoryId or serviceId UUID is required' });
     }
-    const resolvedServiceId = serviceId && UUID_REGEX.test(String(serviceId)) ? String(serviceId) : String(rawCategoryId);
+    const resolvedServiceId = validServiceUuid || String(rawCategoryId);
 
     const engRaw = String(engagementType || 'ONE_TIME').toUpperCase();
     const resolvedEngEnum: EngagementType =
@@ -285,6 +303,9 @@ export class BookingController {
     }
 
     const calc = quoteRes.data.calculation;
+    const resolvedCategoryUuid =
+      validCategoryUuid ||
+      (calc?.categoryId && UUID_REGEX.test(String(calc.categoryId)) ? String(calc.categoryId) : String(rawCategoryId));
     const policySnapshot = await fetchPolicySnapshotFromCompliance();
     const bookingNumber = generateBookingNumber();
     const serviceOtp = generateStartOtp();
@@ -367,7 +388,7 @@ export class BookingController {
           clinicId: clinicId && UUID_REGEX.test(String(clinicId)) ? String(clinicId) : null,
           labId: labId && UUID_REGEX.test(String(labId)) ? String(labId) : null,
           labOwnerUserId,
-          serviceCategoryId: String(rawCategoryId),
+          serviceCategoryId: resolvedCategoryUuid,
           serviceId: resolvedServiceId,
           serviceMode: resolvedMode,
           engagementType: resolvedEngEnum,

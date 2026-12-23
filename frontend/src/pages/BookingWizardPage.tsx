@@ -15,6 +15,7 @@ import {
   validateIndoreLocation,
   INDORE_UNAVAILABLE_MESSAGE,
 } from '../utils/location';
+import { showValidationAlert } from '../utils/formValidationAlert';
 import {
   Calendar,
   Clock,
@@ -78,6 +79,8 @@ const DEFAULT_CATEGORIES: ServiceCategory[] = [
     isActive: true,
   },
 ];
+
+const WIZARD_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const deduplicateCategories = (cats: ServiceCategory[]): ServiceCategory[] => {
   const seen = new Set<string>();
@@ -189,15 +192,26 @@ export const BookingWizardPage: React.FC = () => {
         api.get('/providers').catch(() => ({ data: { providers: [] } })),
       ]);
 
+      let realCategories: ServiceCategory[] = [];
       if (cRes.data?.categories?.length > 0) {
         const deduplicated = deduplicateCategories(cRes.data.categories);
+        realCategories = deduplicated;
         setCategories(deduplicated);
         const queryCat = searchParams.get('category');
         if (queryCat) {
           const matched = deduplicated.find(
             (c) => c.slug === queryCat || c._id === queryCat || c.name.toLowerCase().includes(queryCat.toLowerCase())
           );
-          if (matched) setSelectedCategory(matched);
+          if (matched) {
+            setSelectedCategory(matched);
+          } else {
+            setSelectedCategory(deduplicated[0]);
+          }
+        } else {
+          setSelectedCategory((prev) => {
+            if (!prev) return deduplicated[0];
+            return deduplicated.find((c) => c._id === prev._id || c.slug === prev.slug) || deduplicated[0];
+          });
         }
       }
 
@@ -209,13 +223,17 @@ export const BookingWizardPage: React.FC = () => {
             const isBloodTest = (found.testCategory === 'Blood Test') ||
               (typeof found.categoryId === 'object' ? found.categoryId?.slug?.includes('lab') : false);
             if (isBloodTest) {
-              const labCat = cRes.data?.categories?.find((c: any) => c.slug?.includes('lab')) || DEFAULT_CATEGORIES[3];
+              const labCat =
+                realCategories.find((c: any) => c.slug?.includes('lab')) ||
+                cRes.data?.categories?.find((c: any) => c.slug?.includes('lab')) ||
+                DEFAULT_CATEGORIES[3];
               setSelectedCategory(labCat);
               setSelectedTests([found]);
             } else {
               setSelectedService(found);
               const cId = typeof found.categoryId === 'object' ? found.categoryId._id : found.categoryId;
-              const cat = (cRes.data?.categories || DEFAULT_CATEGORIES).find((c: any) => c._id === cId);
+              const catList = realCategories.length > 0 ? realCategories : (cRes.data?.categories || DEFAULT_CATEGORIES);
+              const cat = catList.find((c: any) => c._id === cId);
               if (cat) setSelectedCategory(cat);
             }
           }
@@ -525,6 +543,14 @@ export const BookingWizardPage: React.FC = () => {
 
     if (!indoreCheck.isIndore) {
       setErrorMsg(INDORE_UNAVAILABLE_MESSAGE);
+      showValidationAlert([INDORE_UNAVAILABLE_MESSAGE]);
+      return;
+    }
+
+    if (!bookingDate) {
+      const msg = 'Please select an appointment date before confirming your booking.';
+      setErrorMsg(msg);
+      showValidationAlert([msg]);
       return;
     }
 
@@ -534,7 +560,9 @@ export const BookingWizardPage: React.FC = () => {
     try {
       if (isLabCategory) {
         if (!selectedLab) {
-          setErrorMsg('Please select a diagnostic laboratory.');
+          const msg = 'Please select a diagnostic laboratory.';
+          setErrorMsg(msg);
+          showValidationAlert([msg]);
           setSubmitting(false);
           return;
         }
@@ -560,13 +588,43 @@ export const BookingWizardPage: React.FC = () => {
               labName: selectedLab.labName,
               testCount: selectedTests.length,
             });
+          } else {
+            const msg = checkoutRes.data?.message || 'Unable to confirm booking. Please verify your details.';
+            setErrorMsg(msg);
+            showValidationAlert([msg]);
           }
+        } else {
+          const msg = batchRes.data?.message || 'Unable to prepare your test cart. Please try again.';
+          setErrorMsg(msg);
+          showValidationAlert([msg]);
         }
       } else {
+        if (!selectedService?._id) {
+          const msg = 'Please select a service first before confirming your booking.';
+          setErrorMsg(msg);
+          showValidationAlert([msg]);
+          setSubmitting(false);
+          return;
+        }
+
+        const rawServiceCatObj = typeof selectedService.categoryId === 'object' ? selectedService.categoryId : null;
+        const rawServiceCatId = rawServiceCatObj ? rawServiceCatObj._id : selectedService.categoryId;
+        const matchedRealCat = categories.find(
+          (c) =>
+            WIZARD_UUID_REGEX.test(String(c._id || '')) &&
+            (c._id === selectedCategory?._id || c.slug === selectedCategory?.slug || c._id === rawServiceCatId)
+        );
+        const resolvedCategoryId =
+          selectedCategory?._id && WIZARD_UUID_REGEX.test(selectedCategory._id)
+            ? selectedCategory._id
+            : rawServiceCatId && WIZARD_UUID_REGEX.test(String(rawServiceCatId))
+              ? String(rawServiceCatId)
+              : matchedRealCat?._id;
+
         // Non-Lab Service Booking
         const payload: any = {
-          serviceId: selectedService?._id,
-          serviceCategoryId: selectedCategory?._id,
+          serviceId: selectedService._id,
+          ...(resolvedCategoryId ? { serviceCategoryId: resolvedCategoryId } : {}),
           serviceMode: 'HOME_VISIT',
           engagementType: 'ONE_TIME',
           bookingPlan,
@@ -589,14 +647,19 @@ export const BookingWizardPage: React.FC = () => {
             booking: res.data.booking,
             isLab: false,
           });
+        } else {
+          const msg = res.data?.message || 'Unable to place booking request. Please check details and try again.';
+          setErrorMsg(msg);
+          showValidationAlert([msg]);
         }
       }
     } catch (err: any) {
-      if (err.response?.data?.outsideIndore || err.response?.data?.message?.includes('Indore')) {
-        setErrorMsg(INDORE_UNAVAILABLE_MESSAGE);
-      } else {
-        setErrorMsg(err.response?.data?.message || 'Failed to place booking request. Please check details and try again.');
-      }
+      const msg =
+        err.response?.data?.outsideIndore || err.response?.data?.message?.includes('Indore')
+          ? INDORE_UNAVAILABLE_MESSAGE
+          : err.response?.data?.message || 'Failed to place booking request. Please check details and try again.';
+      setErrorMsg(msg);
+      showValidationAlert([msg]);
     } finally {
       setSubmitting(false);
     }
@@ -1088,6 +1151,21 @@ export const BookingWizardPage: React.FC = () => {
                     key={srv._id}
                     onClick={() => {
                       setSelectedService(srv);
+                      const srvCatObj = typeof srv.categoryId === 'object' ? srv.categoryId : null;
+                      const srvCatId = srvCatObj ? srvCatObj._id : srv.categoryId;
+                      if (!selectedCategory?._id || !WIZARD_UUID_REGEX.test(selectedCategory._id)) {
+                        const matchedCat = categories.find(
+                          (c) =>
+                            WIZARD_UUID_REGEX.test(String(c._id || '')) &&
+                            (c._id === srvCatId || (srvCatObj?.slug && c.slug === srvCatObj.slug) || c.slug === selectedCategory?.slug)
+                        );
+                        if (matchedCat) {
+                          setSelectedCategory(matchedCat);
+                        } else if (srvCatObj && WIZARD_UUID_REGEX.test(srvCatObj._id)) {
+                          setSelectedCategory(srvCatObj as ServiceCategory);
+                        }
+                      }
+                      setErrorMsg('');
                       setStep(2); // Proceed to Step 2 Location
                     }}
                     className="card card-hover"
@@ -1554,7 +1632,16 @@ export const BookingWizardPage: React.FC = () => {
                 <button
                   type="button"
                   disabled={!selectedLab}
-                  onClick={() => setStep(4)}
+                  onClick={() => {
+                    if (!bookingDate) {
+                      const msg = 'Please select a sample collection date.';
+                      setErrorMsg(msg);
+                      showValidationAlert([msg]);
+                      return;
+                    }
+                    setErrorMsg('');
+                    setStep(4);
+                  }}
                   className="btn btn-primary btn-lg"
                   style={{ fontWeight: 800, padding: '0.75rem 2rem' }}
                 >
@@ -1708,7 +1795,16 @@ export const BookingWizardPage: React.FC = () => {
               <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1.75rem' }}>
                 <button
                   type="button"
-                  onClick={() => setStep(4)}
+                  onClick={() => {
+                    if (!bookingDate) {
+                      const msg = 'Please select an appointment date.';
+                      setErrorMsg(msg);
+                      showValidationAlert([msg]);
+                      return;
+                    }
+                    setErrorMsg('');
+                    setStep(4);
+                  }}
                   className="btn btn-primary btn-lg"
                   style={{ fontWeight: 800, padding: '0.75rem 2rem' }}
                 >
@@ -1880,6 +1976,28 @@ export const BookingWizardPage: React.FC = () => {
                 <li><strong>Non-Arrival Protection:</strong> Normal cancellation locks once the provider arrives or starts service, but you can always raise a complaint &amp; request a refund if the provider does not arrive.</li>
               </ul>
             </div>
+
+            {errorMsg && (
+              <div
+                role="alert"
+                style={{
+                  backgroundColor: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#991b1b',
+                  padding: '0.9rem 1rem',
+                  borderRadius: '12px',
+                  marginBottom: '1rem',
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '0.65rem',
+                  fontSize: '0.88rem',
+                  fontWeight: 600,
+                }}
+              >
+                <AlertCircle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+                <span>{errorMsg}</span>
+              </div>
+            )}
 
             <button
               type="submit"

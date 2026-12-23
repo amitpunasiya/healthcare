@@ -74,6 +74,7 @@ async function run() {
           JSON.stringify({
             success: true,
             calculation: {
+              categoryId: catId,
               customerPrice: subtotal,
               basePrice: subtotal,
               visitingCharges,
@@ -552,6 +553,39 @@ async function run() {
       `Checkout under >5s lock contention must succeed instead of P2028 500: got ${slowCo.status} (${JSON.stringify(slowCo.data)})`
     );
     await prisma.diagnosticCart.deleteMany({ where: { customerId: regressCustId } }).catch(() => {});
+
+    console.log('[booking-test] 10. Regression: fallback slug serviceCategoryId with valid serviceId UUID succeeds & resolves categoryId');
+    const fallbackSlugBooking = await reqJson(baseUrl, '/api/v1/bookings', {
+      method: 'POST',
+      token: customerToken,
+      body: {
+        serviceId: svcId1,
+        serviceCategoryId: 'cat_physiotherapy',
+        bookingDate: '2026-12-28',
+        timeSlot: { startTime: '09:00', endTime: '10:00' },
+        serviceAddress: { addressLine1: 'Vijay Nagar', city: 'Indore', state: 'Madhya Pradesh', pincode: '452010' },
+      },
+    });
+    assert.strictEqual(
+      fallbackSlugBooking.status,
+      201,
+      `Fallback serviceCategoryId with valid serviceId UUID must succeed: got ${fallbackSlugBooking.status} (${JSON.stringify(fallbackSlugBooking.data)})`
+    );
+    assert.strictEqual(fallbackSlugBooking.data.booking.serviceId, svcId1);
+    assert.strictEqual(fallbackSlugBooking.data.booking.serviceCategoryId, catId);
+    createdBookingIds.push(fallbackSlugBooking.data.booking.id);
+
+    const invalidBothIds = await reqJson(baseUrl, '/api/v1/bookings', {
+      method: 'POST',
+      token: customerToken,
+      body: {
+        serviceCategoryId: 'cat_physiotherapy',
+        bookingDate: '2026-12-28',
+        timeSlot: { startTime: '09:00', endTime: '10:00' },
+        serviceAddress: { addressLine1: 'Vijay Nagar', city: 'Indore', state: 'Madhya Pradesh', pincode: '452010' },
+      },
+    });
+    assert.strictEqual(invalidBothIds.status, 400);
 
     console.log('[booking-test] ALL CHECKS PASSED');
   } finally {

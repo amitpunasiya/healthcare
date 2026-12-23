@@ -51,6 +51,7 @@ export interface TestItemCalculation {
 
 export interface PricingCalculationResult {
   plan: BookingPlanType;
+  categoryId?: string;
   categorySlug: string;
   originalMrp: number;
   customerPrice: number;
@@ -283,6 +284,7 @@ export async function calculateSmartPrice(
 
   return {
     plan,
+    categoryId: service.categoryId,
     categorySlug,
     originalMrp,
     customerPrice,

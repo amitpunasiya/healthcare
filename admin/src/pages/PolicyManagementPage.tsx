@@ -229,6 +229,17 @@ export const PolicyManagementPage: React.FC = () => {
 
   const handleSavePolicy = async (e: React.FormEvent) => {
     e.preventDefault();
+    const missing: string[] = [];
+    if (!formTitle.trim()) missing.push('Policy Title is required.');
+    if (!formSlug.trim()) missing.push('Policy Slug is required.');
+    if (!formSummary.trim()) missing.push('Policy Summary is required.');
+    if (!formContent.trim()) missing.push('Full Policy Content is required.');
+    if (missing.length > 0) {
+      const msg = missing.join('\n• ');
+      setToast({ message: missing.join(' '), type: 'error' });
+      alert(`Please fill in all required policy fields:\n\n• ${msg}`);
+      return;
+    }
     setSaving(true);
     try {
       const bulletList = formBulletPoints
@@ -276,10 +287,12 @@ export const PolicyManagementPage: React.FC = () => {
         }
       }
     } catch (err: any) {
+      const errMsg = err?.response?.data?.message || 'Failed to save policy.';
       setToast({
-        message: err?.response?.data?.message || 'Failed to save policy.',
+        message: errMsg,
         type: 'error',
       });
+      alert(errMsg);
     } finally {
       setSaving(false);
       setTimeout(() => setToast(null), 4000);

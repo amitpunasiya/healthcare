@@ -290,15 +290,21 @@ export const NotificationManagementPage: React.FC = () => {
     setSendSuccessMessage(null);
 
     if (!title.trim()) {
-      setSendErrorMessage('Please enter a notification title.');
+      const msg = 'Please enter a notification title.';
+      setSendErrorMessage(msg);
+      alert(msg);
       return;
     }
     if (!message.trim()) {
-      setSendErrorMessage('Please enter notification message content.');
+      const msg = 'Please enter notification message content.';
+      setSendErrorMessage(msg);
+      alert(msg);
       return;
     }
     if (estimatedRecipientCount === 0) {
-      setSendErrorMessage('Please select at least one eligible recipient before sending.');
+      const msg = 'Please select at least one eligible recipient before sending.';
+      setSendErrorMessage(msg);
+      alert(msg);
       return;
     }
 

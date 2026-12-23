@@ -119,6 +119,10 @@ export const ProviderBookingsPage: React.FC = () => {
   const handleRejectSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!rejectingBookingId) return;
+    if (!rejectionReason.trim()) {
+      alert('Please enter a reason for rejecting this booking.');
+      return;
+    }
     setProcessing(true);
     try {
       const res = await api.patch(`/bookings/${rejectingBookingId}/reject`, { reason: rejectionReason });

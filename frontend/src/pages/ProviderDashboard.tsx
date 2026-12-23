@@ -392,7 +392,9 @@ export const ProviderDashboard: React.FC = () => {
     setOtpError('');
 
     if (!/^\d{4}$/.test(otpInput.trim())) {
-      setOtpError('Please enter a valid 4-digit numeric OTP.');
+      const msg = 'Please enter a valid 4-digit numeric OTP.';
+      setOtpError(msg);
+      alert(msg);
       return;
     }
 

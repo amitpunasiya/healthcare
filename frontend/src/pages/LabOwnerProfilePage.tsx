@@ -303,7 +303,12 @@ export const LabOwnerProfilePage: React.FC = () => {
 
   const handleDocumentUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!uploadTarget || !uploadFile) return;
+    if (!uploadTarget) return;
+    if (!uploadFile) {
+      flashMessage('error', 'Please select a document file (PDF, JPG, or PNG) before uploading.');
+      alert('Please select a document file (PDF, JPG, or PNG) before uploading.');
+      return;
+    }
     setUploadingDoc(true);
     try {
       const fd = new FormData();
@@ -356,8 +361,18 @@ export const LabOwnerProfilePage: React.FC = () => {
 
   const handleAddPhlebotomist = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!staffName.trim() || !staffPhone.trim() || !staffPhotoDocId) {
-      flashMessage('error', 'Staff full name, mobile number, and an individual real photograph are mandatory.');
+    const issues: string[] = [];
+    const cleanPhone = staffPhone.replace(/\D/g, '').slice(-10);
+    if (!staffName.trim()) issues.push('Staff Full Name is required.');
+    if (!/^[6-9]\d{9}$/.test(cleanPhone)) issues.push('Mobile Number must be a valid 10-digit Indian phone number.');
+    if (staffEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(staffEmail.trim())) {
+      issues.push('Email address format is invalid.');
+    }
+    if (!staffPhotoDocId) issues.push('Individual real photograph is mandatory.');
+    if (issues.length > 0) {
+      const msg = `Please fill in the mandatory staff fields:\n\n• ${issues.join('\n• ')}`;
+      flashMessage('error', issues.join(' '));
+      alert(msg);
       return;
     }
     setSavingStaff(true);

@@ -182,7 +182,11 @@ export const LabDashboard: React.FC = () => {
 
   const handleAssignEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!assigningBookingId || !selectedEmpId) return;
+    if (!assigningBookingId) return;
+    if (!selectedEmpId.trim()) {
+      alert('Please select a phlebotomist before assigning.');
+      return;
+    }
 
     try {
       const res = await api.post(`/owner/bookings/${assigningBookingId}/assign`, {
@@ -201,8 +205,16 @@ export const LabDashboard: React.FC = () => {
 
   const handleAddEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!empPhoto.trim()) {
-      alert('Mandatory Phlebotomist photo is required.');
+    const issues: string[] = [];
+    const cleanPhone = empPhone.replace(/\D/g, '').slice(-10);
+    if (!empName.trim()) issues.push('Phlebotomist Full Name is required.');
+    if (!/^[6-9]\d{9}$/.test(cleanPhone)) issues.push('Mobile Number must be a valid 10-digit Indian phone number.');
+    if (empEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(empEmail.trim())) {
+      issues.push('Email address format is invalid.');
+    }
+    if (!empPhoto.trim()) issues.push('Mandatory Phlebotomist photograph is required.');
+    if (issues.length > 0) {
+      alert(`Please fix the following fields:\n\n• ${issues.join('\n• ')}`);
       return;
     }
 
@@ -263,7 +275,15 @@ export const LabDashboard: React.FC = () => {
 
   const handleUploadReport = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!uploadReportBookingId || !reportFile) return;
+    if (!uploadReportBookingId) return;
+    const issues: string[] = [];
+    if (!reportTitle.trim()) issues.push('Test / Report Name is required.');
+    if (!reportFile) issues.push('Please select a report file (PDF, JPG, or PNG) before uploading.');
+    if (issues.length > 0) {
+      alert(`Please fix the following fields:\n\n• ${issues.join('\n• ')}`);
+      return;
+    }
+    if (!reportFile) return;
 
     setUploadingReport(true);
     try {

@@ -119,12 +119,21 @@ export const CustomerProfilePage: React.FC = () => {
 
   const handleAddAddress = (e: React.FormEvent) => {
     e.preventDefault();
+    const issues: string[] = [];
+    if (!addressLine1.trim()) issues.push('Address Line 1 is required.');
+    if (!city.trim()) issues.push('City is required.');
+    if (!state.trim()) issues.push('State is required.');
+    if (!/^\d{6}$/.test(pincode.trim())) issues.push('Pincode must be a valid 6-digit code.');
+    if (issues.length > 0) {
+      alert(`Please fill in all required address fields:\n\n• ${issues.join('\n• ')}`);
+      return;
+    }
     const newAddr: Address = {
-      label,
-      addressLine1,
-      city,
-      state,
-      pincode,
+      label: label.trim() || 'Home',
+      addressLine1: addressLine1.trim(),
+      city: city.trim(),
+      state: state.trim(),
+      pincode: pincode.trim(),
       country: 'India',
     };
     setAddresses([...addresses, newAddr]);

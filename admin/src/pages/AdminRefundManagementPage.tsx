@@ -29,7 +29,16 @@ export const AdminRefundManagementPage: React.FC = () => {
 
   const handleInitiateRefund = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedPaymentId) return;
+    const issues: string[] = [];
+    if (!selectedPaymentId.trim()) issues.push('Please select a payment to refund.');
+    if (!Number.isFinite(Number(refundAmount)) || Number(refundAmount) <= 0) {
+      issues.push('Refund amount must be greater than ₹0.');
+    }
+    if (!refundReason.trim()) issues.push('Refund reason is required.');
+    if (issues.length > 0) {
+      alert(`Please check the refund form:\n\n• ${issues.join('\n• ')}`);
+      return;
+    }
     setSubmitting(true);
 
     try {

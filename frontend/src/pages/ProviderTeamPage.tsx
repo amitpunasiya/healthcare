@@ -94,8 +94,16 @@ export const ProviderTeamPage: React.FC = () => {
 
   const handleCreateMember = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName.trim() || !phone.trim() || !qualification.trim() || !photoDocId) {
-      flash('error', 'Full name, mobile number, qualification, and an individual real photograph are mandatory.');
+    const issues: string[] = [];
+    const cleanPhone = phone.replace(/\D/g, '').slice(-10);
+    if (!fullName.trim()) issues.push('Full Name is required.');
+    if (!/^[6-9]\d{9}$/.test(cleanPhone)) issues.push('Mobile Number must be a valid 10-digit Indian phone number.');
+    if (!qualification.trim()) issues.push('Qualification is required.');
+    if (!photoDocId) issues.push('Individual real photograph is mandatory.');
+    if (issues.length > 0) {
+      const msg = `Please fill in the mandatory team member fields:\n\n• ${issues.join('\n• ')}`;
+      flash('error', issues.join(' '));
+      alert(msg);
       return;
     }
     setSubmitting(true);

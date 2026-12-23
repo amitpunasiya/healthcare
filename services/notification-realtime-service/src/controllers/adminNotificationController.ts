@@ -133,8 +133,13 @@ export class AdminNotificationController {
             : BroadcastSelectionType.CUSTOM;
 
       let targets: Array<{ userId: string; role: string; name?: string }> = [];
-      if (Array.isArray(recipientIds) && recipientIds.length > 0) {
-        targets = recipientIds
+      const incomingRecipientIds = Array.isArray(recipientIds)
+        ? recipientIds
+        : Array.isArray(req.body?.selectedUserIds)
+          ? req.body.selectedUserIds
+          : [];
+      if (incomingRecipientIds.length > 0) {
+        targets = incomingRecipientIds
           .filter((id: any) => UUID_REGEX.test(String(id)))
           .map((id: string) => ({
             userId: id,

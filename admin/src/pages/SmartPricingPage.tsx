@@ -13,6 +13,7 @@ import {
   Percent,
 } from 'lucide-react';
 import adminApi from '../api/adminClient';
+import { sortServicesWithLabPriceOrder } from '../utils/serviceSorting';
 
 export const SmartPricingPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'calculator' | 'global' | 'categories' | 'history'>('calculator');
@@ -59,9 +60,10 @@ export const SmartPricingPage: React.FC = () => {
         setGlobalRule(globRes.data.rule);
       }
       if (srvRes?.data?.services) {
-        setServices(srvRes.data.services);
-        if (srvRes.data.services.length > 0 && !calcServiceId) {
-          setCalcServiceId(srvRes.data.services[0]._id);
+        const sortedServices = sortServicesWithLabPriceOrder<any>(srvRes.data.services);
+        setServices(sortedServices);
+        if (sortedServices.length > 0 && !calcServiceId) {
+          setCalcServiceId(sortedServices[0]._id);
         }
       }
       if (catRes?.data?.categories) {
@@ -583,10 +585,10 @@ export const SmartPricingPage: React.FC = () => {
             </p>
           </div>
 
-          {/* Diagnostic Lab Tests Card */}
+          {/* Laboratory Test Card */}
           <div style={{ background: '#ffffff', borderRadius: '12px', padding: '1.25rem', border: '1px solid #e2e8f0' }}>
             <h4 style={{ margin: '0 0 0.5rem 0', fontSize: '1.05rem', fontWeight: 700, color: '#0f172a' }}>
-              4. Diagnostic Blood Tests Marketplace
+              4. Laboratory Test (Diagnostic Blood Tests)
             </h4>
             <p style={{ margin: '0 0 0.5rem 0', fontSize: '0.85rem', color: '#475569' }}>
               Platform Commission: <strong>20% standard</strong>. Diagnostic Centre Earnings: <strong>80%</strong>.

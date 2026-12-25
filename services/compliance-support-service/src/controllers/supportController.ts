@@ -98,13 +98,13 @@ export class SupportController {
       return {
         reply:
           'Blood sample orders strictly above ₹350 (> ₹350) qualify for free home sample collection! Orders at or below ₹350 carry a visiting charge. Once your lab completes testing, verified digital reports appear in your booking details.',
-        actions: [{ label: 'Book Lab Tests', route: '/labs' }],
+        actions: [{ label: 'Book Laboratory Tests', route: '/labs' }],
       };
     }
 
     return {
       reply:
-        'Hello! I am the Vitlojas AI Health Assistant. How can I help you today with home-visit bookings, physiotherapy/elder care, lab test cart (free visit > ₹350), payments, or complaints?',
+        'Hello! I am the Vitlojas AI Health Assistant. How can I help you today with home-visit bookings, physiotherapy/elder care, laboratory test cart (free visit > ₹350), payments, or complaints?',
       actions: [
         { label: 'My Bookings', route: '/bookings' },
         { label: 'Raise Complaint', route: '/customer/complaints' },

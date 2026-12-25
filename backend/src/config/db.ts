@@ -1,12 +1,9 @@
-import mongoose from 'mongoose';
-import { env } from './env';
-
+/**
+ * Decommissioned legacy database connector.
+ * Vitlojas operates exclusively on PostgreSQL 16 via the microservices stack in services/*.
+ */
 export const connectDB = async (): Promise<void> => {
-  try {
-    const conn = await mongoose.connect(env.MONGODB_URI);
-    console.log(`[Database] MongoDB Connected: ${conn.connection.host}`);
-  } catch (error) {
-    console.error('[Database] MongoDB Connection Error:', error);
-    process.exit(1);
-  }
+  throw new Error(
+    '[Decommissioned] MongoDB support has been permanently removed from Vitlojas. Use PostgreSQL microservices via docker-compose.yml.'
+  );
 };

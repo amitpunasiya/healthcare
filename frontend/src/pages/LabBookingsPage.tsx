@@ -276,7 +276,7 @@ export const LabBookingsPage: React.FC = () => {
                     </div>
                   ) : (
                     <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-                      {typeof b.serviceId === 'object' ? (b.serviceId as any).name : 'Diagnostic Lab Test'}
+                      {typeof b.serviceId === 'object' ? (b.serviceId as any).name : 'Diagnostic Laboratory Test'}
                     </h3>
                   )}
                 </div>
@@ -406,7 +406,7 @@ export const LabBookingsPage: React.FC = () => {
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <div className="bg-white dark:bg-slate-900 rounded-2xl p-6 max-w-md w-full border border-slate-200 dark:border-slate-800 shadow-xl">
             <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-2">
-              Decline Lab Test Order
+              Decline Laboratory Test Order
             </h3>
             <p className="text-sm text-slate-500 mb-4">
               Please state a reason for declining this lab order. This will be visible to the customer.

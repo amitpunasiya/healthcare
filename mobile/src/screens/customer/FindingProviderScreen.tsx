@@ -290,7 +290,7 @@ export const FindingProviderScreen: React.FC<{ route: any; navigation: any }> = 
   const waitingHeadline = (() => {
     const cat = categoryTitle.toLowerCase();
     if (cat.includes('lab') || cat.includes('diagnostic')) {
-      return 'Finding a Lab Test Specialist near you';
+      return 'Finding a Laboratory Test Specialist near you';
     } else if (cat.includes('physio')) {
       return 'Finding nearby Physiotherapy providers';
     } else if (cat.includes('occupational')) {

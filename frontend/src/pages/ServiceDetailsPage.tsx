@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import { ServiceCategory, Service, ProviderProfile, LabProfile } from '../types';
 import { formatProviderName, formatCategoryName } from '../utils/nameUtils';
+import { sortServicesWithLabPriceOrder } from '../utils/catalogValidation';
 import { Home, FlaskConical, Clock, ShieldCheck, CheckCircle2, ArrowRight, Search, Tag } from 'lucide-react';
 
 export const ServiceDetailsPage: React.FC = () => {
@@ -24,7 +25,7 @@ export const ServiceDetailsPage: React.FC = () => {
         const catRes = await api.get(`/services/categories/${categorySlug}`);
         if (catRes.data.success) {
           setCategory(catRes.data.category);
-          setServices(catRes.data.services);
+          setServices(sortServicesWithLabPriceOrder(catRes.data.services));
 
           const catId = catRes.data.category._id;
 
@@ -104,7 +105,7 @@ export const ServiceDetailsPage: React.FC = () => {
               <Tag size={20} color="#059669" />
               <div>
                 <span style={{ display: 'block', fontWeight: 800, color: '#065f46', fontSize: '0.95rem' }}>Special 20% Discount Applied!</span>
-                <span style={{ fontSize: '0.8rem', color: '#047857' }}>All diagnostic lab tests priced with 20% flat discount</span>
+                <span style={{ fontSize: '0.8rem', color: '#047857' }}>All Laboratory Test panels priced with 20% flat discount</span>
               </div>
             </div>
           )}

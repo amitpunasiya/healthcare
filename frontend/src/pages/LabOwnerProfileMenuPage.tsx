@@ -210,7 +210,7 @@ export const LabOwnerProfileMenuPage: React.FC = () => {
     {
       id: 'lab-book-service',
       label: 'Book Healthcare Services',
-      subtitle: 'Book Physiotherapy, OT, Elder Care or Lab Tests personally',
+      subtitle: 'Book Physiotherapy, OT, Elder Care or Laboratory Test personally',
       icon: <HeartPulse size={19} color="#e11d48" />,
       iconBg: '#ffe4e6',
       badge: 'Personal',

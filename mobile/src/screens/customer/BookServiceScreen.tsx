@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -13,18 +13,36 @@ import {
   Modal,
   FlatList,
   Image,
+  BackHandler,
+  PanResponder,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import {
+  BookingStep,
+  clampBookingStep,
+  createBackActionCoordinator,
+  resolveBackStepAction,
+  shouldPreventBeforeRemove,
+} from '../../utils/bookingBackNavigation';
 import * as Location from 'expo-location';
 import { useAuth } from '../../context/AuthContext';
 import { Colors } from '../../theme/colors';
-import api from '../../api/client';
+import api, {
+  getApiBaseUrl,
+  isNetworkOrTimeoutError,
+  withServerAutoResolveRetry,
+} from '../../api/client';
 import { Service, ServiceCategory, PreviousProvider, Review } from '../../types';
 import { Ionicons } from '@expo/vector-icons';
 import { formatDuration } from '../../utils/formatters';
 import { formatProviderName, formatCategoryName } from '../../utils/nameUtils';
 import { getProviderPhotoUrl } from '../../utils/photoUtils';
 import { calculateMobileLabPricing } from '../../utils/labPricing';
+import {
+  isLabCategoryLike,
+  isLaboratoryTestService,
+  sortServicesWithLabPriceOrder,
+} from '../../utils/serviceSorting';
 import {
   validateIndoreLocation,
   INDORE_UNAVAILABLE_MESSAGE,
@@ -66,12 +84,28 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
   // Step 3: Select Laboratory (Nearby <= 5 KM + Search Outside 5 KM) & Slot
   // Step 4: Review & Confirm
   const [step, setStep] = useState<number>(1);
+  const stepRef = useRef<number>(1);
+  const allowExitRef = useRef<boolean>(false);
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+  const backCoordinatorRef = useRef(createBackActionCoordinator(240));
+
+  useEffect(() => {
+    stepRef.current = step;
+  }, [step]);
+
+  const goToStep = useCallback((nextStep: BookingStep) => {
+    const safeNext = clampBookingStep(nextStep);
+    stepRef.current = safeNext;
+    setStep(safeNext);
+    scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+  }, []);
 
   // Catalog Data
   const [categories, setCategories] = useState<ServiceCategory[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [labs, setLabs] = useState<any[]>([]);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [loadingLabs, setLoadingLabs] = useState(false);
 
   // Step 1 State: Service & Category
@@ -126,50 +160,45 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
   // Step 4 State: Submit
   const [submitting, setSubmitting] = useState(false);
 
-  // Determine if Lab Category
+  // Determine if Lab Category (selectedCategory always takes precedence when explicitly selected)
   const isLab = useMemo(() => {
-    const srvName = (selectedService?.name || '').toLowerCase();
-    const catName = (
-      typeof selectedService?.categoryId === 'object'
-        ? (selectedService.categoryId as ServiceCategory)?.name
-        : (selectedCategory?.name || '')
-    ).toLowerCase();
-    const catSlug = (
-      typeof selectedService?.categoryId === 'object'
-        ? (selectedService.categoryId as ServiceCategory)?.slug
-        : (selectedCategory?.slug || '')
-    ).toLowerCase();
-
-    return (
-      catName.includes('lab') ||
-      catSlug.includes('lab') ||
-      catName.includes('test') ||
-      catSlug.includes('test') ||
-      srvName.includes('lab') ||
-      srvName.includes('test') ||
-      selectedService?.testCategory === 'Blood Test' ||
-      selectedTests.length > 0
-    );
+    if (selectedCategory) {
+      return isLabCategoryLike(selectedCategory);
+    }
+    if (selectedService) {
+      return (
+        isLaboratoryTestService(selectedService) ||
+        selectedService.testCategory === 'Blood Test'
+      );
+    }
+    return selectedTests.length > 0;
   }, [selectedService, selectedCategory, selectedTests]);
 
   // Load Catalog
   const loadCatalog = useCallback(async () => {
     setLoadingCatalog(true);
+    setCatalogError(null);
     try {
-      const [cRes, sRes] = await Promise.all([
-        api.get('/services/categories'),
-        api.get('/services'),
-      ]);
+      const [cRes, sRes] = await withServerAutoResolveRetry(() =>
+        Promise.all([
+          api.get('/services/categories'),
+          api.get('/services'),
+        ])
+      );
 
       if (cRes.data?.categories) {
         setCategories(cRes.data.categories);
         if (!selectedCategory && cRes.data.categories.length > 0) {
-          // If initialService was provided, find its category
           if (initialService) {
+            const isInitialLab =
+              isLaboratoryTestService(initialService) ||
+              initialService.testCategory === 'Blood Test';
             const catId = typeof initialService.categoryId === 'object'
               ? (initialService.categoryId as ServiceCategory)?._id
               : initialService.categoryId;
-            const matched = cRes.data.categories.find((c: any) => c._id === catId);
+            const matched = isInitialLab
+              ? cRes.data.categories.find((c: any) => isLabCategoryLike(c))
+              : cRes.data.categories.find((c: any) => c._id === catId || c.id === catId);
             setSelectedCategory(matched || cRes.data.categories[0]);
           } else {
             setSelectedCategory(cRes.data.categories[0]);
@@ -178,33 +207,27 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
       }
 
       if (sRes.data?.services) {
-        setServices(sRes.data.services);
-        // If initialService is a blood test, add to selectedTests
+        setServices(sortServicesWithLabPriceOrder<Service>(sRes.data.services));
         if (initialService) {
-          const srvCatSlug = (
-            typeof initialService.categoryId === 'object'
-              ? (initialService.categoryId as ServiceCategory)?.slug
-              : ''
-          ).toLowerCase();
-          const srvCatName = (
-            typeof initialService.categoryId === 'object'
-              ? (initialService.categoryId as ServiceCategory)?.name
-              : ''
-          ).toLowerCase();
           const isBlood =
-            srvCatSlug.includes('lab') ||
-            srvCatName.includes('lab') ||
-            initialService.testCategory === 'Blood Test' ||
-            initialService.name.toLowerCase().includes('blood') ||
-            initialService.name.toLowerCase().includes('test');
+            isLaboratoryTestService(initialService) ||
+            initialService.testCategory === 'Blood Test';
 
           if (isBlood) {
-            setSelectedTests([initialService]);
+            setSelectedTests((prev) =>
+              prev.some((t) => t._id === initialService._id) ? prev : [initialService]
+            );
           }
         }
       }
-    } catch (e) {
+    } catch (e: any) {
       console.warn('Mobile catalog load error', e);
+      const targetUrl = getApiBaseUrl();
+      setCatalogError(
+        isNetworkOrTimeoutError(e)
+          ? `Cannot reach Vitlojas backend (${targetUrl}). Ensure the backend/API Gateway is running on port 5000 and your phone is on the same Wi-Fi.`
+          : e?.response?.data?.message || `Failed to load services from ${targetUrl}.`
+      );
     } finally {
       setLoadingCatalog(false);
     }
@@ -230,18 +253,9 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
 
   // All Blood Tests Catalog for Lab Tests
   const allBloodTests = useMemo(() => {
-    return services.filter((s) => {
-      const cat = typeof s.categoryId === 'object' ? (s.categoryId as ServiceCategory) : null;
-      const catSlug = (cat?.slug || '').toLowerCase();
-      const catName = (cat?.name || '').toLowerCase();
-      const isLabCat = catSlug.includes('lab') || catName.includes('lab') || catSlug.includes('test');
-      return (
-        isLabCat ||
-        s.testCategory === 'Blood Test' ||
-        s.name.toLowerCase().includes('blood') ||
-        s.name.toLowerCase().includes('test')
-      );
-    });
+    return services.filter(
+      (s) => isLaboratoryTestService(s) || s.testCategory === 'Blood Test'
+    );
   }, [services]);
 
   const filteredBloodTests = useMemo(() => {
@@ -420,14 +434,110 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
     };
   }, [selectedService, selectedCategory, bookingPlan]);
 
-  // Back Button Navigation
-  const handleGoBack = () => {
-    if (step > 1) {
-      setStep(step - 1);
-    } else {
+  // Centralized Back Navigation (Shared by In-Screen Back, Native Header, Hardware Back & iOS Swipe)
+  const exitBookingFlow = useCallback(() => {
+    allowExitRef.current = true;
+    if (typeof navigation?.canGoBack === 'function' && navigation.canGoBack()) {
+      navigation.goBack();
+      return;
+    }
+    const routeNames: string[] =
+      typeof navigation?.getState === 'function' ? navigation.getState()?.routeNames || [] : [];
+    if (routeNames.includes('HomeTab')) {
+      navigation.navigate('HomeTab');
+    } else if (routeNames.includes('Home')) {
+      navigation.navigate('Home');
+    } else if (typeof navigation?.goBack === 'function') {
       navigation.goBack();
     }
-  };
+  }, [navigation]);
+
+  const handleGoBack = useCallback(() => {
+    if (!backCoordinatorRef.current.tryAcquire()) {
+      return;
+    }
+    const action = resolveBackStepAction(stepRef.current);
+    if (action.type === 'STEP_BACK') {
+      goToStep(action.targetStep);
+    } else {
+      exitBookingFlow();
+    }
+  }, [exitBookingFlow, goToStep]);
+
+  // Intercept Android Hardware Back ONLY while this booking screen is focused
+  useFocusEffect(
+    useCallback(() => {
+      allowExitRef.current = false;
+      backCoordinatorRef.current.reset();
+      const onHardwareBackPress = () => {
+        handleGoBack();
+        return true;
+      };
+      const sub = BackHandler.addEventListener('hardwareBackPress', onHardwareBackPress);
+      return () => {
+        sub.remove();
+      };
+    }, [handleGoBack])
+  );
+
+  // Intercept React Navigation stack GO_BACK / POP (native header back button, etc.)
+  useEffect(() => {
+    if (!navigation || typeof navigation.addListener !== 'function') return;
+    const unsubscribe = navigation.addListener('beforeRemove', (e: any) => {
+      const actionType = e?.data?.action?.type;
+      if (!shouldPreventBeforeRemove(actionType, stepRef.current, allowExitRef.current)) {
+        return;
+      }
+      e.preventDefault();
+      handleGoBack();
+    });
+    return unsubscribe;
+  }, [navigation, handleGoBack]);
+
+  // Sync native stack header back button & iOS native swipe gesture (step === 1 only)
+  useEffect(() => {
+    if (!navigation || typeof navigation.getState !== 'function' || typeof navigation.setOptions !== 'function') {
+      return;
+    }
+    const navState = navigation.getState();
+    if (navState?.type !== 'stack') return;
+
+    navigation.setOptions({
+      gestureEnabled: step === 1,
+      headerLeft: ({ tintColor }: { tintColor?: string }) => (
+        <TouchableOpacity
+          onPress={handleGoBack}
+          accessibilityRole="button"
+          accessibilityLabel="Go back one step"
+          style={{ paddingRight: 12, paddingVertical: 4, flexDirection: 'row', alignItems: 'center' }}
+        >
+          <Ionicons name="arrow-back" size={24} color={tintColor || Colors.primary} />
+        </TouchableOpacity>
+      ),
+    });
+  }, [navigation, step, handleGoBack]);
+
+  // iOS edge-swipe gesture handler for Steps 2-4 (Step 1 uses native UIKit gestureEnabled=true)
+  const edgeSwipeResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (evt, gestureState) => {
+          if (Platform.OS !== 'ios' || stepRef.current <= 1) return false;
+          const startX = evt.nativeEvent.pageX - gestureState.dx;
+          return (
+            startX <= 36 &&
+            gestureState.dx > 18 &&
+            Math.abs(gestureState.dx) > Math.abs(gestureState.dy) * 1.5
+          );
+        },
+        onPanResponderRelease: (_evt, gestureState) => {
+          if (Platform.OS === 'ios' && stepRef.current > 1 && gestureState.dx > 60 && Math.abs(gestureState.dy) < 60) {
+            handleGoBack();
+          }
+        },
+      }),
+    [handleGoBack]
+  );
 
   // Final Submit Handler
   const handleConfirmBooking = async () => {
@@ -490,6 +600,7 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
               {
                 text: 'View Booking',
                 onPress: () => {
+                  allowExitRef.current = true;
                   navigation.navigate('MyBookingsTab', {
                     screen: 'BookingDetail',
                     params: { bookingId: checkoutRes.data.booking._id },
@@ -542,6 +653,7 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
               {
                 text: 'Track Appointment',
                 onPress: () => {
+                  allowExitRef.current = true;
                   navigation.replace('FindingProvider', {
                     bookingId: res.data.booking._id,
                     initialNearbyCount: res.data.booking.nearbyProviderCount || 8,
@@ -575,6 +687,7 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
     <KeyboardAvoidingView
       style={{ flex: 1, backgroundColor: '#f8fafc' }}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      {...edgeSwipeResponder.panHandlers}
     >
       {/* 4-Step Header Indicator */}
       <View style={styles.topHeader}>
@@ -600,7 +713,7 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 110 }}>
+      <ScrollView ref={scrollViewRef} contentContainerStyle={{ padding: 16, paddingBottom: 110 }}>
         {/* =========================================================================
             STEP 1: SELECT SERVICE / BLOOD TESTS (TEST SELECTION FIRST)
             ========================================================================= */}
@@ -619,18 +732,33 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
                       setSelectedCategory(cat);
                       setSelectedService(null);
                       setSelectedLab(null);
+                      setServiceSearch('');
+                      setTestSearch('');
+                      setTestCategoryFilter('ALL');
                     }}
                     style={[styles.categoryPill, isSelected && styles.categoryPillActive]}
                   >
                     <Text style={[styles.categoryPillText, isSelected && styles.categoryPillTextActive]}>
-                      {cat.name}
+                      {formatCategoryName(cat.name)}
                     </Text>
                   </TouchableOpacity>
                 );
               })}
             </ScrollView>
 
-            {isLab ? (
+            {!loadingCatalog && catalogError && services.length === 0 ? (
+              <View style={styles.catalogErrorCard}>
+                <Ionicons name="cloud-offline-outline" size={26} color={Colors.danger} />
+                <Text style={styles.catalogErrorTitle}>Unable to Load Services</Text>
+                <Text style={styles.catalogErrorText}>{catalogError}</Text>
+                <TouchableOpacity style={styles.catalogRetryBtn} onPress={loadCatalog} activeOpacity={0.85}>
+                  <Ionicons name="refresh" size={16} color="#ffffff" />
+                  <Text style={styles.catalogRetryBtnText}>Retry Loading Services</Text>
+                </TouchableOpacity>
+              </View>
+            ) : loadingCatalog && services.length === 0 ? (
+              <ActivityIndicator color={Colors.primary} style={{ marginVertical: 24 }} />
+            ) : isLab ? (
               /* ===================================================================
                  LAB TESTS: BLOOD TEST SELECTION FIRST (MULTI-TEST CART)
                  =================================================================== */
@@ -664,7 +792,7 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
                     {/* PROMINENT TOP CONTINUE BUTTON */}
                     <TouchableOpacity
                       disabled={selectedTests.length === 0}
-                      onPress={() => setStep(2)}
+                      onPress={() => goToStep(2)}
                       style={[
                         styles.topContinueBtn,
                         selectedTests.length === 0 && styles.topContinueBtnDisabled,
@@ -811,7 +939,7 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
                       key={srv._id}
                       onPress={() => {
                         setSelectedService(srv);
-                        setStep(2); // Proceed to Step 2 Location
+                        goToStep(2); // Proceed to Step 2 Location
                       }}
                       style={[styles.serviceCard, isSelected && styles.serviceCardActive]}
                     >
@@ -942,7 +1070,7 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
 
               <TouchableOpacity
                 disabled={!indoreCheck.isIndore || !houseNumber.trim() || !area.trim()}
-                onPress={() => setStep(3)}
+                onPress={() => goToStep(3)}
                 style={[
                   styles.primaryActionButton,
                   (!indoreCheck.isIndore || !houseNumber.trim() || !area.trim()) && styles.disabledBtn,
@@ -962,7 +1090,19 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
         {step === 3 && (
           <View>
             <View style={styles.cardBox}>
-              {isLab ? (
+              {!loadingCatalog && catalogError && services.length === 0 ? (
+              <View style={styles.catalogErrorCard}>
+                <Ionicons name="cloud-offline-outline" size={26} color={Colors.danger} />
+                <Text style={styles.catalogErrorTitle}>Unable to Load Services</Text>
+                <Text style={styles.catalogErrorText}>{catalogError}</Text>
+                <TouchableOpacity style={styles.catalogRetryBtn} onPress={loadCatalog} activeOpacity={0.85}>
+                  <Ionicons name="refresh" size={16} color="#ffffff" />
+                  <Text style={styles.catalogRetryBtnText}>Retry Loading Services</Text>
+                </TouchableOpacity>
+              </View>
+            ) : loadingCatalog && services.length === 0 ? (
+              <ActivityIndicator color={Colors.primary} style={{ marginVertical: 24 }} />
+            ) : isLab ? (
                 /* ===================================================================
                    LAB TESTS: DIAGNOSTIC DISCOVERY (NEARBY <= 5KM + SEARCH OUTSIDE)
                    =================================================================== */
@@ -1219,7 +1359,7 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
 
               <TouchableOpacity
                 disabled={isLab && !selectedLab}
-                onPress={() => setStep(4)}
+                onPress={() => goToStep(4)}
                 style={[
                   styles.primaryActionButton,
                   { marginTop: 20 },
@@ -1269,7 +1409,19 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
                   {isLab ? `Selected Blood Tests (${selectedTests.length})` : 'Service Breakdown'}
                 </Text>
 
-                {isLab ? (
+                {!loadingCatalog && catalogError && services.length === 0 ? (
+              <View style={styles.catalogErrorCard}>
+                <Ionicons name="cloud-offline-outline" size={26} color={Colors.danger} />
+                <Text style={styles.catalogErrorTitle}>Unable to Load Services</Text>
+                <Text style={styles.catalogErrorText}>{catalogError}</Text>
+                <TouchableOpacity style={styles.catalogRetryBtn} onPress={loadCatalog} activeOpacity={0.85}>
+                  <Ionicons name="refresh" size={16} color="#ffffff" />
+                  <Text style={styles.catalogRetryBtnText}>Retry Loading Services</Text>
+                </TouchableOpacity>
+              </View>
+            ) : loadingCatalog && services.length === 0 ? (
+              <ActivityIndicator color={Colors.primary} style={{ marginVertical: 24 }} />
+            ) : isLab ? (
                   /* Itemized list of all selected tests */
                   <View style={{ marginBottom: 8 }}>
                     {selectedTests.map((t) => (
@@ -1388,7 +1540,7 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
             </Text>
           </View>
           <TouchableOpacity
-            onPress={() => setStep(2)}
+            onPress={() => goToStep(2)}
             style={styles.floatingCartBtn}
           >
             <Text style={styles.floatingCartBtnText}>Step 2 (Location) →</Text>
@@ -2205,6 +2357,42 @@ const styles = StyleSheet.create({
   floatingCartBtnText: {
     color: 'white',
     fontSize: 12,
+    fontWeight: '800',
+  },
+  catalogErrorCard: {
+    backgroundColor: '#fef2f2',
+    borderWidth: 1,
+    borderColor: '#fecaca',
+    borderRadius: 14,
+    padding: 16,
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 14,
+  },
+  catalogErrorTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#991b1b',
+  },
+  catalogErrorText: {
+    fontSize: 12,
+    color: '#7f1d1d',
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  catalogRetryBtn: {
+    marginTop: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 10,
+  },
+  catalogRetryBtnText: {
+    color: '#ffffff',
+    fontSize: 13,
     fontWeight: '800',
   },
 });

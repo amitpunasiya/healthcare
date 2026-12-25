@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useParams, useSearchParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -8,6 +8,14 @@ import {
   ProviderProfile,
 } from '../types';
 import { formatProviderName, formatCategoryName } from '../utils/nameUtils';
+import { fetchVerifiedCatalog } from '../utils/catalogApi';
+import {
+  extractCatalogErrorMessage,
+  isLabCategoryLike,
+  isLaboratoryTestService,
+  readBookingTargetServiceId,
+  resolveWizardInitialSelection,
+} from '../utils/catalogValidation';
 import {
   reverseGeocodeLocation,
   buildReadableAddress,
@@ -16,6 +24,14 @@ import {
   INDORE_UNAVAILABLE_MESSAGE,
 } from '../utils/location';
 import { showValidationAlert } from '../utils/formValidationAlert';
+import {
+  BookingStep,
+  buildBookingStepUrl,
+  canNavigateToBookingStep,
+  createWebBackGuard,
+  parseBookingStepFromSearch,
+  resolveWebBackAction,
+} from '../utils/bookingBackNavigation';
 import {
   Calendar,
   Clock,
@@ -71,8 +87,8 @@ const DEFAULT_CATEGORIES: ServiceCategory[] = [
   },
   {
     _id: 'cat_lab_test',
-    name: 'Lab Tests',
-    slug: 'lab-tests',
+    name: 'Laboratory Test',
+    slug: 'lab-test',
     description: 'Home sample collection & pathology',
     iconName: 'FlaskConical',
     displayOrder: 4,
@@ -117,9 +133,15 @@ export const BookingWizardPage: React.FC = () => {
   // Step 3: Select Laboratory (Nearby <= 5 KM + Search Outside 5 KM) & Slot
   // Step 4: Review & Confirm
   const [step, setStep] = useState<number>(1);
+  const stepRef = useRef<number>(1);
+  const backGuardRef = useRef(createWebBackGuard(220));
+  const queryCategoryParam = searchParams.get('category') || '';
+  const queryServiceId = readBookingTargetServiceId(undefined, location.search);
+  const targetServiceId = readBookingTargetServiceId(paramServiceId, location.search);
+  const lastAppliedRouteKeyRef = useRef<string | null>(null);
 
   // Core Data
-  const [categories, setCategories] = useState<ServiceCategory[]>(DEFAULT_CATEGORIES);
+  const [categories, setCategories] = useState<ServiceCategory[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [labs, setLabs] = useState<any[]>([]);
   const [providers, setProviders] = useState<ProviderProfile[]>([]);
@@ -129,7 +151,7 @@ export const BookingWizardPage: React.FC = () => {
   const [bookingSuccessData, setBookingSuccessData] = useState<any>(null);
 
   // Step 1 State: Category & Tests Selection
-  const [selectedCategory, setSelectedCategory] = useState<ServiceCategory | null>(DEFAULT_CATEGORIES[0]);
+  const [selectedCategory, setSelectedCategory] = useState<ServiceCategory | null>(null);
   const [selectedService, setSelectedService] = useState<Service | null>(null);
   const [serviceSearch, setServiceSearch] = useState('');
 
@@ -177,82 +199,110 @@ export const BookingWizardPage: React.FC = () => {
 
   // Check if current category is Lab Tests
   const isLabCategory = useMemo(() => {
-    const slug = (selectedCategory?.slug || '').toLowerCase();
-    const name = (selectedCategory?.name || '').toLowerCase();
-    return slug.includes('lab') || name.includes('lab') || slug.includes('test');
+    return isLabCategoryLike(selectedCategory);
   }, [selectedCategory]);
 
-  // Load Catalog Data
+  // Load Catalog Data (runs once on mount or explicit retry — independent of category tab switches)
   const loadCatalog = useCallback(async () => {
     setLoading(true);
+    setErrorMsg('');
     try {
-      const [cRes, sRes, pRes] = await Promise.all([
-        api.get('/services/categories').catch(() => ({ data: { categories: DEFAULT_CATEGORIES } })),
-        api.get('/services').catch(() => ({ data: { services: [] } })),
+      const [{ categories: verifiedCategories, services: verifiedServices }, pRes] = await Promise.all([
+        fetchVerifiedCatalog(),
         api.get('/providers').catch(() => ({ data: { providers: [] } })),
       ]);
 
-      let realCategories: ServiceCategory[] = [];
-      if (cRes.data?.categories?.length > 0) {
-        const deduplicated = deduplicateCategories(cRes.data.categories);
-        realCategories = deduplicated;
-        setCategories(deduplicated);
-        const queryCat = searchParams.get('category');
-        if (queryCat) {
-          const matched = deduplicated.find(
-            (c) => c.slug === queryCat || c._id === queryCat || c.name.toLowerCase().includes(queryCat.toLowerCase())
-          );
-          if (matched) {
-            setSelectedCategory(matched);
-          } else {
-            setSelectedCategory(deduplicated[0]);
-          }
-        } else {
-          setSelectedCategory((prev) => {
-            if (!prev) return deduplicated[0];
-            return deduplicated.find((c) => c._id === prev._id || c.slug === prev.slug) || deduplicated[0];
-          });
-        }
-      }
-
-      if (sRes.data?.services?.length > 0) {
-        setServices(sRes.data.services);
-        if (paramServiceId) {
-          const found = sRes.data.services.find((s: Service) => s._id === paramServiceId);
-          if (found) {
-            const isBloodTest = (found.testCategory === 'Blood Test') ||
-              (typeof found.categoryId === 'object' ? found.categoryId?.slug?.includes('lab') : false);
-            if (isBloodTest) {
-              const labCat =
-                realCategories.find((c: any) => c.slug?.includes('lab')) ||
-                cRes.data?.categories?.find((c: any) => c.slug?.includes('lab')) ||
-                DEFAULT_CATEGORIES[3];
-              setSelectedCategory(labCat);
-              setSelectedTests([found]);
-            } else {
-              setSelectedService(found);
-              const cId = typeof found.categoryId === 'object' ? found.categoryId._id : found.categoryId;
-              const catList = realCategories.length > 0 ? realCategories : (cRes.data?.categories || DEFAULT_CATEGORIES);
-              const cat = catList.find((c: any) => c._id === cId);
-              if (cat) setSelectedCategory(cat);
-            }
-          }
-        }
-      }
+      const deduplicated = deduplicateCategories(verifiedCategories);
+      setCategories(deduplicated);
+      setServices(verifiedServices);
 
       if (pRes.data?.providers?.length > 0) {
         setProviders(pRes.data.providers);
       }
-    } catch (e) {
+    } catch (e: any) {
       console.error('Catalog load error', e);
+      setCategories([]);
+      setServices([]);
+      setSelectedCategory(null);
+      setErrorMsg(
+        extractCatalogErrorMessage(
+          e,
+          'Unable to load services from the server. Ensure API Gateway is reachable and retry.'
+        )
+      );
     } finally {
       setLoading(false);
     }
-  }, [paramServiceId, searchParams]);
+  }, []);
 
   useEffect(() => {
     loadCatalog();
   }, [loadCatalog]);
+
+  // Synchronize initial / deep-linked ?category=, ?serviceId=, or /book/:serviceId once catalog is loaded
+  useEffect(() => {
+    if (categories.length === 0) return;
+    const routeKey = `${paramServiceId || ''}|${queryServiceId}|${queryCategoryParam}`;
+    const needsSync =
+      !selectedCategory || lastAppliedRouteKeyRef.current !== routeKey;
+    if (!needsSync) return;
+    if (targetServiceId && services.length === 0) return;
+
+    const resolved = resolveWizardInitialSelection({
+      categories,
+      services,
+      targetServiceId,
+      queryCategory: queryCategoryParam,
+      prevCategory: selectedCategory,
+    });
+
+    const prevRouteKey = lastAppliedRouteKeyRef.current;
+    lastAppliedRouteKeyRef.current = routeKey;
+    if (resolved.category) {
+      setSelectedCategory(resolved.category);
+    }
+    if (resolved.selectedTest) {
+      setSelectedService(null);
+      setSelectedTests([resolved.selectedTest]);
+    } else if (resolved.selectedService) {
+      setSelectedService(resolved.selectedService);
+    } else if (prevRouteKey !== null && prevRouteKey !== routeKey) {
+      setSelectedService(null);
+    }
+  }, [
+    categories,
+    services,
+    selectedCategory,
+    paramServiceId,
+    queryServiceId,
+    queryCategoryParam,
+    targetServiceId,
+  ]);
+
+  const handleSelectCategory = useCallback(
+    (cat: ServiceCategory) => {
+      setSelectedCategory(cat);
+      setSelectedService(null);
+      setSelectedLab(null);
+      setServiceSearch('');
+      setTestSearch('');
+      setTestCategoryFilter('ALL');
+      setErrorMsg('');
+
+      const nextParams = new URLSearchParams(location.search);
+      nextParams.set('category', cat.slug);
+      nextParams.delete('serviceId');
+      nextParams.delete('labId');
+      nextParams.delete('step');
+      const qs = nextParams.toString();
+      const nextUrl = qs ? `/book?${qs}` : '/book';
+      lastAppliedRouteKeyRef.current = `||${cat.slug}`;
+      if (`${location.pathname}${location.search}` !== nextUrl) {
+        navigate(nextUrl, { replace: true });
+      }
+    },
+    [location.pathname, location.search, navigate]
+  );
 
   // Filter Regular Services for non-lab categories
   const filteredServices = useMemo(() => {
@@ -285,10 +335,7 @@ export const BookingWizardPage: React.FC = () => {
 
   // All Blood Tests Available across catalog for Lab Tests (Displayed FIRST in Step 1)
   const allBloodTests = useMemo(() => {
-    return services.filter((s) => {
-      const cat = typeof s.categoryId === 'object' ? s.categoryId?.slug : s.categoryId;
-      return cat === 'lab-test' || cat === 'lab-tests' || s.testCategory === 'Blood Test';
-    });
+    return services.filter((s) => isLaboratoryTestService(s) || s.testCategory === 'Blood Test');
   }, [services]);
 
   const filteredBloodTests = useMemo(() => {
@@ -523,15 +570,111 @@ export const BookingWizardPage: React.FC = () => {
     };
   }, [isLabCategory, testsSubtotal, selectedLab, selectedTests, bookingPlan, planScheduleType, selectedCategory, selectedService]);
 
-  // Back Navigation Helper (Preserves all state)
-  const handleGoBack = () => {
-    setErrorMsg('');
-    if (step > 1) {
-      setStep(step - 1);
-    } else {
-      navigate('/');
+  // Centralized 4-Step Forward & Back Navigation (Synced with Browser History for Mobile & Desktop Back)
+  const hasStep1Selection = isLabCategory ? selectedTests.length > 0 : Boolean(selectedService?._id);
+  const hasValidLocation = indoreCheck.isIndore && Boolean(houseNumber.trim()) && Boolean(area.trim());
+  const hasSelectedLab = !isLabCategory || Boolean(selectedLab);
+
+  useEffect(() => {
+    stepRef.current = step;
+  }, [step]);
+
+  // Keep UI step synchronized with URL ?step=2|3|4 across mobile hardware/browser back, iOS swipe-back & desktop Back/Forward
+  useEffect(() => {
+    if (bookingSuccessData) return;
+    const urlStep = parseBookingStepFromSearch(location.search);
+    if (loading && urlStep > 1) return;
+
+    const safeStep = canNavigateToBookingStep(urlStep, {
+      hasStep1Selection,
+      hasValidLocation,
+      isLabCategory,
+      hasSelectedLab,
+    });
+
+    if (safeStep !== urlStep) {
+      const safeUrl = buildBookingStepUrl(location.pathname, location.search, safeStep);
+      navigate(safeUrl, { replace: true });
     }
-  };
+
+    if (stepRef.current !== safeStep) {
+      stepRef.current = safeStep;
+      setStep(safeStep);
+      setErrorMsg('');
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }
+  }, [
+    location.search,
+    location.pathname,
+    loading,
+    bookingSuccessData,
+    hasStep1Selection,
+    hasValidLocation,
+    isLabCategory,
+    hasSelectedLab,
+    navigate,
+  ]);
+
+  const goToStep = useCallback(
+    (nextStep: BookingStep) => {
+      setErrorMsg('');
+      if (stepRef.current === nextStep) return;
+      stepRef.current = nextStep;
+      setStep(nextStep);
+      const targetUrl = buildBookingStepUrl(location.pathname, location.search, nextStep);
+      const currentUrl = `${location.pathname}${location.search}`;
+      if (targetUrl !== currentUrl) {
+        navigate(targetUrl, {
+          replace: false,
+          state: {
+            ...((location.state as Record<string, any> | null) || {}),
+            bookingWizardStep: nextStep,
+          },
+        });
+      }
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [location.pathname, location.search, location.state, navigate]
+  );
+
+  // Clean ?step= param after booking succeeds so Back from Confirmation never re-enters Step 4
+  useEffect(() => {
+    if (!bookingSuccessData) return;
+    if (parseBookingStepFromSearch(location.search) > 1) {
+      const cleanUrl = buildBookingStepUrl(location.pathname, location.search, 1);
+      navigate(cleanUrl, { replace: true });
+    }
+  }, [bookingSuccessData, location.pathname, location.search, navigate]);
+
+  // Back Navigation Helper (Preserves all entered form state and keeps history in sync)
+  const handleGoBack = useCallback(() => {
+    if (!backGuardRef.current.tryAcquire()) {
+      return;
+    }
+    setErrorMsg('');
+    const historyIdx =
+      typeof window !== 'undefined' && window.history?.state && typeof window.history.state.idx === 'number'
+        ? window.history.state.idx
+        : 0;
+    const action = resolveWebBackAction(stepRef.current, location.search, historyIdx);
+
+    if (action.type === 'POP_HISTORY') {
+      navigate(-1);
+      return;
+    }
+    if (action.type === 'STEP_REPLACE') {
+      stepRef.current = action.targetStep;
+      setStep(action.targetStep);
+      const targetUrl = buildBookingStepUrl(location.pathname, location.search, action.targetStep);
+      navigate(targetUrl, { replace: true });
+      return;
+    }
+    navigate('/', { replace: true });
+  }, [location.pathname, location.search, navigate]);
 
   // Final Consolidated Booking Submission
   const handleConfirmBooking = async (e: React.FormEvent) => {
@@ -770,12 +913,26 @@ export const BookingWizardPage: React.FC = () => {
             borderRadius: '12px',
             marginBottom: '1.5rem',
             display: 'flex',
-            alignItems: 'flex-start',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
             gap: '0.75rem',
           }}
         >
-          <AlertCircle size={20} style={{ flexShrink: 0, marginTop: '2px' }} />
-          <div style={{ fontSize: '0.9rem', lineHeight: '1.5' }}>{errorMsg}</div>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem', flex: 1 }}>
+            <AlertCircle size={20} style={{ flexShrink: 0, marginTop: '2px' }} />
+            <div style={{ fontSize: '0.9rem', lineHeight: '1.5' }}>{errorMsg}</div>
+          </div>
+          {services.length === 0 && (
+            <button
+              type="button"
+              onClick={() => void loadCatalog()}
+              className="btn btn-primary btn-sm"
+              style={{ borderRadius: '8px', flexShrink: 0 }}
+            >
+              Retry
+            </button>
+          )}
         </div>
       )}
 
@@ -791,16 +948,14 @@ export const BookingWizardPage: React.FC = () => {
             </label>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.75rem' }}>
               {categories.map((cat) => {
-                const isSelected = selectedCategory?._id === cat._id;
+                const isSelected =
+                  selectedCategory?._id === cat._id ||
+                  (Boolean(selectedCategory?.slug) && selectedCategory?.slug === cat.slug);
                 return (
                   <button
                     key={cat._id}
                     type="button"
-                    onClick={() => {
-                      setSelectedCategory(cat);
-                      setSelectedService(null);
-                      setSelectedLab(null);
-                    }}
+                    onClick={() => handleSelectCategory(cat)}
                     style={{
                       display: 'flex',
                       flexDirection: 'column',
@@ -898,7 +1053,7 @@ export const BookingWizardPage: React.FC = () => {
                   <button
                     type="button"
                     disabled={selectedTests.length === 0}
-                    onClick={() => setStep(2)}
+                    onClick={() => goToStep(2)}
                     className="btn btn-primary"
                     style={{
                       padding: '0.75rem 1.5rem',
@@ -1115,7 +1270,7 @@ export const BookingWizardPage: React.FC = () => {
                   <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
                     <button
                       type="button"
-                      onClick={() => setStep(2)}
+                      onClick={() => goToStep(2)}
                       className="btn btn-primary btn-md"
                       style={{ fontWeight: 900, padding: '0.75rem 1.5rem', fontSize: '0.95rem' }}
                     >
@@ -1166,7 +1321,7 @@ export const BookingWizardPage: React.FC = () => {
                         }
                       }
                       setErrorMsg('');
-                      setStep(2); // Proceed to Step 2 Location
+                      goToStep(2); // Proceed to Step 2 Location
                     }}
                     className="card card-hover"
                     style={{
@@ -1391,7 +1546,7 @@ export const BookingWizardPage: React.FC = () => {
               <button
                 type="button"
                 disabled={!indoreCheck.isIndore || !houseNumber.trim() || !area.trim()}
-                onClick={() => setStep(3)}
+                onClick={() => goToStep(3)}
                 className="btn btn-primary btn-lg"
                 style={{ fontWeight: 800, padding: '0.75rem 2rem' }}
               >
@@ -1640,7 +1795,7 @@ export const BookingWizardPage: React.FC = () => {
                       return;
                     }
                     setErrorMsg('');
-                    setStep(4);
+                    goToStep(4);
                   }}
                   className="btn btn-primary btn-lg"
                   style={{ fontWeight: 800, padding: '0.75rem 2rem' }}
@@ -1803,7 +1958,7 @@ export const BookingWizardPage: React.FC = () => {
                       return;
                     }
                     setErrorMsg('');
-                    setStep(4);
+                    goToStep(4);
                   }}
                   className="btn btn-primary btn-lg"
                   style={{ fontWeight: 800, padding: '0.75rem 2rem' }}

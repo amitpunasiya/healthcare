@@ -298,7 +298,7 @@ function getCategoryName(category: CommissionCategory): string {
     case 'ADULT_CARE':
       return 'Elder Care';
     case 'LAB_TEST':
-      return 'Lab Test';
+      return 'Laboratory Test';
     default:
       return 'Healthcare Service';
   }

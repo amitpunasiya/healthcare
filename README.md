@@ -17,7 +17,7 @@ The Vitlojas monorepo is organized into dedicated applications:
 
 | Directory | Purpose | Stack |
 | :--- | :--- | :--- |
-| **`backend/`** | Core REST API, WebSockets & Background Tasks | Express, TypeScript, MongoDB Atlas (Mongoose), Socket.io, Firebase Auth, Razorpay |
+| **`gateway/`** & **`services/`** | API Gateway & 8 Domain Microservices | Express, TypeScript, PostgreSQL 16 (Prisma), Redis 7, RabbitMQ 3.13, Socket.io, Firebase Auth, Razorpay |
 | **`frontend/`** | Customer & Healthcare Provider Web Application | React 18, Vite, TypeScript, Tailwind CSS, Lucide Icons |
 | **`admin/`** | System Command Center & Operations Dashboard | React 18, Vite, TypeScript, Tailwind CSS, Lucide Icons |
 | **`mobile/`** | Cross-Platform Native Mobile Application | React Native 0.88, Expo SDK 58, React Navigation, Axios |
@@ -29,21 +29,18 @@ The Vitlojas monorepo is organized into dedicated applications:
 ### Prerequisites
 * **Node.js** >= 20.x
 * **npm** >= 10.x
-* **MongoDB** (Local instance or MongoDB Atlas cluster)
+* **Docker & Docker Compose** (PostgreSQL 16, Redis 7, RabbitMQ 3.13, RustFS, API Gateway, 8 Microservices)
 * **Expo Go** app on Android/iOS (for mobile testing)
 
 ---
 
-### 1. Backend Service
+### 1. Microservices Backend & PostgreSQL Database
 
 ```bash
-cd backend
-cp .env.example .env
-# Configure your local MongoDB connection and JWT secret in .env
-npm install
-npm run dev
+cp .env.docker.example .env
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
 ```
-The API server starts on `http://localhost:5000/api/v1`.
+The API Gateway starts on `http://localhost:5000/api/v1` (backed exclusively by PostgreSQL 16).
 
 ### 2. Customer & Provider Web App
 

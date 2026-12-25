@@ -552,7 +552,7 @@ export const LabManagementPage: React.FC = () => {
                 {/* Test Orders Table */}
                 <div>
                   <h4 style={{ fontSize: '0.95rem', fontWeight: 700, marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                    <Calendar size={16} color="#0284c7" /> Lab Test Bookings ({labDetail.bookings?.length || 0})
+                    <Calendar size={16} color="#0284c7" /> Laboratory Test Bookings ({labDetail.bookings?.length || 0})
                   </h4>
                   {!labDetail.bookings?.length ? (
                     <p style={{ color: '#64748b', fontSize: '0.85rem' }}>No lab orders placed yet.</p>
@@ -577,7 +577,7 @@ export const LabManagementPage: React.FC = () => {
                               <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{b.customerDetails?.phone}</div>
                             </td>
                             <td>
-                              <div>{b.serviceId?.name || 'Lab Test'}</div>
+                              <div>{b.serviceId?.name || 'Laboratory Test'}</div>
                             </td>
                             <td>
                               <div>{b.bookingDate}</div>

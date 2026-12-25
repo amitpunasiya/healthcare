@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -14,13 +14,18 @@ import {
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../../context/AuthContext';
 import { Colors } from '../../theme/colors';
-import api from '../../api/client';
+import api, {
+  getApiBaseUrl,
+  isNetworkOrTimeoutError,
+  withServerAutoResolveRetry,
+} from '../../api/client';
 import { ServiceCategory, Service } from '../../types';
 import { Ionicons } from '@expo/vector-icons';
 import { formatDuration } from '../../utils/formatters';
 import { PreviousProvidersModal } from '../../components/common/PreviousProvidersModal';
 import { VitlojasLogo } from '../../components/common/VitlojasLogo';
 import { formatCategoryName, formatProviderName } from '../../utils/nameUtils';
+import { sortServicesWithLabPriceOrder } from '../../utils/serviceSorting';
 
 export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const { user } = useAuth();
@@ -32,6 +37,9 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const [unreadNotifCount, setUnreadNotifCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const loadingCatalogRef = useRef(false);
+  const needsCatalogReloadRef = useRef(true);
 
   const fetchUnreadNotifications = async () => {
     try {
@@ -63,32 +71,54 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     }
   };
 
+  const fetchCatalogOnce = async () => {
+    const [catRes, srvRes] = await Promise.all([
+      api.get('/services/categories'),
+      api.get('/services'),
+    ]);
+    let loadedCatsCount = 0;
+    let loadedServicesCount = 0;
+
+    if (catRes.data.success) {
+      const rawCats: ServiceCategory[] = catRes.data.categories || [];
+      const seen = new Set<string>();
+      const dedupedCats = rawCats
+        .map((c) => ({ ...c, name: formatCategoryName(c.name) }))
+        .filter((c) => {
+          const key = c.name.toLowerCase();
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+      loadedCatsCount = dedupedCats.length;
+      setCategories(dedupedCats);
+    }
+    if (srvRes.data.success) {
+      const list = sortServicesWithLabPriceOrder<Service>(srvRes.data.services || []);
+      loadedServicesCount = list.length;
+      setServices(list);
+    }
+    needsCatalogReloadRef.current = loadedCatsCount === 0 || loadedServicesCount === 0;
+    setCatalogError(null);
+  };
+
   const loadData = async () => {
+    if (loadingCatalogRef.current) return;
+    loadingCatalogRef.current = true;
     try {
-      const [catRes, srvRes] = await Promise.all([
-        api.get('/services/categories'),
-        api.get('/services'),
-      ]);
-      if (catRes.data.success) {
-        const rawCats: ServiceCategory[] = catRes.data.categories || [];
-        const seen = new Set<string>();
-        const dedupedCats = rawCats
-          .map((c) => ({ ...c, name: formatCategoryName(c.name) }))
-          .filter((c) => {
-            const key = c.name.toLowerCase();
-            if (seen.has(key)) return false;
-            seen.add(key);
-            return true;
-          });
-        setCategories(dedupedCats);
-      }
-      if (srvRes.data.success) {
-        setServices(srvRes.data.services || []);
-      }
+      await withServerAutoResolveRetry(fetchCatalogOnce);
       await fetchActiveBooking();
-    } catch (e) {
+    } catch (e: any) {
       console.warn('Failed to load services on mobile:', e);
+      needsCatalogReloadRef.current = true;
+      const targetUrl = getApiBaseUrl();
+      setCatalogError(
+        isNetworkOrTimeoutError(e)
+          ? `Cannot connect to Vitlojas backend (${targetUrl}). Ensure the backend/API Gateway is running on port 5000 and your phone is on the same Wi-Fi.`
+          : e?.response?.data?.message || `Failed to load services from ${targetUrl}.`
+      );
     } finally {
+      loadingCatalogRef.current = false;
       setLoading(false);
       setRefreshing(false);
     }
@@ -98,9 +128,15 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     useCallback(() => {
       fetchActiveBooking();
       fetchUnreadNotifications();
+      if (needsCatalogReloadRef.current) {
+        loadData();
+      }
       const interval = setInterval(() => {
         fetchActiveBooking();
         fetchUnreadNotifications();
+        if (needsCatalogReloadRef.current) {
+          loadData();
+        }
       }, 5000);
       return () => clearInterval(interval);
     }, [])
@@ -120,10 +156,14 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     switch (slug) {
       case 'nursing-care':
         return 'medkit';
+      case 'elder-care':
       case 'elderly-care':
         return 'heart';
       case 'physiotherapy':
         return 'fitness';
+      case 'occupational-therapy':
+        return 'accessibility';
+      case 'lab-test':
       case 'lab-tests':
         return 'flask';
       case 'doctor-visit':
@@ -543,6 +583,18 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Available Medical Services</Text>
         </View>
+
+        {!loading && catalogError && services.length === 0 ? (
+          <View style={styles.catalogErrorCard}>
+            <Ionicons name="cloud-offline-outline" size={28} color={Colors.danger} />
+            <Text style={styles.catalogErrorTitle}>Services Unavailable</Text>
+            <Text style={styles.catalogErrorText}>{catalogError}</Text>
+            <TouchableOpacity style={styles.catalogRetryBtn} onPress={onRefresh} activeOpacity={0.85}>
+              <Ionicons name="refresh" size={16} color="#ffffff" />
+              <Text style={styles.catalogRetryBtnText}>Retry Connection</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
 
         <View style={styles.servicesGrid}>
           {services.map((srv) => (
@@ -1242,6 +1294,43 @@ const styles = StyleSheet.create({
   homePreviousBookedBtnText: {
     color: Colors.primary,
     fontSize: 12,
+    fontWeight: '800',
+  },
+  catalogErrorCard: {
+    marginHorizontal: 20,
+    marginBottom: 18,
+    padding: 16,
+    borderRadius: 16,
+    backgroundColor: '#fef2f2',
+    borderWidth: 1,
+    borderColor: '#fecaca',
+    alignItems: 'center',
+    gap: 8,
+  },
+  catalogErrorTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#991b1b',
+  },
+  catalogErrorText: {
+    fontSize: 12,
+    color: '#7f1d1d',
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  catalogRetryBtn: {
+    marginTop: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 10,
+  },
+  catalogRetryBtnText: {
+    color: '#ffffff',
+    fontSize: 13,
     fontWeight: '800',
   },
 });

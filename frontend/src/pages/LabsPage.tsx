@@ -4,6 +4,10 @@ import api from '../api/client';
 import { LabProfile, Service } from '../types';
 import { extractCity } from '../utils/location';
 import {
+  compareLaboratoryServicesByPrice,
+  isLaboratoryTestService,
+} from '../utils/catalogValidation';
+import {
   FlaskConical,
   MapPin,
   CheckCircle2,
@@ -235,11 +239,10 @@ export const LabProfilePage: React.FC = () => {
       }
 
       if (servRes.data.success) {
-        // Filter tests for lab tests
-        const labTests = servRes.data.services.filter((s: any) => {
-          const cat = typeof s.categoryId === 'object' ? s.categoryId?.slug : s.categoryId;
-          return cat === 'lab-test' || cat === 'lab-tests' || s.testCategory === 'Blood Test';
-        });
+        // Filter tests for lab tests and sort by actual selling price ascending
+        const labTests = servRes.data.services
+          .filter((s: any) => isLaboratoryTestService(s) || s.testCategory === 'Blood Test')
+          .sort(compareLaboratoryServicesByPrice);
         setTests(labTests);
       }
 

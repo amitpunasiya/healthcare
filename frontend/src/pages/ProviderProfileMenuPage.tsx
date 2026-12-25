@@ -279,7 +279,7 @@ export const ProviderProfileMenuPage: React.FC = () => {
     {
       id: 'provider-book-service',
       label: 'Book Healthcare Services',
-      subtitle: 'Book Physiotherapy, OT, Elder Care or Lab Tests for yourself',
+      subtitle: 'Book Physiotherapy, OT, Elder Care or Laboratory Test for yourself',
       icon: <HeartPulse size={19} color="#e11d48" />,
       iconBg: '#ffe4e6',
       badge: 'Personal',

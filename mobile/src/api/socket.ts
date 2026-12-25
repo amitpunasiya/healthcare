@@ -1,6 +1,7 @@
 import { io, Socket } from 'socket.io-client';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getApiBaseUrl } from './client';
+import { getApiBaseUrl, subscribeApiBaseUrlChange } from './client';
+import { deriveSocketServerUrl } from './urlResolver';
 
 export type SocketConnectionStatus = 'CONNECTING' | 'CONNECTED' | 'RECONNECTING' | 'DISCONNECTED';
 
@@ -15,13 +16,14 @@ export interface LocationPayload {
 }
 
 let socketInstance: Socket | null = null;
+let activeServerUrl = '';
+let activeToken = '';
+let shouldMaintainConnection = false;
 let currentStatus: SocketConnectionStatus = 'DISCONNECTED';
 const statusListeners = new Set<(status: SocketConnectionStatus) => void>();
+const instanceListeners = new Set<(socket: Socket) => void>();
 
-export const getSocketServerUrl = (): string => {
-  const apiUrl = getApiBaseUrl();
-  return apiUrl.replace(/\/api\/v1\/?$/, '');
-};
+export const getSocketServerUrl = (): string => deriveSocketServerUrl(getApiBaseUrl());
 
 export const getSocketStatus = (): SocketConnectionStatus => currentStatus;
 
@@ -44,16 +46,44 @@ export const subscribeSocketStatus = (listener: (status: SocketConnectionStatus)
   };
 };
 
+export const subscribeSocketInstance = (listener: (socket: Socket) => void): (() => void) => {
+  instanceListeners.add(listener);
+  if (socketInstance) {
+    try {
+      listener(socketInstance);
+    } catch (e) {
+      // ignore
+    }
+  }
+  return () => {
+    instanceListeners.delete(listener);
+  };
+};
+
+// Keep Socket.IO synchronized whenever API URL resolution/failover picks a new backend target
+subscribeApiBaseUrlChange((newApiUrl) => {
+  const nextServerUrl = deriveSocketServerUrl(newApiUrl);
+  if (shouldMaintainConnection && nextServerUrl && nextServerUrl !== activeServerUrl) {
+    void connectSocket();
+  }
+});
+
 /**
  * Initializes and connects the Socket.IO client instance with auth token.
  */
 export const connectSocket = async (tokenOverride?: string): Promise<Socket> => {
-  if (socketInstance?.connected) {
+  shouldMaintainConnection = true;
+  const resolvedToken = (tokenOverride ?? (await AsyncStorage.getItem('@carepulse_token'))) || '';
+  const serverUrl = getSocketServerUrl();
+
+  if (
+    socketInstance &&
+    activeServerUrl === serverUrl &&
+    activeToken === resolvedToken &&
+    (socketInstance.connected || socketInstance.active)
+  ) {
     return socketInstance;
   }
-
-  const token = tokenOverride || (await AsyncStorage.getItem('@carepulse_token'));
-  const serverUrl = getSocketServerUrl();
 
   setStatus('CONNECTING');
 
@@ -62,13 +92,16 @@ export const connectSocket = async (tokenOverride?: string): Promise<Socket> => 
     socketInstance = null;
   }
 
+  activeServerUrl = serverUrl;
+  activeToken = resolvedToken;
+
   socketInstance = io(serverUrl, {
     transports: ['polling', 'websocket'],
-    auth: { token: token || '' },
+    auth: { token: resolvedToken },
     reconnection: true,
-    reconnectionAttempts: 15,
-    reconnectionDelay: 1000,
-    reconnectionDelayMax: 5000,
+    reconnectionAttempts: Infinity,
+    reconnectionDelay: 1500,
+    reconnectionDelayMax: 10000,
     timeout: 10000,
   });
 
@@ -91,10 +124,21 @@ export const connectSocket = async (tokenOverride?: string): Promise<Socket> => 
     setStatus('RECONNECTING');
   });
 
+  instanceListeners.forEach((listener) => {
+    try {
+      if (socketInstance) listener(socketInstance);
+    } catch (e) {
+      // ignore
+    }
+  });
+
   return socketInstance;
 };
 
 export const disconnectSocket = () => {
+  shouldMaintainConnection = false;
+  activeServerUrl = '';
+  activeToken = '';
   if (socketInstance) {
     socketInstance.disconnect();
     socketInstance = null;

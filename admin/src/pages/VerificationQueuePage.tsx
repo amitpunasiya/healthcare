@@ -187,7 +187,7 @@ export const VerificationQueuePage: React.FC = () => {
             Occupational Therapy
           </button>
           <button onClick={() => setCategoryFilter('LAB_TEST')} style={{ padding: '0.45rem 0.85rem', borderRadius: '8px', fontWeight: 700, fontSize: '0.8rem', border: 'none', cursor: 'pointer', backgroundColor: categoryFilter === 'LAB_TEST' ? '#0284c7' : 'transparent', color: categoryFilter === 'LAB_TEST' ? 'white' : '#64748b' }}>
-            Lab Test
+            Laboratory Test
           </button>
           <button onClick={() => setCategoryFilter('ELDER_CARE')} style={{ padding: '0.45rem 0.85rem', borderRadius: '8px', fontWeight: 700, fontSize: '0.8rem', border: 'none', cursor: 'pointer', backgroundColor: categoryFilter === 'ELDER_CARE' ? '#0284c7' : 'transparent', color: categoryFilter === 'ELDER_CARE' ? 'white' : '#64748b' }}>
             Elder Care

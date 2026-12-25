@@ -11,7 +11,7 @@ export const Footer: React.FC = () => {
             <VitlojasLogo size="md" theme="dark" />
           </div>
           <p style={{ fontSize: '0.875rem', lineHeight: '1.5', marginBottom: '0.85rem' }}>
-            Empowering patients & certified healthcare professionals with transparent Home Visits, Home Physiotherapy, Occupational Therapy, Elder Care, and Home Lab Sample Collection.
+            Empowering patients & certified healthcare professionals with transparent Home Visits, Home Physiotherapy, Occupational Therapy, Elder Care, and Home Laboratory Sample Collection.
           </p>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#ccff00', fontSize: '0.8rem' }}>
             <ShieldCheck size={16} /> 100% Admin Verified Home Visit Professionals
@@ -24,7 +24,7 @@ export const Footer: React.FC = () => {
             <li>Home Physiotherapy</li>
             <li>Occupational Therapy</li>
             <li>Elder & Geriatric Care</li>
-            <li>Home Lab Sample Collection</li>
+            <li>Laboratory Test &amp; Sample Collection</li>
           </ul>
         </div>
 

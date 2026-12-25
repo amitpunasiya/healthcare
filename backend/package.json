@@ -4,11 +4,9 @@
   "description": "Healthcare Services Booking Marketplace Backend API",
   "main": "dist/server.js",
   "scripts": {
-    "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
-    "build": "tsc",
-    "start": "node dist/server.js",
-    "seed:demo": "ts-node src/scripts/seedDemoAccounts.ts",
-    "reset:password": "ts-node src/scripts/resetPassword.ts"
+    "dev": "node -e \"console.error('Legacy MongoDB backend retired. Use: docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d'); process.exit(1)\"",
+    "build": "echo Legacy MongoDB backend decommissioned",
+    "start": "node -e \"console.error('Legacy MongoDB backend retired. Use PostgreSQL microservices.'); process.exit(1)\""
   },
   "dependencies": {
     "@types/multer": "^2.2.0",
@@ -18,7 +16,6 @@
     "express": "^4.19.2",
     "firebase-admin": "^14.4.0",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^8.4.1",
     "multer": "^2.4.0",
     "socket.io": "^4.8.4",
     "zod": "^3.23.8"

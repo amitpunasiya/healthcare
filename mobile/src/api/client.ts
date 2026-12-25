@@ -4,9 +4,23 @@ import Constants from 'expo-constants';
 import { NativeModules, Platform } from 'react-native';
 
 import activeTunnelConfig from './active_tunnel.json';
+import {
+  buildResolutionCandidates,
+  extractHostname,
+  isHttpsUrl,
+  isNetworkOrTimeoutError,
+  isUsableLanHost,
+  normalizeApiUrl as normalizeApiUrlWithOptions,
+} from './urlResolver';
 
-// Fallback LAN IP for physical device connection on same Wi-Fi
-export const FALLBACK_SERVER_IP = process.env.EXPO_PUBLIC_SERVER_IP || '192.168.29.14';
+export { isNetworkOrTimeoutError };
+
+export const DEFAULT_API_PORT = (process.env.EXPO_PUBLIC_API_PORT || '5000').trim() || '5000';
+const CONFIGURED_API_URL = (process.env.EXPO_PUBLIC_API_URL || '').trim();
+export const IS_HTTPS_CONFIGURED_API = isHttpsUrl(CONFIGURED_API_URL);
+
+// Fallback LAN IP for physical device development when Metro hostUri is unavailable or via Expo tunnel
+export const FALLBACK_SERVER_IP = (process.env.EXPO_PUBLIC_SERVER_IP || '192.168.29.14').trim();
 
 // Optional cloud tunnel URL (set via EXPO_PUBLIC_TUNNEL_URL or active_tunnel.json when tunnel is active)
 export const CLOUD_TUNNEL_URL = (
@@ -16,25 +30,6 @@ export const CLOUD_TUNNEL_URL = (
 )
   .trim()
   .replace(/\/+$/, '');
-
-const isUsableLanHost = (host?: string | null): host is string => {
-  if (!host) return false;
-  const clean = host.trim().toLowerCase();
-  if (!clean) return false;
-  if (clean === 'localhost' || clean === '127.0.0.1' || clean === '0.0.0.0') return false;
-  // Ignore Expo Metro tunnel hosts since they only proxy Metro (8081), not backend (:5000)
-  if (clean.endsWith('.exp.direct') || clean.endsWith('.exp.host') || clean.endsWith('.expo.dev')) {
-    return false;
-  }
-  return true;
-};
-
-const extractHostname = (raw?: string | null): string | null => {
-  if (!raw || typeof raw !== 'string') return null;
-  const withoutProto = raw.replace(/^[a-zA-Z]+:\/\//, '');
-  const host = withoutProto.split('/')[0]?.split(':')[0];
-  return host || null;
-};
 
 /**
  * Automatically extracts the Metro bundler host IP that Expo Go used to load the app.
@@ -72,43 +67,45 @@ export const getAutoDetectedHost = (): string => {
   return FALLBACK_SERVER_IP;
 };
 
-/**
- * Normalizes input string into a valid API v1 base URL.
- */
-export const normalizeApiUrl = (input?: string | null): string => {
-  let val = (input || '').trim();
-  if (!val) {
-    return Platform.OS === 'web'
-      ? 'http://localhost:5000/api/v1'
-      : `http://${getAutoDetectedHost()}:5000/api/v1`;
-  }
-  if (!val.startsWith('http://') && !val.startsWith('https://')) {
-    if (val.includes(':') || val.includes('loca.lt')) {
-      val = val.includes('loca.lt') ? `https://${val}` : `http://${val}`;
-    } else {
-      val = `http://${val}:5000`;
-    }
-  }
-  val = val.replace(/\/+$/, '');
-  if (!val.endsWith('/api/v1')) {
-    val = `${val}/api/v1`;
-  }
-  return val;
-};
+export const normalizeApiUrl = (input?: string | null): string =>
+  normalizeApiUrlWithOptions(input, {
+    isWeb: Platform.OS === 'web',
+    detectedHost: getAutoDetectedHost(),
+    apiPort: DEFAULT_API_PORT,
+  });
 
-// Default to local LAN for physical mobile, localhost for web, with cloud tunnel failover
+// Default to configured API URL (production HTTPS or dev LAN), or detected Metro host on port DEFAULT_API_PORT
 export const DEFAULT_API_BASE_URL =
-  process.env.EXPO_PUBLIC_API_URL ||
-  (Platform.OS === 'web'
-    ? 'http://localhost:5000/api/v1'
-    : `http://${getAutoDetectedHost()}:5000/api/v1`);
+  CONFIGURED_API_URL
+    ? normalizeApiUrl(CONFIGURED_API_URL)
+    : Platform.OS === 'web'
+      ? `http://localhost:${DEFAULT_API_PORT}/api/v1`
+      : `http://${getAutoDetectedHost()}:${DEFAULT_API_PORT}/api/v1`;
 
 let currentBaseUrl = DEFAULT_API_BASE_URL;
+const baseUrlListeners = new Set<(newUrl: string) => void>();
+
+export const subscribeApiBaseUrlChange = (listener: (newUrl: string) => void): (() => void) => {
+  baseUrlListeners.add(listener);
+  return () => {
+    baseUrlListeners.delete(listener);
+  };
+};
 
 export const setApiBaseUrl = (url: string) => {
   const normalized = normalizeApiUrl(url);
+  const changed = normalized !== currentBaseUrl;
   currentBaseUrl = normalized;
   api.defaults.baseURL = normalized;
+  if (changed) {
+    baseUrlListeners.forEach((listener) => {
+      try {
+        listener(normalized);
+      } catch (e) {
+        // ignore listener failure
+      }
+    });
+  }
 };
 
 export const getApiBaseUrl = () => currentBaseUrl;
@@ -139,7 +136,8 @@ export const resetServerTargetToDefault = async (): Promise<string> => {
 };
 
 export const testServerConnection = async (
-  targetUrl?: string
+  targetUrl?: string,
+  timeoutMs = 5000
 ): Promise<{ ok: boolean; message: string; latency?: number }> => {
   const urlToTest = targetUrl ? normalizeApiUrl(targetUrl) : currentBaseUrl;
   const rootUrl = urlToTest.replace(/\/api\/v1\/?$/, '');
@@ -148,7 +146,7 @@ export const testServerConnection = async (
 
   try {
     const res = await axios.get(healthEndpoint, {
-      timeout: 5000,
+      timeout: timeoutMs,
       headers: {
         'bypass-tunnel-reminder': 'true',
       },
@@ -176,7 +174,7 @@ export const testServerConnection = async (
 
     try {
       const apiRes = await axios.get(urlToTest, {
-        timeout: 3000,
+        timeout: Math.min(timeoutMs, 3000),
         headers: { 'bypass-tunnel-reminder': 'true' },
       });
       if (apiRes.status >= 200 && apiRes.status < 400) {
@@ -205,65 +203,94 @@ export const testServerConnection = async (
   }
 };
 
+let resolveInFlight: Promise<string> | null = null;
+
 /**
  * Automatically tests and resolves the best available server URL.
- * 1. Checks detected Metro host
- * 2. Checks local Wi-Fi LAN IP
- * 3. Checks Cloud Tunnel
+ * Preserves HTTPS production builds without probing LAN IPs.
  */
 export const autoResolveWorkingServerUrl = async (): Promise<string> => {
-  const configuredProdUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
-  if (configuredProdUrl) {
-    const normalizedProd = normalizeApiUrl(configuredProdUrl);
-    if (normalizedProd.startsWith('https://') || Platform.OS === 'web') {
+  if (resolveInFlight) {
+    return resolveInFlight;
+  }
+
+  resolveInFlight = (async () => {
+    if (IS_HTTPS_CONFIGURED_API) {
+      const normalizedProd = normalizeApiUrl(CONFIGURED_API_URL);
       setApiBaseUrl(normalizedProd);
       return normalizedProd;
     }
-  }
 
-  if (Platform.OS === 'web') {
-    const webUrl = configuredProdUrl ? normalizeApiUrl(configuredProdUrl) : 'http://localhost:5000/api/v1';
-    setApiBaseUrl(webUrl);
-    return webUrl;
-  }
-
-  let savedUrl: string | null = null;
-  try {
-    const saved = await AsyncStorage.getItem('@carepulse_server_ip');
-    if (saved && saved.trim()) {
-      savedUrl = normalizeApiUrl(saved.trim());
+    if (Platform.OS === 'web') {
+      const webUrl = CONFIGURED_API_URL
+        ? normalizeApiUrl(CONFIGURED_API_URL)
+        : `http://localhost:${DEFAULT_API_PORT}/api/v1`;
+      setApiBaseUrl(webUrl);
+      return webUrl;
     }
-  } catch (e) {
-    // ignore storage read failure
-  }
 
-  const detectedHost = getAutoDetectedHost();
-  const candidateUrls: string[] = [];
-  if (savedUrl) candidateUrls.push(savedUrl);
-  candidateUrls.push(`http://${detectedHost}:5000/api/v1`);
-  candidateUrls.push(`http://${FALLBACK_SERVER_IP}:5000/api/v1`);
-  if (CLOUD_TUNNEL_URL) {
-    candidateUrls.push(normalizeApiUrl(CLOUD_TUNNEL_URL));
-  }
-
-  const uniqueCandidates = Array.from(new Set(candidateUrls));
-
-  for (const candidate of uniqueCandidates) {
+    let savedUrl: string | null = null;
     try {
-      const test = await testServerConnection(candidate);
-      if (test.ok) {
-        setApiBaseUrl(candidate);
-        return candidate;
+      const saved = await AsyncStorage.getItem('@carepulse_server_ip');
+      if (saved && saved.trim()) {
+        savedUrl = normalizeApiUrl(saved.trim());
       }
     } catch (e) {
-      // try next candidate
+      // ignore storage read failure
     }
-  }
 
-  // If none passed live check, default to best LAN IP
-  const defaultUrl = `http://${detectedHost}:5000/api/v1`;
-  setApiBaseUrl(defaultUrl);
-  return defaultUrl;
+    const detectedHost = getAutoDetectedHost();
+    const uniqueCandidates = buildResolutionCandidates({
+      configuredApiUrl: CONFIGURED_API_URL,
+      savedUrl,
+      detectedHost,
+      fallbackHost: FALLBACK_SERVER_IP,
+      cloudTunnelUrl: CLOUD_TUNNEL_URL,
+      apiPort: DEFAULT_API_PORT,
+      isWeb: false,
+    });
+
+    for (const candidate of uniqueCandidates) {
+      try {
+        const test = await testServerConnection(candidate, 2500);
+        if (test.ok) {
+          setApiBaseUrl(candidate);
+          return candidate;
+        }
+      } catch (e) {
+        // try next candidate
+      }
+    }
+
+    // If none passed live check, retain configured/detected LAN IP
+    const defaultUrl = CONFIGURED_API_URL
+      ? normalizeApiUrl(CONFIGURED_API_URL)
+      : `http://${detectedHost}:${DEFAULT_API_PORT}/api/v1`;
+    setApiBaseUrl(defaultUrl);
+    return defaultUrl;
+  })();
+
+  try {
+    return await resolveInFlight;
+  } finally {
+    resolveInFlight = null;
+  }
+};
+
+/**
+ * Executes an async request function and, on a network/timeout failure in non-HTTPS dev mode,
+ * waits for server URL resolution once before retrying the request.
+ */
+export const withServerAutoResolveRetry = async <T>(operation: () => Promise<T>): Promise<T> => {
+  try {
+    return await operation();
+  } catch (err) {
+    if (!IS_HTTPS_CONFIGURED_API && Platform.OS !== 'web' && isNetworkOrTimeoutError(err)) {
+      await autoResolveWorkingServerUrl();
+      return operation();
+    }
+    throw err;
+  }
 };
 
 const api = axios.create({
@@ -298,15 +325,30 @@ api.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config;
 
+    // Auto-resolve failover (development/LAN only): if active URL failed due to network error,
+    // probe candidate LAN/saved/configured endpoints once and retry only if a working alternate is found.
+    if (
+      !IS_HTTPS_CONFIGURED_API &&
+      Platform.OS !== 'web' &&
+      originalRequest &&
+      !originalRequest._autoResolvedRetry &&
+      isNetworkOrTimeoutError(error)
+    ) {
+      originalRequest._autoResolvedRetry = true;
+      const failedBaseUrl = originalRequest.baseURL || currentBaseUrl;
+      const resolvedUrl = await autoResolveWorkingServerUrl();
+      if (resolvedUrl && resolvedUrl !== failedBaseUrl) {
+        originalRequest.baseURL = resolvedUrl;
+        return api(originalRequest);
+      }
+    }
+
     // Failover Case 1: LAN request failed due to Network Error / timeout -> try Cloud Tunnel ONLY if configured
     if (
       CLOUD_TUNNEL_URL &&
       originalRequest &&
       !originalRequest._retry &&
-      (error.code === 'ERR_NETWORK' ||
-        error.message?.includes('Network Error') ||
-        error.code === 'ECONNABORTED' ||
-        !error.response)
+      isNetworkOrTimeoutError(error)
     ) {
       if (!originalRequest.baseURL?.includes('loca.lt') && !originalRequest.url?.includes('loca.lt')) {
         originalRequest._retry = true;
@@ -331,8 +373,7 @@ api.interceptors.response.use(
       (error.response?.status === 503 ||
         error.response?.status === 502 ||
         error.response?.status === 504 ||
-        !error.response ||
-        error.code === 'ERR_NETWORK')
+        isNetworkOrTimeoutError(error))
     ) {
       const isCloudTunnel =
         originalRequest.baseURL?.includes('loca.lt') ||
@@ -340,7 +381,7 @@ api.interceptors.response.use(
 
       if (isCloudTunnel) {
         originalRequest._retry = true;
-        const lanUrl = `http://${getAutoDetectedHost()}:5000/api/v1`;
+        const lanUrl = `http://${getAutoDetectedHost()}:${DEFAULT_API_PORT}/api/v1`;
         console.log('[API Auto-Failover] Cloud tunnel error, falling back to LAN:', lanUrl);
         originalRequest.baseURL = lanUrl;
         try {

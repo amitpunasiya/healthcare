@@ -6,16 +6,23 @@ export function toNum(val: unknown, fallback = 0): number {
 
 export function sanitizeCategoryName(name: string): string {
   if (!name) return name;
-  if (/^Physio[_-]?\d*/i.test(name)) return 'Physiotherapy';
-  if (/^Occupational[_-]?\d*/i.test(name)) return 'Occupational Therapy';
-  if (/^ElderCare[_-]?\d*/i.test(name) || /^AdultCare[_-]?\d*/i.test(name) || name === 'Adult Care') return 'Elder Care';
+  const trimmed = name.trim();
+  if (/^Physio[_-]?\d*/i.test(trimmed)) return 'Physiotherapy';
+  if (/^Occupational[_-]?\d*/i.test(trimmed)) return 'Occupational Therapy';
+  if (/^ElderCare[_-]?\d*/i.test(trimmed) || /^AdultCare[_-]?\d*/i.test(trimmed) || /^Adult\s*Care$/i.test(trimmed)) return 'Elder Care';
+  if (/^(Lab[\s_-]*Tests?|Laboratory[\s_-]*Tests?)$/i.test(trimmed) || /^Lab[_-]?\d+/i.test(trimmed)) return 'Laboratory Test';
   return name;
 }
 
 export function serializeCategory(cat: any) {
   if (!cat) return null;
   const name = sanitizeCategoryName(cat.name);
-  const slug = name === 'Elder Care' ? 'elder-care' : cat.slug;
+  const slug =
+    name === 'Elder Care'
+      ? 'elder-care'
+      : name === 'Laboratory Test' && cat.slug === 'lab-tests'
+      ? 'lab-test'
+      : cat.slug;
   return {
     id: cat.id,
     _id: cat.id,

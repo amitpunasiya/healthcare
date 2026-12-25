@@ -717,7 +717,7 @@ export const NotificationManagementPage: React.FC = () => {
                     { id: 'physiotherapy', label: 'Physiotherapy', icon: <Activity size={13} /> },
                     { id: 'occupational-therapy', label: 'Occupational Therapy', icon: <HeartHandshake size={13} /> },
                     { id: 'elder-care', label: 'Elder Care', icon: <UserCheck size={13} /> },
-                    { id: 'lab-test', label: 'Lab Tests', icon: <FlaskConical size={13} /> },
+                    { id: 'lab-test', label: 'Laboratory Test', icon: <FlaskConical size={13} /> },
                   ].map((cat) => (
                     <button
                       key={cat.id}

@@ -1,8 +1,9 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import api from '../api/client';
 import { ServiceCategory, Service } from '../types';
 import { formatCategoryName } from '../utils/nameUtils';
+import { fetchVerifiedCatalog } from '../utils/catalogApi';
+import { extractCatalogErrorMessage } from '../utils/catalogValidation';
 import { Activity, HeartHandshake, UserCheck, FlaskConical, Clock, ShieldCheck, ArrowRight, Home, Building2, Search, X } from 'lucide-react';
 
 export const ServicesPage: React.FC = () => {
@@ -12,34 +13,31 @@ export const ServicesPage: React.FC = () => {
   const [selectedMode, setSelectedMode] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [loading, setLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const navigate = useNavigate();
 
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const cRes = await api.get('/services/categories');
-        const sRes = await api.get('/services');
-
-        if (cRes.data.success) {
-          const seen = new Set<string>();
-          const deduplicated = cRes.data.categories.filter((cat: any) => {
-            const clean = formatCategoryName(cat.name);
-            const key = clean.toLowerCase().replace(/s$/, '').replace(/[^a-z0-9]/g, '');
-            if (seen.has(key)) return false;
-            seen.add(key);
-            return true;
-          });
-          setCategories(deduplicated);
-        }
-        if (sRes.data.success) setServices(sRes.data.services);
-      } catch (err) {
-        console.error('Failed to load services data', err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchData();
+  const fetchData = useCallback(async () => {
+    setLoading(true);
+    setCatalogError(null);
+    try {
+      const { categories: verifiedCategories, services: verifiedServices } = await fetchVerifiedCatalog();
+      setCategories(verifiedCategories);
+      setServices(verifiedServices);
+    } catch (err: any) {
+      console.error('Failed to load services data', err);
+      setCategories([]);
+      setServices([]);
+      setCatalogError(
+        extractCatalogErrorMessage(err, 'Unable to load services from the server.')
+      );
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void fetchData();
+  }, [fetchData]);
 
   const filteredServices = useMemo(() => {
     return services.filter((s) => {
@@ -93,7 +91,7 @@ export const ServicesPage: React.FC = () => {
           Explore Healthcare Verticals & Services
         </h1>
         <p style={{ color: 'var(--text-muted)', fontSize: '1.05rem', lineHeight: 1.6 }}>
-          Book verified physiotherapists, occupational therapists, senior elder caregivers, and lab test sample collections.
+          Book verified physiotherapists, occupational therapists, senior elder caregivers, and laboratory test sample collections.
         </p>
       </div>
 
@@ -230,6 +228,18 @@ export const ServicesPage: React.FC = () => {
       {/* Services Grid */}
       {loading ? (
         <div style={{ padding: '4rem', textAlign: 'center', color: 'var(--text-muted)' }}>Loading services marketplace...</div>
+      ) : catalogError ? (
+        <div className="card" style={{ padding: '3rem 1.5rem', textAlign: 'center', borderRadius: '16px', border: '1px solid #fecaca', backgroundColor: '#fef2f2', color: '#991b1b' }}>
+          <h3 style={{ fontSize: '1.15rem', fontWeight: 800, marginBottom: '0.5rem' }}>
+            Unable to load services
+          </h3>
+          <p style={{ fontSize: '0.9rem', maxWidth: '520px', margin: '0 auto 1.25rem', lineHeight: 1.5, color: '#7f1d1d' }}>
+            {catalogError}
+          </p>
+          <button type="button" onClick={() => void fetchData()} className="btn btn-primary btn-sm" style={{ fontWeight: 700 }}>
+            Retry Loading Services
+          </button>
+        </div>
       ) : filteredServices.length === 0 ? (
         <div className="card" style={{ padding: '4rem 1.5rem', textAlign: 'center', borderRadius: '16px', border: '1px dashed var(--border)' }}>
           <div style={{ width: '56px', height: '56px', borderRadius: '50%', backgroundColor: '#f1f5f9', color: '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1rem' }}>

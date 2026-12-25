@@ -6,6 +6,7 @@ import { CatalogAuthRequest } from '../middlewares/contextAuth';
 import { CatalogCacheService } from '../services/cacheService';
 import { calculateCommissionFromFinancialInputs } from '../utils/commissionCalculator';
 import { sanitizeCategoryName, serializeCategory, serializeCategoryPricingConfig, serializeService } from '../utils/serializers';
+import { sortCatalogServices } from '../utils/serviceSorting';
 
 const createCategorySchema = z.object({
   name: z.string().trim().min(2).max(120),
@@ -110,7 +111,7 @@ export class ServiceController {
       return res.json({
         success: true,
         category: serializeCategory(category),
-        services: services.map(serializeService),
+        services: sortCatalogServices(services.map(serializeService)),
       });
     } catch (err) {
       return next(err);
@@ -140,7 +141,7 @@ export class ServiceController {
         orderBy: { name: 'asc' },
       });
 
-      const services = rows.map(serializeService);
+      const services = sortCatalogServices(rows.map(serializeService));
       if (cacheKey) await this.cache.setJson(cacheKey, services);
 
       return res.json({ success: true, services });

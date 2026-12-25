@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import adminApi from '../api/adminClient';
+import { sortServicesWithLabPriceOrder } from '../utils/serviceSorting';
 import {
   PlusCircle,
   Edit3,
@@ -121,7 +122,7 @@ export const ServiceManagementPage: React.FC = () => {
           setSrvCatId(cRes.data.categories[0]._id);
         }
       }
-      if (sRes.data.success) setServices(sRes.data.services);
+      if (sRes.data.success) setServices(sortServicesWithLabPriceOrder(sRes.data.services || []));
       if (cfgRes.data?.success) setCategoryConfigs(cfgRes.data.configs || []);
       if (cpnRes.data?.success) setCoupons(cpnRes.data.coupons || []);
       if (logRes.data?.success) setAuditLogs(logRes.data.logs || []);
@@ -138,7 +139,7 @@ export const ServiceManagementPage: React.FC = () => {
 
   // Filtered Services List
   const filteredServices = useMemo(() => {
-    return services.filter((srv) => {
+    const matched = services.filter((srv) => {
       const catId = typeof srv.categoryId === 'object' ? srv.categoryId?._id : srv.categoryId;
       const catSlug = typeof srv.categoryId === 'object' ? srv.categoryId?.slug : '';
       const catName = typeof srv.categoryId === 'object' ? srv.categoryId?.name : '';
@@ -159,6 +160,7 @@ export const ServiceManagementPage: React.FC = () => {
 
       return true;
     });
+    return sortServicesWithLabPriceOrder(matched);
   }, [services, selectedCategoryFilter, searchQuery]);
 
   // Financial Live Recalculator Helper
@@ -1181,7 +1183,7 @@ export const ServiceManagementPage: React.FC = () => {
                   />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Test Category (For Lab Tests)</label>
+                  <label className="form-label">Test Category (For Laboratory Tests)</label>
                   <input
                     type="text"
                     value={editTestCat}

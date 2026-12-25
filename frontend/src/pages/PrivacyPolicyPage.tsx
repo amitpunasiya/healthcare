@@ -71,7 +71,7 @@ export const PrivacyPolicyPage: React.FC = () => {
           <ul style={{ paddingLeft: '1.5rem', lineHeight: 1.8, fontSize: '0.95rem', color: '#cbd5e1' }}>
             <li><strong>Authentication Information:</strong> Verified 10-digit mobile phone number (primary identifier verified via SMS OTP) and Gmail/Email address.</li>
             <li><strong>Patient Profile Data:</strong> Full name, gender, date of birth / age, emergency contact phone numbers, and designated home visit addresses (including landmark, city, postal code).</li>
-            <li><strong>Service & Appointment Information:</strong> Selected healthcare vertical (Physiotherapy, Occupational Therapy, Elder Care, Diagnostic Lab Tests), appointment schedules, service mode, session notes, and booking reference IDs.</li>
+            <li><strong>Service & Appointment Information:</strong> Selected healthcare vertical (Physiotherapy, Occupational Therapy, Elder Care, Laboratory Test), appointment schedules, service mode, session notes, and booking reference IDs.</li>
             <li><strong>Practitioner Credentials & Verification:</strong> Certified degrees, professional council registration certificates, government photo IDs, clinic/lab accreditations, and mandatory live facial selfie photos for identity verification.</li>
             <li><strong>Geographic Location (GPS):</strong> Approximate and precise foreground location data collected solely when an active home visit booking is in progress to calculate travel distance, display arrival timelines, and coordinate routing between patient and healthcare specialist.</li>
             <li><strong>Device & Notification Data:</strong> Device hardware identifiers, OS version, Firebase Cloud Messaging (FCM) push notification tokens, and temporary diagnostic logs for crash prevention.</li>
@@ -170,7 +170,7 @@ export const PrivacyPolicyPage: React.FC = () => {
       {/* Footer */}
       <footer style={{ borderTop: '1px solid #1e293b', padding: '2rem 1.5rem', textAlign: 'center', color: '#64748b', fontSize: '0.85rem' }}>
         <p style={{ margin: '0 0 0.5rem' }}>© 2026 Vitlojas Healthcare Marketplace. All rights reserved.</p>
-        <p style={{ margin: 0 }}>Home Healthcare Services • Physiotherapy • Occupational Therapy • Elder Care • Lab Tests</p>
+        <p style={{ margin: 0 }}>Home Healthcare Services • Physiotherapy • Occupational Therapy • Elder Care • Laboratory Test</p>
       </footer>
     </div>
   );

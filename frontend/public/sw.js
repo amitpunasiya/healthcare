@@ -1,8 +1,6 @@
 // Vitlojas Progressive Web App & FCM Web Push Service Worker
-const CACHE_NAME = 'vitlojas-shell-v2';
+const CACHE_NAME = 'vitlojas-shell-v4';
 const STATIC_ASSETS = [
-  '/',
-  '/index.html',
   '/favicon.svg',
   '/manifest.webmanifest'
 ];

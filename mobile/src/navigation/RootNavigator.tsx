@@ -11,7 +11,7 @@ import {
   setupPushNotificationListeners,
   showLocalNotification,
 } from '../services/pushNotificationService';
-import { connectSocket, getSocket } from '../api/socket';
+import { connectSocket, getSocket, subscribeSocketInstance } from '../api/socket';
 
 // Screens
 import { LoginScreen } from '../screens/auth/LoginScreen';
@@ -145,6 +145,8 @@ const CustomerStack = createNativeStackNavigator();
 // Customer Main Tabs
 const CustomerTabNavigator = () => (
   <CustomerTab.Navigator
+    initialRouteName="HomeTab"
+    backBehavior="history"
     screenOptions={({ route }) => ({
       headerShown: false,
       tabBarActiveTintColor: Colors.primary,
@@ -398,18 +400,21 @@ export const RootNavigator = () => {
       }
     };
 
-    let activeSocket = getSocket();
-    if (!activeSocket) {
-      connectSocket().then((s) => {
-        s.on('notification:new', handleIncomingNotif);
-      });
-    } else {
-      activeSocket.on('notification:new', handleIncomingNotif);
-    }
+    let attachedSocket: ReturnType<typeof getSocket> = null;
+    const unsubSocket = subscribeSocketInstance((s) => {
+      if (attachedSocket && attachedSocket !== s) {
+        attachedSocket.off('notification:new', handleIncomingNotif);
+      }
+      attachedSocket = s;
+      s.off('notification:new', handleIncomingNotif);
+      s.on('notification:new', handleIncomingNotif);
+    });
+    void connectSocket(token);
 
     return () => {
       cleanup();
-      const s = getSocket();
+      unsubSocket();
+      const s = attachedSocket || getSocket();
       if (s) {
         s.off('notification:new', handleIncomingNotif);
       }

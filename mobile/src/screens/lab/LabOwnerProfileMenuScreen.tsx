@@ -183,7 +183,7 @@ export const LabOwnerProfileMenuScreen: React.FC<{ navigation: any }> = ({ navig
     {
       id: 'lab-book-service',
       label: 'Book Healthcare Services',
-      subtitle: 'Book Physiotherapy, OT, Elder Care or Lab Tests personally',
+      subtitle: 'Book Physiotherapy, OT, Elder Care or Laboratory Test personally',
       icon: 'heart-outline',
       iconColor: '#e11d48',
       iconBg: '#ffe4e6',

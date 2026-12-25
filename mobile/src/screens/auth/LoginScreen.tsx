@@ -17,6 +17,7 @@ import { VitlojasLogo } from '../../components/common/VitlojasLogo';
 import { extractIndianMobileDigits, isTenDigitMobile } from '../../utils/phoneUtils';
 import {
   CLOUD_TUNNEL_URL,
+  DEFAULT_API_PORT,
   FALLBACK_SERVER_IP,
   getApiBaseUrl,
   getSavedServerTarget,
@@ -235,7 +236,7 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   };
 
   const detectedHost = getAutoDetectedHost();
-  const lanPreset = `http://${detectedHost || FALLBACK_SERVER_IP}:5000`;
+  const lanPreset = `http://${detectedHost || FALLBACK_SERVER_IP}:${DEFAULT_API_PORT}`;
 
   return (
     <KeyboardAvoidingView
@@ -539,7 +540,7 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               <View style={styles.serverInputRow}>
                 <TextInput
                   style={styles.serverInput}
-                  placeholder={`http://${FALLBACK_SERVER_IP}:5000`}
+                  placeholder={`http://${FALLBACK_SERVER_IP}:${DEFAULT_API_PORT}`}
                   placeholderTextColor={Colors.textLight}
                   autoCapitalize="none"
                   autoCorrect={false}

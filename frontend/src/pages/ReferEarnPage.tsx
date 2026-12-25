@@ -106,7 +106,7 @@ export const ReferEarnPage: React.FC = () => {
             Invite Friends to VITLOJAS
           </h2>
           <p style={{ fontSize: '0.88rem', color: '#64748b', lineHeight: 1.5, maxWidth: '460px', margin: '0 auto 1.25rem' }}>
-            Help your loved ones in Indore access verified physiotherapists, elder caregivers, and doorstep lab tests.
+            Help your loved ones in Indore access verified physiotherapists, elder caregivers, and doorstep laboratory tests.
           </p>
 
           {loading ? (

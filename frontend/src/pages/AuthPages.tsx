@@ -1076,7 +1076,7 @@ export const RegisterPage: React.FC = () => {
             Occupational Therapy
           </button>
           <button type="button" onClick={() => handleTypeChange('LAB_TEST')} style={{ padding: '0.6rem 0.35rem', borderRadius: '10px', fontWeight: 700, fontSize: '0.785rem', backgroundColor: selectedType === 'LAB_TEST' ? 'white' : 'transparent', color: selectedType === 'LAB_TEST' ? 'var(--primary)' : 'var(--text-muted)', border: 'none', cursor: 'pointer' }}>
-            Lab Test
+            Laboratory Test
           </button>
           <button type="button" onClick={() => handleTypeChange('ELDER_CARE')} style={{ padding: '0.6rem 0.35rem', borderRadius: '10px', fontWeight: 700, fontSize: '0.785rem', backgroundColor: selectedType === 'ELDER_CARE' ? 'white' : 'transparent', color: selectedType === 'ELDER_CARE' ? 'var(--primary)' : 'var(--text-muted)', border: 'none', cursor: 'pointer' }}>
             Elder Care

@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { ServiceCategory, ProviderProfile, Service } from '../types';
-import { formatCategoryName } from '../utils/nameUtils';
+import { fetchVerifiedCatalog } from '../utils/catalogApi';
+import { extractCatalogErrorMessage, isLaboratoryTestService } from '../utils/catalogValidation';
 import {
   Activity,
   HeartHandshake,
@@ -34,61 +35,68 @@ export const HomePage: React.FC = () => {
   const [services, setServices] = useState<Service[]>([]);
   const [activeBooking, setActiveBooking] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategorySlug, setSelectedCategorySlug] = useState<string>('all');
+  const catalogLoadedRef = useRef(false);
+  const catalogLoadingRef = useRef(false);
+
+  const loadCatalog = useCallback(async (force = false) => {
+    if (catalogLoadingRef.current) return;
+    if (!force && catalogLoadedRef.current) return;
+
+    catalogLoadingRef.current = true;
+    setLoading(true);
+    setCatalogError(null);
+    try {
+      const { categories: nextCats, services: nextServices } = await fetchVerifiedCatalog();
+      setCategories(nextCats);
+      setServices(nextServices);
+      catalogLoadedRef.current = true;
+    } catch (err: any) {
+      console.error('Failed to load marketplace data', err);
+      catalogLoadedRef.current = false;
+      setCategories([]);
+      setServices([]);
+      setCatalogError(
+        extractCatalogErrorMessage(
+          err,
+          'Unable to load healthcare categories and services from the server.'
+        )
+      );
+    } finally {
+      catalogLoadingRef.current = false;
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isNonCustomerRole) return;
+    if (authLoading && token) return;
+    void loadCatalog(false);
+  }, [authLoading, token, isNonCustomerRole, user?.id, user?.role, loadCatalog]);
 
   useEffect(() => {
     if (isNonCustomerRole || (authLoading && token)) return;
-    const fetchData = async () => {
-      try {
-        const [catRes, srvRes] = await Promise.all([
-          api.get('/services/categories'),
-          api.get('/services'),
-        ]);
-
-        if (catRes.data.success && Array.isArray(catRes.data.categories)) {
-          const ALLOWED_SLUGS = new Set(['physiotherapy', 'occupational-therapy', 'elder-care', 'lab-test']);
-          const seen = new Set<string>();
-
-          const filtered = catRes.data.categories
-            .map((c: any) => ({
-              ...c,
-              name: formatCategoryName(c.name),
-            }))
-            .filter((c: any) => {
-              if (!ALLOWED_SLUGS.has(c.slug)) return false;
-              if (seen.has(c.slug)) return false;
-              seen.add(c.slug);
-              return true;
-            });
-
-          setCategories(filtered);
+    if (!token || !user || normalizedRole !== 'CUSTOMER') {
+      setActiveBooking(null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .get('/bookings/active')
+      .then((activeRes) => {
+        if (!cancelled && activeRes.data?.success && activeRes.data.hasActive && activeRes.data.booking) {
+          setActiveBooking(activeRes.data.booking);
         }
-
-        if (srvRes.data.success && Array.isArray(srvRes.data.services)) {
-          setServices(srvRes.data.services.filter((s: Service) => s.isActive));
-        }
-
-        // Fetch active booking if user is logged in as CUSTOMER
-        if (user && user.role === 'CUSTOMER') {
-          try {
-            const activeRes = await api.get('/bookings/active');
-            if (activeRes.data.success && activeRes.data.hasActive && activeRes.data.booking) {
-              setActiveBooking(activeRes.data.booking);
-            }
-          } catch (e) {
-            // Ignore non-critical active booking check
-          }
-        }
-      } catch (err) {
-        console.error('Failed to load marketplace data', err);
-      } finally {
-        setLoading(false);
-      }
+      })
+      .catch(() => {
+        // Ignore non-critical active booking check
+      });
+    return () => {
+      cancelled = true;
     };
-
-    fetchData();
-  }, [user]);
+  }, [authLoading, token, isNonCustomerRole, normalizedRole, user?.id]);
 
   const getCategoryIcon = (slugOrName: string) => {
     const normalized = (slugOrName || '').toLowerCase();
@@ -114,7 +122,10 @@ export const HomePage: React.FC = () => {
 
     if (selectedCategorySlug !== 'all') {
       const matchCat = categories.find((c) => c.slug === selectedCategorySlug);
-      const isMatch = matchCat && (catId === matchCat._id || catSlug === matchCat.slug);
+      const isLabSelected = selectedCategorySlug === 'lab-test' || selectedCategorySlug === 'lab-tests';
+      const isMatch =
+        (matchCat && (catId === matchCat._id || catSlug === matchCat.slug)) ||
+        (isLabSelected && isLaboratoryTestService(s));
       if (!isMatch) return false;
     }
 
@@ -345,6 +356,32 @@ export const HomePage: React.FC = () => {
 
           {loading ? (
             <div style={{ padding: '1rem', textAlign: 'center', color: '#64748b' }}>Loading categories...</div>
+          ) : catalogError && categories.length === 0 ? (
+            <div
+              style={{
+                backgroundColor: '#fef2f2',
+                border: '1px solid #fecaca',
+                color: '#991b1b',
+                borderRadius: '14px',
+                padding: '0.9rem 1rem',
+                fontSize: '0.85rem',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.75rem',
+                flexWrap: 'wrap',
+              }}
+            >
+              <span>Could not load healthcare verticals: {catalogError}</span>
+              <button
+                type="button"
+                onClick={() => void loadCatalog(true)}
+                className="btn btn-primary btn-sm"
+                style={{ borderRadius: '8px' }}
+              >
+                Retry
+              </button>
+            </div>
           ) : (
             <div className="category-scroll-row">
               {categories.map((cat) => {
@@ -429,6 +466,31 @@ export const HomePage: React.FC = () => {
 
           {loading ? (
             <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>Loading available services...</div>
+          ) : catalogError ? (
+            <div
+              style={{
+                backgroundColor: '#fef2f2',
+                borderRadius: '16px',
+                padding: '2rem 1.5rem',
+                textAlign: 'center',
+                border: '1px solid #fecaca',
+                color: '#991b1b',
+              }}
+            >
+              <AlertCircle size={36} color="#dc2626" style={{ margin: '0 auto 0.75rem' }} />
+              <div style={{ fontSize: '1rem', fontWeight: 800 }}>Unable to load healthcare services</div>
+              <p style={{ fontSize: '0.85rem', color: '#7f1d1d', marginTop: '0.35rem', maxWidth: '540px', marginInline: 'auto' }}>
+                {catalogError}
+              </p>
+              <button
+                type="button"
+                onClick={() => void loadCatalog(true)}
+                className="btn btn-primary btn-sm"
+                style={{ marginTop: '1rem', borderRadius: '10px' }}
+              >
+                Retry Loading Services
+              </button>
+            </div>
           ) : filteredServices.length === 0 ? (
             <div
               style={{

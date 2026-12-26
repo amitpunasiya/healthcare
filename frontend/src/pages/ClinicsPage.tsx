@@ -1,40 +1,45 @@
-import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import api from '../api/client';
 import { ClinicProfile } from '../types';
 import { extractCity } from '../utils/location';
-import { Building2, MapPin, Phone, ShieldCheck, CheckCircle2, ArrowRight, Navigation } from 'lucide-react';
+import { Badge, Button, Card, EmptyState, Input, SkeletonCard } from '../components/ui';
+import { colors, fontSize, spacing } from '../theme/tokens';
+import { MapPin, CheckCircle2, ArrowLeft, ArrowRight, Navigation, AlertTriangle } from 'lucide-react';
 
 export const ClinicsPage: React.FC = () => {
   const [clinics, setClinics] = useState<ClinicProfile[]>([]);
   const [searchCity, setSearchCity] = useState('');
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [locLoading, setLocLoading] = useState(false);
-  const [locStatus, setLocStatus] = useState('');
+  const [locStatus, setLocStatus] = useState<{ text: string; tone: 'info' | 'warning' | 'danger' } | null>(null);
   const navigate = useNavigate();
 
-  const fetchClinics = async (overrideCity?: string) => {
+  const fetchClinics = useCallback(async (overrideCity?: string) => {
     setLoading(true);
+    setErrorMsg(null);
     try {
-      let query = '/clinics?';
       const cityToUse = overrideCity !== undefined ? overrideCity : searchCity;
-      if (cityToUse) query += `city=${encodeURIComponent(cityToUse)}&`;
-
+      const query = cityToUse.trim() ? `/clinics?city=${encodeURIComponent(cityToUse.trim())}` : '/clinics';
       const res = await api.get(query);
-      if (res.data.success) {
-        setClinics(res.data.clinics);
+      if (res.data?.success) {
+        setClinics(res.data.clinics || []);
+      } else {
+        setClinics([]);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load clinics', err);
+      setErrorMsg(err.response?.data?.message || 'Unable to load verified clinics. Please try again.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [searchCity]);
 
   const handleUseCurrentLocation = () => {
-    setLocStatus('');
+    setLocStatus(null);
     if (!navigator.geolocation) {
-      setLocStatus('Geolocation is not supported by your browser.');
+      setLocStatus({ text: 'Geolocation is not supported by your browser.', tone: 'danger' });
       return;
     }
     setLocLoading(true);
@@ -46,7 +51,10 @@ export const ClinicsPage: React.FC = () => {
         const inIndiaBounds = lat >= 6.5 && lat <= 35.7 && lng >= 68.1 && lng <= 97.4;
         if (!inIndiaBounds) {
           setLocLoading(false);
-          setLocStatus('Sorry, our services are currently available only in India.');
+          setLocStatus({
+            text: 'Our services are currently available only within India. Enter an Indian city manually.',
+            tone: 'warning',
+          });
           return;
         }
         try {
@@ -57,132 +65,202 @@ export const ClinicsPage: React.FC = () => {
             const countryName = data.address.country?.toLowerCase();
             if ((countryCode && countryCode !== 'in') || (countryName && !countryName.includes('india'))) {
               setLocLoading(false);
-              setLocStatus('Sorry, our services are currently available only in India.');
+              setLocStatus({
+                text: 'Our services are currently available only within India.',
+                tone: 'warning',
+              });
               return;
             }
             const detectedCity = extractCity(data.address);
             if (detectedCity) {
               setSearchCity(detectedCity);
-              setLocStatus(`📍 Nearby clinics in ${detectedCity} (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
-              fetchClinics(detectedCity);
+              setLocStatus({
+                text: `Showing clinics near ${detectedCity} (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+                tone: 'info',
+              });
+              void fetchClinics(detectedCity);
             } else {
-              setLocStatus(`📍 GPS Location captured (${lat.toFixed(4)}, ${lng.toFixed(4)}). Please enter city name manually.`);
-              fetchClinics();
+              setLocStatus({
+                text: `Location captured (${lat.toFixed(4)}, ${lng.toFixed(4)}). Enter your city name to narrow results.`,
+                tone: 'info',
+              });
+              void fetchClinics();
             }
           } else {
-            fetchClinics();
+            void fetchClinics();
           }
-        } catch (err) {
-          fetchClinics();
+        } catch {
+          void fetchClinics();
         } finally {
           setLocLoading(false);
         }
       },
       (err) => {
         setLocLoading(false);
-        let msg = 'Location access denied or unavailable. Please enter city manually.';
-        if (err.code === 1) msg = 'Location permission denied. Please search clinic location manually.';
-        setLocStatus(msg);
+        const msg =
+          err.code === 1
+            ? 'Location permission denied. Enter a city name to search clinics manually.'
+            : 'Location access unavailable. Enter a city name manually.';
+        setLocStatus({ text: msg, tone: 'danger' });
       }
     );
   };
 
   useEffect(() => {
-    fetchClinics();
+    void fetchClinics();
   }, []);
 
+  const handleFilterSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void fetchClinics();
+  };
+
   return (
-    <div className="container" style={{ padding: '3.5rem 1.5rem' }}>
-      <div style={{ textAlign: 'center', maxWidth: '750px', margin: '0 auto 3rem' }}>
-        <span style={{ fontSize: '0.85rem', color: 'var(--primary)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-          Registered Healthcare Centers
-        </span>
-        <h1 style={{ fontSize: '2.5rem', fontWeight: 800, color: 'var(--text-main)', marginTop: '0.3rem', marginBottom: '0.75rem' }}>
-          Verified Clinics & Health Centers
-        </h1>
-        <p style={{ color: 'var(--text-muted)', fontSize: '1.05rem', lineHeight: 1.6 }}>
-          Book clinic appointments with certified therapy centers, medical clinics, and specialist practices.
+    <div className="vit-page">
+      <div className="vit-page-header vit-page-header--center">
+        <span className="vit-eyebrow">Registered Healthcare Centers</span>
+        <h1 className="vit-h1">Verified Clinics &amp; Health Centers</h1>
+        <p className="vit-subtitle">
+          Explore verified medical clinics and therapy partners, or book a home visit with their specialists.
         </p>
       </div>
 
       {/* Filter Bar */}
-      <div style={{ backgroundColor: 'white', padding: '1.25rem 1.5rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)', boxShadow: 'var(--shadow-sm)', marginBottom: '2.5rem', display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center' }}>
-        <div style={{ flex: 1, maxWidth: '400px' }}>
-          <input
-            type="text"
-            placeholder="Search by city or location..."
-            value={searchCity}
-            onChange={(e) => setSearchCity(e.target.value)}
-            onBlur={() => fetchClinics()}
-            className="form-input"
-          />
+      <form className="vit-filter-bar" onSubmit={handleFilterSubmit} noValidate>
+        <div style={{ display: 'flex', gap: spacing[3], flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <div style={{ flex: 1, minWidth: '220px' }}>
+            <Input
+              label="Search by city or location"
+              type="text"
+              placeholder="e.g. Indore"
+              value={searchCity}
+              onChange={(e) => setSearchCity(e.target.value)}
+            />
+          </div>
+
+          <Button
+            variant="secondary"
+            loading={locLoading}
+            loadingText="Locating..."
+            leftIcon={<Navigation size={16} strokeWidth={2} />}
+            onClick={handleUseCurrentLocation}
+          >
+            Use Current Location
+          </Button>
+
+          <Button type="submit" variant="primary" loading={loading}>
+            Filter Clinics
+          </Button>
         </div>
 
-        <button
-          type="button"
-          disabled={locLoading}
-          onClick={handleUseCurrentLocation}
-          className="btn btn-outline btn-sm"
-          style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#0f766e', borderColor: '#0d9488', backgroundColor: '#ccfbf1', fontWeight: 700 }}
-        >
-          <Navigation size={16} color="#0d9488" />
-          {locLoading ? 'Locating...' : '📍 Use Current Location'}
-        </button>
-
-        <button onClick={() => fetchClinics()} className="btn btn-primary btn-sm">
-          Filter Clinics
-        </button>
-
-        {locStatus && (
-          <div style={{ width: '100%', fontSize: '0.85rem', color: locStatus.includes('denied') ? '#92400e' : '#166534', fontWeight: 600, marginTop: '0.25rem' }}>
-            {locStatus}
+        {locStatus ? (
+          <div
+            role={locStatus.tone === 'info' ? 'status' : 'alert'}
+            className={`vit-status-note vit-status-note--${locStatus.tone}`}
+          >
+            {locStatus.tone === 'info' ? (
+              <MapPin size={15} strokeWidth={2} aria-hidden="true" />
+            ) : (
+              <AlertTriangle size={15} strokeWidth={2} aria-hidden="true" />
+            )}
+            <span>{locStatus.text}</span>
           </div>
-        )}
-      </div>
+        ) : null}
+      </form>
 
       {/* Clinics Grid */}
       {loading ? (
-        <div style={{ padding: '4rem', textAlign: 'center', color: 'var(--text-muted)' }}>Loading verified clinics...</div>
-      ) : clinics.length === 0 ? (
-        <div className="card" style={{ padding: '4rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-          No registered clinics found matching your search.
+        <div className="vit-grid">
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={3} />
         </div>
+      ) : errorMsg ? (
+        <EmptyState
+          variant="error"
+          title="Could not load clinics"
+          description={errorMsg}
+          actionLabel="Retry"
+          onAction={() => void fetchClinics()}
+        />
+      ) : clinics.length === 0 ? (
+        <EmptyState
+          variant="empty"
+          title="No clinics found"
+          description={
+            searchCity.trim()
+              ? `No registered clinics found in "${searchCity}". Try another city.`
+              : 'No registered clinics available right now.'
+          }
+          actionLabel={searchCity.trim() ? 'Show All Cities' : undefined}
+          onAction={
+            searchCity.trim()
+              ? () => {
+                  setSearchCity('');
+                  setLocStatus(null);
+                  void fetchClinics('');
+                }
+              : undefined
+          }
+        />
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.75rem' }}>
+        <div className="vit-grid">
           {clinics.map((c) => (
-            <div key={c._id} className="card card-hover" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+            <Card
+              key={c._id}
+              padding="md"
+              style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: spacing[4] }}
+            >
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.4rem' }}>
-                  <h3 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-main)' }}>{c.clinicName}</h3>
-                  <CheckCircle2 size={18} color="#10b981" />
+                <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2], marginBottom: spacing[2] }}>
+                  <h2 style={{ fontSize: fontSize.lg, fontWeight: 700, color: colors.text, margin: 0 }}>
+                    {c.clinicName}
+                  </h2>
+                  <CheckCircle2 size={18} strokeWidth={2} color={colors.success} aria-label="Verified clinic" />
                 </div>
 
-                <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '0.35rem', marginBottom: '0.75rem' }}>
-                  <MapPin size={16} color="var(--primary)" /> {c.addressLine1}, {c.city} ({c.pincode})
+                <p
+                  style={{
+                    color: colors.textMuted,
+                    fontSize: fontSize.sm,
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: spacing[1],
+                    margin: `0 0 ${spacing[3]} 0`,
+                  }}
+                >
+                  <MapPin size={16} strokeWidth={2} color={colors.primary} aria-hidden="true" style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <span>{c.addressLine1}, {c.city} ({c.pincode})</span>
                 </p>
 
-                <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginBottom: '1.25rem', lineHeight: 1.5 }}>
-                  {c.description || 'Modern registered clinic offering outpatient healthcare services and specialized therapy.'}
+                <p style={{ color: colors.textMuted, fontSize: fontSize.sm, margin: `0 0 ${spacing[3]} 0`, lineHeight: 1.5 }}>
+                  {c.description || 'Registered healthcare center offering clinical consultation and specialized therapy.'}
                 </p>
 
-                <div style={{ fontSize: '0.85rem', color: 'var(--text-main)', marginBottom: '1.25rem' }}>
+                <div style={{ fontSize: fontSize.sm, color: colors.text }}>
                   <strong>Contact:</strong> {c.phone} • {c.email}
                 </div>
               </div>
 
-              <div style={{ display: 'flex', gap: '0.75rem' }}>
-                <Link to={`/clinics/${c._id}`} className="btn btn-outline btn-sm" style={{ flex: 1, justifyContent: 'center' }}>
+              <div style={{ display: 'flex', gap: spacing[2] }}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  style={{ flex: 1 }}
+                  onClick={() => navigate(`/clinics/${c._id}`)}
+                >
                   View Clinic
-                </Link>
-                <button
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  style={{ flex: 1 }}
                   onClick={() => navigate('/book?mode=HOME_VISIT')}
-                  className="btn btn-primary btn-sm"
-                  style={{ flex: 1, justifyContent: 'center' }}
                 >
                   Book Home Visit
-                </button>
+                </Button>
               </div>
-            </div>
+            </Card>
           ))}
         </div>
       )}
@@ -194,84 +272,151 @@ export const ClinicProfilePage: React.FC = () => {
   const { clinicId } = useParams<{ clinicId: string }>();
   const [clinic, setClinic] = useState<ClinicProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const navigate = useNavigate();
 
-  useEffect(() => {
-    const fetchClinic = async () => {
-      try {
-        const res = await api.get(`/clinics/${clinicId}`);
-        if (res.data.success) {
-          setClinic(res.data.clinic);
-        }
-      } catch (err) {
-        console.error('Failed to load clinic details', err);
-      } finally {
-        setLoading(false);
+  const fetchClinic = useCallback(async () => {
+    if (!clinicId) return;
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await api.get(`/clinics/${clinicId}`);
+      if (res.data?.success && res.data.clinic) {
+        setClinic(res.data.clinic);
+      } else {
+        setClinic(null);
       }
-    };
-    if (clinicId) fetchClinic();
+    } catch (err: any) {
+      console.error('Failed to load clinic details', err);
+      setErrorMsg(err.response?.data?.message || 'Unable to load clinic profile. Please try again.');
+    } finally {
+      setLoading(false);
+    }
   }, [clinicId]);
 
-  if (loading) return <div className="container" style={{ padding: '4rem', textAlign: 'center' }}>Loading clinic profile...</div>;
-  if (!clinic) return <div className="container" style={{ padding: '4rem', textAlign: 'center' }}>Clinic not found</div>;
+  useEffect(() => {
+    void fetchClinic();
+  }, [fetchClinic]);
+
+  if (loading) {
+    return (
+      <div className="vit-page vit-page--narrow">
+        <SkeletonCard lines={4} />
+      </div>
+    );
+  }
+
+  if (errorMsg) {
+    return (
+      <div className="vit-page vit-page--narrow">
+        <EmptyState
+          variant="error"
+          title="Could not load clinic profile"
+          description={errorMsg}
+          actionLabel="Retry"
+          onAction={() => void fetchClinic()}
+          secondaryActionLabel="Back to Clinics"
+          onSecondaryAction={() => navigate('/clinics')}
+        />
+      </div>
+    );
+  }
+
+  if (!clinic) {
+    return (
+      <div className="vit-page vit-page--narrow">
+        <EmptyState
+          variant="empty"
+          title="Clinic not found"
+          description="The requested clinic profile could not be found."
+          actionLabel="Browse Clinics"
+          onAction={() => navigate('/clinics')}
+        />
+      </div>
+    );
+  }
 
   return (
-    <div className="container" style={{ padding: '3.5rem 1.5rem', maxWidth: '1000px' }}>
-      <button onClick={() => navigate(-1)} className="btn btn-outline btn-sm" style={{ marginBottom: '1.5rem' }}>
-        ← Back
-      </button>
+    <div className="vit-page vit-page--narrow">
+      <div style={{ marginBottom: spacing[4] }}>
+        <Button variant="ghost" size="sm" leftIcon={<ArrowLeft size={16} />} onClick={() => navigate(-1)}>
+          Back
+        </Button>
+      </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '2.5rem' }}>
-        <div>
-          <div className="card" style={{ marginBottom: '1.5rem' }}>
-            <h1 style={{ fontSize: '1.8rem', fontWeight: 800, marginBottom: '0.5rem', color: 'var(--text-main)' }}>
-              {clinic.clinicName}
-            </h1>
-            <p style={{ color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '1rem', fontSize: '0.95rem' }}>
-              <MapPin size={16} color="var(--primary)" /> {clinic.addressLine1}, {clinic.city} ({clinic.pincode})
+      <div className="vit-grid--split">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[4] }}>
+          <Card padding="lg">
+            <h1 className="vit-h1" style={{ fontSize: fontSize.xl }}>{clinic.clinicName}</h1>
+            <p
+              style={{
+                color: colors.textMuted,
+                display: 'flex',
+                alignItems: 'center',
+                gap: spacing[2],
+                margin: `0 0 ${spacing[4]} 0`,
+                fontSize: fontSize.sm,
+              }}
+            >
+              <MapPin size={16} strokeWidth={2} color={colors.primary} aria-hidden="true" />
+              {clinic.addressLine1}, {clinic.city} ({clinic.pincode})
             </p>
-            <p style={{ color: 'var(--text-muted)', lineHeight: 1.6, fontSize: '0.95rem' }}>
+            <p style={{ color: colors.textMuted, lineHeight: 1.6, fontSize: fontSize.sm, margin: 0 }}>
               {clinic.description || 'Verified healthcare center offering home visit specialists and clinical consultation.'}
             </p>
-          </div>
+          </Card>
 
-          <div className="card">
-            <h3 style={{ fontSize: '1.2rem', fontWeight: 700, marginBottom: '1rem' }}>Services Available</h3>
+          <Card padding="md">
+            <h2 className="vit-h2" style={{ fontSize: fontSize.lg }}>Services Available</h2>
             {clinic.servicesOffered && clinic.servicesOffered.length > 0 ? (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing[2] }}>
                 {clinic.servicesOffered.map((s: any, idx) => (
-                  <span key={idx} style={{ background: '#f1f5f9', padding: '0.35rem 0.75rem', borderRadius: '8px', fontSize: '0.85rem', fontWeight: 600 }}>
+                  <Badge key={idx} variant="neutral">
                     {s.name || s}
-                  </span>
+                  </Badge>
                 ))}
               </div>
             ) : (
-              <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Comprehensive clinic services available.</p>
+              <p style={{ color: colors.textMuted, fontSize: fontSize.sm, margin: 0 }}>
+                Comprehensive clinic services available.
+              </p>
+            )}
+          </Card>
+        </div>
+
+        <Card padding="md">
+          <h2 className="vit-h2" style={{ fontSize: fontSize.lg }}>Opening Hours</h2>
+          <div style={{ marginBottom: spacing[4] }}>
+            {clinic.openingHours && clinic.openingHours.length > 0 ? (
+              clinic.openingHours.map((w, idx) => (
+                <div key={idx} className="vit-kv-row">
+                  <span style={{ fontWeight: 600, color: colors.text }}>{w.day}</span>
+                  {w.available ? (
+                    <span style={{ color: colors.successText, fontWeight: 600 }}>
+                      {w.startTime} - {w.endTime}
+                    </span>
+                  ) : (
+                    <span style={{ color: colors.textMuted }}>Closed</span>
+                  )}
+                </div>
+              ))
+            ) : (
+              <p style={{ fontSize: fontSize.sm, color: colors.textMuted, margin: 0 }}>
+                Opening hours not specified.
+              </p>
             )}
           </div>
-        </div>
 
-        <div>
-          <div className="card">
-            <h3 style={{ fontSize: '1.2rem', fontWeight: 700, marginBottom: '1rem' }}>Opening Hours</h3>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.9rem' }}>
-              {clinic.openingHours && clinic.openingHours.map((w, idx) => (
-                <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.35rem' }}>
-                  <span style={{ fontWeight: 600 }}>{w.day}</span>
-                  {w.available ? <span style={{ color: '#16a34a', fontWeight: 600 }}>{w.startTime} - {w.endTime}</span> : <span style={{ color: '#94a3b8' }}>Closed</span>}
-                </div>
-              ))}
-            </div>
-
-            <button
-              onClick={() => navigate('/book?mode=HOME_VISIT')}
-              className="btn btn-primary btn-lg"
-              style={{ width: '100%', marginTop: '1.5rem', justifyContent: 'center' }}
-            >
-              Book Home Visit Care <ArrowRight size={18} />
-            </button>
-          </div>
-        </div>
+          <Button
+            variant="primary"
+            size="lg"
+            fullWidth
+            rightIcon={<ArrowRight size={18} strokeWidth={2} />}
+            onClick={() => navigate('/book?mode=HOME_VISIT')}
+          >
+            Book Home Visit Care
+          </Button>
+        </Card>
       </div>
     </div>
   );

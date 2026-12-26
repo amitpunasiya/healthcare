@@ -1,16 +1,17 @@
 import React, { useEffect, useState, useMemo, useCallback } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { ServiceCategory, Service } from '../types';
 import { formatCategoryName } from '../utils/nameUtils';
 import { fetchVerifiedCatalog } from '../utils/catalogApi';
-import { extractCatalogErrorMessage } from '../utils/catalogValidation';
-import { Activity, HeartHandshake, UserCheck, FlaskConical, Clock, ShieldCheck, ArrowRight, Home, Building2, Search, X } from 'lucide-react';
+import { extractCatalogErrorMessage, isLaboratoryTestService } from '../utils/catalogValidation';
+import { Badge, Button, Card, EmptyState, Input, SkeletonCard } from '../components/ui';
+import { colors, fontSize, spacing } from '../theme/tokens';
+import { ArrowRight, Check, Home, Search, X } from 'lucide-react';
 
 export const ServicesPage: React.FC = () => {
   const [categories, setCategories] = useState<ServiceCategory[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [selectedCategorySlug, setSelectedCategorySlug] = useState<string>('ALL');
-  const [selectedMode, setSelectedMode] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -41,7 +42,6 @@ export const ServicesPage: React.FC = () => {
 
   const filteredServices = useMemo(() => {
     return services.filter((s) => {
-      // 1. Category Filter
       if (selectedCategorySlug !== 'ALL') {
         const catObj = typeof s.categoryId === 'object' ? s.categoryId : null;
         if (!catObj) return false;
@@ -56,12 +56,6 @@ export const ServicesPage: React.FC = () => {
         }
       }
 
-      // 2. Service Mode Filter
-      if (selectedMode !== 'ALL') {
-        if (!s.serviceModesSupported.includes(selectedMode as any)) return false;
-      }
-
-      // 3. Search Query Filter (Case-insensitive matching across name, description, category, testCategory, prep, sample)
       if (searchQuery.trim()) {
         const tokens = searchQuery.toLowerCase().trim().split(/\s+/);
         const name = (s.name || '').toLowerCase();
@@ -72,266 +66,217 @@ export const ServicesPage: React.FC = () => {
         const catName = (typeof s.categoryId === 'object' && s.categoryId ? s.categoryId.name : '').toLowerCase();
 
         const searchableText = `${name} ${desc} ${testCategory} ${prep} ${sample} ${catName}`;
-
-        const matches = tokens.every((token) => searchableText.includes(token));
-        if (!matches) return false;
+        if (!tokens.every((token) => searchableText.includes(token))) return false;
       }
 
       return true;
     });
-  }, [services, selectedCategorySlug, selectedMode, searchQuery]);
+  }, [services, selectedCategorySlug, searchQuery]);
 
   return (
-    <div className="container" style={{ padding: '3.5rem 1.5rem' }}>
-      <div style={{ textAlign: 'center', maxWidth: '750px', margin: '0 auto 3rem' }}>
-        <span style={{ fontSize: '0.85rem', color: 'var(--primary)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-          Healthcare Marketplace Services Catalog
-        </span>
-        <h1 style={{ fontSize: '2.5rem', fontWeight: 800, color: 'var(--text-main)', marginTop: '0.3rem', marginBottom: '0.75rem' }}>
-          Explore Healthcare Verticals & Services
-        </h1>
-        <p style={{ color: 'var(--text-muted)', fontSize: '1.05rem', lineHeight: 1.6 }}>
-          Book verified physiotherapists, occupational therapists, senior elder caregivers, and laboratory test sample collections.
+    <div className="vit-page">
+      <div className="vit-page-header vit-page-header--center">
+        <span className="vit-eyebrow">Healthcare Catalog</span>
+        <h1 className="vit-h1">Healthcare Services &amp; Diagnostic Tests</h1>
+        <p className="vit-subtitle">
+          Browse verified physiotherapy, occupational therapy, elder care, and home-collection laboratory tests with upfront pricing.
         </p>
       </div>
 
-      {/* Filter Toolbar */}
-      <div style={{ backgroundColor: 'white', padding: '1.25rem 1.5rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)', boxShadow: 'var(--shadow-sm)', marginBottom: '1.5rem', display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', gap: '0.5rem', overflowX: 'auto', paddingBottom: '0.25rem' }}>
-          <button
-            onClick={() => setSelectedCategorySlug('ALL')}
-            className={`btn btn-sm ${selectedCategorySlug === 'ALL' ? 'btn-primary' : 'btn-outline'}`}
-          >
-            All Categories
-          </button>
-          {categories.map((cat) => (
-            <button
-              key={cat._id}
-              onClick={() => setSelectedCategorySlug(cat.slug)}
-              className={`btn btn-sm ${selectedCategorySlug === cat.slug ? 'btn-primary' : 'btn-outline'}`}
-            >
-              {formatCategoryName(cat.name)}
-            </button>
-          ))}
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--primary)', backgroundColor: 'var(--primary-light)', padding: '0.3rem 0.75rem', borderRadius: '8px' }}>
-            🏠 100% Home Visit Services
-          </span>
-        </div>
-      </div>
-
-      {/* Smart Search Bar */}
-      <div style={{ marginBottom: '2.5rem' }}>
+      {/* Filter & Search Toolbar */}
+      <div className="vit-filter-bar">
         <div
           style={{
-            position: 'relative',
-            width: '100%',
-            maxWidth: '640px',
-            margin: '0 auto',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: spacing[3],
+            flexWrap: 'wrap',
+            marginBottom: spacing[4],
           }}
         >
-          <Search
-            size={18}
-            style={{
-              position: 'absolute',
-              left: '1.25rem',
-              top: '50%',
-              transform: 'translateY(-50%)',
-              color: '#64748b',
-              pointerEvents: 'none',
-            }}
-          />
-          <input
-            type="text"
-            placeholder="Search services..."
+          <div className="vit-pill-row" role="group" aria-label="Category filter">
+            <Button
+              size="sm"
+              variant={selectedCategorySlug === 'ALL' ? 'primary' : 'secondary'}
+              aria-pressed={selectedCategorySlug === 'ALL'}
+              onClick={() => setSelectedCategorySlug('ALL')}
+            >
+              All Categories
+            </Button>
+            {categories.map((cat) => (
+              <Button
+                key={cat._id}
+                size="sm"
+                variant={selectedCategorySlug === cat.slug ? 'primary' : 'secondary'}
+                aria-pressed={selectedCategorySlug === cat.slug}
+                onClick={() => setSelectedCategorySlug(cat.slug)}
+              >
+                {formatCategoryName(cat.name)}
+              </Button>
+            ))}
+          </div>
+
+          <Badge variant="info" icon={<Home size={12} strokeWidth={2} aria-hidden="true" />}>
+            100% Home Visit Services
+          </Badge>
+        </div>
+
+        <div style={{ maxWidth: '520px' }}>
+          <Input
+            label="Search services or tests"
+            type="search"
+            placeholder="Search by test name, therapy, or preparation..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            style={{
-              width: '100%',
-              padding: '0.85rem 3rem 0.85rem 3rem',
-              borderRadius: '999px',
-              border: '1.5px solid #cbd5e1',
-              backgroundColor: '#ffffff',
-              fontSize: '0.95rem',
-              color: 'var(--text-main)',
-              outline: 'none',
-              boxShadow: '0 2px 8px rgba(0, 0, 0, 0.04)',
-              transition: 'border-color 0.2s ease, box-shadow 0.2s ease',
-              boxSizing: 'border-box',
-            }}
-            onFocus={(e) => {
-              e.currentTarget.style.borderColor = 'var(--primary)';
-              e.currentTarget.style.boxShadow = '0 0 0 3px rgba(2, 132, 199, 0.15)';
-            }}
-            onBlur={(e) => {
-              e.currentTarget.style.borderColor = '#cbd5e1';
-              e.currentTarget.style.boxShadow = '0 2px 8px rgba(0, 0, 0, 0.04)';
-            }}
+            leftAdornment={<Search size={18} strokeWidth={2} aria-hidden="true" />}
+            rightAdornment={
+              searchQuery ? (
+                <button
+                  type="button"
+                  className="ui-icon-btn"
+                  aria-label="Clear search"
+                  title="Clear search"
+                  onClick={() => setSearchQuery('')}
+                >
+                  <X size={16} strokeWidth={2} aria-hidden="true" />
+                </button>
+              ) : null
+            }
           />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Clear search text"
-              style={{
-                position: 'absolute',
-                right: '0.85rem',
-                top: '50%',
-                transform: 'translateY(-50%)',
-                background: '#f1f5f9',
-                border: 'none',
-                borderRadius: '50%',
-                width: '28px',
-                height: '28px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-                color: '#64748b',
-                padding: 0,
-                transition: 'all 0.15s ease',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = '#e2e8f0';
-                e.currentTarget.style.color = '#0f172a';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = '#f1f5f9';
-                e.currentTarget.style.color = '#64748b';
-              }}
-            >
-              <X size={15} />
-            </button>
-          )}
+          {searchQuery.trim() ? (
+            <p style={{ margin: `${spacing[2]} 0 0 0`, fontSize: fontSize.xs, color: colors.textMuted, fontWeight: 600 }}>
+              Found <strong>{filteredServices.length}</strong> {filteredServices.length === 1 ? 'service' : 'services'} matching &ldquo;{searchQuery}&rdquo;
+              {selectedCategorySlug !== 'ALL' ? (
+                <span> in <strong>{categories.find((c) => c.slug === selectedCategorySlug)?.name || selectedCategorySlug}</strong></span>
+              ) : null}
+            </p>
+          ) : null}
         </div>
-
-        {searchQuery.trim() && (
-          <div
-            style={{
-              textAlign: 'center',
-              marginTop: '0.65rem',
-              fontSize: '0.85rem',
-              color: '#64748b',
-              fontWeight: 500,
-            }}
-          >
-            Found <strong>{filteredServices.length}</strong> {filteredServices.length === 1 ? 'service' : 'services'} matching "<strong>{searchQuery}</strong>"
-            {selectedCategorySlug !== 'ALL' && (
-              <span> in <strong>{categories.find((c) => c.slug === selectedCategorySlug)?.name || selectedCategorySlug}</strong></span>
-            )}
-          </div>
-        )}
       </div>
 
-      {/* Services Grid */}
+      {/* Results */}
       {loading ? (
-        <div style={{ padding: '4rem', textAlign: 'center', color: 'var(--text-muted)' }}>Loading services marketplace...</div>
+        <div className="vit-grid">
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={3} />
+        </div>
       ) : catalogError ? (
-        <div className="card" style={{ padding: '3rem 1.5rem', textAlign: 'center', borderRadius: '16px', border: '1px solid #fecaca', backgroundColor: '#fef2f2', color: '#991b1b' }}>
-          <h3 style={{ fontSize: '1.15rem', fontWeight: 800, marginBottom: '0.5rem' }}>
-            Unable to load services
-          </h3>
-          <p style={{ fontSize: '0.9rem', maxWidth: '520px', margin: '0 auto 1.25rem', lineHeight: 1.5, color: '#7f1d1d' }}>
-            {catalogError}
-          </p>
-          <button type="button" onClick={() => void fetchData()} className="btn btn-primary btn-sm" style={{ fontWeight: 700 }}>
-            Retry Loading Services
-          </button>
-        </div>
+        <EmptyState
+          variant="error"
+          title="Unable to load services"
+          description={catalogError}
+          actionLabel="Retry Loading Services"
+          onAction={() => void fetchData()}
+        />
       ) : filteredServices.length === 0 ? (
-        <div className="card" style={{ padding: '4rem 1.5rem', textAlign: 'center', borderRadius: '16px', border: '1px dashed var(--border)' }}>
-          <div style={{ width: '56px', height: '56px', borderRadius: '50%', backgroundColor: '#f1f5f9', color: '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1rem' }}>
-            <Search size={26} />
-          </div>
-          <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.5rem' }}>
-            No services found. Try another search.
-          </h3>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', maxWidth: '420px', margin: '0 auto 1.5rem', lineHeight: 1.5 }}>
-            {searchQuery.trim() ? (
-              <>
-                No services match "<strong>{searchQuery}</strong>"
-                {selectedCategorySlug !== 'ALL' && (
-                  <span> in {categories.find((c) => c.slug === selectedCategorySlug)?.name || 'this category'}</span>
-                )}.
-              </>
-            ) : (
-              'No healthcare services found matching your filter options.'
-            )}
-          </p>
-          {searchQuery.trim() && (
-            <button
-              onClick={() => setSearchQuery('')}
-              className="btn btn-outline btn-sm"
-              style={{ fontWeight: 700 }}
-            >
-              Clear Search
-            </button>
-          )}
-        </div>
+        <EmptyState
+          variant="empty"
+          title="No services found"
+          description={
+            searchQuery.trim()
+              ? `No services match "${searchQuery}". Try another term or clear the filter.`
+              : 'No healthcare services match your current category filter.'
+          }
+          actionLabel={searchQuery.trim() ? 'Clear Search' : 'Show All Categories'}
+          onAction={() => {
+            if (searchQuery.trim()) setSearchQuery('');
+            else setSelectedCategorySlug('ALL');
+          }}
+        />
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.75rem' }}>
+        <div className="vit-grid">
           {filteredServices.map((srv) => {
             const catName = typeof srv.categoryId === 'object' ? formatCategoryName(srv.categoryId.name) : 'Healthcare Service';
+            const isLab = isLaboratoryTestService(srv) || catName.toLowerCase().includes('lab') || Boolean(srv.testCategory);
+
             return (
-              <div key={srv._id} className="card card-hover" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+              <Card
+                key={srv._id}
+                padding="md"
+                style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: spacing[4] }}
+              >
                 <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-                    <span style={{ fontSize: '0.75rem', backgroundColor: 'var(--primary-light)', color: 'var(--primary-dark)', fontWeight: 700, padding: '0.25rem 0.65rem', borderRadius: '999px' }}>
-                      {catName}
-                    </span>
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.2rem' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--primary)' }}>₹{srv.basePrice}</span>
-                        {srv.originalPrice && srv.originalPrice > srv.basePrice && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'flex-start',
+                      gap: spacing[2],
+                      marginBottom: spacing[3],
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <Badge variant="info">{catName}</Badge>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: spacing[1] }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2], flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: fontSize.lg, fontWeight: 800, color: colors.primary }}>
+                          ₹{srv.basePrice}
+                        </span>
+                        {srv.originalPrice && srv.originalPrice > srv.basePrice ? (
                           <>
-                            <span style={{ fontSize: '0.85rem', textDecoration: 'line-through', color: '#94a3b8', fontWeight: 500 }}>₹{srv.originalPrice}</span>
-                            <span style={{ fontSize: '0.7rem', fontWeight: 800, backgroundColor: '#dcfce7', color: '#15803d', padding: '0.15rem 0.45rem', borderRadius: '4px' }}>
-                              {srv.discountPercent ? `${srv.discountPercent}% OFF` : `${Math.round(((srv.originalPrice - srv.basePrice) / srv.originalPrice) * 100)}% OFF`}
+                            <span style={{ fontSize: fontSize.xs, textDecoration: 'line-through', color: colors.textMuted }}>
+                              ₹{srv.originalPrice}
                             </span>
+                            <Badge variant="success">
+                              {srv.discountPercent
+                                ? `${srv.discountPercent}% OFF`
+                                : `${Math.round(((srv.originalPrice - srv.basePrice) / srv.originalPrice) * 100)}% OFF`}
+                            </Badge>
                           </>
-                        )}
+                        ) : null}
                       </div>
-                      {/* Visit Charges Label for Blood Tests */}
-                      {(catName.toLowerCase().includes('lab') || srv.testCategory === 'Blood Test') && (
-                        <div style={{ marginTop: '0.2rem' }}>
-                          {srv.visitChargeType === 'PAID' && (srv.visitChargeAmount || 0) > 0 ? (
-                            <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#475569', backgroundColor: '#f1f5f9', padding: '0.15rem 0.5rem', borderRadius: '4px', border: '1px solid #e2e8f0', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                              Visit Charges: <strong style={{ color: '#0f172a' }}>₹{srv.visitChargeAmount}</strong>
-                            </span>
-                          ) : (
-                            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#15803d', backgroundColor: '#dcfce7', padding: '0.15rem 0.5rem', borderRadius: '4px', border: '1px solid #bbf7d0', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                              ✓ Visit Charges FREE
-                            </span>
-                          )}
-                        </div>
-                      )}
+
+                      {(catName.toLowerCase().includes('lab') || srv.testCategory === 'Blood Test') ? (
+                        srv.visitChargeType === 'PAID' && (srv.visitChargeAmount || 0) > 0 ? (
+                          <Badge variant="neutral">Visit Charges: ₹{srv.visitChargeAmount}</Badge>
+                        ) : (
+                          <Badge variant="success" icon={<Check size={12} strokeWidth={2} aria-hidden="true" />}>
+                            Visit Charges FREE
+                          </Badge>
+                        )
+                      ) : null}
                     </div>
                   </div>
 
-                  <h3 style={{ fontSize: '1.2rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '0.4rem' }}>{srv.name}</h3>
-                  <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginBottom: '1.25rem', lineHeight: 1.5 }}>{srv.description}</p>
+                  <h2 style={{ fontSize: fontSize.base, fontWeight: 700, color: colors.text, margin: `0 0 ${spacing[2]} 0` }}>
+                    {srv.name}
+                  </h2>
+                  <p style={{ color: colors.textMuted, fontSize: fontSize.sm, lineHeight: 1.5, margin: `0 0 ${spacing[3]} 0` }}>
+                    {srv.description}
+                  </p>
 
-                  <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '1.25rem' }}>
+                  <div style={{ display: 'flex', gap: spacing[1], flexWrap: 'wrap' }}>
                     {srv.serviceModesSupported.map((mode) => (
-                      <span key={mode} style={{ fontSize: '0.75rem', background: '#f1f5f9', padding: '0.2rem 0.55rem', borderRadius: '6px', fontWeight: 600, color: '#475569' }}>
+                      <Badge key={mode} variant="neutral">
                         {mode.replace('_', ' ')}
-                      </span>
+                      </Badge>
                     ))}
                   </div>
                 </div>
 
-                {catName.toLowerCase().includes('lab') || srv.testCategory === 'Blood Test' || srv.testCategory ? (
-                  <button onClick={() => navigate('/labs')} className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', backgroundColor: '#0284c7' }}>
-                    Select Diagnostic Centre &amp; Add to Cart <ArrowRight size={16} />
-                  </button>
+                {isLab ? (
+                  <Button
+                    variant="primary"
+                    fullWidth
+                    onClick={() => navigate('/labs')}
+                    rightIcon={<ArrowRight size={16} strokeWidth={2} />}
+                  >
+                    Select Diagnostic Centre &amp; Add to Cart
+                  </Button>
                 ) : (
-                  <button onClick={() => navigate(`/book/${srv._id}`)} className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }}>
-                    Book Service Now <ArrowRight size={16} />
-                  </button>
+                  <Button
+                    variant="primary"
+                    fullWidth
+                    onClick={() => navigate(`/book/${srv._id}`)}
+                    rightIcon={<ArrowRight size={16} strokeWidth={2} />}
+                  >
+                    Book Service Now
+                  </Button>
                 )}
-              </div>
+              </Card>
             );
           })}
         </div>

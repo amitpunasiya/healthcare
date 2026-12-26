@@ -1,5 +1,5 @@
-import React, { useEffect, useState, useMemo } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useState, useMemo } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import api from '../api/client';
 import { LabProfile, Service } from '../types';
 import { extractCity } from '../utils/location';
@@ -7,20 +7,21 @@ import {
   compareLaboratoryServicesByPrice,
   isLaboratoryTestService,
 } from '../utils/catalogValidation';
+import { Badge, Button, Card, EmptyState, Input, Modal, SkeletonCard, useToast } from '../components/ui';
+import { colors, fontSize, spacing } from '../theme/tokens';
 import {
-  FlaskConical,
   MapPin,
   CheckCircle2,
-  ShieldCheck,
   Home,
+  ArrowLeft,
   ArrowRight,
   Navigation,
   ShoppingCart,
   Search,
   Plus,
-  Trash2,
-  AlertCircle,
   Check,
+  Clock,
+  AlertTriangle,
   X,
 } from 'lucide-react';
 
@@ -29,33 +30,39 @@ export const LabsPage: React.FC = () => {
   const [searchCity, setSearchCity] = useState('');
   const [homeCollectionOnly, setHomeCollectionOnly] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [locLoading, setLocLoading] = useState(false);
-  const [locStatus, setLocStatus] = useState('');
+  const [locStatus, setLocStatus] = useState<{ text: string; tone: 'info' | 'warning' | 'danger' } | null>(null);
   const navigate = useNavigate();
 
-  const fetchLabs = async (overrideCity?: string) => {
+  const fetchLabs = useCallback(async (overrideCity?: string) => {
     setLoading(true);
+    setErrorMsg(null);
     try {
-      let query = '/labs?';
+      const params = new URLSearchParams();
       const cityToUse = overrideCity !== undefined ? overrideCity : searchCity;
-      if (cityToUse) query += `city=${encodeURIComponent(cityToUse)}&`;
-      if (homeCollectionOnly) query += `homeSampleCollection=true&`;
+      if (cityToUse.trim()) params.set('city', cityToUse.trim());
+      if (homeCollectionOnly) params.set('homeSampleCollection', 'true');
 
-      const res = await api.get(query);
-      if (res.data.success) {
-        setLabs(res.data.labs);
+      const qs = params.toString();
+      const res = await api.get(qs ? `/labs?${qs}` : '/labs');
+      if (res.data?.success) {
+        setLabs(res.data.labs || []);
+      } else {
+        setLabs([]);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to fetch labs', err);
+      setErrorMsg(err.response?.data?.message || 'Unable to load diagnostic laboratories. Please try again.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [searchCity, homeCollectionOnly]);
 
   const handleUseCurrentLocation = () => {
-    setLocStatus('');
+    setLocStatus(null);
     if (!navigator.geolocation) {
-      setLocStatus('Geolocation is not supported by your browser.');
+      setLocStatus({ text: 'Geolocation is not supported by your browser.', tone: 'danger' });
       return;
     }
     setLocLoading(true);
@@ -67,7 +74,10 @@ export const LabsPage: React.FC = () => {
         const inIndiaBounds = lat >= 6.5 && lat <= 35.7 && lng >= 68.1 && lng <= 97.4;
         if (!inIndiaBounds) {
           setLocLoading(false);
-          setLocStatus('Sorry, our services are currently available only in India.');
+          setLocStatus({
+            text: 'Our services are currently available only within India.',
+            tone: 'warning',
+          });
           return;
         }
         try {
@@ -78,128 +88,203 @@ export const LabsPage: React.FC = () => {
             const countryName = data.address.country?.toLowerCase();
             if ((countryCode && countryCode !== 'in') || (countryName && !countryName.includes('india'))) {
               setLocLoading(false);
-              setLocStatus('Sorry, our services are currently available only in India.');
+              setLocStatus({
+                text: 'Our services are currently available only within India.',
+                tone: 'warning',
+              });
               return;
             }
             const detectedCity = extractCity(data.address);
             if (detectedCity) {
               setSearchCity(detectedCity);
-              setLocStatus(`📍 Nearby labs in ${detectedCity} (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
-              fetchLabs(detectedCity);
+              setLocStatus({
+                text: `Showing diagnostic labs near ${detectedCity} (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+                tone: 'info',
+              });
+              void fetchLabs(detectedCity);
             } else {
-              setLocStatus(`📍 GPS Location captured (${lat.toFixed(4)}, ${lng.toFixed(4)}). Please enter city name manually.`);
-              fetchLabs();
+              setLocStatus({
+                text: `Location captured (${lat.toFixed(4)}, ${lng.toFixed(4)}). Enter your city name to narrow results.`,
+                tone: 'info',
+              });
+              void fetchLabs();
             }
           } else {
-            fetchLabs();
+            void fetchLabs();
           }
-        } catch (err) {
-          fetchLabs();
+        } catch {
+          void fetchLabs();
         } finally {
           setLocLoading(false);
         }
       },
       (err) => {
         setLocLoading(false);
-        let msg = 'Location access denied or unavailable. Please search labs manually.';
-        if (err.code === 1) msg = 'Location permission denied. Please enter lab city manually.';
-        setLocStatus(msg);
+        const msg =
+          err.code === 1
+            ? 'Location permission denied. Enter your lab city manually.'
+            : 'Location access unavailable. Search labs by city manually.';
+        setLocStatus({ text: msg, tone: 'danger' });
       }
     );
   };
 
   useEffect(() => {
-    fetchLabs();
+    void fetchLabs();
   }, [homeCollectionOnly]);
 
+  const handleFilterSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void fetchLabs();
+  };
+
   return (
-    <div className="container" style={{ padding: '3.5rem 1.5rem' }}>
-      <div style={{ textAlign: 'center', maxWidth: '750px', margin: '0 auto 3rem' }}>
-        <span style={{ fontSize: '0.85rem', color: 'var(--primary)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-          Diagnostic & Pathology Centers
-        </span>
-        <h1 style={{ fontSize: '2.5rem', fontWeight: 800, color: 'var(--text-main)', marginTop: '0.3rem', marginBottom: '0.75rem' }}>
-          Verified Diagnostic Labs & Pathology Centers
-        </h1>
-        <p style={{ color: 'var(--text-muted)', fontSize: '1.05rem', lineHeight: 1.6 }}>
-          Book blood test panels, thyroid diagnostics, and full body checkups with certified pathology labs offering home sample collection.
+    <div className="vit-page">
+      <div className="vit-page-header vit-page-header--center">
+        <span className="vit-eyebrow">Diagnostic &amp; Pathology Centers</span>
+        <h1 className="vit-h1">Verified Diagnostic Labs</h1>
+        <p className="vit-subtitle">
+          Select a certified diagnostic center to schedule blood tests and pathology panels with home sample collection.
         </p>
       </div>
 
       {/* Filter Bar */}
-      <div style={{ backgroundColor: 'white', padding: '1.25rem 1.5rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)', boxShadow: 'var(--shadow-sm)', marginBottom: '2.5rem', display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center' }}>
-        <div style={{ flex: 1, maxWidth: '350px' }}>
-          <input
-            type="text"
-            placeholder="Search by city or location..."
-            value={searchCity}
-            onChange={(e) => setSearchCity(e.target.value)}
-            onBlur={() => fetchLabs()}
-            className="form-input"
-          />
+      <form className="vit-filter-bar" onSubmit={handleFilterSubmit} noValidate>
+        <div style={{ display: 'flex', gap: spacing[3], flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <div style={{ flex: 1, minWidth: '220px' }}>
+            <Input
+              label="Search by city or location"
+              type="text"
+              placeholder="e.g. Indore"
+              value={searchCity}
+              onChange={(e) => setSearchCity(e.target.value)}
+            />
+          </div>
+
+          <Button
+            variant="secondary"
+            loading={locLoading}
+            loadingText="Locating..."
+            leftIcon={<Navigation size={16} strokeWidth={2} />}
+            onClick={handleUseCurrentLocation}
+          >
+            Use Current Location
+          </Button>
+
+          <Button type="submit" variant="primary" loading={loading}>
+            Filter Labs
+          </Button>
         </div>
 
-        <button
-          type="button"
-          disabled={locLoading}
-          onClick={handleUseCurrentLocation}
-          className="btn btn-outline btn-sm"
-          style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#0369a1', borderColor: '#0284c7', backgroundColor: '#e0f2fe', fontWeight: 700 }}
-        >
-          <Navigation size={16} color="#0284c7" />
-          {locLoading ? 'Locating...' : '📍 Use Current Location'}
-        </button>
+        <div style={{ marginTop: spacing[3], paddingTop: spacing[3], borderTop: `1px solid ${colors.border}` }}>
+          <label className="vit-checkbox-row">
+            <input
+              type="checkbox"
+              checked={homeCollectionOnly}
+              onChange={(e) => setHomeCollectionOnly(e.target.checked)}
+            />
+            <Home size={16} strokeWidth={2} color={colors.primary} aria-hidden="true" />
+            <span>Home Sample Collection Available</span>
+          </label>
+        </div>
 
-        <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.9rem', fontWeight: 600, cursor: 'pointer' }}>
-          <input type="checkbox" checked={homeCollectionOnly} onChange={(e) => setHomeCollectionOnly(e.target.checked)} />
-          <Home size={16} color="var(--primary)" /> Home Sample Collection Available
-        </label>
-
-        {locStatus && (
-          <div style={{ width: '100%', fontSize: '0.85rem', color: locStatus.includes('denied') ? '#92400e' : '#166534', fontWeight: 600, marginTop: '0.25rem' }}>
-            {locStatus}
+        {locStatus ? (
+          <div
+            role={locStatus.tone === 'info' ? 'status' : 'alert'}
+            className={`vit-status-note vit-status-note--${locStatus.tone}`}
+          >
+            {locStatus.tone === 'info' ? (
+              <MapPin size={15} strokeWidth={2} aria-hidden="true" />
+            ) : (
+              <AlertTriangle size={15} strokeWidth={2} aria-hidden="true" />
+            )}
+            <span>{locStatus.text}</span>
           </div>
-        )}
-      </div>
+        ) : null}
+      </form>
 
       {/* Labs Grid */}
       {loading ? (
-        <div style={{ padding: '4rem', textAlign: 'center', color: 'var(--text-muted)' }}>Loading verified diagnostic labs...</div>
-      ) : labs.length === 0 ? (
-        <div className="card" style={{ padding: '4rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-          No registered diagnostic labs found matching your search.
+        <div className="vit-grid">
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={3} />
         </div>
+      ) : errorMsg ? (
+        <EmptyState
+          variant="error"
+          title="Could not load diagnostic labs"
+          description={errorMsg}
+          actionLabel="Retry"
+          onAction={() => void fetchLabs()}
+        />
+      ) : labs.length === 0 ? (
+        <EmptyState
+          variant="empty"
+          title="No diagnostic labs found"
+          description="Try clearing the city filter or viewing all registered diagnostic centers."
+          actionLabel={searchCity.trim() || homeCollectionOnly ? 'Reset Filters' : undefined}
+          onAction={
+            searchCity.trim() || homeCollectionOnly
+              ? () => {
+                  setSearchCity('');
+                  setHomeCollectionOnly(false);
+                  setLocStatus(null);
+                  void fetchLabs('');
+                }
+              : undefined
+          }
+        />
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.75rem' }}>
+        <div className="vit-grid">
           {labs.map((l) => (
-            <div key={l._id} className="card card-hover" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+            <Card
+              key={l._id}
+              padding="md"
+              style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: spacing[4] }}
+            >
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.4rem' }}>
-                  <h3 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-main)' }}>{l.labName}</h3>
-                  <CheckCircle2 size={18} color="#10b981" />
+                <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2], marginBottom: spacing[2] }}>
+                  <h2 style={{ fontSize: fontSize.lg, fontWeight: 700, color: colors.text, margin: 0 }}>
+                    {l.labName}
+                  </h2>
+                  <CheckCircle2 size={18} strokeWidth={2} color={colors.success} aria-label="Verified lab" />
                 </div>
 
-                <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '0.35rem', marginBottom: '0.75rem' }}>
-                  <MapPin size={16} color="var(--primary)" /> {l.addressLine1}, {l.city} ({l.pincode})
+                <p
+                  style={{
+                    color: colors.textMuted,
+                    fontSize: fontSize.sm,
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: spacing[1],
+                    margin: `0 0 ${spacing[3]} 0`,
+                  }}
+                >
+                  <MapPin size={16} strokeWidth={2} color={colors.primary} aria-hidden="true" style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <span>{l.addressLine1}, {l.city} ({l.pincode})</span>
                 </p>
 
-                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
-                  <span style={{ fontSize: '0.75rem', background: '#dcfce7', color: '#15803d', padding: '0.2rem 0.6rem', borderRadius: '6px', fontWeight: 600 }}>
-                    🏠 Home Sample Collection (+₹{l.homeCollectionFee})
-                  </span>
+                <div style={{ marginBottom: spacing[3] }}>
+                  <Badge variant="success" icon={<Home size={12} strokeWidth={2} aria-hidden="true" />}>
+                    Home Sample Collection (+₹{l.homeCollectionFee})
+                  </Badge>
                 </div>
 
-                <div style={{ fontSize: '0.85rem', color: 'var(--text-main)', marginBottom: '1.25rem' }}>
+                <div style={{ fontSize: fontSize.sm, color: colors.text }}>
                   <strong>Contact:</strong> {l.phone} • {l.email}
                 </div>
               </div>
 
-              <div style={{ display: 'flex', gap: '0.75rem' }}>
-                <Link to={`/labs/${l._id}`} className="btn btn-primary btn-sm" style={{ flex: 1, justifyContent: 'center' }}>
-                  Select Tests &amp; Book Collection <ArrowRight size={15} />
-                </Link>
-              </div>
-            </div>
+              <Button
+                variant="primary"
+                fullWidth
+                rightIcon={<ArrowRight size={16} strokeWidth={2} />}
+                onClick={() => navigate(`/labs/${l._id}`)}
+              >
+                Select Tests &amp; Book Collection
+              </Button>
+            </Card>
           ))}
         </div>
       )}
@@ -215,8 +300,9 @@ export const LabProfilePage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSubCat, setSelectedSubCat] = useState('ALL');
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [addingId, setAddingId] = useState<string | null>(null);
-  const [notice, setNotice] = useState('');
+  const [resolvingConflict, setResolvingConflict] = useState(false);
   const [conflictModal, setConflictModal] = useState<{
     open: boolean;
     message: string;
@@ -225,8 +311,12 @@ export const LabProfilePage: React.FC = () => {
   }>({ open: false, message: '', pendingServiceId: '', existingLabName: '' });
 
   const navigate = useNavigate();
+  const toast = useToast();
 
-  const fetchLabData = async () => {
+  const fetchLabData = useCallback(async () => {
+    if (!labId) return;
+    setLoading(true);
+    setErrorMsg(null);
     try {
       const [labRes, servRes, cartRes] = await Promise.all([
         api.get(`/labs/${labId}`),
@@ -234,13 +324,14 @@ export const LabProfilePage: React.FC = () => {
         api.get('/cart').catch(() => ({ data: { cart: null } })),
       ]);
 
-      if (labRes.data.success) {
+      if (labRes.data?.success && labRes.data.lab) {
         setLab(labRes.data.lab);
+      } else {
+        setLab(null);
       }
 
-      if (servRes.data.success) {
-        // Filter tests for lab tests and sort by actual selling price ascending
-        const labTests = servRes.data.services
+      if (servRes.data?.success) {
+        const labTests = (servRes.data.services || [])
           .filter((s: any) => isLaboratoryTestService(s) || s.testCategory === 'Blood Test')
           .sort(compareLaboratoryServicesByPrice);
         setTests(labTests);
@@ -249,21 +340,21 @@ export const LabProfilePage: React.FC = () => {
       if (cartRes.data?.success && cartRes.data.cart) {
         setCart(cartRes.data.cart);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load lab profile', err);
+      setErrorMsg(err.response?.data?.message || 'Unable to load diagnostic centre details. Please try again.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [labId]);
 
   useEffect(() => {
-    if (labId) fetchLabData();
-  }, [labId]);
+    void fetchLabData();
+  }, [fetchLabData]);
 
   const handleAddToCart = async (serviceId: string) => {
     if (!lab) return;
     setAddingId(serviceId);
-    setNotice('');
 
     try {
       const targetLabId = lab.userId?._id || lab.userId || lab._id;
@@ -274,8 +365,7 @@ export const LabProfilePage: React.FC = () => {
 
       if (res.data?.success) {
         setCart(res.data.cart);
-        setNotice('✓ Added to Diagnostic Cart!');
-        setTimeout(() => setNotice(''), 3000);
+        toast.success('Test added to your diagnostic cart.');
       }
     } catch (err: any) {
       if (err.response?.status === 409 && err.response?.data?.conflict === 'DIFFERENT_CENTRE') {
@@ -285,8 +375,10 @@ export const LabProfilePage: React.FC = () => {
           pendingServiceId: serviceId,
           existingLabName: err.response.data.existingLabName || 'Another Diagnostic Centre',
         });
+      } else if (err.response?.status === 401) {
+        toast.error('Please sign in to add diagnostic tests to your cart.');
       } else {
-        alert(err.response?.data?.message || 'Failed to add test to cart');
+        toast.error(err.response?.data?.message || 'Failed to add test to cart. Please try again.');
       }
     } finally {
       setAddingId(null);
@@ -295,8 +387,8 @@ export const LabProfilePage: React.FC = () => {
 
   const handleResolveConflict = async () => {
     if (!conflictModal.pendingServiceId || !lab) return;
+    setResolvingConflict(true);
     try {
-      // Discard old cart
       await api.delete('/cart');
       const targetLabId = lab.userId?._id || lab.userId || lab._id;
       const res = await api.post('/cart/items', {
@@ -306,12 +398,12 @@ export const LabProfilePage: React.FC = () => {
 
       if (res.data?.success) {
         setCart(res.data.cart);
-        setNotice('✓ Replaced cart and added test from this centre!');
-        setTimeout(() => setNotice(''), 3000);
+        toast.success('Cart updated with tests from this diagnostic centre.');
       }
-    } catch (e: any) {
-      alert(e.response?.data?.message || 'Failed to replace cart');
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Failed to replace cart items.');
     } finally {
+      setResolvingConflict(false);
       setConflictModal({ open: false, message: '', pendingServiceId: '', existingLabName: '' });
     }
   };
@@ -343,272 +435,375 @@ export const LabProfilePage: React.FC = () => {
     });
   }, [tests, selectedSubCat, searchQuery]);
 
-  if (loading) return <div className="container" style={{ padding: '4rem', textAlign: 'center' }}>Loading diagnostic centre profile...</div>;
-  if (!lab) return <div className="container" style={{ padding: '4rem', textAlign: 'center' }}>Diagnostic centre profile not found.</div>;
+  if (loading) {
+    return (
+      <div className="vit-page vit-page--narrow">
+        <SkeletonCard lines={4} />
+        <div className="vit-grid" style={{ marginTop: spacing[6] }}>
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={3} />
+        </div>
+      </div>
+    );
+  }
+
+  if (errorMsg) {
+    return (
+      <div className="vit-page vit-page--narrow">
+        <EmptyState
+          variant="error"
+          title="Could not load diagnostic centre"
+          description={errorMsg}
+          actionLabel="Retry"
+          onAction={() => void fetchLabData()}
+          secondaryActionLabel="Back to Labs"
+          onSecondaryAction={() => navigate('/labs')}
+        />
+      </div>
+    );
+  }
+
+  if (!lab) {
+    return (
+      <div className="vit-page vit-page--narrow">
+        <EmptyState
+          variant="empty"
+          title="Diagnostic centre not found"
+          description="This laboratory profile is unavailable."
+          actionLabel="Browse Labs"
+          onAction={() => navigate('/labs')}
+        />
+      </div>
+    );
+  }
 
   const cartItemsCount = cart?.items?.length || 0;
   const cartSubtotal = cart?.subtotal || 0;
   const isCartFreeVisit = cartSubtotal > 350;
 
   return (
-    <div className="container" style={{ padding: '3rem 1.5rem 6rem', maxWidth: '1100px' }}>
-      {/* Centre Profile Header Card */}
-      <div className="card" style={{ padding: '2.5rem', marginBottom: '2rem', borderLeft: '5px solid var(--primary)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem' }}>
+    <div className={`vit-page vit-page--narrow ${cartItemsCount > 0 ? 'vit-page--with-floating-bar' : ''}`}>
+      <div style={{ marginBottom: spacing[4] }}>
+        <Button variant="ghost" size="sm" leftIcon={<ArrowLeft size={16} />} onClick={() => navigate('/labs')}>
+          All Diagnostic Labs
+        </Button>
+      </div>
+
+      {/* Centre Profile Header */}
+      <Card padding="lg" style={{ marginBottom: spacing[6], borderLeft: `4px solid ${colors.primary}` }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            flexWrap: 'wrap',
+            gap: spacing[4],
+          }}
+        >
           <div>
-            <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', marginBottom: '0.5rem' }}>
-              <h1 style={{ fontSize: '2.2rem', fontWeight: 800, margin: 0 }}>{lab.labName}</h1>
-              <ShieldCheck size={28} color="#10b981" />
+            <div style={{ display: 'flex', gap: spacing[2], alignItems: 'center', marginBottom: spacing[2] }}>
+              <h1 className="vit-h1" style={{ margin: 0 }}>{lab.labName}</h1>
+              <CheckCircle2 size={22} strokeWidth={2} color={colors.success} aria-label="Verified diagnostic centre" />
             </div>
-            <p style={{ color: 'var(--text-muted)', fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: '0.4rem', margin: '0 0 1rem 0' }}>
-              <MapPin size={18} color="var(--primary)" /> {lab.addressLine1}, {lab.city}, {lab.state} - {lab.pincode}
+            <p
+              style={{
+                color: colors.textMuted,
+                fontSize: fontSize.sm,
+                display: 'flex',
+                alignItems: 'center',
+                gap: spacing[1],
+                margin: 0,
+              }}
+            >
+              <MapPin size={16} strokeWidth={2} color={colors.primary} aria-hidden="true" />
+              {lab.addressLine1}, {lab.city}, {lab.state} - {lab.pincode}
             </p>
           </div>
 
-          <div style={{ backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', padding: '0.85rem 1.25rem', borderRadius: '12px' }}>
-            <span style={{ display: 'block', fontWeight: 800, color: '#065f46', fontSize: '0.95rem' }}>
-              ✓ Home Sample Collection Available
-            </span>
-            <span style={{ fontSize: '0.8rem', color: '#047857' }}>
-              Free collection on orders over ₹350 (or ₹30 visit charge)
-            </span>
+          <div
+            style={{
+              backgroundColor: colors.successBg,
+              border: `1px solid ${colors.successBorder}`,
+              padding: `${spacing[3]} ${spacing[4]}`,
+              borderRadius: 'var(--radius-md)',
+            }}
+          >
+            <div style={{ fontWeight: 700, color: colors.successText, fontSize: fontSize.sm }}>
+              Home Sample Collection Available
+            </div>
+            <div style={{ fontSize: fontSize.xs, color: colors.successText, marginTop: '2px' }}>
+              Free collection on orders above ₹350 (or ₹{lab.homeCollectionFee || 30} visit charge)
+            </div>
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '2rem', fontSize: '0.9rem', color: 'var(--text-main)', borderTop: '1px solid #f1f5f9', paddingTop: '1.25rem', marginTop: '1rem', flexWrap: 'wrap' }}>
-          <span><strong>Contact Phone:</strong> {lab.phone}</span>
+        <div
+          style={{
+            display: 'flex',
+            gap: spacing[6],
+            fontSize: fontSize.sm,
+            color: colors.text,
+            borderTop: `1px solid ${colors.border}`,
+            paddingTop: spacing[3],
+            marginTop: spacing[4],
+            flexWrap: 'wrap',
+          }}
+        >
+          <span><strong>Phone:</strong> {lab.phone}</span>
           <span><strong>Email:</strong> {lab.email}</span>
           <span><strong>Accreditation:</strong> Verified Diagnostic Partner</span>
         </div>
-      </div>
+      </Card>
 
-      {notice && (
-        <div style={{ backgroundColor: '#dcfce7', border: '1px solid #86efac', color: '#166534', padding: '0.75rem 1.25rem', borderRadius: '8px', marginBottom: '1.5rem', fontWeight: 700 }}>
-          {notice}
-        </div>
-      )}
-
-      {/* Main Section: Test Catalogue */}
-      <div style={{ marginBottom: '2.5rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.25rem' }}>
+      {/* Catalogue Filter & Search */}
+      <div className="vit-filter-bar">
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-end',
+            flexWrap: 'wrap',
+            gap: spacing[4],
+            marginBottom: uniqueSubCategories.length > 0 ? spacing[4] : 0,
+          }}
+        >
           <div>
-            <h2 style={{ fontSize: '1.6rem', fontWeight: 800, margin: 0 }}>
-              Test Catalogue Menu ({filteredTests.length})
+            <h2 className="vit-h2" style={{ marginBottom: spacing[1] }}>
+              Test Catalogue ({filteredTests.length})
             </h2>
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: '0.25rem 0 0' }}>
-              Select blood tests to build your multi-test sample collection order
+            <p style={{ color: colors.textMuted, fontSize: fontSize.sm, margin: 0 }}>
+              Tests sorted lowest price first. Add tests to build a single-visit home collection order.
             </p>
           </div>
 
-          {/* Search Box */}
-          <div style={{ position: 'relative', width: '100%', maxWidth: '340px' }}>
-            <Search size={18} color="#94a3b8" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
-            <input
-              type="text"
-              placeholder="Search blood tests..."
+          <div style={{ width: '100%', maxWidth: '360px' }}>
+            <Input
+              label="Search blood tests"
+              type="search"
+              placeholder="Search test name or category..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="form-control"
-              style={{ paddingLeft: '2.4rem', borderRadius: '10px' }}
+              leftAdornment={<Search size={18} strokeWidth={2} aria-hidden="true" />}
+              rightAdornment={
+                searchQuery ? (
+                  <button
+                    type="button"
+                    className="ui-icon-btn"
+                    aria-label="Clear test search"
+                    onClick={() => setSearchQuery('')}
+                  >
+                    <X size={16} strokeWidth={2} aria-hidden="true" />
+                  </button>
+                ) : null
+              }
             />
           </div>
         </div>
 
-        {/* Subcategory Pills */}
-        {uniqueSubCategories.length > 0 && (
-          <div style={{ display: 'flex', gap: '0.5rem', overflowX: 'auto', paddingBottom: '0.75rem', marginBottom: '1.5rem' }}>
-            <button
+        {uniqueSubCategories.length > 0 ? (
+          <div className="vit-pill-row" role="group" aria-label="Test subcategory filter">
+            <Button
+              size="sm"
+              variant={selectedSubCat === 'ALL' ? 'primary' : 'secondary'}
+              aria-pressed={selectedSubCat === 'ALL'}
               onClick={() => setSelectedSubCat('ALL')}
-              className={`btn btn-sm ${selectedSubCat === 'ALL' ? 'btn-primary' : 'btn-outline'}`}
-              style={{ borderRadius: '20px', fontSize: '0.8rem', whiteSpace: 'nowrap' }}
             >
               All Tests ({tests.length})
-            </button>
+            </Button>
             {uniqueSubCategories.map((sc) => (
-              <button
+              <Button
                 key={sc}
+                size="sm"
+                variant={selectedSubCat === sc ? 'primary' : 'secondary'}
+                aria-pressed={selectedSubCat === sc}
                 onClick={() => setSelectedSubCat(sc)}
-                className={`btn btn-sm ${selectedSubCat === sc ? 'btn-primary' : 'btn-outline'}`}
-                style={{ borderRadius: '20px', fontSize: '0.8rem', whiteSpace: 'nowrap' }}
               >
                 {sc}
-              </button>
+              </Button>
             ))}
           </div>
-        )}
+        ) : null}
+      </div>
 
-        {/* Tests Grid */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.25rem' }}>
+      {/* Tests Grid */}
+      {filteredTests.length === 0 ? (
+        <EmptyState
+          variant="empty"
+          title="No tests found"
+          description="Try another search query or switch subcategory."
+          actionLabel="Reset Search"
+          onAction={() => {
+            setSearchQuery('');
+            setSelectedSubCat('ALL');
+          }}
+        />
+      ) : (
+        <div className="vit-grid">
           {filteredTests.map((t) => {
             const inCart = cartServiceIds.has(t._id.toString());
             const isAdding = addingId === t._id;
 
             return (
-              <div
+              <Card
                 key={t._id}
-                className="card"
+                padding="md"
                 style={{
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
-                  padding: '1.25rem',
-                  border: inCart ? '2px solid var(--primary)' : '1px solid var(--border)',
-                  backgroundColor: inCart ? '#f0f9ff' : 'white',
+                  gap: spacing[3],
+                  border: inCart ? `2px solid ${colors.primary}` : undefined,
+                  backgroundColor: inCart ? colors.primaryLight : colors.surface,
                 }}
               >
                 <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.4rem' }}>
-                    <span style={{ fontSize: '0.72rem', fontWeight: 700, backgroundColor: '#f1f5f9', color: '#475569', padding: '0.15rem 0.5rem', borderRadius: '4px' }}>
-                      {t.testCategory || 'Blood Test'}
-                    </span>
-                    <span style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--primary)' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: spacing[2],
+                      marginBottom: spacing[2],
+                    }}
+                  >
+                    <Badge variant="neutral">{t.testCategory || 'Blood Test'}</Badge>
+                    <span style={{ fontSize: fontSize.lg, fontWeight: 800, color: colors.primary }}>
                       ₹{t.basePrice}
                     </span>
                   </div>
 
-                  <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: '0.3rem 0', color: 'var(--text-main)' }}>
+                  <h3 style={{ fontSize: fontSize.base, fontWeight: 700, margin: `0 0 ${spacing[1]} 0`, color: colors.text }}>
                     {t.name}
                   </h3>
-                  <p style={{ color: 'var(--text-muted)', fontSize: '0.825rem', margin: '0 0 0.75rem 0', lineHeight: 1.4 }}>
+                  <p style={{ color: colors.textMuted, fontSize: fontSize.xs, margin: `0 0 ${spacing[2]} 0`, lineHeight: 1.45 }}>
                     {t.description || 'Certified diagnostic test panel'}
                   </p>
-                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginBottom: '1rem' }}>
-                    ⏱️ Turnaround: {t.durationMinutes || 24} hrs
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: spacing[1],
+                      fontSize: fontSize.xs,
+                      color: colors.textMuted,
+                    }}
+                  >
+                    <Clock size={13} strokeWidth={2} aria-hidden="true" />
+                    Turnaround: {t.durationMinutes || 24} hrs
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', gap: spacing[2] }}>
                   {inCart ? (
-                    <button
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      style={{ flex: 1 }}
+                      leftIcon={<Check size={16} strokeWidth={2} />}
                       onClick={() => navigate('/cart')}
-                      className="btn btn-outline btn-sm"
-                      style={{ flex: 1, justifyContent: 'center', borderColor: 'var(--primary)', color: 'var(--primary)', fontWeight: 700 }}
                     >
-                      <Check size={16} /> In Cart (View Cart)
-                    </button>
+                      In Cart (View Cart)
+                    </Button>
                   ) : (
-                    <button
-                      disabled={isAdding}
-                      onClick={() => handleAddToCart(t._id)}
-                      className="btn btn-primary btn-sm"
-                      style={{ flex: 1, justifyContent: 'center' }}
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      style={{ flex: 1 }}
+                      loading={isAdding}
+                      loadingText="Adding..."
+                      leftIcon={<Plus size={16} strokeWidth={2} />}
+                      onClick={() => void handleAddToCart(t._id)}
                     >
-                      {isAdding ? 'Adding...' : <><Plus size={16} /> Add to Cart</>}
-                    </button>
+                      Add to Cart
+                    </Button>
                   )}
-                  <button
-                    onClick={() => navigate(`/book/${t._id}?mode=HOME_VISIT&labId=${lab.userId?._id || lab.userId || lab._id}`)}
-                    className="btn btn-outline btn-sm"
-                    style={{ fontSize: '0.8rem' }}
+
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      navigate(`/book/${t._id}?mode=HOME_VISIT&labId=${lab.userId?._id || lab.userId || lab._id}`)
+                    }
                   >
                     Quick Book
-                  </button>
+                  </Button>
                 </div>
-              </div>
+              </Card>
             );
           })}
         </div>
-      </div>
+      )}
 
-      {/* Floating Bottom Cart Bar (Swiggy / Zomato style) */}
-      {cartItemsCount > 0 && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: '1.5rem',
-            left: '50%',
-            transform: 'translateX(-50%)',
-            width: '90%',
-            maxWidth: '900px',
-            backgroundColor: '#0f172a',
-            color: 'white',
-            borderRadius: '16px',
-            padding: '1rem 1.75rem',
-            boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.4)',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            zIndex: 9999,
-          }}
-        >
+      {/* Floating Cart Bar */}
+      {cartItemsCount > 0 ? (
+        <div className="vit-floating-bar" role="region" aria-label="Diagnostic cart summary">
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <ShoppingCart size={20} color="#38bdf8" />
-              <span style={{ fontWeight: 800, fontSize: '1.05rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2] }}>
+              <ShoppingCart size={20} strokeWidth={2} color="#38bdf8" aria-hidden="true" />
+              <span style={{ fontWeight: 800, fontSize: fontSize.base }}>
                 {cartItemsCount} {cartItemsCount === 1 ? 'Test' : 'Tests'} in Cart • ₹{cartSubtotal}
               </span>
             </div>
-            <div style={{ fontSize: '0.8rem', color: isCartFreeVisit ? '#4ade80' : '#fbbf24', marginTop: '0.2rem' }}>
+            <div
+              style={{
+                fontSize: fontSize.xs,
+                color: isCartFreeVisit ? '#4ade80' : '#fbbf24',
+                marginTop: '2px',
+                fontWeight: 600,
+              }}
+            >
               {isCartFreeVisit
-                ? '✓ FREE Home Sample Collection applied (>₹350)'
-                : `Add ₹${351 - cartSubtotal} more for FREE Home Sample Collection!`}
+                ? 'FREE home sample collection applied (order above ₹350)'
+                : `Add ₹${351 - cartSubtotal} more for FREE home sample collection`}
             </div>
           </div>
 
-          <button
+          <Button
+            variant="primary"
+            size="sm"
+            rightIcon={<ArrowRight size={16} strokeWidth={2} />}
             onClick={() => navigate('/cart')}
-            className="btn btn-primary"
-            style={{ fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.5rem' }}
           >
-            View Cart & Checkout <ArrowRight size={18} />
-          </button>
+            View Cart &amp; Checkout
+          </Button>
         </div>
-      )}
+      ) : null}
 
-      {/* Conflict Modal for Single-Centre Cart Constraint */}
-      {conflictModal.open && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.65)',
-            backdropFilter: 'blur(3px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '1.5rem',
-            zIndex: 10000,
-          }}
-        >
-          <div
-            className="card"
-            style={{
-              maxWidth: '480px',
-              width: '100%',
-              padding: '2rem',
-              backgroundColor: 'white',
-              borderRadius: '16px',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem', color: '#b45309' }}>
-              <AlertCircle size={28} />
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0, color: '#0f172a' }}>
-                Replace Cart Items?
-              </h3>
-            </div>
-            <p style={{ color: '#475569', fontSize: '0.95rem', lineHeight: 1.5, marginBottom: '1.5rem' }}>
-              {conflictModal.message}
-            </p>
-            <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                onClick={() => setConflictModal({ open: false, message: '', pendingServiceId: '', existingLabName: '' })}
-                className="btn btn-outline"
-              >
-                Keep Current Cart
-              </button>
-              <button
-                type="button"
-                onClick={handleResolveConflict}
-                className="btn btn-primary"
-                style={{ backgroundColor: '#dc2626', borderColor: '#dc2626' }}
-              >
-                Discard &amp; Start New Order
-              </button>
-            </div>
+      {/* Accessible Single-Centre Cart Conflict Modal */}
+      <Modal
+        open={conflictModal.open}
+        onClose={() =>
+          !resolvingConflict &&
+          setConflictModal({ open: false, message: '', pendingServiceId: '', existingLabName: '' })
+        }
+        title="Replace Cart Items?"
+        description="A diagnostic order can only include tests from one centre at a time."
+        size="sm"
+        footer={
+          <div style={{ display: 'flex', gap: spacing[2], justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <Button
+              variant="secondary"
+              disabled={resolvingConflict}
+              onClick={() =>
+                setConflictModal({ open: false, message: '', pendingServiceId: '', existingLabName: '' })
+              }
+            >
+              Keep Current Cart
+            </Button>
+            <Button
+              variant="danger"
+              loading={resolvingConflict}
+              loadingText="Updating cart..."
+              onClick={() => void handleResolveConflict()}
+            >
+              Discard &amp; Start New Order
+            </Button>
           </div>
-        </div>
-      )}
+        }
+      >
+        <p style={{ color: colors.textSecondary, fontSize: fontSize.sm, lineHeight: 1.55, margin: 0 }}>
+          {conflictModal.message}
+        </p>
+      </Modal>
     </div>
   );
 };

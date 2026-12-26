@@ -1,67 +1,87 @@
-import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import { ProviderProfile, ServiceCategory } from '../types';
 import { formatProviderName, formatCategoryName } from '../utils/nameUtils';
-import { Search, MapPin, CheckCircle2, ShieldCheck, Home, Building2, Calendar, ArrowRight } from 'lucide-react';
+import { Badge, Button, Card, EmptyState, Input, Select, SkeletonCard } from '../components/ui';
+import { colors, fontSize, radius, spacing } from '../theme/tokens';
+import { CheckCircle2, Home, Search, X } from 'lucide-react';
 
 export const ProvidersPage: React.FC = () => {
   const [providers, setProviders] = useState<ProviderProfile[]>([]);
   const [categories, setCategories] = useState<ServiceCategory[]>([]);
 
-  // Search Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCatId, setSelectedCatId] = useState('');
   const [city, setCity] = useState('');
-  const [homeVisit, setHomeVisit] = useState(false);
-  const [clinicVisit, setClinicVisit] = useState(false);
 
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const navigate = useNavigate();
 
-  const fetchProviders = async () => {
+  const fetchProviders = useCallback(async (overrideCity?: string) => {
     setLoading(true);
+    setErrorMsg(null);
     try {
-      let query = '/providers?';
-      if (selectedCatId) query += `categoryId=${selectedCatId}&`;
-      if (city) query += `city=${encodeURIComponent(city)}&`;
-      if (homeVisit) query += `homeVisit=true&`;
-      if (clinicVisit) query += `clinicVisit=true&`;
+      const params = new URLSearchParams();
+      if (selectedCatId) params.set('categoryId', selectedCatId);
+      const targetCity = overrideCity !== undefined ? overrideCity : city;
+      if (targetCity.trim()) params.set('city', targetCity.trim());
 
-      const res = await api.get(query);
-      if (res.data.success) {
-        setProviders(res.data.providers);
+      const qs = params.toString();
+      const res = await api.get(qs ? `/providers?${qs}` : '/providers');
+      if (res.data?.success) {
+        setProviders(res.data.providers || []);
+      } else {
+        setProviders([]);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to fetch providers', err);
+      setErrorMsg(err.response?.data?.message || 'Unable to load healthcare professionals right now.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [selectedCatId, city]);
 
   useEffect(() => {
     const fetchCats = async () => {
-      const res = await api.get('/services/categories');
-      if (res.data.success) {
-        const seen = new Set<string>();
-        const deduplicated = res.data.categories.filter((cat: any) => {
-          const key = (cat.slug || cat.name).toLowerCase().replace(/s$/, '').replace(/[^a-z0-9]/g, '');
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        });
-        setCategories(deduplicated);
+      try {
+        const res = await api.get('/services/categories');
+        if (res.data?.success) {
+          const seen = new Set<string>();
+          const deduplicated = (res.data.categories || []).filter((cat: any) => {
+            const key = (cat.slug || cat.name).toLowerCase().replace(/s$/, '').replace(/[^a-z0-9]/g, '');
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          });
+          setCategories(deduplicated);
+        }
+      } catch (err) {
+        console.error('Failed to load category options', err);
       }
     };
-    fetchCats();
+    void fetchCats();
   }, []);
 
   useEffect(() => {
-    fetchProviders();
-  }, [selectedCatId, homeVisit, clinicVisit]);
+    void fetchProviders();
+  }, [selectedCatId]);
+
+  const handleFilterSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void fetchProviders();
+  };
+
+  const handleResetFilters = () => {
+    setSearchQuery('');
+    setSelectedCatId('');
+    setCity('');
+    void fetchProviders('');
+  };
 
   const filteredProviders = providers.filter((p) => {
-    if (searchQuery) {
+    if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       const matchName = p.fullName.toLowerCase().includes(q);
       const matchQual = p.qualification.toLowerCase().includes(q);
@@ -70,129 +90,227 @@ export const ProvidersPage: React.FC = () => {
     return true;
   });
 
+  const categoryOptions = [
+    { value: '', label: 'All Categories' },
+    ...categories.map((c) => ({ value: c._id, label: formatCategoryName(c.name) })),
+  ];
+
   return (
-    <div className="container" style={{ padding: '3.5rem 1.5rem' }}>
-      <div style={{ textAlign: 'center', maxWidth: '750px', margin: '0 auto 3rem' }}>
-        <span style={{ fontSize: '0.85rem', color: 'var(--primary)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-          Certified Healthcare Specialists
-        </span>
-        <h1 style={{ fontSize: '2.5rem', fontWeight: 800, color: 'var(--text-main)', marginTop: '0.3rem', marginBottom: '0.75rem' }}>
-          Find Verified Healthcare Professionals
-        </h1>
-        <p style={{ color: 'var(--text-muted)', fontSize: '1.05rem', lineHeight: 1.6 }}>
-          Discover admin-verified physiotherapists, occupational therapists, pediatric nurses, and senior care specialists available for home visits.
+    <div className="vit-page">
+      <div className="vit-page-header vit-page-header--center">
+        <span className="vit-eyebrow">Verified Professionals</span>
+        <h1 className="vit-h1">Healthcare Specialists for Home Visits</h1>
+        <p className="vit-subtitle">
+          Browse verified physiotherapists, occupational therapists, and senior caregivers available for home appointments.
         </p>
       </div>
 
-      {/* Search & Filter Bar */}
-      <div style={{ backgroundColor: 'white', padding: '1.5rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)', boxShadow: 'var(--shadow-sm)', marginBottom: '2.5rem' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
-          <div className="form-group" style={{ marginBottom: 0 }}>
-            <label className="form-label">Search Specialist / Keyword</label>
-            <div style={{ position: 'relative' }}>
-              <input
-                type="text"
-                placeholder="Dr. Name or qualification..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="form-input"
-              />
-            </div>
-          </div>
-
-          <div className="form-group" style={{ marginBottom: 0 }}>
-            <label className="form-label">Specialty Category</label>
-            <select value={selectedCatId} onChange={(e) => setSelectedCatId(e.target.value)} className="form-select">
-              <option value="">All Categories</option>
-              {categories.map((c) => (
-                <option key={c._id} value={c._id}>{formatCategoryName(c.name)}</option>
-              ))}
-            </select>
-          </div>
-
-          <div className="form-group" style={{ marginBottom: 0 }}>
-            <label className="form-label">Location / City</label>
-            <input
-              type="text"
-              placeholder="Enter City name..."
-              value={city}
-              onChange={(e) => setCity(e.target.value)}
-              onBlur={fetchProviders}
-              className="form-input"
-            />
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', gap: '1.5rem', alignItems: 'center', paddingTop: '0.75rem', borderTop: '1px solid var(--border)' }}>
-          <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--primary)', backgroundColor: 'var(--primary-light)', padding: '0.3rem 0.75rem', borderRadius: '8px' }}>
-            🏠 Verified Home Visit Specialists
-          </span>
-        </div>
-      </div>
-
-      {/* Providers Grid */}
-      {loading ? (
-        <div style={{ padding: '4rem', textAlign: 'center', color: 'var(--text-muted)' }}>Searching verified directory...</div>
-      ) : filteredProviders.length === 0 ? (
-        <div className="card" style={{ padding: '4rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-          No verified professionals match your current search criteria.
-        </div>
-      ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.75rem' }}>
-          {filteredProviders.map((p) => (
-            <div key={p._id} className="card card-hover" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-              <div>
-                <div style={{ display: 'flex', gap: '1rem', alignItems: 'flex-start', marginBottom: '1rem' }}>
-                  <div style={{ width: '64px', height: '64px', borderRadius: '50%', background: 'linear-gradient(135deg, #0284c7 0%, #0d9488 100%)', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.5rem', fontWeight: 800, flexShrink: 0 }}>
-                    {formatProviderName(p.fullName).charAt(0)}
-                  </div>
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                      <h3 style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-main)' }}>{formatProviderName(p.fullName)}</h3>
-                      <CheckCircle2 size={18} color="#10b981" />
-                    </div>
-                    <p style={{ color: 'var(--primary)', fontSize: '0.85rem', fontWeight: 600 }}>
-                      {formatCategoryName(p.category?.name)}
-                    </p>
-                    <p style={{ color: 'var(--text-muted)', fontSize: '0.825rem' }}>
-                      {p.qualification} • {p.experienceYears} Years Exp
-                    </p>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
-                  <span style={{ fontSize: '0.75rem', background: '#dcfce7', color: '#15803d', padding: '0.2rem 0.6rem', borderRadius: '6px', fontWeight: 600 }}>
-                    🏠 Home Visit Specialist
-                  </span>
-                </div>
-
-                <div style={{ fontSize: '0.9rem', color: 'var(--text-main)', marginBottom: '1.25rem' }}>
-                  <strong>Fee:</strong> <span style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--primary)' }}>
-                    ₹{p.category?.slug === 'physiotherapy' ? 450 : p.category?.slug === 'occupational-therapy' ? 550 : (p.chargesPerSession || 450)}
-                  </span> / session
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', gap: '0.75rem' }}>
-                <Link to={`/providers/${p._id}`} className="btn btn-outline btn-sm" style={{ flex: 1, justifyContent: 'center' }}>
-                  View Profile
-                </Link>
+      {/* Filter Bar */}
+      <form className="vit-filter-bar" onSubmit={handleFilterSubmit} noValidate>
+        <div className="vit-grid" style={{ marginBottom: spacing[3] }}>
+          <Input
+            label="Search Specialist or Keyword"
+            type="search"
+            placeholder="Name or qualification..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            leftAdornment={<Search size={18} strokeWidth={2} aria-hidden="true" />}
+            rightAdornment={
+              searchQuery ? (
                 <button
-                  onClick={() => {
-                    const firstSrvId = p.servicesOffered?.[0]?._id;
-                    if (firstSrvId) navigate(`/book/${firstSrvId}`);
-                    else navigate(`/services/${p.category?.slug || 'physiotherapy'}`);
-                  }}
-                  className="btn btn-primary btn-sm"
-                  style={{ flex: 1, justifyContent: 'center' }}
+                  type="button"
+                  className="ui-icon-btn"
+                  aria-label="Clear search"
+                  onClick={() => setSearchQuery('')}
                 >
-                  Book Home Visit
+                  <X size={16} strokeWidth={2} aria-hidden="true" />
                 </button>
-              </div>
-            </div>
+              ) : null
+            }
+          />
+
+          <Select
+            label="Specialty Category"
+            value={selectedCatId}
+            onChange={(e) => setSelectedCatId(e.target.value)}
+            options={categoryOptions}
+          />
+
+          <Input
+            label="Location / City"
+            type="text"
+            placeholder="Enter city name..."
+            value={city}
+            onChange={(e) => setCity(e.target.value)}
+          />
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: spacing[3],
+            paddingTop: spacing[3],
+            borderTop: `1px solid ${colors.border}`,
+          }}
+        >
+          <Badge variant="info" icon={<Home size={12} strokeWidth={2} aria-hidden="true" />}>
+            Verified Home Visit Specialists
+          </Badge>
+
+          <div style={{ display: 'flex', gap: spacing[2], flexWrap: 'wrap' }}>
+            {(searchQuery || selectedCatId || city) ? (
+              <Button variant="ghost" size="sm" onClick={handleResetFilters}>
+                Reset Filters
+              </Button>
+            ) : null}
+            <Button type="submit" variant="primary" size="sm" loading={loading}>
+              Apply Filters
+            </Button>
+          </div>
+        </div>
+      </form>
+
+      {/* Providers List */}
+      {loading ? (
+        <div className="vit-grid">
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={3} />
+        </div>
+      ) : errorMsg ? (
+        <EmptyState
+          variant="error"
+          title="Could not load professionals"
+          description={errorMsg}
+          actionLabel="Retry"
+          onAction={() => void fetchProviders()}
+        />
+      ) : filteredProviders.length === 0 ? (
+        <EmptyState
+          variant="empty"
+          title="No professionals match your filters"
+          description="Try clearing your search or selecting another specialty category."
+          actionLabel="Reset Filters"
+          onAction={handleResetFilters}
+        />
+      ) : (
+        <div className="vit-grid">
+          {filteredProviders.map((p) => (
+            <ProviderCard key={p._id} provider={p} navigate={navigate} />
           ))}
         </div>
       )}
     </div>
+  );
+};
+
+const ProviderCard: React.FC<{
+  provider: ProviderProfile;
+  navigate: ReturnType<typeof useNavigate>;
+}> = ({ provider: p, navigate }) => {
+  const [photoFailed, setPhotoFailed] = useState(false);
+  const displayName = formatProviderName(p.fullName);
+  const fee =
+    p.category?.slug === 'physiotherapy'
+      ? 450
+      : p.category?.slug === 'occupational-therapy'
+      ? 550
+      : p.chargesPerSession || 450;
+
+  return (
+    <Card
+      padding="md"
+      style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: spacing[4] }}
+    >
+      <div>
+        <div style={{ display: 'flex', gap: spacing[3], alignItems: 'flex-start', marginBottom: spacing[3] }}>
+          {p.photo && !photoFailed ? (
+            <img
+              src={p.photo}
+              alt={displayName}
+              onError={() => setPhotoFailed(true)}
+              style={{
+                width: '56px',
+                height: '56px',
+                borderRadius: radius.full,
+                objectFit: 'cover',
+                border: `1px solid ${colors.border}`,
+                flexShrink: 0,
+              }}
+            />
+          ) : (
+            <div
+              style={{
+                width: '56px',
+                height: '56px',
+                borderRadius: radius.full,
+                backgroundColor: colors.primaryLight,
+                color: colors.primary,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: fontSize.lg,
+                fontWeight: 800,
+                flexShrink: 0,
+              }}
+            >
+              {displayName.charAt(0)}
+            </div>
+          )}
+
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: spacing[1] }}>
+              <h2 style={{ margin: 0, fontSize: fontSize.base, fontWeight: 700, color: colors.text }}>
+                {displayName}
+              </h2>
+              <CheckCircle2 size={16} strokeWidth={2} color={colors.success} aria-label="Verified" />
+            </div>
+            <p style={{ color: colors.primary, fontSize: fontSize.xs, fontWeight: 700, margin: `${spacing[1]} 0 0 0` }}>
+              {formatCategoryName(p.category?.name)}
+            </p>
+            <p style={{ color: colors.textMuted, fontSize: fontSize.xs, margin: `${spacing[1]} 0 0 0` }}>
+              {p.qualification} • {p.experienceYears} Years Exp
+            </p>
+          </div>
+        </div>
+
+        <div style={{ marginBottom: spacing[3] }}>
+          <Badge variant="success" icon={<Home size={12} strokeWidth={2} aria-hidden="true" />}>
+            Home Visit Specialist
+          </Badge>
+        </div>
+
+        <div style={{ fontSize: fontSize.sm, color: colors.text }}>
+          <strong>Session Fee:</strong>{' '}
+          <span style={{ fontSize: fontSize.base, fontWeight: 800, color: colors.primary }}>₹{fee}</span> / session
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', gap: spacing[2] }}>
+        <Button
+          variant="secondary"
+          size="sm"
+          style={{ flex: 1 }}
+          onClick={() => navigate(`/providers/${p._id}`)}
+        >
+          View Profile
+        </Button>
+        <Button
+          variant="primary"
+          size="sm"
+          style={{ flex: 1 }}
+          onClick={() => {
+            const firstSrvId = p.servicesOffered?.[0]?._id;
+            if (firstSrvId) navigate(`/book/${firstSrvId}`);
+            else navigate(`/services/${p.category?.slug || 'physiotherapy'}`);
+          }}
+        >
+          Book Visit
+        </Button>
+      </div>
+    </Card>
   );
 };

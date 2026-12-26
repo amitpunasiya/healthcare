@@ -154,6 +154,13 @@
   padding-right: 48px;
 }
 
+input[type='password']::-ms-reveal,
+input[type='password']::-ms-clear,
+.ui-input::-ms-reveal,
+.ui-input::-ms-clear {
+  display: none;
+}
+
 .ui-input:focus,
 .ui-select:focus {
   outline: 2px solid var(--color-primary);

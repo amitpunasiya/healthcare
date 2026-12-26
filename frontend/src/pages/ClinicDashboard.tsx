@@ -387,7 +387,7 @@ export const ClinicDashboard: React.FC = () => {
             }))}
           />
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: tokens.spacing[3] }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: tokens.spacing[3] }}>
             <Input
               id="manual-booking-date"
               label="Date"
@@ -416,7 +416,7 @@ export const ClinicDashboard: React.FC = () => {
             />
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: tokens.spacing[3] }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: tokens.spacing[3] }}>
             <Input
               label="Start time"
               type="time"

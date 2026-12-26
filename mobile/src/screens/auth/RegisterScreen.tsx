@@ -9,16 +9,16 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  Alert,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
-import { Colors } from '../../theme/colors';
+import { FontFamily, FontSize, Palette, Radius, Spacing, TouchTarget } from '../../theme/tokens';
+import { Button, Card, Modal } from '../../components/ui';
 import { Ionicons } from '@expo/vector-icons';
 import { VitlojasLogo } from '../../components/common/VitlojasLogo';
 import { ProfilePhotoUploader } from '../../components/common/ProfilePhotoUploader';
 import { DocumentUploader } from '../../components/common/DocumentUploader';
 import { extractIndianMobileDigits, isTenDigitMobile } from '../../utils/phoneUtils';
-import api from '../../api/client';
 import { translations, LanguageCode } from '../../constants/translations';
 
 type RegistrationRole = 'CUSTOMER' | 'PROVIDER' | 'LAB';
@@ -35,10 +35,10 @@ interface WorkplaceEntry {
 }
 
 export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  // Current Wizard Step: 1 = Basic/Phone, 2 = Professional/Lab, 3 = KYC/Docs, 4 = Review
+  const insets = useSafeAreaInsets();
+
   const [currentStep, setCurrentStep] = useState(1);
 
-  // Common Basic Information
   const [role, setRole] = useState<RegistrationRole>('PROVIDER');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -46,7 +46,6 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
   const [providerGender, setProviderGender] = useState<'MALE' | 'FEMALE' | 'UNDISCLOSED'>('UNDISCLOSED');
   const [referralCode, setReferralCode] = useState('');
 
-  // SMS Phone OTP Verification
   const [phoneOtp, setPhoneOtp] = useState('');
   const [phoneOtpSent, setPhoneOtpSent] = useState(false);
   const [phoneVerified, setPhoneVerified] = useState(false);
@@ -56,7 +55,6 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
   const [verifyingPhoneOtp, setVerifyingPhoneOtp] = useState(false);
   const [phoneCountdown, setPhoneCountdown] = useState(0);
 
-  // Provider Specific Information
   const [providerCategory, setProviderCategory] = useState<ProviderCategorySlug>('physiotherapy');
   const [qualification, setQualification] = useState('BPT');
   const [collegeName, setCollegeName] = useState('');
@@ -66,11 +64,9 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
   const [courseStatus, setCourseStatus] = useState<CourseStatus>('COMPLETED');
   const [studentIdNumber, setStudentIdNumber] = useState('');
 
-  // Provider Photo / Selfie
   const [profilePhotoDocId, setProfilePhotoDocId] = useState<string | null>(null);
   const [profilePhotoUri, setProfilePhotoUri] = useState<string | null>(null);
 
-  // Provider Documents
   const [degreeDocId, setDegreeDocId] = useState<string | null>(null);
   const [studentIdDocId, setStudentIdDocId] = useState<string | null>(null);
   const [aadhaarDocId, setAadhaarDocId] = useState<string | null>(null);
@@ -80,26 +76,23 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
   const [chargesPerSession, setChargesPerSession] = useState('500');
   const [city, setCity] = useState('Indore');
 
-  // Experience
   const [experienceType, setExperienceType] = useState<ExperienceType>('YEARS');
   const [experienceValue, setExperienceValue] = useState('2');
   const [workplaces, setWorkplaces] = useState<WorkplaceEntry[]>([]);
 
-  // Elder Care Nurse specific fields
   const [isNurse, setIsNurse] = useState(false);
   const [nursingQualification, setNursingQualification] = useState('');
   const [nursingRegistrationNumber, setNursingRegistrationNumber] = useState('');
   const [nursingDegreeDocId, setNursingDegreeDocId] = useState<string | null>(null);
   const [nursingRegDocId, setNursingRegDocId] = useState<string | null>(null);
 
-  // Lab Specific Information
   const [labName, setLabName] = useState('');
   const [labCertNumber, setLabCertNumber] = useState('');
   const [labCertDocId, setLabCertDocId] = useState<string | null>(null);
   const [labAddressLine1, setLabAddressLine1] = useState('');
   const [labCity, setLabCity] = useState('Indore');
-  const [labDistrict, setLabDistrict] = useState('Indore');
-  const [labState, setLabState] = useState('Madhya Pradesh');
+  const [labDistrict] = useState('Indore');
+  const [labState] = useState('Madhya Pradesh');
   const [labPincode, setLabPincode] = useState('452001');
   const [ownerFullName, setOwnerFullName] = useState('');
   const [ownerAadhaarDocId, setOwnerAadhaarDocId] = useState<string | null>(null);
@@ -108,19 +101,17 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
   const [dmltCertNumber, setDmltCertNumber] = useState('');
   const [dmltCertDocId, setDmltCertDocId] = useState<string | null>(null);
 
-  // Bank Details State
-  const [accountHolderName, setAccountHolderName] = useState('');
-  const [accountNumber, setAccountNumber] = useState('');
-  const [ifscCode, setIfscCode] = useState('');
-  const [bankName, setBankName] = useState('');
+  const [accountHolderName] = useState('');
+  const [accountNumber] = useState('');
+  const [ifscCode] = useState('');
+  const [bankName] = useState('');
 
-  // Localization Language
   const [lang, setLang] = useState<LanguageCode>('en');
   const t = translations[lang];
 
-  // UI state
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [successModalMessage, setSuccessModalMessage] = useState<string | null>(null);
 
   const { register, sendRegisterPhoneOtp, verifyRegisterPhoneOtp } = useAuth();
 
@@ -130,7 +121,6 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
     return () => clearTimeout(timer);
   }, [phoneCountdown]);
 
-  // Update default course name when category changes
   useEffect(() => {
     if (providerCategory === 'physiotherapy') {
       setQualification('BPT');
@@ -156,7 +146,7 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
   const handleSendPhoneOtp = async () => {
     const cleanPhone = extractIndianMobileDigits(phone);
     if (!isTenDigitMobile(cleanPhone)) {
-      setError('Please enter a valid 10-digit Indian mobile number.');
+      setError('Enter a valid 10-digit Indian mobile number.');
       return;
     }
     setError('');
@@ -182,7 +172,7 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
     const cleanPhone = extractIndianMobileDigits(phone);
     const cleanOtp = phoneOtp.replace(/\D/g, '');
     if (cleanOtp.length !== 6) {
-      setError('Please enter the 6-digit OTP received via SMS.');
+      setError('Enter the 6-digit OTP received via SMS.');
       return;
     }
     setError('');
@@ -201,7 +191,6 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
     }
   };
 
-  // Add workplace entry
   const handleAddWorkplace = () => {
     setWorkplaces([
       ...workplaces,
@@ -223,16 +212,15 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
     setWorkplaces(workplaces.filter((_, i) => i !== index));
   };
 
-  // Step 1 Validation (Basic & Mobile OTP)
   const validateStep1 = (): boolean => {
     setError('');
     if (!fullName.trim()) {
-      setError('Full name is mandatory.');
+      setError('Full name is required.');
       return false;
     }
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail) {
-      setError('Gmail ID is mandatory.');
+      setError('Gmail ID is required.');
       return false;
     }
     if (!cleanEmail.endsWith('@gmail.com') || !/^[a-zA-Z0-9._%+-]+@gmail\.com$/.test(cleanEmail)) {
@@ -240,123 +228,121 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
       return false;
     }
     if (!phoneVerified) {
-      setError('Please verify your mobile number with SMS OTP before proceeding.');
+      setError('Verify your mobile number with SMS OTP before continuing.');
       return false;
     }
     return true;
   };
 
-  // Step 2 Validation (Professional Details / Lab Info)
   const validateStep2 = (): boolean => {
     setError('');
     if (role === 'PROVIDER') {
       if (!profilePhotoDocId) {
-        setError('Provider Profile Photo / Selfie is mandatory. Please capture or upload your photo.');
+        setError('Provider profile photo or selfie is required.');
         return false;
       }
       if (!qualification.trim()) {
-        setError('Professional qualification is mandatory.');
+        setError('Primary qualification is required.');
         return false;
       }
       if (!collegeName.trim()) {
-        setError('College / Institute Name is mandatory.');
+        setError('College or institute name is required.');
         return false;
       }
       if (!courseName.trim()) {
-        setError('Course / Degree name is mandatory.');
+        setError('Course or degree name is required.');
         return false;
       }
       if (courseStatus === 'CURRENTLY_STUDYING' && !studentIdNumber.trim()) {
-        setError('Student ID / Enrollment Number is mandatory for studying providers.');
+        setError('Student ID or enrollment number is required for studying applicants.');
         return false;
       }
       if (isNurse) {
         if (!nursingQualification.trim()) {
-          setError('Nursing qualification is mandatory.');
+          setError('Nursing qualification is required.');
           return false;
         }
         if (!nursingRegistrationNumber.trim()) {
-          setError('Nursing Council Registration Number is mandatory.');
+          setError('Nursing council registration number is required.');
           return false;
         }
       }
     } else if (role === 'LAB') {
       if (!labName.trim()) {
-        setError('Diagnostic Laboratory Name is mandatory.');
+        setError('Diagnostic laboratory name is required.');
         return false;
       }
       if (!labCertNumber.trim()) {
-        setError('Laboratory Registration / License Number is mandatory.');
+        setError('Laboratory registration or license number is required.');
         return false;
       }
       if (!labAddressLine1.trim()) {
-        setError('Laboratory Address is mandatory.');
+        setError('Laboratory address is required.');
         return false;
       }
       if (!ownerFullName.trim()) {
-        setError('Lab Owner Full Name is mandatory.');
+        setError('Lab owner full name is required.');
         return false;
       }
       if (!dmltQualification.trim()) {
-        setError('Lab Technician / DMLT Qualification is mandatory.');
+        setError('Lab technician / DMLT qualification is required.');
         return false;
       }
       if (!dmltCertNumber.trim()) {
-        setError('DMLT Certificate Number is mandatory.');
+        setError('DMLT certificate number is required.');
         return false;
       }
     }
     return true;
   };
 
-  // Step 3 Validation (Documents & KYC)
   const validateStep3 = (): boolean => {
     setError('');
     if (role === 'PROVIDER') {
       if (courseStatus === 'COMPLETED' && !degreeDocId) {
-        setError('Degree / Diploma certificate document is mandatory.');
+        setError('Degree or diploma certificate document is required.');
         return false;
       }
       if (courseStatus === 'CURRENTLY_STUDYING' && !studentIdDocId) {
-        setError('Student ID Card document is mandatory.');
+        setError('Student ID card document is required.');
         return false;
       }
       if (aadhaarNumber.trim().length !== 12) {
-        setError('Please enter a valid 12-digit Aadhaar Number.');
+        setError('Enter a valid 12-digit Aadhaar number.');
         return false;
       }
       if (!aadhaarDocId) {
-        setError('Aadhaar Card document upload is mandatory.');
+        setError('Aadhaar card document upload is required.');
         return false;
       }
       const cleanPan = panNumber.trim().toUpperCase();
       if (!/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(cleanPan)) {
-        setError('Please enter a valid 10-character PAN Number (e.g. ABCDE1234F).');
+        setError('Enter a valid 10-character PAN number (e.g., ABCDE1234F).');
         return false;
       }
       if (!panDocId) {
-        setError('PAN Card document upload is mandatory.');
+        setError('PAN card document upload is required.');
         return false;
       }
       if (isNurse && (!nursingDegreeDocId || !nursingRegDocId)) {
-        setError('Nursing Degree and Council Registration documents are mandatory.');
+        setError('Nursing degree and council registration documents are required.');
         return false;
       }
     } else if (role === 'LAB') {
       if (!labCertDocId) {
-        setError('Laboratory License / Certificate document is mandatory.');
+        setError('Laboratory license or registration document is required.');
         return false;
       }
       if (!ownerAadhaarDocId) {
-        setError('Lab Owner Aadhaar document is mandatory.');
+        setError('Lab owner Aadhaar document is required.');
         return false;
       }
       if (!ownerPanDocId) {
-        setError('Lab Owner PAN document is mandatory.');
+        setError('Lab owner PAN document is required.');
         return false;
       }
       if (!dmltCertDocId) {
-        setError('DMLT Certificate document is mandatory.');
+        setError('DMLT certificate document is required.');
         return false;
       }
     }
@@ -366,8 +352,9 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
   const handleNextStep = () => {
     if (currentStep === 1) {
       if (role === 'CUSTOMER') {
-        // Customer only needs Step 1
-        handleFinalSubmit();
+        if (validateStep1()) {
+          handleFinalSubmit();
+        }
         return;
       }
       if (validateStep1()) {
@@ -482,18 +469,16 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
 
       const res = await register(payload);
       if (res.success) {
-        Alert.alert(
-          'Registration Successful!',
+        setSuccessModalMessage(
           role === 'CUSTOMER'
-            ? 'Your account is ready. Welcome to Vitlojas!'
-            : 'Your application has been submitted for admin verification. You will be notified once approved.',
-          [{ text: 'OK', onPress: () => navigation.navigate('Login') }]
+            ? 'Your Vitlojas account is ready. Sign in using your mobile number.'
+            : 'Your application has been submitted for admin verification. You will be notified once approved.'
         );
       } else {
         setError(res.message || 'Registration failed. Please try again.');
       }
     } catch (err: any) {
-      setError(err.message || 'Registration failed. Please check your network connection.');
+      setError(err.message || 'Registration failed. Check your network connection.');
     } finally {
       setLoading(false);
     }
@@ -502,39 +487,36 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
-      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-        {/* Language Switcher Pill */}
-        <View style={{ alignItems: 'flex-end', marginBottom: 8, paddingHorizontal: 4 }}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingTop: Math.max(insets.top + Spacing[3], Spacing[6]),
+            paddingBottom: Math.max(insets.bottom + Spacing[6], Spacing[8]),
+          },
+        ]}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={{ alignItems: 'flex-end', marginBottom: Spacing[2] }}>
           <TouchableOpacity
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 4,
-              paddingVertical: 5,
-              paddingHorizontal: 10,
-              backgroundColor: '#ffffff',
-              borderRadius: 8,
-              borderWidth: 1,
-              borderColor: '#cbd5e1',
-            }}
+            style={styles.langPill}
             onPress={() => setLang(lang === 'en' ? 'hi' : 'en')}
+            accessibilityRole="button"
           >
-            <Ionicons name="language" size={14} color={Colors.primary} />
-            <Text style={{ fontSize: 11, fontWeight: '700', color: Colors.primary }}>
-              {lang === 'en' ? 'हिंदी में बदलें (Hindi)' : 'Switch to English'}
+            <Ionicons name="language-outline" size={16} color={Palette.primary} />
+            <Text style={styles.langPillText}>
+              {lang === 'en' ? 'Hindi' : 'English'}
             </Text>
           </TouchableOpacity>
         </View>
 
-        {/* Header Logo */}
         <View style={styles.logoContainer}>
           <VitlojasLogo size="md" variant="full" theme="light" subtitle={t.appTagline} />
         </View>
 
-        {/* Wizard Step Progress Bar (Providers & Labs) */}
-        {role !== 'CUSTOMER' && (
+        {role !== 'CUSTOMER' ? (
           <View style={styles.stepperContainer}>
             {[
               { num: 1, label: t.stepAccount },
@@ -552,7 +534,7 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
                     ]}
                   >
                     {currentStep > step.num ? (
-                      <Ionicons name="checkmark" size={14} color="#ffffff" />
+                      <Ionicons name="checkmark" size={14} color={Palette.textInverse} />
                     ) : (
                       <Text
                         style={[
@@ -573,113 +555,89 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
                     {step.label}
                   </Text>
                 </View>
-                {idx < 3 && (
+                {idx < 3 ? (
                   <View
                     style={[
                       styles.stepConnector,
                       currentStep > step.num && styles.stepConnectorActive,
                     ]}
                   />
-                )}
+                ) : null}
               </React.Fragment>
             ))}
           </View>
-        )}
+        ) : null}
 
-        {/* Main Card */}
-        <View style={styles.card}>
-          {/* STEP 1: Basic Info & Mobile SMS OTP */}
-          {currentStep === 1 && (
+        <Card padding="lg">
+          {currentStep === 1 ? (
             <>
               <Text style={styles.sectionTitle}>Create Vitlojas Account</Text>
               <Text style={styles.sectionSubtitle}>
-                Instant passwordless registration using mobile SMS OTP verification
+                Register using your verified mobile number and Gmail address.
               </Text>
 
-              {/* Role Selection Tabs */}
-              <Text style={styles.inputLabel}>I want to register as:</Text>
+              <Text style={styles.inputLabel}>Account Type</Text>
               <View style={styles.roleTabsRow}>
-                <TouchableOpacity
-                  style={[styles.roleTab, role === 'PROVIDER' && styles.roleTabActive]}
-                  onPress={() => setRole('PROVIDER')}
-                >
-                  <Ionicons
-                    name="medkit"
-                    size={16}
-                    color={role === 'PROVIDER' ? '#ffffff' : Colors.textMain}
-                  />
-                  <Text style={[styles.roleTabText, role === 'PROVIDER' && styles.roleTabTextActive]}>
-                    Specialist
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.roleTab, role === 'CUSTOMER' && styles.roleTabActive]}
-                  onPress={() => setRole('CUSTOMER')}
-                >
-                  <Ionicons
-                    name="person"
-                    size={16}
-                    color={role === 'CUSTOMER' ? '#ffffff' : Colors.textMain}
-                  />
-                  <Text style={[styles.roleTabText, role === 'CUSTOMER' && styles.roleTabTextActive]}>
-                    Patient
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.roleTab, role === 'LAB' && styles.roleTabActive]}
-                  onPress={() => setRole('LAB')}
-                >
-                  <Ionicons
-                    name="flask"
-                    size={16}
-                    color={role === 'LAB' ? '#ffffff' : Colors.textMain}
-                  />
-                  <Text style={[styles.roleTabText, role === 'LAB' && styles.roleTabTextActive]}>
-                    Diagnostic Lab
-                  </Text>
-                </TouchableOpacity>
+                {[
+                  { key: 'PROVIDER', label: 'Specialist', icon: 'medkit-outline' },
+                  { key: 'CUSTOMER', label: 'Patient', icon: 'person-outline' },
+                  { key: 'LAB', label: 'Lab', icon: 'flask-outline' },
+                ].map((item) => {
+                  const active = role === item.key;
+                  return (
+                    <TouchableOpacity
+                      key={item.key}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      style={[styles.roleTab, active && styles.roleTabActive]}
+                      onPress={() => setRole(item.key as RegistrationRole)}
+                    >
+                      <Ionicons
+                        name={item.icon as any}
+                        size={16}
+                        color={active ? Palette.textInverse : Palette.text}
+                      />
+                      <Text style={[styles.roleTabText, active && styles.roleTabTextActive]}>
+                        {item.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
 
-              {/* Full Name */}
               <Text style={styles.inputLabel}>
                 Full Name <Text style={styles.star}>*</Text>
               </Text>
               <View style={styles.inputWrapper}>
-                <Ionicons name="person-outline" size={18} color={Colors.textMuted} />
+                <Ionicons name="person-outline" size={18} color={Palette.textMuted} />
                 <TextInput
                   style={styles.textInput}
-                  placeholder="Dr. / Specialist / Full Name"
-                  placeholderTextColor={Colors.textLight}
+                  placeholder="Enter full name"
+                  placeholderTextColor={Palette.textSubtle}
                   value={fullName}
                   onChangeText={setFullName}
                   autoCapitalize="words"
                 />
               </View>
 
-              {/* Gmail ID */}
               <Text style={styles.inputLabel}>
                 Gmail ID <Text style={styles.star}>*</Text>
               </Text>
               <View style={styles.inputWrapper}>
-                <Ionicons name="mail-outline" size={18} color={Colors.textMuted} />
+                <Ionicons name="mail-outline" size={18} color={Palette.textMuted} />
                 <TextInput
                   style={styles.textInput}
                   placeholder="yourname@gmail.com"
-                  placeholderTextColor={Colors.textLight}
+                  placeholderTextColor={Palette.textSubtle}
                   value={email}
                   onChangeText={setEmail}
                   keyboardType="email-address"
                   autoCapitalize="none"
                 />
               </View>
-              <Text style={styles.captionHint}>
-                Registration is restricted to genuine Gmail accounts (@gmail.com).
-              </Text>
+              <Text style={styles.captionHint}>Restricted to Gmail accounts (@gmail.com).</Text>
 
-              {/* Gender (Provider Only) */}
-              {role === 'PROVIDER' && (
+              {role === 'PROVIDER' ? (
                 <>
                   <Text style={styles.inputLabel}>
                     Gender <Text style={styles.star}>*</Text>
@@ -688,10 +646,8 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
                     {(['MALE', 'FEMALE', 'UNDISCLOSED'] as const).map((g) => (
                       <TouchableOpacity
                         key={g}
-                        style={[
-                          styles.genderOption,
-                          providerGender === g && styles.genderOptionActive,
-                        ]}
+                        accessibilityRole="button"
+                        style={[styles.genderOption, providerGender === g && styles.genderOptionActive]}
                         onPress={() => setProviderGender(g)}
                       >
                         <Text
@@ -706,9 +662,8 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
                     ))}
                   </View>
                 </>
-              )}
+              ) : null}
 
-              {/* Mobile Number & SMS OTP */}
               <Text style={styles.inputLabel}>
                 Mobile Number (+91) <Text style={styles.star}>*</Text>
               </Text>
@@ -719,7 +674,7 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
                 <TextInput
                   style={styles.phoneInputField}
                   placeholder="10-digit mobile number"
-                  placeholderTextColor={Colors.textLight}
+                  placeholderTextColor={Palette.textSubtle}
                   keyboardType="phone-pad"
                   maxLength={10}
                   value={phone}
@@ -728,781 +683,747 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
                 />
                 {!phoneVerified ? (
                   <TouchableOpacity
-                    style={[
-                      styles.sendOtpBtn,
-                      (sendingPhoneOtp || phone.length !== 10) && styles.disabledBtn,
-                    ]}
+                    accessibilityRole="button"
+                    style={[styles.sendOtpBtn, (sendingPhoneOtp || phone.length !== 10) && styles.disabledBtn]}
                     onPress={handleSendPhoneOtp}
                     disabled={sendingPhoneOtp || phone.length !== 10}
                   >
                     {sendingPhoneOtp ? (
-                      <ActivityIndicator size="small" color="#ffffff" />
+                      <ActivityIndicator size="small" color={Palette.textInverse} />
                     ) : (
-                      <Text style={styles.sendOtpBtnText}>
-                        {phoneOtpSent ? 'Resend' : 'Send OTP'}
-                      </Text>
+                      <Text style={styles.sendOtpBtnText}>{phoneOtpSent ? 'Resend' : 'Send OTP'}</Text>
                     )}
                   </TouchableOpacity>
                 ) : (
                   <View style={styles.verifiedBadge}>
-                    <Ionicons name="checkmark-circle" size={16} color="#059669" />
+                    <Ionicons name="checkmark-circle" size={16} color={Palette.success} />
                     <Text style={styles.verifiedBadgeText}>Verified</Text>
                   </View>
                 )}
               </View>
 
-              {/* OTP Input Field */}
-              {phoneOtpSent && !phoneVerified && (
+              {phoneOtpSent && !phoneVerified ? (
                 <View style={styles.otpSection}>
-                  {__DEV__ && phoneDevOtp && (
+                  {__DEV__ && phoneDevOtp ? (
                     <View style={styles.devOtpBanner}>
-                      <Ionicons name="key-outline" size={16} color="#065f46" />
+                      <Ionicons name="key-outline" size={16} color={Palette.successText} />
                       <Text style={styles.devOtpText}>Dev OTP: {phoneDevOtp}</Text>
                     </View>
-                  )}
+                  ) : null}
                   <Text style={styles.inputLabel}>Enter 6-Digit SMS OTP</Text>
                   <View style={styles.otpVerifyRow}>
                     <TextInput
                       style={styles.otpInputField}
-                      placeholder="• • • • • •"
-                      placeholderTextColor={Colors.textLight}
+                      placeholder="123456"
+                      placeholderTextColor={Palette.textSubtle}
                       keyboardType="number-pad"
                       maxLength={6}
                       value={phoneOtp}
                       onChangeText={setPhoneOtp}
                     />
                     <TouchableOpacity
-                      style={[
-                        styles.verifyOtpBtn,
-                        (verifyingPhoneOtp || phoneOtp.length !== 6) && styles.disabledBtn,
-                      ]}
+                      accessibilityRole="button"
+                      style={[styles.verifyOtpBtn, (verifyingPhoneOtp || phoneOtp.length !== 6) && styles.disabledBtn]}
                       onPress={handleVerifyPhoneOtp}
                       disabled={verifyingPhoneOtp || phoneOtp.length !== 6}
                     >
                       {verifyingPhoneOtp ? (
-                        <ActivityIndicator size="small" color="#ffffff" />
+                        <ActivityIndicator size="small" color={Palette.textInverse} />
                       ) : (
                         <Text style={styles.verifyOtpBtnText}>Verify</Text>
                       )}
                     </TouchableOpacity>
                   </View>
                   {phoneCountdown > 0 ? (
-                    <Text style={styles.countdownCaption}>
-                      Resend OTP in {phoneCountdown}s
-                    </Text>
+                    <Text style={styles.countdownCaption}>Resend OTP in {phoneCountdown}s</Text>
                   ) : null}
                 </View>
-              )}
+              ) : null}
 
-              {/* Optional Referral Code */}
               <Text style={styles.inputLabel}>Referral Code (Optional)</Text>
               <View style={styles.inputWrapper}>
-                <Ionicons name="gift-outline" size={18} color={Colors.textMuted} />
+                <Ionicons name="gift-outline" size={18} color={Palette.textMuted} />
                 <TextInput
                   style={styles.textInput}
                   placeholder="Invite / Referral Code"
-                  placeholderTextColor={Colors.textLight}
+                  placeholderTextColor={Palette.textSubtle}
                   value={referralCode}
                   onChangeText={(v) => setReferralCode(v.toUpperCase())}
                   autoCapitalize="characters"
                 />
               </View>
             </>
-          )}
+          ) : null}
 
-          {/* STEP 2: Professional Details / Profile Photo (Provider & Lab) */}
-          {currentStep === 2 && (
-            <>
-              {role === 'PROVIDER' ? (
-                <>
-                  <Text style={styles.sectionTitle}>Professional Profile</Text>
-                  <Text style={styles.sectionSubtitle}>
-                    Upload your profile photo and enter your medical specialization
-                  </Text>
+          {currentStep === 2 ? (
+            role === 'PROVIDER' ? (
+              <>
+                <Text style={styles.sectionTitle}>Professional Profile</Text>
+                <Text style={styles.sectionSubtitle}>
+                  Upload your profile photo and enter your specialization.
+                </Text>
 
-                  {/* MANDATORY PROFILE PHOTO / SELFIE SYSTEM */}
-                  <ProfilePhotoUploader
-                    label="Specialist Profile Photo / Selfie"
-                    sublabel="Take a selfie using the camera or choose from your gallery (Mandatory, 1:1 square)"
-                    required
-                    docId={profilePhotoDocId || undefined}
-                    initialUri={profilePhotoUri || undefined}
-                    onPhotoUploaded={(docId, uri) => {
-                      setProfilePhotoDocId(docId);
-                      setProfilePhotoUri(uri);
-                      setError('');
-                    }}
-                    onPhotoRemoved={() => {
-                      setProfilePhotoDocId(null);
-                      setProfilePhotoUri(null);
-                    }}
+                <ProfilePhotoUploader
+                  label="Specialist Profile Photo / Selfie"
+                  sublabel="Capture or select a clear photo (Required, 1:1 square)"
+                  required
+                  docId={profilePhotoDocId || undefined}
+                  initialUri={profilePhotoUri || undefined}
+                  onPhotoUploaded={(docId, uri) => {
+                    setProfilePhotoDocId(docId);
+                    setProfilePhotoUri(uri);
+                    setError('');
+                  }}
+                  onPhotoRemoved={() => {
+                    setProfilePhotoDocId(null);
+                    setProfilePhotoUri(null);
+                  }}
+                />
+
+                <Text style={styles.inputLabel}>
+                  Healthcare Category <Text style={styles.star}>*</Text>
+                </Text>
+                <View style={styles.categoryPillsRow}>
+                  {[
+                    { slug: 'physiotherapy', label: 'Physiotherapy', icon: 'fitness-outline' },
+                    { slug: 'occupational-therapy', label: 'Occupational Therapy', icon: 'hand-left-outline' },
+                    { slug: 'elder-care', label: 'Elder Care', icon: 'heart-outline' },
+                  ].map((cat) => (
+                    <TouchableOpacity
+                      key={cat.slug}
+                      accessibilityRole="button"
+                      style={[
+                        styles.categoryPill,
+                        providerCategory === cat.slug && styles.categoryPillActive,
+                      ]}
+                      onPress={() => setProviderCategory(cat.slug as ProviderCategorySlug)}
+                    >
+                      <Ionicons
+                        name={cat.icon as any}
+                        size={14}
+                        color={providerCategory === cat.slug ? Palette.textInverse : Palette.text}
+                      />
+                      <Text
+                        style={[
+                          styles.categoryPillText,
+                          providerCategory === cat.slug && styles.categoryPillTextActive,
+                        ]}
+                      >
+                        {cat.label}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
+                <Text style={styles.inputLabel}>
+                  Primary Qualification <Text style={styles.star}>*</Text>
+                </Text>
+                <View style={styles.inputWrapper}>
+                  <Ionicons name="school-outline" size={18} color={Palette.textMuted} />
+                  <TextInput
+                    style={styles.textInput}
+                    placeholder={providerCategory === 'elder-care' ? 'Elder Care Specialist / GDA / BSc' : 'BPT / MPT / BOT / MOT'}
+                    placeholderTextColor={Palette.textSubtle}
+                    value={qualification}
+                    onChangeText={setQualification}
                   />
+                </View>
 
-                  {/* Category Selection */}
-                  <Text style={styles.inputLabel}>
-                    Healthcare Category <Text style={styles.star}>*</Text>
-                  </Text>
-                  <View style={styles.categoryPillsRow}>
-                    {[
-                      { slug: 'physiotherapy', label: 'Physiotherapy', icon: 'fitness-outline' },
-                      { slug: 'occupational-therapy', label: 'Occupational Therapy', icon: 'hand-left-outline' },
-                      { slug: 'elder-care', label: 'Elder Care', icon: 'heart-outline' },
-                    ].map((cat) => (
-                      <TouchableOpacity
-                        key={cat.slug}
-                        style={[
-                          styles.categoryPill,
-                          providerCategory === cat.slug && styles.categoryPillActive,
-                        ]}
-                        onPress={() => setProviderCategory(cat.slug as ProviderCategorySlug)}
-                      >
-                        <Ionicons
-                          name={cat.icon as any}
-                          size={14}
-                          color={providerCategory === cat.slug ? '#ffffff' : Colors.textMain}
-                        />
-                        <Text
-                          style={[
-                            styles.categoryPillText,
-                            providerCategory === cat.slug && styles.categoryPillTextActive,
-                          ]}
-                        >
-                          {cat.label}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-
-                  {/* Qualification */}
-                  <Text style={styles.inputLabel}>
-                    Primary Qualification <Text style={styles.star}>*</Text>
-                  </Text>
-                  <View style={styles.inputWrapper}>
-                    <Ionicons name="school-outline" size={18} color={Colors.textMuted} />
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder={providerCategory === 'elder-care' ? 'Elder Care Specialist / GDA / BSc' : 'BPT / MPT / BOT / MOT'}
-                      placeholderTextColor={Colors.textLight}
-                      value={qualification}
-                      onChangeText={setQualification}
-                    />
-                  </View>
-
-                  {/* Course Status */}
-                  <Text style={styles.inputLabel}>Course Status</Text>
-                  <View style={styles.courseStatusRow}>
-                    <TouchableOpacity
+                <Text style={styles.inputLabel}>Course Status</Text>
+                <View style={styles.courseStatusRow}>
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    style={[styles.courseStatusBtn, courseStatus === 'COMPLETED' && styles.courseStatusBtnActive]}
+                    onPress={() => setCourseStatus('COMPLETED')}
+                  >
+                    <Text
                       style={[
-                        styles.courseStatusBtn,
-                        courseStatus === 'COMPLETED' && styles.courseStatusBtnActive,
+                        styles.courseStatusBtnText,
+                        courseStatus === 'COMPLETED' && styles.courseStatusBtnTextActive,
                       ]}
-                      onPress={() => setCourseStatus('COMPLETED')}
                     >
-                      <Text
-                        style={[
-                          styles.courseStatusBtnText,
-                          courseStatus === 'COMPLETED' && styles.courseStatusBtnTextActive,
-                        ]}
-                      >
-                        Completed Degree
-                      </Text>
-                    </TouchableOpacity>
+                      Completed Degree
+                    </Text>
+                  </TouchableOpacity>
 
-                    <TouchableOpacity
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    style={[
+                      styles.courseStatusBtn,
+                      courseStatus === 'CURRENTLY_STUDYING' && styles.courseStatusBtnActive,
+                    ]}
+                    onPress={() => setCourseStatus('CURRENTLY_STUDYING')}
+                  >
+                    <Text
                       style={[
-                        styles.courseStatusBtn,
-                        courseStatus === 'CURRENTLY_STUDYING' && styles.courseStatusBtnActive,
+                        styles.courseStatusBtnText,
+                        courseStatus === 'CURRENTLY_STUDYING' && styles.courseStatusBtnTextActive,
                       ]}
-                      onPress={() => setCourseStatus('CURRENTLY_STUDYING')}
                     >
-                      <Text
-                        style={[
-                          styles.courseStatusBtnText,
-                          courseStatus === 'CURRENTLY_STUDYING' && styles.courseStatusBtnTextActive,
-                        ]}
-                      >
-                        Currently Studying
-                      </Text>
-                    </TouchableOpacity>
+                      Currently Studying
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                <Text style={styles.inputLabel}>
+                  College / Institute Name <Text style={styles.star}>*</Text>
+                </Text>
+                <View style={styles.inputWrapper}>
+                  <Ionicons name="business-outline" size={18} color={Palette.textMuted} />
+                  <TextInput
+                    style={styles.textInput}
+                    placeholder="e.g., MGM Medical College, Indore"
+                    placeholderTextColor={Palette.textSubtle}
+                    value={collegeName}
+                    onChangeText={setCollegeName}
+                  />
+                </View>
+
+                <Text style={styles.inputLabel}>
+                  Course / Degree Name <Text style={styles.star}>*</Text>
+                </Text>
+                <View style={styles.inputWrapper}>
+                  <Ionicons name="ribbon-outline" size={18} color={Palette.textMuted} />
+                  <TextInput
+                    style={styles.textInput}
+                    placeholder="e.g., Bachelor of Physiotherapy"
+                    placeholderTextColor={Palette.textSubtle}
+                    value={courseName}
+                    onChangeText={setCourseName}
+                  />
+                </View>
+
+                <View style={styles.multiColRow}>
+                  <View style={styles.colHalf}>
+                    <Text style={styles.inputLabel}>Start Year</Text>
+                    <View style={styles.inputWrapper}>
+                      <TextInput
+                        style={styles.textInput}
+                        placeholder="2020"
+                        placeholderTextColor={Palette.textSubtle}
+                        keyboardType="number-pad"
+                        maxLength={4}
+                        value={startYear}
+                        onChangeText={setStartYear}
+                      />
+                    </View>
                   </View>
 
-                  {/* College Name */}
-                  <Text style={styles.inputLabel}>
-                    College / Institute Name <Text style={styles.star}>*</Text>
-                  </Text>
-                  <View style={styles.inputWrapper}>
-                    <Ionicons name="business-outline" size={18} color={Colors.textMuted} />
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="e.g. MGM Medical College, Indore"
-                      placeholderTextColor={Colors.textLight}
-                      value={collegeName}
-                      onChangeText={setCollegeName}
-                    />
-                  </View>
-
-                  {/* Course / Degree Name */}
-                  <Text style={styles.inputLabel}>
-                    Course / Degree Name <Text style={styles.star}>*</Text>
-                  </Text>
-                  <View style={styles.inputWrapper}>
-                    <Ionicons name="ribbon-outline" size={18} color={Colors.textMuted} />
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="e.g. Bachelor of Physiotherapy"
-                      placeholderTextColor={Colors.textLight}
-                      value={courseName}
-                      onChangeText={setCourseName}
-                    />
-                  </View>
-
-                  {/* Years Row */}
-                  <View style={styles.multiColRow}>
+                  {courseStatus === 'COMPLETED' ? (
                     <View style={styles.colHalf}>
-                      <Text style={styles.inputLabel}>Start Year</Text>
+                      <Text style={styles.inputLabel}>Completion Year</Text>
                       <View style={styles.inputWrapper}>
                         <TextInput
                           style={styles.textInput}
-                          placeholder="2020"
-                          placeholderTextColor={Colors.textLight}
+                          placeholder="2024"
+                          placeholderTextColor={Palette.textSubtle}
                           keyboardType="number-pad"
                           maxLength={4}
-                          value={startYear}
-                          onChangeText={setStartYear}
+                          value={completionYear}
+                          onChangeText={setCompletionYear}
                         />
                       </View>
                     </View>
-
-                    {courseStatus === 'COMPLETED' ? (
-                      <View style={styles.colHalf}>
-                        <Text style={styles.inputLabel}>Completion Year</Text>
-                        <View style={styles.inputWrapper}>
-                          <TextInput
-                            style={styles.textInput}
-                            placeholder="2024"
-                            placeholderTextColor={Colors.textLight}
-                            keyboardType="number-pad"
-                            maxLength={4}
-                            value={completionYear}
-                            onChangeText={setCompletionYear}
-                          />
-                        </View>
-                      </View>
-                    ) : (
-                      <View style={styles.colHalf}>
-                        <Text style={styles.inputLabel}>
-                          Student ID / Enrollment <Text style={styles.star}>*</Text>
-                        </Text>
-                        <View style={styles.inputWrapper}>
-                          <TextInput
-                            style={styles.textInput}
-                            placeholder="Roll / Student ID"
-                            placeholderTextColor={Colors.textLight}
-                            value={studentIdNumber}
-                            onChangeText={setStudentIdNumber}
-                          />
-                        </View>
-                      </View>
-                    )}
-                  </View>
-
-                  {/* Experience Section */}
-                  <Text style={styles.inputLabel}>Experience Type</Text>
-                  <View style={styles.expTypeRow}>
-                    {(['YEARS', 'MONTHS', 'FRESHER'] as const).map((t) => (
-                      <TouchableOpacity
-                        key={t}
-                        style={[styles.expTypeBtn, experienceType === t && styles.expTypeBtnActive]}
-                        onPress={() => setExperienceType(t)}
-                      >
-                        <Text
-                          style={[
-                            styles.expTypeBtnText,
-                            experienceType === t && styles.expTypeBtnTextActive,
-                          ]}
-                        >
-                          {t === 'YEARS' ? 'Years' : t === 'MONTHS' ? 'Months' : 'Fresher'}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-
-                  {experienceType !== 'FRESHER' && (
-                    <>
+                  ) : (
+                    <View style={styles.colHalf}>
                       <Text style={styles.inputLabel}>
-                        Total Experience ({experienceType === 'YEARS' ? 'Years' : 'Months'})
+                        Student ID <Text style={styles.star}>*</Text>
                       </Text>
                       <View style={styles.inputWrapper}>
-                        <Ionicons name="time-outline" size={18} color={Colors.textMuted} />
                         <TextInput
                           style={styles.textInput}
-                          placeholder="e.g. 3"
-                          placeholderTextColor={Colors.textLight}
-                          keyboardType="number-pad"
-                          value={experienceValue}
-                          onChangeText={setExperienceValue}
+                          placeholder="Roll / Student ID"
+                          placeholderTextColor={Palette.textSubtle}
+                          value={studentIdNumber}
+                          onChangeText={setStudentIdNumber}
                         />
                       </View>
+                    </View>
+                  )}
+                </View>
 
-                      {/* Workplaces */}
-                      <View style={styles.workplaceHeaderRow}>
-                        <Text style={styles.inputLabel}>Past Workplaces / Clinics</Text>
-                        <TouchableOpacity style={styles.addWorkplaceBtn} onPress={handleAddWorkplace}>
-                          <Ionicons name="add" size={14} color={Colors.primary} />
-                          <Text style={styles.addWorkplaceBtnText}>Add Workplace</Text>
-                        </TouchableOpacity>
-                      </View>
+                <Text style={styles.inputLabel}>Experience Type</Text>
+                <View style={styles.expTypeRow}>
+                  {(['YEARS', 'MONTHS', 'FRESHER'] as const).map((item) => (
+                    <TouchableOpacity
+                      key={item}
+                      accessibilityRole="button"
+                      style={[styles.expTypeBtn, experienceType === item && styles.expTypeBtnActive]}
+                      onPress={() => setExperienceType(item)}
+                    >
+                      <Text
+                        style={[
+                          styles.expTypeBtnText,
+                          experienceType === item && styles.expTypeBtnTextActive,
+                        ]}
+                      >
+                        {item === 'YEARS' ? 'Years' : item === 'MONTHS' ? 'Months' : 'Fresher'}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
 
-                      {workplaces.map((wp, idx) => (
-                        <View key={idx} style={styles.workplaceCard}>
-                          <View style={styles.wpHeader}>
-                            <Text style={styles.wpIndexTitle}>Workplace #{idx + 1}</Text>
-                            <TouchableOpacity onPress={() => handleRemoveWorkplace(idx)}>
-                              <Ionicons name="trash-outline" size={16} color={Colors.danger} />
-                            </TouchableOpacity>
+                {experienceType !== 'FRESHER' ? (
+                  <>
+                    <Text style={styles.inputLabel}>
+                      Total Experience ({experienceType === 'YEARS' ? 'Years' : 'Months'})
+                    </Text>
+                    <View style={styles.inputWrapper}>
+                      <Ionicons name="time-outline" size={18} color={Palette.textMuted} />
+                      <TextInput
+                        style={styles.textInput}
+                        placeholder="e.g., 3"
+                        placeholderTextColor={Palette.textSubtle}
+                        keyboardType="number-pad"
+                        value={experienceValue}
+                        onChangeText={setExperienceValue}
+                      />
+                    </View>
+
+                    <View style={styles.workplaceHeaderRow}>
+                      <Text style={styles.inputLabel}>Past Workplaces / Clinics</Text>
+                      <TouchableOpacity style={styles.addWorkplaceBtn} onPress={handleAddWorkplace} accessibilityRole="button">
+                        <Ionicons name="add" size={16} color={Palette.primary} />
+                        <Text style={styles.addWorkplaceBtnText}>Add Workplace</Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    {workplaces.map((wp, idx) => (
+                      <View key={idx} style={styles.workplaceCard}>
+                        <View style={styles.wpHeader}>
+                          <Text style={styles.wpIndexTitle}>Workplace #{idx + 1}</Text>
+                          <TouchableOpacity onPress={() => handleRemoveWorkplace(idx)} accessibilityRole="button" accessibilityLabel={`Remove workplace ${idx + 1}`}>
+                            <Ionicons name="trash-outline" size={18} color={Palette.danger} />
+                          </TouchableOpacity>
+                        </View>
+                        <TextInput
+                          style={styles.wpInput}
+                          placeholder="Hospital / Clinic / Organization"
+                          placeholderTextColor={Palette.textSubtle}
+                          value={wp.facilityName}
+                          onChangeText={(val) => handleUpdateWorkplace(idx, 'facilityName', val)}
+                        />
+                        <View style={styles.multiColRow}>
+                          <View style={styles.colHalf}>
+                            <TextInput
+                              style={styles.wpInput}
+                              placeholder="From Year (2021)"
+                              placeholderTextColor={Palette.textSubtle}
+                              keyboardType="number-pad"
+                              maxLength={4}
+                              value={wp.fromYear}
+                              onChangeText={(val) => handleUpdateWorkplace(idx, 'fromYear', val)}
+                            />
                           </View>
+                          <View style={styles.colHalf}>
+                            <TextInput
+                              style={styles.wpInput}
+                              placeholder="To Year (2023)"
+                              placeholderTextColor={Palette.textSubtle}
+                              keyboardType="number-pad"
+                              maxLength={4}
+                              value={wp.toYear}
+                              onChangeText={(val) => handleUpdateWorkplace(idx, 'toYear', val)}
+                            />
+                          </View>
+                        </View>
+                      </View>
+                    ))}
+                  </>
+                ) : null}
+
+                {providerCategory === 'elder-care' ? (
+                  <View style={styles.nurseToggleCard}>
+                    <View style={styles.nurseToggleRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.nurseToggleTitle}>Registered Nurse?</Text>
+                        <Text style={styles.nurseToggleSubtitle}>
+                          Enable if you hold GNM, BSc Nursing, or ANM credentials
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        accessibilityRole="switch"
+                        accessibilityState={{ checked: isNurse }}
+                        style={[styles.toggleSwitch, isNurse && styles.toggleSwitchActive]}
+                        onPress={() => setIsNurse(!isNurse)}
+                      >
+                        <View style={[styles.toggleThumb, isNurse && styles.toggleThumbActive]} />
+                      </TouchableOpacity>
+                    </View>
+
+                    {isNurse ? (
+                      <View style={styles.nurseFieldsBox}>
+                        <Text style={styles.inputLabel}>
+                          Nursing Qualification <Text style={styles.star}>*</Text>
+                        </Text>
+                        <View style={styles.inputWrapper}>
                           <TextInput
-                            style={styles.wpInput}
-                            placeholder="Hospital / Clinic / Organization"
-                            placeholderTextColor={Colors.textLight}
-                            value={wp.facilityName}
-                            onChangeText={(val) => handleUpdateWorkplace(idx, 'facilityName', val)}
+                            style={styles.textInput}
+                            placeholder="e.g., BSc Nursing / GNM"
+                            placeholderTextColor={Palette.textSubtle}
+                            value={nursingQualification}
+                            onChangeText={setNursingQualification}
                           />
-                          <View style={styles.multiColRow}>
-                            <View style={styles.colHalf}>
-                              <TextInput
-                                style={styles.wpInput}
-                                placeholder="From Year (e.g. 2021)"
-                                placeholderTextColor={Colors.textLight}
-                                keyboardType="number-pad"
-                                maxLength={4}
-                                value={wp.fromYear}
-                                onChangeText={(val) => handleUpdateWorkplace(idx, 'fromYear', val)}
-                              />
-                            </View>
-                            <View style={styles.colHalf}>
-                              <TextInput
-                                style={styles.wpInput}
-                                placeholder="To Year (e.g. 2023)"
-                                placeholderTextColor={Colors.textLight}
-                                keyboardType="number-pad"
-                                maxLength={4}
-                                value={wp.toYear}
-                                onChangeText={(val) => handleUpdateWorkplace(idx, 'toYear', val)}
-                              />
-                            </View>
-                          </View>
                         </View>
-                      ))}
-                    </>
-                  )}
 
-                  {/* Elder Care Nurse Toggle */}
-                  {providerCategory === 'elder-care' && (
-                    <View style={styles.nurseToggleCard}>
-                      <View style={styles.nurseToggleRow}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.nurseToggleTitle}>Are you a Registered Nurse?</Text>
-                          <Text style={styles.nurseToggleSubtitle}>
-                            Enable this if you hold a nursing degree/diploma (GNM, BSc Nursing, ANM)
-                          </Text>
-                        </View>
-                        <TouchableOpacity
-                          style={[styles.toggleSwitch, isNurse && styles.toggleSwitchActive]}
-                          onPress={() => setIsNurse(!isNurse)}
-                        >
-                          <View
-                            style={[styles.toggleThumb, isNurse && styles.toggleThumbActive]}
+                        <Text style={styles.inputLabel}>
+                          Nursing Council Reg. Number <Text style={styles.star}>*</Text>
+                        </Text>
+                        <View style={styles.inputWrapper}>
+                          <TextInput
+                            style={styles.textInput}
+                            placeholder="e.g., MPNC-123456"
+                            placeholderTextColor={Palette.textSubtle}
+                            value={nursingRegistrationNumber}
+                            onChangeText={setNursingRegistrationNumber}
                           />
-                        </TouchableOpacity>
-                      </View>
-
-                      {isNurse && (
-                        <View style={styles.nurseFieldsBox}>
-                          <Text style={styles.inputLabel}>
-                            Nursing Qualification <Text style={styles.star}>*</Text>
-                          </Text>
-                          <View style={styles.inputWrapper}>
-                            <TextInput
-                              style={styles.textInput}
-                              placeholder="e.g. BSc Nursing / GNM"
-                              placeholderTextColor={Colors.textLight}
-                              value={nursingQualification}
-                              onChangeText={setNursingQualification}
-                            />
-                          </View>
-
-                          <Text style={styles.inputLabel}>
-                            Nursing Council Reg. Number <Text style={styles.star}>*</Text>
-                          </Text>
-                          <View style={styles.inputWrapper}>
-                            <TextInput
-                              style={styles.textInput}
-                              placeholder="e.g. MPNC-123456"
-                              placeholderTextColor={Colors.textLight}
-                              value={nursingRegistrationNumber}
-                              onChangeText={setNursingRegistrationNumber}
-                            />
-                          </View>
                         </View>
-                      )}
-                    </View>
-                  )}
-                </>
-              ) : (
-                /* LAB STEP 2: Lab Center Details */
-                <>
-                  <Text style={styles.sectionTitle}>Laboratory Center Details</Text>
-                  <Text style={styles.sectionSubtitle}>
-                    Enter your diagnostic laboratory details and registration credentials
-                  </Text>
-
-                  <Text style={styles.inputLabel}>
-                    Diagnostic Lab Name <Text style={styles.star}>*</Text>
-                  </Text>
-                  <View style={styles.inputWrapper}>
-                    <Ionicons name="flask-outline" size={18} color={Colors.textMuted} />
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="e.g. Vitlojas Central Diagnostic Lab"
-                      placeholderTextColor={Colors.textLight}
-                      value={labName}
-                      onChangeText={setLabName}
-                    />
-                  </View>
-
-                  <Text style={styles.inputLabel}>
-                    Lab License / Registration Number <Text style={styles.star}>*</Text>
-                  </Text>
-                  <View style={styles.inputWrapper}>
-                    <Ionicons name="shield-checkmark-outline" size={18} color={Colors.textMuted} />
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="e.g. NABL-2024-XXXX"
-                      placeholderTextColor={Colors.textLight}
-                      value={labCertNumber}
-                      onChangeText={setLabCertNumber}
-                    />
-                  </View>
-
-                  <Text style={styles.inputLabel}>
-                    Address Line 1 <Text style={styles.star}>*</Text>
-                  </Text>
-                  <View style={styles.inputWrapper}>
-                    <Ionicons name="location-outline" size={18} color={Colors.textMuted} />
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="Building, Street, Landmark"
-                      placeholderTextColor={Colors.textLight}
-                      value={labAddressLine1}
-                      onChangeText={setLabAddressLine1}
-                    />
-                  </View>
-
-                  <View style={styles.multiColRow}>
-                    <View style={styles.colHalf}>
-                      <Text style={styles.inputLabel}>City</Text>
-                      <View style={styles.inputWrapper}>
-                        <TextInput
-                          style={styles.textInput}
-                          placeholder="City"
-                          placeholderTextColor={Colors.textLight}
-                          value={labCity}
-                          onChangeText={setLabCity}
-                        />
                       </View>
-                    </View>
-                    <View style={styles.colHalf}>
-                      <Text style={styles.inputLabel}>Pincode</Text>
-                      <View style={styles.inputWrapper}>
-                        <TextInput
-                          style={styles.textInput}
-                          placeholder="452001"
-                          placeholderTextColor={Colors.textLight}
-                          keyboardType="number-pad"
-                          maxLength={6}
-                          value={labPincode}
-                          onChangeText={setLabPincode}
-                        />
-                      </View>
-                    </View>
+                    ) : null}
                   </View>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <Text style={styles.sectionTitle}>Laboratory Center Details</Text>
+                <Text style={styles.sectionSubtitle}>
+                  Enter diagnostic laboratory details and registration credentials.
+                </Text>
 
-                  <Text style={styles.inputLabel}>
-                    Lab Owner Full Name <Text style={styles.star}>*</Text>
-                  </Text>
-                  <View style={styles.inputWrapper}>
-                    <Ionicons name="person-outline" size={18} color={Colors.textMuted} />
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="Owner Name"
-                      placeholderTextColor={Colors.textLight}
-                      value={ownerFullName}
-                      onChangeText={setOwnerFullName}
-                    />
-                  </View>
-
-                  <Text style={styles.inputLabel}>
-                    Lab Technician / DMLT Qualification <Text style={styles.star}>*</Text>
-                  </Text>
-                  <View style={styles.inputWrapper}>
-                    <Ionicons name="school-outline" size={18} color={Colors.textMuted} />
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="e.g. DMLT / BMLT"
-                      placeholderTextColor={Colors.textLight}
-                      value={dmltQualification}
-                      onChangeText={setDmltQualification}
-                    />
-                  </View>
-
-                  <Text style={styles.inputLabel}>
-                    DMLT Certificate Number <Text style={styles.star}>*</Text>
-                  </Text>
-                  <View style={styles.inputWrapper}>
-                    <Ionicons name="ribbon-outline" size={18} color={Colors.textMuted} />
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="e.g. DMLT-MP-8742"
-                      placeholderTextColor={Colors.textLight}
-                      value={dmltCertNumber}
-                      onChangeText={setDmltCertNumber}
-                    />
-                  </View>
-                </>
-              )}
-            </>
-          )}
-
-          {/* STEP 3: Identity & KYC Documents */}
-          {currentStep === 3 && (
-            <>
-              {role === 'PROVIDER' ? (
-                <>
-                  <Text style={styles.sectionTitle}>Identity & Verification</Text>
-                  <Text style={styles.sectionSubtitle}>
-                    Upload certificates and official identity proofs for admin approval
-                  </Text>
-
-                  {/* Degree or Student ID Document */}
-                  {courseStatus === 'COMPLETED' ? (
-                    <DocumentUploader
-                      label="Degree / Diploma Certificate"
-                      sublabel="Upload official degree certificate or provisional marksheet"
-                      required
-                      documentType="DEGREE"
-                      docId={degreeDocId || undefined}
-                      onDocumentUploaded={(docId) => setDegreeDocId(docId)}
-                      onDocumentRemoved={() => setDegreeDocId(null)}
-                    />
-                  ) : (
-                    <DocumentUploader
-                      label="College Student ID Card"
-                      sublabel="Upload official college student identity card"
-                      required
-                      documentType="STUDENT_ID"
-                      docId={studentIdDocId || undefined}
-                      onDocumentUploaded={(docId) => setStudentIdDocId(docId)}
-                      onDocumentRemoved={() => setStudentIdDocId(null)}
-                    />
-                  )}
-
-                  {/* Aadhaar Number & Document */}
-                  <Text style={styles.inputLabel}>
-                    12-Digit Aadhaar Number <Text style={styles.star}>*</Text>
-                  </Text>
-                  <View style={styles.inputWrapper}>
-                    <Ionicons name="finger-print-outline" size={18} color={Colors.textMuted} />
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="XXXX XXXX XXXX"
-                      placeholderTextColor={Colors.textLight}
-                      keyboardType="number-pad"
-                      maxLength={12}
-                      value={aadhaarNumber}
-                      onChangeText={setAadhaarNumber}
-                    />
-                  </View>
-
-                  <DocumentUploader
-                    label="Aadhaar Card Document"
-                    sublabel="Front/back photo or scan of your official Aadhaar card"
-                    required
-                    documentType="AADHAAR"
-                    docId={aadhaarDocId || undefined}
-                    onDocumentUploaded={(docId) => setAadhaarDocId(docId)}
-                    onDocumentRemoved={() => setAadhaarDocId(null)}
+                <Text style={styles.inputLabel}>
+                  Diagnostic Lab Name <Text style={styles.star}>*</Text>
+                </Text>
+                <View style={styles.inputWrapper}>
+                  <Ionicons name="flask-outline" size={18} color={Palette.textMuted} />
+                  <TextInput
+                    style={styles.textInput}
+                    placeholder="e.g., Central Diagnostic Lab"
+                    placeholderTextColor={Palette.textSubtle}
+                    value={labName}
+                    onChangeText={setLabName}
                   />
+                </View>
 
-                  {/* PAN Number & Document */}
-                  <Text style={styles.inputLabel}>
-                    10-Digit PAN Number <Text style={styles.star}>*</Text>
-                  </Text>
-                  <View style={styles.inputWrapper}>
-                    <Ionicons name="card-outline" size={18} color={Colors.textMuted} />
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="ABCDE1234F"
-                      placeholderTextColor={Colors.textLight}
-                      autoCapitalize="characters"
-                      maxLength={10}
-                      value={panNumber}
-                      onChangeText={(v) => setPanNumber(v.toUpperCase())}
-                    />
-                  </View>
-
-                  <DocumentUploader
-                    label="PAN Card Document"
-                    sublabel="Clear photo of your PAN card"
-                    required
-                    documentType="PAN"
-                    docId={panDocId || undefined}
-                    onDocumentUploaded={(docId) => setPanDocId(docId)}
-                    onDocumentRemoved={() => setPanDocId(null)}
+                <Text style={styles.inputLabel}>
+                  Lab License / Registration Number <Text style={styles.star}>*</Text>
+                </Text>
+                <View style={styles.inputWrapper}>
+                  <Ionicons name="shield-checkmark-outline" size={18} color={Palette.textMuted} />
+                  <TextInput
+                    style={styles.textInput}
+                    placeholder="e.g., NABL-2024-XXXX"
+                    placeholderTextColor={Palette.textSubtle}
+                    value={labCertNumber}
+                    onChangeText={setLabCertNumber}
                   />
+                </View>
 
-                  {/* Nursing Documents if Elder Care Nurse */}
-                  {providerCategory === 'elder-care' && isNurse && (
-                    <>
-                      <DocumentUploader
-                        label="Nursing Degree / Certificate"
-                        sublabel="Official nursing degree or diploma certificate"
-                        required
-                        documentType="DEGREE"
-                        docId={nursingDegreeDocId || undefined}
-                        onDocumentUploaded={(docId) => setNursingDegreeDocId(docId)}
-                        onDocumentRemoved={() => setNursingDegreeDocId(null)}
+                <Text style={styles.inputLabel}>
+                  Address Line 1 <Text style={styles.star}>*</Text>
+                </Text>
+                <View style={styles.inputWrapper}>
+                  <Ionicons name="location-outline" size={18} color={Palette.textMuted} />
+                  <TextInput
+                    style={styles.textInput}
+                    placeholder="Building, Street, Landmark"
+                    placeholderTextColor={Palette.textSubtle}
+                    value={labAddressLine1}
+                    onChangeText={setLabAddressLine1}
+                  />
+                </View>
+
+                <View style={styles.multiColRow}>
+                  <View style={styles.colHalf}>
+                    <Text style={styles.inputLabel}>City</Text>
+                    <View style={styles.inputWrapper}>
+                      <TextInput
+                        style={styles.textInput}
+                        placeholder="City"
+                        placeholderTextColor={Palette.textSubtle}
+                        value={labCity}
+                        onChangeText={setLabCity}
                       />
-
-                      <DocumentUploader
-                        label="Nursing Council Registration Document"
-                        sublabel="State nursing council registration certificate"
-                        required
-                        documentType="DEGREE"
-                        docId={nursingRegDocId || undefined}
-                        onDocumentUploaded={(docId) => setNursingRegDocId(docId)}
-                        onDocumentRemoved={() => setNursingRegDocId(null)}
-                      />
-                    </>
-                  )}
-
-                  {/* Charges & City */}
-                  <View style={styles.multiColRow}>
-                    <View style={styles.colHalf}>
-                      <Text style={styles.inputLabel}>Charges Per Visit (₹)</Text>
-                      <View style={styles.inputWrapper}>
-                        <TextInput
-                          style={styles.textInput}
-                          placeholder="500"
-                          placeholderTextColor={Colors.textLight}
-                          keyboardType="number-pad"
-                          value={chargesPerSession}
-                          onChangeText={setChargesPerSession}
-                        />
-                      </View>
-                    </View>
-
-                    <View style={styles.colHalf}>
-                      <Text style={styles.inputLabel}>Service City</Text>
-                      <View style={styles.inputWrapper}>
-                        <TextInput
-                          style={styles.textInput}
-                          placeholder="Indore"
-                          placeholderTextColor={Colors.textLight}
-                          value={city}
-                          onChangeText={setCity}
-                        />
-                      </View>
                     </View>
                   </View>
-                </>
-              ) : (
-                /* LAB STEP 3: Lab Verification Documents */
-                <>
-                  <Text style={styles.sectionTitle}>Laboratory Verification Documents</Text>
-                  <Text style={styles.sectionSubtitle}>
-                    Upload official laboratory license, technician qualifications, and owner KYC
-                  </Text>
+                  <View style={styles.colHalf}>
+                    <Text style={styles.inputLabel}>Pincode</Text>
+                    <View style={styles.inputWrapper}>
+                      <TextInput
+                        style={styles.textInput}
+                        placeholder="452001"
+                        placeholderTextColor={Palette.textSubtle}
+                        keyboardType="number-pad"
+                        maxLength={6}
+                        value={labPincode}
+                        onChangeText={setLabPincode}
+                      />
+                    </View>
+                  </View>
+                </View>
 
-                  <DocumentUploader
-                    label="Lab License / Registration Certificate"
-                    sublabel="Clinical Establishment or NABL license certificate"
-                    required
-                    documentType="LAB_CERT"
-                    docId={labCertDocId || undefined}
-                    onDocumentUploaded={(docId) => setLabCertDocId(docId)}
-                    onDocumentRemoved={() => setLabCertDocId(null)}
+                <Text style={styles.inputLabel}>
+                  Lab Owner Full Name <Text style={styles.star}>*</Text>
+                </Text>
+                <View style={styles.inputWrapper}>
+                  <Ionicons name="person-outline" size={18} color={Palette.textMuted} />
+                  <TextInput
+                    style={styles.textInput}
+                    placeholder="Owner Name"
+                    placeholderTextColor={Palette.textSubtle}
+                    value={ownerFullName}
+                    onChangeText={setOwnerFullName}
                   />
+                </View>
 
-                  <DocumentUploader
-                    label="Lab Owner Aadhaar Card"
-                    sublabel="Aadhaar proof of the diagnostic center owner"
-                    required
-                    documentType="AADHAAR"
-                    docId={ownerAadhaarDocId || undefined}
-                    onDocumentUploaded={(docId) => setOwnerAadhaarDocId(docId)}
-                    onDocumentRemoved={() => setOwnerAadhaarDocId(null)}
+                <Text style={styles.inputLabel}>
+                  Lab Technician / DMLT Qualification <Text style={styles.star}>*</Text>
+                </Text>
+                <View style={styles.inputWrapper}>
+                  <Ionicons name="school-outline" size={18} color={Palette.textMuted} />
+                  <TextInput
+                    style={styles.textInput}
+                    placeholder="e.g., DMLT / BMLT"
+                    placeholderTextColor={Palette.textSubtle}
+                    value={dmltQualification}
+                    onChangeText={setDmltQualification}
                   />
+                </View>
 
-                  <DocumentUploader
-                    label="Lab Owner PAN Card"
-                    sublabel="PAN card proof of the diagnostic center owner"
-                    required
-                    documentType="PAN"
-                    docId={ownerPanDocId || undefined}
-                    onDocumentUploaded={(docId) => setOwnerPanDocId(docId)}
-                    onDocumentRemoved={() => setOwnerPanDocId(null)}
+                <Text style={styles.inputLabel}>
+                  DMLT Certificate Number <Text style={styles.star}>*</Text>
+                </Text>
+                <View style={styles.inputWrapper}>
+                  <Ionicons name="ribbon-outline" size={18} color={Palette.textMuted} />
+                  <TextInput
+                    style={styles.textInput}
+                    placeholder="e.g., DMLT-MP-8742"
+                    placeholderTextColor={Palette.textSubtle}
+                    value={dmltCertNumber}
+                    onChangeText={setDmltCertNumber}
                   />
+                </View>
+              </>
+            )
+          ) : null}
 
+          {currentStep === 3 ? (
+            role === 'PROVIDER' ? (
+              <>
+                <Text style={styles.sectionTitle}>Identity &amp; Verification</Text>
+                <Text style={styles.sectionSubtitle}>
+                  Upload certificates and official identity proofs for admin review.
+                </Text>
+
+                {courseStatus === 'COMPLETED' ? (
                   <DocumentUploader
-                    label="Technician DMLT Certificate"
-                    sublabel="Diploma in Medical Laboratory Technology (DMLT/BMLT) proof"
+                    label="Degree / Diploma Certificate"
+                    sublabel="Upload official degree certificate or provisional marksheet"
                     required
                     documentType="DEGREE"
-                    docId={dmltCertDocId || undefined}
-                    onDocumentUploaded={(docId) => setDmltCertDocId(docId)}
-                    onDocumentRemoved={() => setDmltCertDocId(null)}
+                    docId={degreeDocId || undefined}
+                    onDocumentUploaded={(docId) => setDegreeDocId(docId)}
+                    onDocumentRemoved={() => setDegreeDocId(null)}
                   />
-                </>
-              )}
-            </>
-          )}
+                ) : (
+                  <DocumentUploader
+                    label="College Student ID Card"
+                    sublabel="Upload official college student identity card"
+                    required
+                    documentType="STUDENT_ID"
+                    docId={studentIdDocId || undefined}
+                    onDocumentUploaded={(docId) => setStudentIdDocId(docId)}
+                    onDocumentRemoved={() => setStudentIdDocId(null)}
+                  />
+                )}
 
-          {/* STEP 4: Review & Final Submission */}
-          {currentStep === 4 && (
+                <Text style={styles.inputLabel}>
+                  12-Digit Aadhaar Number <Text style={styles.star}>*</Text>
+                </Text>
+                <View style={styles.inputWrapper}>
+                  <Ionicons name="finger-print-outline" size={18} color={Palette.textMuted} />
+                  <TextInput
+                    style={styles.textInput}
+                    placeholder="XXXXXXXXXXXX"
+                    placeholderTextColor={Palette.textSubtle}
+                    keyboardType="number-pad"
+                    maxLength={12}
+                    value={aadhaarNumber}
+                    onChangeText={setAadhaarNumber}
+                  />
+                </View>
+
+                <DocumentUploader
+                  label="Aadhaar Card Document"
+                  sublabel="Front/back photo or scan of your official Aadhaar card"
+                  required
+                  documentType="AADHAAR"
+                  docId={aadhaarDocId || undefined}
+                  onDocumentUploaded={(docId) => setAadhaarDocId(docId)}
+                  onDocumentRemoved={() => setAadhaarDocId(null)}
+                />
+
+                <Text style={styles.inputLabel}>
+                  10-Digit PAN Number <Text style={styles.star}>*</Text>
+                </Text>
+                <View style={styles.inputWrapper}>
+                  <Ionicons name="card-outline" size={18} color={Palette.textMuted} />
+                  <TextInput
+                    style={styles.textInput}
+                    placeholder="ABCDE1234F"
+                    placeholderTextColor={Palette.textSubtle}
+                    autoCapitalize="characters"
+                    maxLength={10}
+                    value={panNumber}
+                    onChangeText={(v) => setPanNumber(v.toUpperCase())}
+                  />
+                </View>
+
+                <DocumentUploader
+                  label="PAN Card Document"
+                  sublabel="Clear photo of your PAN card"
+                  required
+                  documentType="PAN"
+                  docId={panDocId || undefined}
+                  onDocumentUploaded={(docId) => setPanDocId(docId)}
+                  onDocumentRemoved={() => setPanDocId(null)}
+                />
+
+                {providerCategory === 'elder-care' && isNurse ? (
+                  <>
+                    <DocumentUploader
+                      label="Nursing Degree / Certificate"
+                      sublabel="Official nursing degree or diploma certificate"
+                      required
+                      documentType="DEGREE"
+                      docId={nursingDegreeDocId || undefined}
+                      onDocumentUploaded={(docId) => setNursingDegreeDocId(docId)}
+                      onDocumentRemoved={() => setNursingDegreeDocId(null)}
+                    />
+                    <DocumentUploader
+                      label="Nursing Council Registration Document"
+                      sublabel="State nursing council registration certificate"
+                      required
+                      documentType="DEGREE"
+                      docId={nursingRegDocId || undefined}
+                      onDocumentUploaded={(docId) => setNursingRegDocId(docId)}
+                      onDocumentRemoved={() => setNursingRegDocId(null)}
+                    />
+                  </>
+                ) : null}
+
+                <View style={styles.multiColRow}>
+                  <View style={styles.colHalf}>
+                    <Text style={styles.inputLabel}>Charges Per Visit (₹)</Text>
+                    <View style={styles.inputWrapper}>
+                      <TextInput
+                        style={styles.textInput}
+                        placeholder="500"
+                        placeholderTextColor={Palette.textSubtle}
+                        keyboardType="number-pad"
+                        value={chargesPerSession}
+                        onChangeText={setChargesPerSession}
+                      />
+                    </View>
+                  </View>
+
+                  <View style={styles.colHalf}>
+                    <Text style={styles.inputLabel}>Service City</Text>
+                    <View style={styles.inputWrapper}>
+                      <TextInput
+                        style={styles.textInput}
+                        placeholder="Indore"
+                        placeholderTextColor={Palette.textSubtle}
+                        value={city}
+                        onChangeText={setCity}
+                      />
+                    </View>
+                  </View>
+                </View>
+              </>
+            ) : (
+              <>
+                <Text style={styles.sectionTitle}>Laboratory Verification Documents</Text>
+                <Text style={styles.sectionSubtitle}>
+                  Upload laboratory license, technician qualifications, and owner KYC.
+                </Text>
+
+                <DocumentUploader
+                  label="Lab License / Registration Certificate"
+                  sublabel="Clinical Establishment or NABL license certificate"
+                  required
+                  documentType="LAB_CERT"
+                  docId={labCertDocId || undefined}
+                  onDocumentUploaded={(docId) => setLabCertDocId(docId)}
+                  onDocumentRemoved={() => setLabCertDocId(null)}
+                />
+
+                <DocumentUploader
+                  label="Lab Owner Aadhaar Card"
+                  sublabel="Aadhaar proof of the diagnostic center owner"
+                  required
+                  documentType="AADHAAR"
+                  docId={ownerAadhaarDocId || undefined}
+                  onDocumentUploaded={(docId) => setOwnerAadhaarDocId(docId)}
+                  onDocumentRemoved={() => setOwnerAadhaarDocId(null)}
+                />
+
+                <DocumentUploader
+                  label="Lab Owner PAN Card"
+                  sublabel="PAN card proof of the diagnostic center owner"
+                  required
+                  documentType="PAN"
+                  docId={ownerPanDocId || undefined}
+                  onDocumentUploaded={(docId) => setOwnerPanDocId(docId)}
+                  onDocumentRemoved={() => setOwnerPanDocId(null)}
+                />
+
+                <DocumentUploader
+                  label="Technician DMLT Certificate"
+                  sublabel="DMLT or BMLT qualification proof"
+                  required
+                  documentType="DEGREE"
+                  docId={dmltCertDocId || undefined}
+                  onDocumentUploaded={(docId) => setDmltCertDocId(docId)}
+                  onDocumentRemoved={() => setDmltCertDocId(null)}
+                />
+              </>
+            )
+          ) : null}
+
+          {currentStep === 4 ? (
             <>
               <Text style={styles.sectionTitle}>Application Summary</Text>
               <Text style={styles.sectionSubtitle}>
-                Please review your application details before submitting for approval
+                Review your details before submitting for verification.
               </Text>
 
               <View style={styles.reviewCard}>
                 <View style={styles.reviewRow}>
-                  <Text style={styles.reviewLabel}>Account Type:</Text>
+                  <Text style={styles.reviewLabel}>Account Type</Text>
                   <Text style={styles.reviewValue}>
                     {role === 'PROVIDER' ? 'Healthcare Specialist' : 'Diagnostic Laboratory'}
                   </Text>
                 </View>
 
                 <View style={styles.reviewRow}>
-                  <Text style={styles.reviewLabel}>Full Name:</Text>
+                  <Text style={styles.reviewLabel}>Full Name</Text>
                   <Text style={styles.reviewValue}>{fullName}</Text>
                 </View>
 
                 <View style={styles.reviewRow}>
-                  <Text style={styles.reviewLabel}>Registered Mobile:</Text>
+                  <Text style={styles.reviewLabel}>Mobile</Text>
                   <Text style={styles.reviewValue}>+91 {phone} (Verified)</Text>
                 </View>
 
                 <View style={styles.reviewRow}>
-                  <Text style={styles.reviewLabel}>Gmail ID:</Text>
+                  <Text style={styles.reviewLabel}>Gmail</Text>
                   <Text style={styles.reviewValue}>{email}</Text>
                 </View>
 
-                {role === 'PROVIDER' && (
+                {role === 'PROVIDER' ? (
                   <>
                     <View style={styles.reviewRow}>
-                      <Text style={styles.reviewLabel}>Specialization:</Text>
+                      <Text style={styles.reviewLabel}>Specialization</Text>
                       <Text style={styles.reviewValue}>
                         {providerCategory === 'physiotherapy'
                           ? 'Physiotherapy'
@@ -1511,118 +1432,134 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
                           : 'Elder Care'}
                       </Text>
                     </View>
-
                     <View style={styles.reviewRow}>
-                      <Text style={styles.reviewLabel}>Qualification:</Text>
+                      <Text style={styles.reviewLabel}>Qualification</Text>
                       <Text style={styles.reviewValue}>{qualification}</Text>
                     </View>
-
                     <View style={styles.reviewRow}>
-                      <Text style={styles.reviewLabel}>College / Institute:</Text>
+                      <Text style={styles.reviewLabel}>College</Text>
                       <Text style={styles.reviewValue}>{collegeName}</Text>
                     </View>
-
                     <View style={styles.reviewRow}>
-                      <Text style={styles.reviewLabel}>Experience:</Text>
+                      <Text style={styles.reviewLabel}>Experience</Text>
                       <Text style={styles.reviewValue}>
                         {experienceType === 'FRESHER'
                           ? 'Fresher'
                           : `${experienceValue} ${experienceType === 'YEARS' ? 'Years' : 'Months'}`}
                       </Text>
                     </View>
-
                     <View style={styles.reviewRow}>
-                      <Text style={styles.reviewLabel}>Service Fee:</Text>
-                      <Text style={styles.reviewValue}>₹{chargesPerSession} per visit</Text>
+                      <Text style={styles.reviewLabel}>Service Fee</Text>
+                      <Text style={styles.reviewValue}>₹{chargesPerSession} / visit</Text>
                     </View>
                   </>
-                )}
+                ) : null}
 
-                {role === 'LAB' && (
+                {role === 'LAB' ? (
                   <>
                     <View style={styles.reviewRow}>
-                      <Text style={styles.reviewLabel}>Lab Name:</Text>
+                      <Text style={styles.reviewLabel}>Lab Name</Text>
                       <Text style={styles.reviewValue}>{labName}</Text>
                     </View>
                     <View style={styles.reviewRow}>
-                      <Text style={styles.reviewLabel}>License No:</Text>
+                      <Text style={styles.reviewLabel}>License No</Text>
                       <Text style={styles.reviewValue}>{labCertNumber}</Text>
                     </View>
                     <View style={styles.reviewRow}>
-                      <Text style={styles.reviewLabel}>Location:</Text>
+                      <Text style={styles.reviewLabel}>Location</Text>
                       <Text style={styles.reviewValue}>
                         {labCity}, {labState} ({labPincode})
                       </Text>
                     </View>
                   </>
-                )}
+                ) : null}
               </View>
 
               <View style={styles.noticeBox}>
-                <Ionicons name="information-circle" size={18} color={Colors.primary} />
+                <Ionicons name="information-circle-outline" size={18} color={Palette.primary} />
                 <Text style={styles.noticeText}>
-                  Your KYC documents and profile photo will be verified by the Vitlojas admin team
-                  within 24 hours. You can sign in anytime via mobile SMS OTP to check your approval
-                  status.
+                  Your KYC documents and profile photo will be reviewed by our admin team within 24 hours. Sign in via mobile OTP anytime to check your approval status.
                 </Text>
               </View>
             </>
-          )}
+          ) : null}
 
-          {/* Error Message Box */}
           {error ? (
-            <View style={styles.errorBox}>
-              <Ionicons name="alert-circle" size={18} color={Colors.danger} />
+            <View style={styles.errorBox} accessibilityLiveRegion="polite">
+              <Ionicons name="alert-circle-outline" size={18} color={Palette.dangerText} />
               <Text style={styles.errorText}>{error}</Text>
             </View>
           ) : null}
 
-          {/* Action Buttons Row */}
           <View style={styles.actionsRow}>
-            {currentStep > 1 && (
-              <TouchableOpacity
-                style={styles.backBtn}
-                onPress={handlePreviousStep}
+            {currentStep > 1 ? (
+              <Button
+                title="Back"
+                variant="secondary"
                 disabled={loading}
-              >
-                <Ionicons name="arrow-back" size={16} color={Colors.textMain} />
-                <Text style={styles.backBtnText}>Back</Text>
-              </TouchableOpacity>
-            )}
+                onPress={handlePreviousStep}
+                leftIcon={<Ionicons name="arrow-back" size={16} color={Palette.text} />}
+                style={{ flex: 1 }}
+              />
+            ) : null}
 
-            <TouchableOpacity
-              style={[styles.nextBtn, loading && styles.disabledBtn]}
+            <Button
+              title={
+                role === 'CUSTOMER'
+                  ? 'Create Account'
+                  : currentStep === 4
+                  ? 'Submit Application'
+                  : 'Next Step'
+              }
+              variant="primary"
+              loading={loading}
+              loadingText="Submitting..."
               onPress={currentStep === 4 || (role === 'CUSTOMER' && currentStep === 1) ? handleFinalSubmit : handleNextStep}
-              disabled={loading}
-            >
-              {loading ? (
-                <ActivityIndicator color="#ffffff" />
-              ) : (
-                <>
-                  <Text style={styles.nextBtnText}>
-                    {role === 'CUSTOMER'
-                      ? 'Create Account'
-                      : currentStep === 4
-                      ? 'Submit Application'
-                      : 'Next Step'}
-                  </Text>
-                  {currentStep < 4 && role !== 'CUSTOMER' && (
-                    <Ionicons name="arrow-forward" size={16} color="#ffffff" />
-                  )}
-                </>
-              )}
-            </TouchableOpacity>
+              rightIcon={
+                currentStep < 4 && role !== 'CUSTOMER' ? (
+                  <Ionicons name="arrow-forward" size={16} color={Palette.textInverse} />
+                ) : undefined
+              }
+              style={{ flex: 2 }}
+            />
           </View>
 
-          {/* Already have an account link */}
           <View style={styles.loginRow}>
             <Text style={styles.loginText}>Already registered? </Text>
-            <TouchableOpacity onPress={() => navigation.navigate('Login')}>
+            <TouchableOpacity
+              onPress={() => navigation.navigate('Login')}
+              accessibilityRole="button"
+              style={styles.minTouchLink}
+            >
               <Text style={styles.loginLink}>Sign In via OTP</Text>
             </TouchableOpacity>
           </View>
-        </View>
+        </Card>
       </ScrollView>
+
+      <Modal
+        open={Boolean(successModalMessage)}
+        onClose={() => {
+          setSuccessModalMessage(null);
+          navigation.navigate('Login');
+        }}
+        title="Registration Submitted"
+        footer={
+          <Button
+            title="Go to Sign In"
+            variant="primary"
+            fullWidth
+            onPress={() => {
+              setSuccessModalMessage(null);
+              navigation.navigate('Login');
+            }}
+          />
+        }
+      >
+        <Text style={{ fontFamily: FontFamily, fontSize: FontSize.base, color: Palette.textSecondary, lineHeight: 22 }}>
+          {successModalMessage}
+        </Text>
+      </Modal>
     </KeyboardAvoidingView>
   );
 };
@@ -1630,600 +1567,612 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: Colors.background,
+    backgroundColor: Palette.bg,
   },
   scrollContent: {
     flexGrow: 1,
-    paddingHorizontal: 20,
-    paddingTop: 48,
-    paddingBottom: 40,
+    paddingHorizontal: Spacing[4],
+  },
+  langPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing[1],
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing[3],
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    borderColor: Palette.borderStrong,
+  },
+  langPillText: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.primary,
   },
   logoContainer: {
     alignItems: 'center',
-    marginBottom: 20,
+    marginBottom: Spacing[4],
   },
   stepperContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 20,
-    paddingHorizontal: 10,
+    marginBottom: Spacing[4],
+    paddingHorizontal: Spacing[2],
   },
   stepItem: {
     alignItems: 'center',
-    gap: 4,
+    gap: Spacing[1],
   },
   stepCircle: {
     width: 28,
     height: 28,
-    borderRadius: 14,
-    backgroundColor: '#e2e8f0',
+    borderRadius: Radius.full,
+    backgroundColor: Palette.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
   stepCircleActive: {
-    backgroundColor: Colors.primary,
+    backgroundColor: Palette.primary,
   },
   stepCircleCompleted: {
-    backgroundColor: '#059669',
+    backgroundColor: Palette.success,
   },
   stepNumText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '700',
-    color: '#64748b',
+    color: Palette.textMuted,
   },
   stepNumTextActive: {
-    color: '#ffffff',
+    color: Palette.textInverse,
   },
   stepLabel: {
-    fontSize: 10,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '600',
-    color: '#64748b',
+    color: Palette.textMuted,
   },
   stepLabelActive: {
-    color: Colors.primary,
-    fontWeight: '800',
+    color: Palette.primary,
+    fontWeight: '700',
   },
   stepConnector: {
     flex: 1,
     height: 2,
-    backgroundColor: '#e2e8f0',
-    marginHorizontal: 6,
-    marginBottom: 14,
+    backgroundColor: Palette.border,
+    marginHorizontal: Spacing[1],
+    marginBottom: Spacing[4],
   },
   stepConnectorActive: {
-    backgroundColor: '#059669',
-  },
-  card: {
-    backgroundColor: Colors.surface,
-    borderRadius: 20,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    elevation: 3,
+    backgroundColor: Palette.success,
   },
   sectionTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: Colors.textMain,
-    marginBottom: 4,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xl,
+    fontWeight: '700',
+    color: Palette.text,
+    marginBottom: Spacing[1],
   },
   sectionSubtitle: {
-    fontSize: 13,
-    color: Colors.textMuted,
-    marginBottom: 18,
-    lineHeight: 18,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.textMuted,
+    marginBottom: Spacing[4],
+    lineHeight: 20,
   },
   roleTabsRow: {
     flexDirection: 'row',
-    gap: 8,
-    marginBottom: 18,
+    gap: Spacing[2],
+    marginBottom: Spacing[4],
   },
   roleTab: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: Colors.borderLight,
+    gap: Spacing[1],
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing[2],
+    borderRadius: Radius.sm,
+    backgroundColor: Palette.surfaceSubtle,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: Palette.border,
   },
   roleTabActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
+    backgroundColor: Palette.primary,
+    borderColor: Palette.primary,
   },
   roleTabText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '600',
+    color: Palette.text,
   },
   roleTabTextActive: {
-    color: '#ffffff',
+    color: Palette.textInverse,
   },
   inputLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: Colors.textMain,
-    marginBottom: 6,
-    marginTop: 6,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Palette.text,
+    marginBottom: Spacing[1],
+    marginTop: Spacing[2],
   },
   star: {
-    color: Colors.danger,
-    fontWeight: '800',
+    color: Palette.danger,
+    fontWeight: '700',
   },
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.borderLight,
-    borderRadius: 12,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: Colors.border,
-    paddingHorizontal: 12,
-    height: 48,
-    marginBottom: 6,
-    gap: 10,
+    borderColor: Palette.borderStrong,
+    paddingHorizontal: Spacing[3],
+    minHeight: 48,
+    marginBottom: Spacing[2],
+    gap: Spacing[2],
   },
   textInput: {
     flex: 1,
-    fontSize: 14,
-    color: Colors.textMain,
-    fontWeight: '600',
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    color: Palette.text,
+    fontWeight: '500',
+    minHeight: 48,
   },
   captionHint: {
-    fontSize: 11,
-    color: Colors.textMuted,
-    marginBottom: 10,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    marginBottom: Spacing[2],
   },
   genderRow: {
     flexDirection: 'row',
-    gap: 8,
-    marginBottom: 12,
+    gap: Spacing[2],
+    marginBottom: Spacing[3],
   },
   genderOption: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: Colors.borderLight,
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.sm,
+    backgroundColor: Palette.surfaceSubtle,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: Palette.border,
   },
   genderOptionActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
+    backgroundColor: Palette.primary,
+    borderColor: Palette.primary,
   },
   genderOptionText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '600',
-    color: Colors.textMain,
+    color: Palette.text,
   },
   genderOptionTextActive: {
-    color: '#ffffff',
+    color: Palette.textInverse,
   },
   phoneInputRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.borderLight,
-    borderRadius: 12,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: Colors.border,
-    height: 48,
-    marginBottom: 8,
+    borderColor: Palette.borderStrong,
+    minHeight: 48,
+    marginBottom: Spacing[2],
     overflow: 'hidden',
   },
   phonePrefixBox: {
-    backgroundColor: '#e2e8f0',
-    height: '100%',
-    paddingHorizontal: 12,
+    backgroundColor: Palette.surfaceSubtle,
+    minHeight: 48,
+    paddingHorizontal: Spacing[3],
     justifyContent: 'center',
     alignItems: 'center',
     borderRightWidth: 1,
-    borderRightColor: Colors.border,
+    borderRightColor: Palette.border,
   },
   phonePrefixText: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
   },
   phoneInputField: {
     flex: 1,
-    paddingHorizontal: 10,
-    fontSize: 15,
-    fontWeight: '600',
-    color: Colors.textMain,
+    paddingHorizontal: Spacing[3],
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '500',
+    color: Palette.text,
+    minHeight: 48,
   },
   sendOtpBtn: {
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    marginRight: 6,
-    borderRadius: 8,
+    backgroundColor: Palette.primary,
+    paddingHorizontal: Spacing[3],
+    minHeight: TouchTarget.minHeight,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 2,
+    borderRadius: Radius.xs,
+  },
+  disabledBtn: {
+    opacity: 0.6,
   },
   sendOtpBtnText: {
-    color: '#ffffff',
-    fontSize: 12,
+    fontFamily: FontFamily,
+    color: Palette.textInverse,
+    fontSize: FontSize.xs,
     fontWeight: '700',
   },
   verifiedBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#ecfdf5',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-    marginRight: 6,
+    gap: Spacing[1],
+    backgroundColor: Palette.successBg,
+    paddingHorizontal: Spacing[2],
+    paddingVertical: Spacing[1],
+    borderRadius: Radius.xs,
+    marginRight: Spacing[2],
   },
   verifiedBadgeText: {
-    color: '#059669',
-    fontSize: 11,
+    fontFamily: FontFamily,
+    color: Palette.successText,
+    fontSize: FontSize.xs,
     fontWeight: '700',
   },
   otpSection: {
-    backgroundColor: '#f8fafc',
-    padding: 12,
-    borderRadius: 12,
+    backgroundColor: Palette.surfaceSubtle,
+    padding: Spacing[3],
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    marginBottom: 12,
+    borderColor: Palette.border,
+    marginBottom: Spacing[3],
   },
   devOtpBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#ecfdf5',
-    padding: 8,
-    borderRadius: 8,
-    marginBottom: 8,
+    gap: Spacing[2],
+    backgroundColor: Palette.successBg,
+    padding: Spacing[2],
+    borderRadius: Radius.xs,
+    marginBottom: Spacing[2],
   },
   devOtpText: {
-    color: '#065f46',
-    fontSize: 12,
+    fontFamily: FontFamily,
+    color: Palette.successText,
+    fontSize: FontSize.xs,
     fontWeight: '700',
   },
   otpVerifyRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: Spacing[2],
   },
   otpInputField: {
     flex: 1,
-    backgroundColor: '#ffffff',
-    borderRadius: 10,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.sm,
     borderWidth: 1.5,
-    borderColor: Colors.primary,
-    textAlign: 'center',
-    fontSize: 20,
-    fontWeight: '800',
-    letterSpacing: 6,
-    height: 44,
+    borderColor: Palette.primary,
+    paddingHorizontal: Spacing[3],
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
+    minHeight: 48,
   },
   verifyOtpBtn: {
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 18,
-    borderRadius: 10,
+    backgroundColor: Palette.primary,
+    borderRadius: Radius.sm,
+    paddingHorizontal: Spacing[4],
+    minHeight: 48,
     justifyContent: 'center',
     alignItems: 'center',
   },
   verifyOtpBtnText: {
-    color: '#ffffff',
-    fontSize: 13,
+    fontFamily: FontFamily,
+    color: Palette.textInverse,
+    fontSize: FontSize.sm,
     fontWeight: '700',
   },
   countdownCaption: {
-    fontSize: 11,
-    color: Colors.textMuted,
-    marginTop: 6,
-    textAlign: 'center',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    marginTop: Spacing[1],
   },
   categoryPillsRow: {
     flexDirection: 'row',
-    gap: 6,
     flexWrap: 'wrap',
-    marginBottom: 12,
+    gap: Spacing[2],
+    marginBottom: Spacing[3],
   },
   categoryPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 20,
-    backgroundColor: Colors.borderLight,
+    gap: Spacing[1],
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing[3],
+    borderRadius: Radius.full,
+    backgroundColor: Palette.surfaceSubtle,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: Palette.border,
   },
   categoryPillActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
+    backgroundColor: Palette.primary,
+    borderColor: Palette.primary,
   },
   categoryPillText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '600',
-    color: Colors.textMain,
+    color: Palette.text,
   },
   categoryPillTextActive: {
-    color: '#ffffff',
+    color: Palette.textInverse,
   },
   courseStatusRow: {
     flexDirection: 'row',
-    gap: 8,
-    marginBottom: 10,
+    gap: Spacing[2],
+    marginBottom: Spacing[3],
   },
   courseStatusBtn: {
     flex: 1,
+    minHeight: TouchTarget.minHeight,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 9,
-    borderRadius: 10,
-    backgroundColor: Colors.borderLight,
+    borderRadius: Radius.sm,
+    backgroundColor: Palette.surfaceSubtle,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: Palette.border,
   },
   courseStatusBtnActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
+    backgroundColor: Palette.primary,
+    borderColor: Palette.primary,
   },
   courseStatusBtnText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '600',
-    color: Colors.textMain,
+    color: Palette.text,
   },
   courseStatusBtnTextActive: {
-    color: '#ffffff',
+    color: Palette.textInverse,
   },
   multiColRow: {
     flexDirection: 'row',
-    gap: 10,
+    gap: Spacing[2],
   },
   colHalf: {
     flex: 1,
   },
   expTypeRow: {
     flexDirection: 'row',
-    gap: 8,
-    marginBottom: 10,
+    gap: Spacing[2],
+    marginBottom: Spacing[3],
   },
   expTypeBtn: {
     flex: 1,
+    minHeight: TouchTarget.minHeight,
     alignItems: 'center',
-    paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: Colors.borderLight,
+    justifyContent: 'center',
+    borderRadius: Radius.sm,
+    backgroundColor: Palette.surfaceSubtle,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: Palette.border,
   },
   expTypeBtnActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
+    backgroundColor: Palette.primary,
+    borderColor: Palette.primary,
   },
   expTypeBtnText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '600',
-    color: Colors.textMain,
+    color: Palette.text,
   },
   expTypeBtnTextActive: {
-    color: '#ffffff',
+    color: Palette.textInverse,
   },
   workplaceHeaderRow: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 6,
-    marginBottom: 6,
+    alignItems: 'center',
+    marginTop: Spacing[2],
   },
   addWorkplaceBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: Spacing[1],
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing[2],
   },
   addWorkplaceBtnText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '700',
-    color: Colors.primary,
+    color: Palette.primary,
   },
   workplaceCard: {
-    backgroundColor: '#f8fafc',
-    borderRadius: 10,
-    padding: 10,
+    backgroundColor: Palette.surfaceSubtle,
+    padding: Spacing[3],
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: Colors.border,
-    marginBottom: 8,
-    gap: 6,
+    borderColor: Palette.border,
+    marginBottom: Spacing[3],
+    gap: Spacing[2],
   },
   wpHeader: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
+    alignItems: 'center',
   },
   wpIndexTitle: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '700',
-    color: Colors.textMain,
+    color: Palette.text,
   },
   wpInput: {
-    backgroundColor: '#ffffff',
-    borderRadius: 8,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: Colors.border,
-    paddingHorizontal: 10,
-    height: 38,
-    fontSize: 12,
-    color: Colors.textMain,
+    borderColor: Palette.borderStrong,
+    paddingHorizontal: Spacing[3],
+    minHeight: TouchTarget.minHeight,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    color: Palette.text,
   },
   nurseToggleCard: {
-    backgroundColor: '#f8fafc',
-    borderRadius: 12,
-    padding: 12,
+    backgroundColor: Palette.surfaceSubtle,
+    padding: Spacing[3],
+    borderRadius: Radius.md,
     borderWidth: 1,
-    borderColor: Colors.border,
-    marginTop: 10,
+    borderColor: Palette.border,
+    marginTop: Spacing[3],
   },
   nurseToggleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
+    gap: Spacing[3],
   },
   nurseToggleTitle: {
-    fontSize: 13,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '700',
-    color: Colors.textMain,
+    color: Palette.text,
   },
   nurseToggleSubtitle: {
-    fontSize: 11,
-    color: Colors.textMuted,
-    lineHeight: 15,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    marginTop: 2,
   },
   toggleSwitch: {
-    width: 44,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: '#cbd5e1',
-    padding: 2,
+    width: 48,
+    height: 28,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.borderStrong,
+    padding: 3,
+    justifyContent: 'center',
   },
   toggleSwitchActive: {
-    backgroundColor: Colors.primary,
+    backgroundColor: Palette.primary,
   },
   toggleThumb: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: '#ffffff',
+    width: 22,
+    height: 22,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.surface,
   },
   toggleThumbActive: {
-    transform: [{ translateX: 20 }],
+    alignSelf: 'flex-end',
   },
   nurseFieldsBox: {
-    marginTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: '#e2e8f0',
-    paddingTop: 10,
+    marginTop: Spacing[3],
   },
   reviewCard: {
-    backgroundColor: '#f8fafc',
-    borderRadius: 12,
-    padding: 14,
+    backgroundColor: Palette.surfaceSubtle,
+    borderRadius: Radius.md,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    gap: 8,
-    marginBottom: 14,
+    borderColor: Palette.border,
+    padding: Spacing[3],
+    gap: Spacing[2],
+    marginBottom: Spacing[4],
   },
   reviewRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: Spacing[2],
+    paddingVertical: Spacing[1],
     borderBottomWidth: 1,
-    borderBottomColor: '#edf2f7',
-    paddingBottom: 6,
+    borderBottomColor: Palette.border,
   },
   reviewLabel: {
-    fontSize: 12,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '600',
+    color: Palette.textMuted,
   },
   reviewValue: {
-    fontSize: 12,
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '700',
+    color: Palette.text,
     flex: 1,
     textAlign: 'right',
   },
   noticeBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: 8,
-    backgroundColor: '#eff6ff',
-    padding: 12,
-    borderRadius: 12,
+    gap: Spacing[2],
+    backgroundColor: Palette.infoBg,
     borderWidth: 1,
-    borderColor: '#bfdbfe',
-    marginBottom: 16,
+    borderColor: Palette.infoBorder,
+    padding: Spacing[3],
+    borderRadius: Radius.sm,
+    marginBottom: Spacing[3],
   },
   noticeText: {
     flex: 1,
-    fontSize: 12,
-    color: '#1e40af',
-    lineHeight: 17,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.infoText,
+    lineHeight: 18,
   },
   errorBox: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: Colors.dangerLight,
-    padding: 10,
-    borderRadius: 10,
-    marginVertical: 10,
+    alignItems: 'flex-start',
+    backgroundColor: Palette.dangerBg,
+    borderWidth: 1,
+    borderColor: Palette.dangerBorder,
+    padding: Spacing[3],
+    borderRadius: Radius.sm,
+    marginTop: Spacing[3],
+    gap: Spacing[2],
   },
   errorText: {
-    color: Colors.danger,
-    fontSize: 12,
-    fontWeight: '600',
     flex: 1,
+    fontFamily: FontFamily,
+    color: Palette.dangerText,
+    fontSize: FontSize.sm,
+    fontWeight: '500',
   },
   actionsRow: {
     flexDirection: 'row',
-    gap: 10,
-    marginTop: 16,
-  },
-  backBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-    backgroundColor: Colors.borderLight,
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  backBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: Colors.textMain,
-  },
-  nextBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 12,
-    borderRadius: 12,
-    backgroundColor: Colors.primary,
-    shadowColor: Colors.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-  nextBtnText: {
-    color: '#ffffff',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  disabledBtn: {
-    opacity: 0.6,
+    gap: Spacing[3],
+    marginTop: Spacing[4],
   },
   loginRow: {
     flexDirection: 'row',
     justifyContent: 'center',
-    marginTop: 18,
+    alignItems: 'center',
+    marginTop: Spacing[4],
   },
   loginText: {
-    color: Colors.textMuted,
-    fontSize: 13,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.textMuted,
   },
   loginLink: {
-    color: Colors.primary,
-    fontSize: 13,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '700',
+    color: Palette.primary,
+  },
+  minTouchLink: {
+    minHeight: TouchTarget.minHeight,
+    justifyContent: 'center',
+    paddingHorizontal: Spacing[1],
   },
 });

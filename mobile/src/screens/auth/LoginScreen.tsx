@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -10,8 +10,10 @@ import {
   Platform,
   ScrollView,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth, SelectableAccount } from '../../context/AuthContext';
-import { Colors } from '../../theme/colors';
+import { FontFamily, FontSize, Palette, Radius, Shadow, Spacing, TouchTarget } from '../../theme/tokens';
+import { Button, Card, OfflineBanner, useToast } from '../../components/ui';
 import { Ionicons } from '@expo/vector-icons';
 import { VitlojasLogo } from '../../components/common/VitlojasLogo';
 import { extractIndianMobileDigits, isTenDigitMobile } from '../../utils/phoneUtils';
@@ -28,6 +30,11 @@ import {
 } from '../../api/client';
 
 export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+  const insets = useSafeAreaInsets();
+  const toast = useToast();
+  const phoneInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const otpInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+
   const [selectedAccountType, setSelectedAccountType] = useState<'ALL' | 'CUSTOMER' | 'PROVIDER' | 'LAB' | 'LAB_EMPLOYEE'>('ALL');
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
@@ -37,17 +44,14 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // Multi-profile selection when multiple accounts share the same mobile number
   const [accounts, setAccounts] = useState<SelectableAccount[]>([]);
   const [accountSelectionToken, setAccountSelectionToken] = useState('');
 
-  // Server IP / Connectivity Configuration
   const [showServerConfig, setShowServerConfig] = useState(false);
   const [serverTarget, setServerTarget] = useState(getAutoDetectedHost());
   const [activeUrl, setActiveUrl] = useState(getApiBaseUrl());
   const [testingConnection, setTestingConnection] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
-  const [saveNotice, setSaveNotice] = useState('');
 
   const { sendLoginOtp, verifyLoginOtp } = useAuth();
 
@@ -59,7 +63,7 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
         setActiveUrl(resolvedUrl);
         const testRes = await testServerConnection(resolvedUrl);
         setTestResult(testRes);
-      } catch (e) {
+      } catch {
         const saved = await getSavedServerTarget();
         setServerTarget(saved);
         const curr = getApiBaseUrl();
@@ -94,10 +98,9 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     try {
       const newUrl = await saveServerTarget(target);
       setActiveUrl(newUrl);
-      setSaveNotice('Server target updated');
-      setTimeout(() => setSaveNotice(''), 3000);
+      toast.success('Server target updated');
       handleTestConnection(newUrl);
-    } catch (e) {
+    } catch {
       setTestResult({ ok: false, message: 'Failed to save preset' });
     }
   };
@@ -107,10 +110,9 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     try {
       const newUrl = await saveServerTarget(serverTarget);
       setActiveUrl(newUrl);
-      setSaveNotice('Server updated');
-      setTimeout(() => setSaveNotice(''), 3000);
+      toast.success('Server target saved');
       handleTestConnection(newUrl);
-    } catch (e) {
+    } catch {
       setTestResult({ ok: false, message: 'Failed to save server target' });
     }
   };
@@ -120,17 +122,16 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
       const newUrl = await autoResolveWorkingServerUrl();
       setServerTarget(newUrl.replace(/\/api\/v1\/?$/, ''));
       setActiveUrl(newUrl);
-      setSaveNotice('Auto-detected server');
-      setTimeout(() => setSaveNotice(''), 3000);
+      toast.success('Auto-detected server');
       handleTestConnection(newUrl);
-    } catch (e) {
+    } catch {
       setTestResult({ ok: false, message: 'Failed to auto-detect server' });
     }
   };
 
   const handlePhoneInput = (val: string) => {
     if (val.includes('@')) {
-      setError('Email / Gmail cannot be used for login. Please enter your registered mobile number.');
+      setError('Email addresses cannot be used for login. Enter your registered mobile number.');
       return;
     }
     setError('');
@@ -140,7 +141,8 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const handleSendOtp = async () => {
     const cleanPhone = extractIndianMobileDigits(phone);
     if (!isTenDigitMobile(cleanPhone)) {
-      setError('Please enter a valid 10-digit registered Indian mobile number.');
+      setError('Enter a valid 10-digit registered Indian mobile number.');
+      phoneInputRef.current?.focus();
       return;
     }
 
@@ -157,6 +159,7 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
         setOtp('');
         setOtpSent(true);
         setCountdown(60);
+        toast.success(`Verification code sent to +91 ${cleanPhone}`);
         if (__DEV__ && res.devOtp) {
           setDevOtp(res.devOtp);
         }
@@ -175,7 +178,8 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     const cleanPhone = extractIndianMobileDigits(phone);
     const cleanOtp = otp.replace(/\D/g, '');
     if (cleanOtp.length !== 6) {
-      setError('Please enter the 6-digit OTP sent to your registered mobile number.');
+      setError('Enter the 6-digit OTP sent to your registered mobile number.');
+      otpInputRef.current?.focus();
       return;
     }
 
@@ -241,26 +245,34 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingTop: Math.max(insets.top + Spacing[4], Spacing[8]),
+            paddingBottom: Math.max(insets.bottom + Spacing[6], Spacing[8]),
+          },
+        ]}
         keyboardShouldPersistTaps="handled"
       >
-        {/* Top Vitlojas Logo */}
         <View style={styles.logoContainer}>
-          <VitlojasLogo size="lg" variant="full" theme="light" subtitle="Your Health, Our Care." />
+          <VitlojasLogo size="lg" variant="full" theme="light" subtitle="Home Healthcare Bookings" />
         </View>
 
-        {/* Main OTP Login Card */}
-        <View style={styles.card}>
-          <Text style={styles.formTitle}>Vitlojas Secure Login</Text>
+        <OfflineBanner
+          visible={Boolean(testResult && !testResult.ok)}
+          onRetry={() => handleTestConnection()}
+        />
+
+        <Card padding="lg">
+          <Text style={styles.formTitle}>Sign in to Vitlojas</Text>
           <Text style={styles.formSubtitle}>
-            Select your account type and sign in via SMS OTP on your registered mobile number
+            Select your account type and verify with an SMS OTP on your registered mobile number.
           </Text>
 
-          {/* 4 Account Types: Patient, Healthcare Provider, Lab Owner, Lab Employee */}
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+          <View style={styles.roleGrid}>
             {(
               [
                 { id: 'CUSTOMER', label: 'Patient' },
@@ -273,22 +285,15 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               return (
                 <TouchableOpacity
                   key={opt.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
                   onPress={() => {
                     setSelectedAccountType(active ? 'ALL' : opt.id);
                     setError('');
                   }}
-                  style={{
-                    width: '48%',
-                    paddingVertical: 9,
-                    paddingHorizontal: 8,
-                    borderRadius: 10,
-                    borderWidth: active ? 1.5 : 1,
-                    borderColor: active ? '#0284c7' : '#e2e8f0',
-                    backgroundColor: active ? '#e0f2fe' : '#f8fafc',
-                    alignItems: 'center',
-                  }}
+                  style={[styles.roleChip, active && styles.roleChipActive]}
                 >
-                  <Text style={{ fontSize: 12, fontWeight: '800', color: active ? '#0369a1' : '#334155' }}>
+                  <Text style={[styles.roleChipText, active && styles.roleChipTextActive]}>
                     {opt.label}
                   </Text>
                 </TouchableOpacity>
@@ -297,19 +302,19 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
           </View>
 
           {error ? (
-            <View style={styles.errorBox}>
-              <Ionicons name="alert-circle" size={18} color={Colors.danger} />
+            <View style={styles.errorBox} accessibilityLiveRegion="polite">
+              <Ionicons name="alert-circle-outline" size={18} color={Palette.dangerText} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.errorText}>{error}</Text>
-                {(error.includes('backend server') || error.includes('offline')) && (
-                  <TouchableOpacity
-                    style={styles.fixConnectionBtn}
+                {(error.includes('backend server') || error.includes('offline')) ? (
+                  <Button
+                    title="Configure Server Connection"
+                    variant="danger"
+                    size="sm"
                     onPress={() => setShowServerConfig(true)}
-                  >
-                    <Ionicons name="construct" size={14} color="#ffffff" />
-                    <Text style={styles.fixConnectionBtnText}>Fix Server Connection</Text>
-                  </TouchableOpacity>
-                )}
+                    style={{ marginTop: Spacing[2] }}
+                  />
+                ) : null}
               </View>
             </View>
           ) : null}
@@ -317,56 +322,62 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
           {!otpSent ? (
             <>
               <Text style={styles.inputLabel}>Registered Mobile Number</Text>
-              <View style={styles.phoneInputWrapper}>
+              <View style={[styles.phoneInputWrapper, error && !otpSent ? styles.inputErrorBorder : null]}>
                 <View style={styles.countryPrefix}>
                   <Text style={styles.countryPrefixText}>+91</Text>
                 </View>
                 <TextInput
+                  ref={phoneInputRef}
                   style={styles.phoneInput}
-                  placeholder="Enter 10-digit mobile number"
-                  placeholderTextColor={Colors.textLight}
+                  placeholder="10-digit mobile number"
+                  placeholderTextColor={Palette.textSubtle}
                   keyboardType="phone-pad"
+                  textContentType="telephoneNumber"
+                  autoComplete="tel"
                   maxLength={13}
                   value={phone}
                   onChangeText={handlePhoneInput}
                   editable={!loading}
                 />
-                {phone.length === 10 && (
-                  <Ionicons name="checkmark-circle" size={20} color={Colors.success} />
-                )}
+                {phone.length === 10 ? (
+                  <Ionicons name="checkmark-circle" size={20} color={Palette.success} />
+                ) : null}
               </View>
 
               <Text style={styles.infoCaption}>
                 A 6-digit verification code will be sent via SMS to +91 {phone || 'XXXXXXXXXX'}.
               </Text>
 
-              <TouchableOpacity
-                style={[styles.primaryBtn, loading && styles.btnDisabled]}
+              <Button
+                title="Send Login OTP"
+                variant="primary"
+                size="lg"
+                fullWidth
+                loading={loading}
+                loadingText="Sending OTP..."
                 onPress={handleSendOtp}
-                disabled={loading}
-              >
-                {loading ? (
-                  <ActivityIndicator color="#ffffff" />
-                ) : (
-                  <Text style={styles.primaryBtnText}>Send Login OTP</Text>
-                )}
-              </TouchableOpacity>
+              />
             </>
           ) : (
             <>
               {__DEV__ && devOtp ? (
                 <View style={styles.devOtpBanner}>
-                  <Ionicons name="key-outline" size={18} color="#065f46" />
+                  <Ionicons name="key-outline" size={18} color={Palette.successText} />
                   <Text style={styles.devOtpText}>Dev OTP Preview: {devOtp}</Text>
                 </View>
               ) : null}
 
               <View style={styles.sentPhoneBar}>
                 <View style={styles.sentPhoneLeft}>
-                  <Ionicons name="phone-portrait-outline" size={16} color={Colors.primary} />
+                  <Ionicons name="phone-portrait-outline" size={18} color={Palette.primary} />
                   <Text style={styles.sentPhoneText}>OTP sent to +91 {phone}</Text>
                 </View>
-                <TouchableOpacity onPress={handleChangeNumber} disabled={loading}>
+                <TouchableOpacity
+                  onPress={handleChangeNumber}
+                  disabled={loading}
+                  accessibilityRole="button"
+                  style={styles.changeBtn}
+                >
                   <Text style={styles.changePhoneLink}>Change</Text>
                 </TouchableOpacity>
               </View>
@@ -380,26 +391,30 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                       style={styles.accountCard}
                       onPress={() => handleSelectAccount(acc.id)}
                       disabled={loading}
+                      accessibilityRole="button"
                     >
                       <View style={{ flex: 1 }}>
                         <Text style={styles.accountName}>{acc.fullName}</Text>
                         <Text style={styles.accountMeta}>
-                          {acc.role} {acc.carePulseId ? `• ${acc.carePulseId}` : ''}
+                          {acc.role} {acc.carePulseId ? `· ${acc.carePulseId}` : ''}
                         </Text>
                       </View>
-                      <Ionicons name="chevron-forward" size={18} color={Colors.primary} />
+                      <Ionicons name="chevron-forward" size={18} color={Palette.primary} />
                     </TouchableOpacity>
                   ))}
                 </View>
               ) : (
                 <>
-                  <Text style={styles.inputLabel}>Enter 6-Digit SMS OTP</Text>
+                  <Text style={styles.inputLabel}>6-Digit SMS OTP</Text>
                   <View style={styles.otpInputWrapper}>
                     <TextInput
+                      ref={otpInputRef}
                       style={styles.otpInput}
-                      placeholder="• • • • • •"
-                      placeholderTextColor={Colors.textLight}
+                      placeholder="123456"
+                      placeholderTextColor={Palette.textSubtle}
                       keyboardType="number-pad"
+                      textContentType="oneTimeCode"
+                      autoComplete="sms-otp"
                       maxLength={6}
                       value={otp}
                       onChangeText={(v) => {
@@ -411,17 +426,15 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                     />
                   </View>
 
-                  <TouchableOpacity
-                    style={[styles.primaryBtn, loading && styles.btnDisabled]}
+                  <Button
+                    title="Verify OTP & Sign In"
+                    variant="primary"
+                    size="lg"
+                    fullWidth
+                    loading={loading}
+                    loadingText="Verifying..."
                     onPress={handleVerifyOtp}
-                    disabled={loading}
-                  >
-                    {loading ? (
-                      <ActivityIndicator color="#ffffff" />
-                    ) : (
-                      <Text style={styles.primaryBtnText}>Verify OTP & Log In</Text>
-                    )}
-                  </TouchableOpacity>
+                  />
 
                   <View style={styles.resendRow}>
                     {countdown > 0 ? (
@@ -429,7 +442,12 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                         Resend OTP in <Text style={styles.countdownBold}>{countdown}s</Text>
                       </Text>
                     ) : (
-                      <TouchableOpacity onPress={handleSendOtp} disabled={loading}>
+                      <TouchableOpacity
+                        onPress={handleSendOtp}
+                        disabled={loading}
+                        accessibilityRole="button"
+                        style={styles.minTouchLink}
+                      >
                         <Text style={styles.resendLink}>Resend Login OTP</Text>
                       </TouchableOpacity>
                     )}
@@ -441,44 +459,49 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
 
           <View style={styles.registerRow}>
             <Text style={styles.registerText}>New to Vitlojas? </Text>
-            <TouchableOpacity onPress={() => navigation.navigate('Register')}>
-              <Text style={styles.registerLink}>Register Now</Text>
+            <TouchableOpacity
+              onPress={() => navigation.navigate('Register')}
+              accessibilityRole="button"
+              style={styles.minTouchLink}
+            >
+              <Text style={styles.registerLink}>Create Account</Text>
             </TouchableOpacity>
           </View>
-        </View>
+        </Card>
 
-        {/* Server IP Configuration Panel */}
         <View style={styles.serverBox}>
           <TouchableOpacity
             style={styles.serverHeaderRow}
             onPress={() => setShowServerConfig(!showServerConfig)}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showServerConfig }}
           >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing[2], flex: 1 }}>
               <Ionicons
-                name={testResult?.ok ? 'wifi' : 'cloud-offline-outline'}
-                size={16}
-                color={testResult?.ok ? Colors.success : Colors.danger}
+                name={testResult?.ok ? 'wifi-outline' : 'cloud-offline-outline'}
+                size={18}
+                color={testResult?.ok ? Palette.success : Palette.danger}
               />
               <Text style={styles.serverHeaderText} numberOfLines={1}>
                 Server: {activeUrl}
               </Text>
-              {testResult && (
+              {testResult ? (
                 <View
                   style={[
                     styles.statusIndicatorDot,
-                    { backgroundColor: testResult.ok ? Colors.success : Colors.danger },
+                    { backgroundColor: testResult.ok ? Palette.success : Palette.danger },
                   ]}
                 />
-              )}
+              ) : null}
             </View>
             <Ionicons
               name={showServerConfig ? 'chevron-up' : 'chevron-down'}
               size={18}
-              color={Colors.textMuted}
+              color={Palette.textMuted}
             />
           </TouchableOpacity>
 
-          {showServerConfig && (
+          {showServerConfig ? (
             <View style={styles.serverContent}>
               <Text style={styles.serverSubtext}>
                 Select or enter the backend server URL reachable from your device on Wi-Fi:
@@ -486,53 +509,39 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
 
               <View style={styles.presetButtonsRow}>
                 <TouchableOpacity
-                  style={[
-                    styles.presetBtn,
-                    !activeUrl.includes('loca.lt') && styles.presetBtnActive,
-                  ]}
+                  style={[styles.presetBtn, !activeUrl.includes('loca.lt') && styles.presetBtnActive]}
                   onPress={() => handleSelectPreset(lanPreset)}
+                  accessibilityRole="button"
                 >
                   <Ionicons
                     name="home-outline"
-                    size={13}
-                    color={!activeUrl.includes('loca.lt') ? '#ffffff' : Colors.textMain}
+                    size={14}
+                    color={!activeUrl.includes('loca.lt') ? Palette.textInverse : Palette.text}
                   />
-                  <Text
-                    style={[
-                      styles.presetBtnText,
-                      !activeUrl.includes('loca.lt') && styles.presetBtnTextActive,
-                    ]}
-                  >
+                  <Text style={[styles.presetBtnText, !activeUrl.includes('loca.lt') && styles.presetBtnTextActive]}>
                     Wi-Fi / LAN ({detectedHost || FALLBACK_SERVER_IP})
                   </Text>
                 </TouchableOpacity>
 
                 {CLOUD_TUNNEL_URL ? (
                   <TouchableOpacity
-                    style={[
-                      styles.presetBtn,
-                      activeUrl.includes(CLOUD_TUNNEL_URL) && styles.presetBtnActive,
-                    ]}
+                    style={[styles.presetBtn, activeUrl.includes(CLOUD_TUNNEL_URL) && styles.presetBtnActive]}
                     onPress={() => handleSelectPreset(CLOUD_TUNNEL_URL)}
+                    accessibilityRole="button"
                   >
                     <Ionicons
                       name="cloud-outline"
-                      size={13}
-                      color={activeUrl.includes(CLOUD_TUNNEL_URL) ? '#ffffff' : Colors.textMain}
+                      size={14}
+                      color={activeUrl.includes(CLOUD_TUNNEL_URL) ? Palette.textInverse : Palette.text}
                     />
-                    <Text
-                      style={[
-                        styles.presetBtnText,
-                        activeUrl.includes(CLOUD_TUNNEL_URL) && styles.presetBtnTextActive,
-                      ]}
-                    >
+                    <Text style={[styles.presetBtnText, activeUrl.includes(CLOUD_TUNNEL_URL) && styles.presetBtnTextActive]}>
                       Cloud Tunnel
                     </Text>
                   </TouchableOpacity>
                 ) : null}
 
-                <TouchableOpacity style={styles.presetBtn} onPress={handleResetToAutoDetect}>
-                  <Ionicons name="refresh" size={13} color={Colors.primary} />
+                <TouchableOpacity style={styles.presetBtn} onPress={handleResetToAutoDetect} accessibilityRole="button">
+                  <Ionicons name="refresh-outline" size={14} color={Palette.primary} />
                   <Text style={styles.presetBtnText}>Auto-Detect</Text>
                 </TouchableOpacity>
               </View>
@@ -541,15 +550,13 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                 <TextInput
                   style={styles.serverInput}
                   placeholder={`http://${FALLBACK_SERVER_IP}:${DEFAULT_API_PORT}`}
-                  placeholderTextColor={Colors.textLight}
+                  placeholderTextColor={Palette.textSubtle}
                   autoCapitalize="none"
                   autoCorrect={false}
                   value={serverTarget}
                   onChangeText={setServerTarget}
                 />
-                <TouchableOpacity style={styles.serverSaveBtn} onPress={handleSaveServerTarget}>
-                  <Text style={styles.serverSaveBtnText}>Save</Text>
-                </TouchableOpacity>
+                <Button title="Save" size="sm" onPress={handleSaveServerTarget} />
               </View>
 
               <View style={styles.serverActionsRow}>
@@ -557,12 +564,13 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                   style={styles.serverActionBtn}
                   onPress={() => handleTestConnection()}
                   disabled={testingConnection}
+                  accessibilityRole="button"
                 >
                   {testingConnection ? (
-                    <ActivityIndicator size="small" color={Colors.primary} />
+                    <ActivityIndicator size="small" color={Palette.primary} />
                   ) : (
                     <>
-                      <Ionicons name="flash-outline" size={14} color={Colors.primary} />
+                      <Ionicons name="flash-outline" size={14} color={Palette.primary} />
                       <Text style={styles.serverActionBtnText}>Test Server</Text>
                     </>
                   )}
@@ -571,38 +579,37 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                 <TouchableOpacity
                   style={styles.serverActionBtn}
                   onPress={handleResetToAutoDetect}
+                  accessibilityRole="button"
                 >
-                  <Ionicons name="sparkles-outline" size={14} color={Colors.primary} />
+                  <Ionicons name="sync-outline" size={14} color={Palette.primary} />
                   <Text style={styles.serverActionBtnText}>Auto Resolve</Text>
                 </TouchableOpacity>
               </View>
 
-              {testResult && (
+              {testResult ? (
                 <View
                   style={[
                     styles.testResultBox,
-                    { backgroundColor: testResult.ok ? Colors.successLight : Colors.dangerLight },
+                    { backgroundColor: testResult.ok ? Palette.successBg : Palette.dangerBg },
                   ]}
                 >
                   <Ionicons
-                    name={testResult.ok ? 'checkmark-circle' : 'close-circle'}
+                    name={testResult.ok ? 'checkmark-circle-outline' : 'close-circle-outline'}
                     size={16}
-                    color={testResult.ok ? Colors.success : Colors.danger}
+                    color={testResult.ok ? Palette.successText : Palette.dangerText}
                   />
                   <Text
                     style={[
                       styles.testResultText,
-                      { color: testResult.ok ? Colors.success : Colors.danger },
+                      { color: testResult.ok ? Palette.successText : Palette.dangerText },
                     ]}
                   >
                     {testResult.message}
                   </Text>
                 </View>
-              )}
-
-              {saveNotice ? <Text style={styles.saveNoticeText}>{saveNotice}</Text> : null}
+              ) : null}
             </View>
-          )}
+          ) : null}
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -612,382 +619,392 @@ export const LoginScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: Colors.background,
+    backgroundColor: Palette.bg,
   },
   scrollContent: {
     flexGrow: 1,
-    paddingHorizontal: 20,
-    paddingTop: 56,
-    paddingBottom: 32,
+    paddingHorizontal: Spacing[4],
     justifyContent: 'center',
   },
   logoContainer: {
     alignItems: 'center',
-    marginBottom: 28,
-  },
-  card: {
-    backgroundColor: Colors.surface,
-    borderRadius: 20,
-    padding: 24,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    elevation: 4,
-    borderWidth: 1,
-    borderColor: Colors.border,
+    marginBottom: Spacing[6],
   },
   formTitle: {
-    fontSize: 21,
-    fontWeight: '800',
-    color: Colors.textMain,
-    marginBottom: 4,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xl,
+    fontWeight: '700',
+    color: Palette.text,
+    marginBottom: Spacing[1],
   },
   formSubtitle: {
-    fontSize: 13,
-    color: Colors.textMuted,
-    marginBottom: 20,
-    lineHeight: 18,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.textMuted,
+    marginBottom: Spacing[4],
+    lineHeight: 20,
+  },
+  roleGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing[2],
+    marginBottom: Spacing[4],
+  },
+  roleChip: {
+    width: '48%',
+    minHeight: TouchTarget.minHeight,
+    paddingVertical: Spacing[2],
+    paddingHorizontal: Spacing[2],
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    borderColor: Palette.border,
+    backgroundColor: Palette.surfaceSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  roleChipActive: {
+    borderWidth: 1.5,
+    borderColor: Palette.primary,
+    backgroundColor: Palette.primaryLight,
+  },
+  roleChipText: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '600',
+    color: Palette.textSecondary,
+    textAlign: 'center',
+  },
+  roleChipTextActive: {
+    color: Palette.primaryHover,
+    fontWeight: '700',
   },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    backgroundColor: Colors.dangerLight,
-    padding: 12,
-    borderRadius: 10,
-    marginBottom: 16,
-    gap: 8,
+    backgroundColor: Palette.dangerBg,
+    borderWidth: 1,
+    borderColor: Palette.dangerBorder,
+    padding: Spacing[3],
+    borderRadius: Radius.sm,
+    marginBottom: Spacing[4],
+    gap: Spacing[2],
   },
   errorText: {
-    color: Colors.danger,
-    fontSize: 13,
+    fontFamily: FontFamily,
+    color: Palette.dangerText,
+    fontSize: FontSize.sm,
     fontWeight: '500',
-    lineHeight: 18,
+    lineHeight: 20,
   },
   inputLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: Colors.textMain,
-    marginBottom: 8,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Palette.text,
+    marginBottom: Spacing[2],
   },
   phoneInputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.borderLight,
-    borderRadius: 12,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: Colors.border,
-    paddingRight: 14,
-    height: 52,
-    marginBottom: 10,
+    borderColor: Palette.borderStrong,
+    paddingRight: Spacing[3],
+    minHeight: 48,
+    marginBottom: Spacing[2],
     overflow: 'hidden',
   },
+  inputErrorBorder: {
+    borderColor: Palette.danger,
+  },
   countryPrefix: {
-    backgroundColor: '#e2e8f0',
-    height: '100%',
-    paddingHorizontal: 14,
+    backgroundColor: Palette.surfaceSubtle,
+    minHeight: 48,
+    paddingHorizontal: Spacing[3],
     justifyContent: 'center',
     alignItems: 'center',
     borderRightWidth: 1,
-    borderRightColor: Colors.border,
-    marginRight: 12,
+    borderRightColor: Palette.border,
+    marginRight: Spacing[3],
   },
   countryPrefixText: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
   },
   phoneInput: {
     flex: 1,
-    fontSize: 16,
-    fontWeight: '600',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '500',
+    color: Palette.text,
+    minHeight: 48,
   },
   infoCaption: {
-    fontSize: 12,
-    color: Colors.textMuted,
-    marginBottom: 18,
-    lineHeight: 17,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    marginBottom: Spacing[4],
+    lineHeight: 18,
   },
   devOtpBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#ecfdf5',
+    gap: Spacing[2],
+    backgroundColor: Palette.successBg,
     borderWidth: 1,
-    borderColor: '#a7f3d0',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    marginBottom: 14,
+    borderColor: Palette.successBorder,
+    paddingVertical: Spacing[2],
+    paddingHorizontal: Spacing[3],
+    borderRadius: Radius.sm,
+    marginBottom: Spacing[3],
   },
   devOtpText: {
-    color: '#065f46',
-    fontSize: 13,
+    fontFamily: FontFamily,
+    color: Palette.successText,
+    fontSize: FontSize.sm,
     fontWeight: '700',
   },
   sentPhoneBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: Colors.borderLight,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    marginBottom: 16,
+    backgroundColor: Palette.surfaceSubtle,
+    paddingHorizontal: Spacing[3],
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.sm,
+    marginBottom: Spacing[4],
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: Palette.border,
   },
   sentPhoneLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: Spacing[2],
   },
   sentPhoneText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Palette.text,
+  },
+  changeBtn: {
+    minHeight: TouchTarget.minHeight,
+    justifyContent: 'center',
+    paddingHorizontal: Spacing[2],
   },
   changePhoneLink: {
-    fontSize: 13,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '700',
-    color: Colors.primary,
+    color: Palette.primary,
   },
   otpInputWrapper: {
-    backgroundColor: Colors.borderLight,
-    borderRadius: 12,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.sm,
     borderWidth: 1.5,
-    borderColor: Colors.primary,
-    height: 56,
+    borderColor: Palette.primary,
+    minHeight: 56,
     justifyContent: 'center',
-    paddingHorizontal: 16,
-    marginBottom: 16,
+    paddingHorizontal: Spacing[4],
+    marginBottom: Spacing[4],
   },
   otpInput: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xl,
+    fontWeight: '700',
+    color: Palette.text,
     letterSpacing: 10,
     textAlign: 'center',
   },
-  primaryBtn: {
-    backgroundColor: Colors.primary,
-    height: 50,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: Colors.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  btnDisabled: {
-    opacity: 0.7,
-  },
-  primaryBtnText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '700',
-  },
   resendRow: {
     alignItems: 'center',
-    marginTop: 14,
+    marginTop: Spacing[3],
   },
   countdownText: {
-    fontSize: 13,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.textMuted,
   },
   countdownBold: {
     fontWeight: '700',
-    color: Colors.textMain,
+    color: Palette.text,
   },
   resendLink: {
-    fontSize: 13,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '700',
-    color: Colors.primary,
+    color: Palette.primary,
+  },
+  minTouchLink: {
+    minHeight: TouchTarget.minHeight,
+    justifyContent: 'center',
+    paddingHorizontal: Spacing[1],
   },
   accountSelectSection: {
-    marginTop: 4,
+    marginTop: Spacing[1],
   },
   accountCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
-    borderRadius: 12,
+    minHeight: TouchTarget.minHeight,
+    padding: Spacing[3],
+    borderRadius: Radius.md,
     borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.borderLight,
-    marginBottom: 10,
+    borderColor: Palette.border,
+    backgroundColor: Palette.surfaceSubtle,
+    marginBottom: Spacing[2],
   },
   accountName: {
-    fontSize: 14,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
     fontWeight: '700',
-    color: Colors.textMain,
+    color: Palette.text,
   },
   accountMeta: {
-    fontSize: 12,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     marginTop: 2,
   },
   registerRow: {
     flexDirection: 'row',
     justifyContent: 'center',
-    marginTop: 20,
+    alignItems: 'center',
+    marginTop: Spacing[4],
   },
   registerText: {
-    color: Colors.textMuted,
-    fontSize: 14,
+    fontFamily: FontFamily,
+    color: Palette.textMuted,
+    fontSize: FontSize.sm,
   },
   registerLink: {
-    color: Colors.primary,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  fixConnectionBtn: {
-    marginTop: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: Colors.danger,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-  },
-  fixConnectionBtnText: {
-    color: '#ffffff',
-    fontSize: 12,
+    fontFamily: FontFamily,
+    color: Palette.primary,
+    fontSize: FontSize.sm,
     fontWeight: '700',
   },
   serverBox: {
-    marginTop: 18,
-    backgroundColor: Colors.surface,
-    borderRadius: 14,
+    marginTop: Spacing[4],
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: Palette.border,
     overflow: 'hidden',
+    ...Shadow.xs,
   },
   serverHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 12,
-    backgroundColor: Colors.borderLight,
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing[3],
+    backgroundColor: Palette.surfaceSubtle,
   },
   serverHeaderText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '600',
-    color: Colors.textMain,
+    color: Palette.text,
     flex: 1,
   },
   serverContent: {
-    padding: 14,
-    gap: 10,
-    backgroundColor: Colors.surface,
+    padding: Spacing[3],
+    gap: Spacing[3],
+    backgroundColor: Palette.surface,
   },
   serverSubtext: {
-    fontSize: 12,
-    color: Colors.textMuted,
-    lineHeight: 16,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    lineHeight: 18,
   },
   serverInputRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: Spacing[2],
+    alignItems: 'center',
   },
   serverInput: {
     flex: 1,
-    height: 42,
-    backgroundColor: Colors.background,
-    borderRadius: 8,
+    minHeight: TouchTarget.minHeight,
+    backgroundColor: Palette.bg,
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: Colors.border,
-    paddingHorizontal: 10,
-    fontSize: 13,
-    color: Colors.textMain,
-  },
-  serverSaveBtn: {
-    backgroundColor: Colors.primary,
-    borderRadius: 8,
-    paddingHorizontal: 16,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  serverSaveBtnText: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '700',
+    borderColor: Palette.borderStrong,
+    paddingHorizontal: Spacing[3],
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    color: Palette.text,
   },
   serverActionsRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: Spacing[2],
   },
   serverActionBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    height: 36,
-    borderRadius: 8,
+    gap: Spacing[2],
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.background,
+    borderColor: Palette.border,
+    backgroundColor: Palette.surfaceSubtle,
   },
   serverActionBtnText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '700',
-    color: Colors.primary,
+    color: Palette.primary,
   },
   testResultBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    padding: 8,
-    borderRadius: 8,
+    gap: Spacing[2],
+    padding: Spacing[2],
+    borderRadius: Radius.sm,
   },
   testResultText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '700',
-  },
-  saveNoticeText: {
-    color: Colors.success,
-    fontSize: 12,
-    fontWeight: '700',
-    textAlign: 'center',
+    flex: 1,
   },
   statusIndicatorDot: {
     width: 8,
     height: 8,
-    borderRadius: 4,
-    marginLeft: 4,
+    borderRadius: Radius.full,
   },
   presetButtonsRow: {
     flexDirection: 'row',
-    gap: 6,
+    gap: Spacing[2],
     flexWrap: 'wrap',
   },
   presetBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 20,
-    backgroundColor: Colors.borderLight,
+    gap: Spacing[1],
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing[3],
+    borderRadius: Radius.full,
+    backgroundColor: Palette.surfaceSubtle,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: Palette.border,
   },
   presetBtnActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
+    backgroundColor: Palette.primary,
+    borderColor: Palette.primary,
   },
   presetBtnText: {
-    fontSize: 11,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '600',
-    color: Colors.textMain,
+    color: Palette.text,
   },
   presetBtnTextActive: {
-    color: '#ffffff',
+    color: Palette.textInverse,
   },
 });

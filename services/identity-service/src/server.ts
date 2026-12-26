@@ -1,8 +1,9 @@
 import { OutboxRelay, RabbitMqClient } from '@vitlojas/shared-messaging';
 import { createIdentityApp } from './app';
-import { identityConfig } from './config';
+import { identityConfig, validateIdentityProductionConfig } from './config';
 
 async function start() {
+  validateIdentityProductionConfig();
   const { app, prisma, redis } = createIdentityApp();
 
   await redis.connect().catch((err) => {

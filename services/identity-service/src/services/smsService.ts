@@ -1,4 +1,4 @@
-import { identityConfig } from '../config';
+import { identityConfig, isDevOtpBypassEnabled } from '../config';
 
 export interface SmsDispatchResult {
   delivered: boolean;
@@ -74,7 +74,18 @@ export function buildBlackSmsPayload(opts: BlackSmsSendOptions): { endpoint: str
 export class BlackSmsTransport implements SmsTransport {
   constructor(private readonly overrides: Partial<Omit<BlackSmsSendOptions, 'phone' | 'otp'>> = {}) {}
 
-  async sendOtpSms(phone: string, otp: string, _purpose: string): Promise<SmsDispatchResult> {
+  async sendOtpSms(phone: string, otp: string, purpose: string): Promise<SmsDispatchResult> {
+    // Allow non-production UI/UX testing without external SMS credits only when DEV_OTP_BYPASS=true
+    if (this.overrides.apiKey === undefined && isDevOtpBypassEnabled()) {
+      const normalizedPhone = normalizeIndianPhone10(phone);
+      console.log(`[DEV OTP BYPASS] purpose=${purpose} phone=+91${normalizedPhone} otp=${otp}`);
+      return {
+        delivered: true,
+        provider: 'dev-bypass',
+        messageId: 'dev-bypass',
+      };
+    }
+
     const apiKey = (this.overrides.apiKey ?? identityConfig.blacksmsApiKey).trim();
     const senderId = (this.overrides.senderId ?? identityConfig.blacksmsSenderId).trim();
     const baseUrl = (this.overrides.baseUrl ?? identityConfig.blacksmsBaseUrl).trim();

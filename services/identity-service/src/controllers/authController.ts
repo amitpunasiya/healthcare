@@ -76,6 +76,7 @@ export class AuthController {
         success: true,
         message: 'Registration OTP sent via SMS.',
         provider: result.provider,
+        ...(result.devOtp ? { devOtp: result.devOtp } : {}),
       });
     } catch (err) {
       return next(err);
@@ -285,6 +286,7 @@ export class AuthController {
         success: true,
         message: 'Login OTP sent to your registered mobile number.',
         provider: delivery.provider,
+        ...(delivery.devOtp ? { devOtp: delivery.devOtp } : {}),
       });
     } catch (err) {
       return next(err);
@@ -554,7 +556,12 @@ export class AuthController {
         return res.status(409).json({ success: false, message: 'This mobile number is already registered with another account.' });
       }
       const delivery = await this.otpService.sendPhoneOtp(newPhone, 'PHONE_CHANGE');
-      return res.json({ success: true, message: `Verification OTP sent to +91 ${newPhone}.`, provider: delivery.provider });
+      return res.json({
+        success: true,
+        message: `Verification OTP sent to +91 ${newPhone}.`,
+        provider: delivery.provider,
+        ...(delivery.devOtp ? { devOtp: delivery.devOtp } : {}),
+      });
     } catch (err) {
       return next(err);
     }
@@ -1041,12 +1048,13 @@ export class AuthController {
         });
       }
 
-      await this.otpService.sendPhoneOtp(targetUser.phone, 'ACCOUNT_DELETION');
+      const delivery = await this.otpService.sendPhoneOtp(targetUser.phone, 'ACCOUNT_DELETION');
 
       return res.json({
         success: true,
         message: 'A 6-digit deletion verification code has been dispatched to your registered contact.',
         target: `+91 ******${targetUser.phone.slice(-4)}`,
+        ...(delivery.devOtp ? { devOtp: delivery.devOtp } : {}),
       });
     } catch (err) {
       return next(err);

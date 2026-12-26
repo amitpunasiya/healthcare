@@ -149,6 +149,13 @@ export function validateProdEnvObject(env) {
     results.push({ key: rule.key, ok, reason });
   }
 
+  const devBypassEnabled = String(env.DEV_OTP_BYPASS ?? '').trim().toLowerCase() === 'true';
+  results.push({
+    key: 'DEV_OTP_BYPASS',
+    ok: !devBypassEnabled,
+    reason: devBypassEnabled ? 'dev_otp_bypass_forbidden_in_prod' : 'ok',
+  });
+
   const passed = results.filter((r) => r.ok).length;
   const failed = results.filter((r) => !r.ok);
   return {

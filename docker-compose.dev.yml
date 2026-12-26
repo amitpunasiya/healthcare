@@ -39,6 +39,12 @@ services:
     ports:
       - "5000:5000"
 
+  identity-service:
+    environment:
+      NODE_ENV: development
+      DEV_OTP_BYPASS: ${DEV_OTP_BYPASS:-true}
+      DEV_OTP_CODE: ${DEV_OTP_CODE:-123456}
+
   frontend:
     build:
       args:

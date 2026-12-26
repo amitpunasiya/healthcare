@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { identityConfig } from '../config';
+import { identityConfig, isDevOtpBypassEnabled, resolveDevOtpCode } from '../config';
 import { hashSecret, verifySecret } from '../utils/passwordSecurity';
 import { IdentityRedisStore } from './redisStore';
 import { getSmsTransport } from './smsService';
@@ -50,7 +50,7 @@ export class OtpService {
   async sendPhoneOtp(
     phone: string,
     purpose: 'PHONE_LOGIN' | 'PHONE_REGISTRATION' | 'PHONE_CHANGE' | 'ACCOUNT_DELETION'
-  ): Promise<{ delivered: boolean; provider: string }> {
+  ): Promise<{ delivered: boolean; provider: string; devOtp?: string }> {
     const client = this.redis.getClient();
     if (!client) {
       const err: any = new Error('OTP cache service (Redis) is temporarily unavailable.');
@@ -58,9 +58,10 @@ export class OtpService {
       throw err;
     }
 
+    const devBypass = isDevOtpBypassEnabled();
     const key = this.challengeKey(purpose, phone);
     const existingRaw = await client.get(key);
-    if (existingRaw) {
+    if (existingRaw && !devBypass) {
       const existing = JSON.parse(existingRaw) as OtpChallengeRecord;
       const elapsedSec = Math.floor((Date.now() - existing.lastSentAt) / 1000);
       if (elapsedSec < identityConfig.otpCooldownSeconds) {
@@ -71,7 +72,7 @@ export class OtpService {
       }
     }
 
-    const otp = String(crypto.randomInt(100000, 1000000));
+    const otp = (devBypass ? resolveDevOtpCode() : undefined) || String(crypto.randomInt(100000, 1000000));
     const otpHash = await hashSecret(otp);
     const record: OtpChallengeRecord = {
       otpHash,
@@ -84,7 +85,11 @@ export class OtpService {
     const dispatchResult = await getSmsTransport().sendOtpSms(phone, otp, purpose);
     await client.setEx(key, identityConfig.otpTtlSeconds, JSON.stringify(record));
 
-    return { delivered: dispatchResult.delivered, provider: dispatchResult.provider };
+    return {
+      delivered: dispatchResult.delivered,
+      provider: dispatchResult.provider,
+      ...(devBypass ? { devOtp: otp } : {}),
+    };
   }
 
   async verifyPhoneOtp(

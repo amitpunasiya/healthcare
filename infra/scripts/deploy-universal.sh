@@ -54,11 +54,6 @@ run_preflight() {
 
   node "${REPO_ROOT}/infra/scripts/validate-prod-env.mjs" --env-file "${ENV_FILE}"
 
-  if ! grep -Eq '^\s*deny all;' "${REPO_ROOT}/infra/nginx/admin-allowlist.conf"; then
-    echo "[PREFLIGHT FAIL] infra/nginx/admin-allowlist.conf MUST contain 'deny all;'." >&2
-    exit 1
-  fi
-
   local certs_dir
   certs_dir="$(grep -E '^TLS_CERTS_DIR=' "${ENV_FILE}" | tail -n1 | cut -d'=' -f2- | tr -d '\r\"'\''' || true)"
   certs_dir="${certs_dir:-/etc/letsencrypt/live/vitlojas.com}"

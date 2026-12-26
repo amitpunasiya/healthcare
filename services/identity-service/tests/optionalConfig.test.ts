@@ -38,5 +38,9 @@ assert.throws(
   () => validateIdentityProductionConfig({ ...baseProdEnv, JWT_SECRET: 'short' }),
   /JWT_SECRET/
 );
+assert.throws(
+  () => validateIdentityProductionConfig({ ...baseProdEnv, DEV_OTP_BYPASS: 'true' }),
+  /DEV_OTP_BYPASS/
+);
 
-console.log('identity-service optionalConfig tests: PASS (5 assertions)');
+console.log('identity-service optionalConfig tests: PASS (6 assertions)');

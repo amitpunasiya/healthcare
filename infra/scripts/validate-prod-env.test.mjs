@@ -126,4 +126,10 @@ test('validateProdEnvObject allows self-hosted MEDIA_STORAGE_MODE=postgres witho
   assert.equal(badRes.valid, false);
   const map = new Map(badRes.failures.map((f) => [f.key, f.reason]));
   assert.equal(map.get('BLACKSMS_API_KEY'), 'missing');
+
+  const devBypassProd = { ...pgMedia, DEV_OTP_BYPASS: 'true' };
+  const bypassRes = validateProdEnvObject(devBypassProd);
+  assert.equal(bypassRes.valid, false);
+  const bypassMap = new Map(bypassRes.failures.map((f) => [f.key, f.reason]));
+  assert.equal(bypassMap.get('DEV_OTP_BYPASS'), 'dev_otp_bypass_forbidden_in_prod');
 });

@@ -12,8 +12,23 @@ function assertProdRequired(name: string, value: string, minLength = 1, rejectPl
   }
 }
 
+export function isDevOtpBypassEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const nodeEnv = String(env.NODE_ENV || 'development').trim().toLowerCase();
+  if (nodeEnv === 'production') return false;
+  return String(env.DEV_OTP_BYPASS || '').trim().toLowerCase() === 'true';
+}
+
+export function resolveDevOtpCode(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (!isDevOtpBypassEnabled(env)) return undefined;
+  const candidate = String(env.DEV_OTP_CODE || '').trim();
+  return /^\d{6}$/.test(candidate) ? candidate : undefined;
+}
+
 export function validateIdentityProductionConfig(env: NodeJS.ProcessEnv = process.env) {
   if ((env.NODE_ENV || 'development') !== 'production') return;
+  if (String(env.DEV_OTP_BYPASS || '').trim().toLowerCase() === 'true') {
+    throw new Error('CRITICAL: DEV_OTP_BYPASS must NEVER be enabled in production for identity-service.');
+  }
   assertProdRequired('JWT_SECRET', env.JWT_SECRET || '', 32, true);
   assertProdRequired('INTERNAL_SERVICE_SECRET', env.INTERNAL_SERVICE_SECRET || '', 16, true);
   assertProdRequired('BLACKSMS_API_KEY', env.BLACKSMS_API_KEY || '', 8, true);
@@ -49,6 +64,8 @@ export const identityConfig = {
   blacksmsBaseUrl: process.env.BLACKSMS_BASE_URL || 'https://blacksms.in',
   blacksmsTemplateId: process.env.BLACKSMS_OTP_TEMPLATE_ID || process.env.BLACKSMS_TEMPLATE_ID || '',
   blacksmsRoute: process.env.BLACKSMS_ROUTE || '',
+  devOtpBypass: isDevOtpBypassEnabled(),
+  devOtpCode: resolveDevOtpCode(),
   fcmEnabled: process.env.FCM_ENABLED === 'true',
   firebaseProjectId: process.env.FIREBASE_PROJECT_ID || '',
   firebaseClientEmail: process.env.FIREBASE_CLIENT_EMAIL || '',

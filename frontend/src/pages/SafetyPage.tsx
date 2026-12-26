@@ -1,30 +1,26 @@
-import React, { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useRef } from 'react';
 import api from '../api/client';
-import { useAuth } from '../context/AuthContext';
+import { Button, Card, Modal, focusFirstInvalidField, useToast } from '../components/ui';
+import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import {
   ShieldCheck,
   Lock,
   Key,
   AlertTriangle,
   Phone,
-  UserCheck,
   CheckCircle2,
-  FileText,
-  Heart,
-  ArrowRight,
-  Send,
-  Eye,
   BadgeCheck,
+  AlertCircle,
 } from 'lucide-react';
 
 export const SafetyPage: React.FC = () => {
-  const { user } = useAuth();
-  const navigate = useNavigate();
+  const toast = useToast();
+  const reportFormRef = useRef<HTMLFormElement>(null);
 
   const [supportPhone, setSupportPhone] = useState('+918120966578');
   const [showReportModal, setShowReportModal] = useState(false);
   const [safetyDescription, setSafetyDescription] = useState('');
+  const [descError, setDescError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [reportSuccess, setReportSuccess] = useState(false);
   const [complaintRef, setComplaintRef] = useState('');
@@ -37,16 +33,21 @@ export const SafetyPage: React.FC = () => {
           setSupportPhone(res.data.config.supportPhoneNumber);
         }
       } catch {
-        // use default
+        // default fallback
       }
     };
-    fetchConfig();
+    void fetchConfig();
   }, []);
 
   const handleReportSafety = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!safetyDescription.trim()) return;
+    if (!safetyDescription.trim()) {
+      setDescError('Please describe the safety concern or incident.');
+      window.setTimeout(() => focusFirstInvalidField(reportFormRef.current, ['safetyDescription']), 0);
+      return;
+    }
 
+    setDescError('');
     setSubmitting(true);
     try {
       const res = await api.post('/support/complaints', {
@@ -58,266 +59,310 @@ export const SafetyPage: React.FC = () => {
       if (res.data?.success) {
         setComplaintRef(res.data.complaint?.complaintNumber || 'Report Logged');
         setReportSuccess(true);
+        toast.success('Safety report submitted.');
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Could not submit safety report. Please call support.');
+      toast.error(err.response?.data?.message || 'Could not submit safety report. Please call support.');
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="container" style={{ padding: '2.5rem 1.25rem', maxWidth: '820px' }}>
-      {/* Top Header */}
-      <div style={{ textAlign: 'center', marginBottom: '2.5rem' }}>
-        <div style={{ width: '56px', height: '56px', borderRadius: '50%', backgroundColor: '#e0f2fe', color: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1rem', boxShadow: '0 4px 12px rgba(2,132,199,0.2)' }}>
-          <ShieldCheck size={32} />
+    <div className="vit-page vit-page--narrow" style={{ maxWidth: '840px' }}>
+      <div className="vit-page-header vit-page-header--center">
+        <div
+          style={{
+            width: '52px',
+            height: '52px',
+            borderRadius: radius.full,
+            backgroundColor: colors.primaryLight,
+            color: colors.primary,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            marginBottom: spacing[3],
+          }}
+        >
+          <ShieldCheck size={28} strokeWidth={2} aria-hidden="true" />
         </div>
-        <h1 style={{ fontSize: '2rem', fontWeight: 800, color: 'var(--text-main)', margin: 0 }}>
-          Patient Trust & Safety
-        </h1>
-        <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem', maxWidth: '540px', margin: '0.5rem auto 0', lineHeight: 1.5 }}>
-          Your security and clinical well-being are our highest priorities. Learn about our verification standards and doorstep safety protocols.
+        <h1 className="vit-h1">Patient Trust &amp; Safety</h1>
+        <p className="vit-subtitle">
+          Verification standards and doorstep safety protocols for every home healthcare appointment.
         </p>
       </div>
 
       {/* Emergency Notice */}
-      <div
+      <Card
+        padding="md"
         style={{
-          backgroundColor: '#fef2f2',
-          border: '1px solid #fecaca',
-          borderRadius: '16px',
-          padding: '1.25rem 1.5rem',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '1rem',
-          marginBottom: '2rem',
+          backgroundColor: colors.dangerBg,
+          borderColor: colors.dangerBorder,
+          marginBottom: spacing[6],
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-          <div style={{ width: '42px', height: '42px', borderRadius: '50%', backgroundColor: '#fee2e2', color: '#dc2626', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <AlertTriangle size={22} />
-          </div>
-          <div>
-            <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#991b1b' }}>
-              Immediate Medical or Physical Emergency?
-            </div>
-            <div style={{ fontSize: '0.8rem', color: '#b91c1c', marginTop: '0.15rem' }}>
-              Vitlojas is not a replacement for national emergency responders. If you are in immediate danger, dial 112 immediately.
-            </div>
-          </div>
-        </div>
-
-        <a
-          href="tel:112"
-          className="btn"
-          style={{ backgroundColor: '#dc2626', color: 'white', fontWeight: 800, padding: '0.55rem 1.15rem', borderRadius: '10px' }}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: spacing[3],
+          }}
         >
-          🚨 Call 112
-        </a>
-      </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: spacing[3], flex: 1 }}>
+            <div
+              style={{
+                width: '40px',
+                height: '40px',
+                borderRadius: radius.full,
+                backgroundColor: colors.surface,
+                color: colors.dangerText,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <AlertTriangle size={20} strokeWidth={2} aria-hidden="true" />
+            </div>
+            <div>
+              <div style={{ fontSize: fontSize.sm, fontWeight: 700, color: colors.dangerText }}>
+                Immediate Medical or Physical Emergency?
+              </div>
+              <div style={{ fontSize: fontSize.xs, color: colors.dangerText, marginTop: '2px' }}>
+                Vitlojas is not a substitute for national emergency responders. Dial 112 immediately in emergencies.
+              </div>
+            </div>
+          </div>
+
+          <a href="tel:112" className="ui-btn ui-btn--danger ui-btn--sm" style={{ textDecoration: 'none' }}>
+            Call 112
+          </a>
+        </div>
+      </Card>
 
       {/* Core Safety Pillars */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1.25rem', marginBottom: '2.5rem' }}>
-        {/* Pillar 1: Verified Professionals */}
-        <div className="card" style={{ padding: '1.5rem', borderRadius: '18px', border: '1px solid var(--border)' }}>
-          <div style={{ width: '42px', height: '42px', borderRadius: '12px', backgroundColor: '#e0f2fe', color: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '1rem' }}>
-            <BadgeCheck size={24} />
+      <div className="vit-grid" style={{ marginBottom: spacing[6] }}>
+        <Card padding="md">
+          <div
+            style={{
+              width: '40px',
+              height: '40px',
+              borderRadius: radius.sm,
+              backgroundColor: colors.primaryLight,
+              color: colors.primary,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: spacing[3],
+            }}
+          >
+            <BadgeCheck size={22} strokeWidth={2} aria-hidden="true" />
           </div>
-          <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.4rem' }}>
-            Rigorous Verification
-          </h3>
-          <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', lineHeight: 1.5, margin: 0 }}>
-            Every specialist submits government ID (Aadhaar & PAN), academic degree certifications, and live photo audit before they can receive booking requests.
+          <h2 className="vit-h2" style={{ fontSize: fontSize.base }}>Credential Verification</h2>
+          <p style={{ fontSize: fontSize.sm, color: colors.textMuted, lineHeight: 1.5, margin: 0 }}>
+            Specialists submit government ID (Aadhaar &amp; PAN), degree certificates, and profile photo verification before accepting visits.
           </p>
-        </div>
+        </Card>
 
-        {/* Pillar 2: Start OTP Security */}
-        <div className="card" style={{ padding: '1.5rem', borderRadius: '18px', border: '1px solid var(--border)' }}>
-          <div style={{ width: '42px', height: '42px', borderRadius: '12px', backgroundColor: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '1rem' }}>
-            <Key size={24} />
+        <Card padding="md">
+          <div
+            style={{
+              width: '40px',
+              height: '40px',
+              borderRadius: radius.sm,
+              backgroundColor: colors.infoBg,
+              color: colors.infoText,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: spacing[3],
+            }}
+          >
+            <Key size={22} strokeWidth={2} aria-hidden="true" />
           </div>
-          <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.4rem' }}>
-            Doorstep Start OTP
-          </h3>
-          <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', lineHeight: 1.5, margin: 0 }}>
-            Specialists cannot start a home session without your 4-digit Start OTP. Share this code only after verifying the specialist in person at your door.
+          <h2 className="vit-h2" style={{ fontSize: fontSize.base }}>Doorstep Start OTP</h2>
+          <p style={{ fontSize: fontSize.sm, color: colors.textMuted, lineHeight: 1.5, margin: 0 }}>
+            Specialists cannot begin a session without your 4-digit Start OTP. Share it only after in-person verification at your door.
           </p>
-        </div>
+        </Card>
 
-        {/* Pillar 3: Post-Service Payment */}
-        <div className="card" style={{ padding: '1.5rem', borderRadius: '18px', border: '1px solid var(--border)' }}>
-          <div style={{ width: '42px', height: '42px', borderRadius: '12px', backgroundColor: '#f0fdf4', color: '#16a34a', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '1rem' }}>
-            <Lock size={24} />
+        <Card padding="md">
+          <div
+            style={{
+              width: '40px',
+              height: '40px',
+              borderRadius: radius.sm,
+              backgroundColor: colors.successBg,
+              color: colors.successText,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: spacing[3],
+            }}
+          >
+            <Lock size={22} strokeWidth={2} aria-hidden="true" />
           </div>
-          <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.4rem' }}>
-            No Upfront Cash Risk
-          </h3>
-          <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', lineHeight: 1.5, margin: 0 }}>
-            Home visits require zero advance payments. You pay online or via cash only after the treatment session has been completed to your satisfaction.
+          <h2 className="vit-h2" style={{ fontSize: fontSize.base }}>No Advance Risk</h2>
+          <p style={{ fontSize: fontSize.sm, color: colors.textMuted, lineHeight: 1.5, margin: 0 }}>
+            Home visits require zero upfront payment. Pay online or in cash only after the appointment concludes.
           </p>
-        </div>
+        </Card>
       </div>
 
-      {/* Safety Protocol Guide */}
-      <div className="card" style={{ padding: '1.75rem', borderRadius: '18px', border: '1px solid var(--border)', marginBottom: '2rem' }}>
-        <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '1.25rem' }}>
-          4-Step Doorstep Safety Checklist
-        </h3>
+      {/* Checklist */}
+      <Card padding="lg" style={{ marginBottom: spacing[6] }}>
+        <h2 className="vit-h2" style={{ marginBottom: spacing[4] }}>4-Step Doorstep Safety Checklist</h2>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[4] }}>
           {[
             {
               step: '1',
-              title: 'Check Specialist Badge & Photo',
-              desc: 'Confirm the specialist photo, name, and Vitlojas ID on your Current Bookings page matches the person at your door.',
+              title: 'Verify Specialist Photo & ID',
+              desc: 'Confirm the specialist photo, name, and Vitlojas ID on Current Bookings matches the person at your door.',
             },
             {
               step: '2',
-              title: 'Keep Treatment Area Comfortable & Visible',
-              desc: 'For home physiotherapy or elder care, choose a well-lit living room or designated family room with a companion present.',
+              title: 'Prepare a Well-Lit Space',
+              desc: 'Use a comfortable living room or common room with a family member present where possible.',
             },
             {
               step: '3',
-              title: 'Share the 4-Digit OTP Only in Person',
-              desc: 'Never share your session OTP over WhatsApp or phone calls prior to the specialist arriving inside.',
+              title: 'Share 4-Digit OTP Only in Person',
+              desc: 'Never share your session OTP over phone calls or messaging before arrival.',
             },
             {
               step: '4',
-              title: 'Report Any Misconduct Immediately',
-              desc: 'If a specialist requests unrecorded cash fees or behaves inappropriately, decline and report immediately via our 24/7 hotline.',
+              title: 'Report Violations Immediately',
+              desc: 'Decline unauthorized extra cash demands or unsafe conduct and report through our 24/7 trust desk.',
             },
           ].map((item) => (
-            <div key={item.step} style={{ display: 'flex', gap: '1rem', alignItems: 'flex-start' }}>
-              <div style={{ width: '32px', height: '32px', borderRadius: '50%', backgroundColor: '#0284c7', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '0.85rem', flexShrink: 0 }}>
-                {item.step}
-              </div>
+            <div key={item.step} style={{ display: 'flex', gap: spacing[3], alignItems: 'flex-start' }}>
+              <span className="vit-step-num" aria-hidden="true">{item.step}</span>
               <div>
-                <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a' }}>
-                  {item.title}
-                </div>
-                <p style={{ fontSize: '0.85rem', color: '#64748b', margin: '0.2rem 0 0', lineHeight: 1.45 }}>
+                <div style={{ fontSize: fontSize.sm, fontWeight: 700, color: colors.text }}>{item.title}</div>
+                <p style={{ fontSize: fontSize.xs, color: colors.textMuted, margin: `${spacing[1]} 0 0 0`, lineHeight: 1.5 }}>
                   {item.desc}
                 </p>
               </div>
             </div>
           ))}
         </div>
-      </div>
+      </Card>
 
-      {/* Report Suspicious Activity CTA Banner */}
-      <div
-        style={{
-          backgroundColor: '#0f172a',
-          color: 'white',
-          borderRadius: '18px',
-          padding: '1.75rem',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '1.25rem',
-        }}
+      {/* Report CTA */}
+      <Card
+        padding="lg"
+        style={{ backgroundColor: colors.brandDark, color: colors.textInverse, border: 'none' }}
       >
-        <div>
-          <div style={{ fontSize: '1.2rem', fontWeight: 800 }}>
-            Notice Something Suspicious?
-          </div>
-          <p style={{ color: '#94a3b8', fontSize: '0.875rem', margin: '0.35rem 0 0', maxWidth: '460px' }}>
-            Report provider misconduct, safety violations, or suspicious activity. Our operations trust supervisor investigates all reports promptly.
-          </p>
-        </div>
-
-        <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <button
-            onClick={() => setShowReportModal(true)}
-            className="btn btn-primary"
-            style={{ fontWeight: 800, padding: '0.65rem 1.25rem', borderRadius: '10px' }}
-          >
-            Report Safety Concern
-          </button>
-          <a
-            href={`tel:${supportPhone}`}
-            className="btn btn-outline"
-            style={{ color: 'white', borderColor: '#475569', fontWeight: 700, padding: '0.65rem 1.25rem', borderRadius: '10px' }}
-          >
-            <Phone size={14} style={{ display: 'inline', marginRight: '0.35rem' }} /> Call Trust Desk
-          </a>
-        </div>
-      </div>
-
-      {/* Report Safety Concern Modal */}
-      {showReportModal && (
-        <div className="modal-overlay" onClick={() => setShowReportModal(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '480px', borderRadius: '20px' }}>
-            <h3 style={{ fontSize: '1.3rem', fontWeight: 800, marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <ShieldCheck size={22} color="#dc2626" /> Report Safety Concern
-            </h3>
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginBottom: '1.25rem' }}>
-              Your report will be treated confidentially by our Safety & Operations team.
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: spacing[4] }}>
+          <div>
+            <h2 style={{ fontSize: fontSize.lg, fontWeight: 800, color: colors.textInverse, margin: 0 }}>
+              Need to Report a Safety Concern?
+            </h2>
+            <p style={{ color: '#cbd5e1', fontSize: fontSize.sm, margin: `${spacing[1]} 0 0 0`, maxWidth: '460px' }}>
+              Report provider misconduct or safety issues directly to our trust operations supervisor.
             </p>
+          </div>
 
-            {reportSuccess ? (
-              <div style={{ textAlign: 'center', padding: '1.5rem 0' }}>
-                <CheckCircle2 size={48} color="#16a34a" style={{ margin: '0 auto 1rem' }} />
-                <h4 style={{ fontSize: '1.15rem', fontWeight: 800, color: '#166534', marginBottom: '0.35rem' }}>
-                  Safety Report Received
-                </h4>
-                <p style={{ color: '#475569', fontSize: '0.875rem', marginBottom: '1rem' }}>
-                  Reference ID: <strong>{complaintRef}</strong>. Our supervisor is reviewing this report.
-                </p>
-                <button
-                  onClick={() => {
-                    setShowReportModal(false);
-                    setReportSuccess(false);
-                    setSafetyDescription('');
-                  }}
-                  className="btn btn-primary"
-                  style={{ fontWeight: 800 }}
-                >
-                  Close
-                </button>
-              </div>
-            ) : (
-              <form onSubmit={handleReportSafety}>
-                <div className="form-group" style={{ marginBottom: '1.25rem' }}>
-                  <label className="form-label">Describe the Concern or Incident</label>
-                  <textarea
-                    rows={4}
-                    required
-                    placeholder="Provide details about the specialist, booking, or unsafe situation..."
-                    value={safetyDescription}
-                    onChange={(e) => setSafetyDescription(e.target.value)}
-                    className="form-textarea"
-                  />
-                </div>
-
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-                  <button
-                    type="button"
-                    onClick={() => setShowReportModal(false)}
-                    className="btn btn-outline"
-                    disabled={submitting}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={submitting || !safetyDescription.trim()}
-                    className="btn"
-                    style={{ backgroundColor: '#dc2626', color: 'white', fontWeight: 800 }}
-                  >
-                    {submitting ? 'Submitting...' : 'Submit Confidential Report'}
-                  </button>
-                </div>
-              </form>
-            )}
+          <div style={{ display: 'flex', gap: spacing[2], flexWrap: 'wrap' }}>
+            <Button variant="primary" size="md" onClick={() => setShowReportModal(true)}>
+              Report Safety Concern
+            </Button>
+            <a
+              href={`tel:${supportPhone}`}
+              className="ui-btn ui-btn--ghost ui-btn--md"
+              style={{ textDecoration: 'none', color: colors.textInverse, border: '1px solid rgba(255,255,255,0.28)' }}
+            >
+              <Phone size={15} strokeWidth={2} aria-hidden="true" />
+              <span>Call Trust Desk</span>
+            </a>
           </div>
         </div>
-      )}
+      </Card>
+
+      {/* Accessible Report Safety Modal */}
+      <Modal
+        open={showReportModal}
+        onClose={() => !submitting && setShowReportModal(false)}
+        closeOnBackdrop={!submitting}
+        title="Report Safety Concern"
+        description="Your report is handled confidentially by Vitlojas Safety & Operations."
+        size="sm"
+      >
+        {reportSuccess ? (
+          <div style={{ textAlign: 'center', padding: `${spacing[4]} 0` }}>
+            <CheckCircle2 size={44} strokeWidth={2} color={colors.success} style={{ margin: `0 auto ${spacing[3]}` }} aria-hidden="true" />
+            <h3 style={{ fontSize: fontSize.lg, fontWeight: 700, color: colors.successText, margin: `0 0 ${spacing[2]} 0` }}>
+              Safety Report Received
+            </h3>
+            <p style={{ color: colors.textSecondary, fontSize: fontSize.sm, marginBottom: spacing[4] }}>
+              Reference ID: <strong>{complaintRef}</strong>. Our supervisor is reviewing your report.
+            </p>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setShowReportModal(false);
+                setReportSuccess(false);
+                setSafetyDescription('');
+                setDescError('');
+              }}
+            >
+              Close
+            </Button>
+          </div>
+        ) : (
+          <form ref={reportFormRef} onSubmit={handleReportSafety} noValidate>
+            <div className="ui-field" style={{ marginBottom: spacing[4] }}>
+              <label htmlFor="safety-desc" className="ui-field__label">
+                <span>Describe the Concern or Incident</span>
+                <span className="ui-field__required" aria-hidden="true">*</span>
+              </label>
+              <textarea
+                id="safety-desc"
+                name="safetyDescription"
+                rows={4}
+                required
+                aria-invalid={Boolean(descError) || undefined}
+                placeholder="Provide details about the specialist, booking, or safety issue..."
+                value={safetyDescription}
+                onChange={(e) => {
+                  setSafetyDescription(e.target.value);
+                  if (descError && e.target.value.trim()) setDescError('');
+                }}
+                style={{
+                  width: '100%',
+                  padding: spacing[3],
+                  borderRadius: radius.sm,
+                  border: `1.5px solid ${descError ? colors.danger : colors.borderStrong}`,
+                  fontSize: fontSize.base,
+                  fontFamily: 'inherit',
+                  color: colors.text,
+                  backgroundColor: colors.surface,
+                }}
+              />
+              {descError ? (
+                <div role="alert" className="ui-field__error">
+                  <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+                  <span>{descError}</span>
+                </div>
+              ) : null}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: spacing[2] }}>
+              <Button type="button" variant="secondary" disabled={submitting} onClick={() => setShowReportModal(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="danger" loading={submitting} loadingText="Submitting...">
+                Submit Confidential Report
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 };
+
 export default SafetyPage;

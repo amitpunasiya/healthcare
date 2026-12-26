@@ -1,42 +1,63 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Gift, Copy, CheckCircle2, Share2, Users } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Copy, Gift, Share2, Users } from 'lucide-react';
 import api from '../api/client';
+import { tokens } from '../theme/tokens';
+import {
+  Button,
+  Card,
+  EmptyState,
+  SkeletonCard,
+  useToast,
+} from '../components/ui';
 
 export const ReferEarnPage: React.FC = () => {
   const navigate = useNavigate();
+  const toast = useToast();
+
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [inviteInfo, setInviteInfo] = useState<any>(null);
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => {
-    const loadInvite = async () => {
-      try {
-        const res = await api.get('/invites/my-info');
-        if (res.data?.success) {
-          setInviteInfo(res.data.data || res.data);
-        }
-      } catch (err) {
-        console.error('Failed to load referral info:', err);
-      } finally {
-        setLoading(false);
+  const loadInvite = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await api.get('/invites/my-info');
+      if (res.data?.success) {
+        setInviteInfo(res.data.data || res.data);
+      } else {
+        setErrorMsg('Unable to load your invite code.');
       }
-    };
-    loadInvite();
+    } catch (err: any) {
+      setErrorMsg(err?.response?.data?.message || 'Unable to load referral details. Please try again.');
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    loadInvite();
+  }, [loadInvite]);
 
   const referralCode = inviteInfo?.referralCode || inviteInfo?.invite?.referralCode || 'VITLOJAS';
   const shareMessage =
     inviteInfo?.shareMessage ||
     `Book verified home healthcare & doorstep blood tests on VITLOJAS — Your Health, Our Care. Use my invite code: ${referralCode}`;
+  const successfulReferrals =
+    inviteInfo?.totalInvited ?? inviteInfo?.stats?.totalReferred ?? inviteInfo?.totalInvites ?? 0;
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(referralCode);
       setCopied(true);
+      toast.success('Invite code copied to clipboard.');
       setTimeout(() => setCopied(false), 2500);
       api.post('/invites/track-share', { channel: 'COPY_CODE' }).catch(() => {});
-    } catch (_) {}
+    } catch (_) {
+      toast.error('Could not copy automatically. Please copy the code manually.');
+    }
   };
 
   const handleShare = async () => {
@@ -51,139 +72,148 @@ export const ReferEarnPage: React.FC = () => {
   };
 
   return (
-    <div style={{ backgroundColor: '#f8fafc', minHeight: 'calc(100vh - 64px)', padding: '1.5rem 1rem 5rem' }}>
-      <div style={{ maxWidth: '640px', margin: '0 auto' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.25rem' }}>
-          <button
-            type="button"
-            onClick={() => navigate('/customer/menu')}
-            style={{
-              width: '38px',
-              height: '38px',
-              borderRadius: '50%',
-              backgroundColor: '#ffffff',
-              border: '1px solid #e2e8f0',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-            }}
-          >
-            <ArrowLeft size={18} />
-          </button>
-          <div>
-            <h1 style={{ fontSize: '1.3rem', fontWeight: 800, color: '#0f172a', margin: 0 }}>Refer & Earn</h1>
-            <p style={{ fontSize: '0.8rem', color: '#64748b', margin: 0 }}>Share Vitlojas trusted doorstep healthcare with family & friends</p>
-          </div>
-        </div>
-
-        <div
-          style={{
-            backgroundColor: '#ffffff',
-            borderRadius: '20px',
-            border: '1px solid #e2e8f0',
-            padding: '1.75rem',
-            textAlign: 'center',
-          }}
+    <div className="vit-page vit-page--narrow">
+      <div
+        className="vit-page-header"
+        style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}
+      >
+        <button
+          type="button"
+          className="ui-icon-btn"
+          aria-label="Back to menu"
+          onClick={() => navigate('/customer/menu')}
         >
-          <div
-            style={{
-              width: '60px',
-              height: '60px',
-              borderRadius: '18px',
-              backgroundColor: '#f3e8ff',
-              color: '#9333ea',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              margin: '0 auto 1rem',
-            }}
-          >
-            <Gift size={30} />
-          </div>
-
-          <h2 style={{ fontSize: '1.25rem', fontWeight: 900, color: '#0f172a', margin: '0 0 0.4rem' }}>
-            Invite Friends to VITLOJAS
-          </h2>
-          <p style={{ fontSize: '0.88rem', color: '#64748b', lineHeight: 1.5, maxWidth: '460px', margin: '0 auto 1.25rem' }}>
-            Help your loved ones in Indore access verified physiotherapists, elder caregivers, and doorstep laboratory tests.
+          <ArrowLeft size={18} aria-hidden="true" />
+        </button>
+        <div>
+          <h1 className="vit-h1">Refer and earn</h1>
+          <p className="vit-subtitle">
+            Share Vitlojas home healthcare with family and friends
           </p>
-
-          {loading ? (
-            <div style={{ padding: '1rem', color: '#64748b' }}>Loading your invite code...</div>
-          ) : (
-            <>
-              <div
-                style={{
-                  backgroundColor: '#f8fafc',
-                  border: '1.5px dashed #9333ea',
-                  borderRadius: '14px',
-                  padding: '1rem 1.25rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '0.75rem',
-                  marginBottom: '1rem',
-                }}
-              >
-                <div style={{ textAlign: 'left' }}>
-                  <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>
-                    Your Personal Invite Code
-                  </div>
-                  <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#0f172a', letterSpacing: '0.06em' }}>
-                    {referralCode}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleCopy}
-                  className="btn btn-outline btn-sm"
-                  style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontWeight: 800, borderRadius: '10px' }}
-                >
-                  {copied ? <CheckCircle2 size={15} color="#16a34a" /> : <Copy size={15} />}
-                  <span>{copied ? 'Copied' : 'Copy'}</span>
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleShare}
-                className="btn btn-primary"
-                style={{
-                  width: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '0.5rem',
-                  fontWeight: 800,
-                  borderRadius: '12px',
-                  padding: '0.85rem',
-                }}
-              >
-                <Share2 size={17} /> Share Invite Link
-              </button>
-
-              <div
-                style={{
-                  marginTop: '1.25rem',
-                  paddingTop: '1rem',
-                  borderTop: '1px solid #f1f5f9',
-                  display: 'flex',
-                  justifyContent: 'center',
-                  gap: '2rem',
-                  fontSize: '0.84rem',
-                  color: '#475569',
-                  fontWeight: 700,
-                }}
-              >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-                  <Users size={15} color="#0284c7" /> Successful Referrals: {inviteInfo?.totalInvited ?? inviteInfo?.stats?.totalReferred ?? inviteInfo?.totalInvites ?? 0}
-                </span>
-              </div>
-            </>
-          )}
         </div>
       </div>
+
+      {loading ? (
+        <SkeletonCard lines={4} />
+      ) : errorMsg ? (
+        <EmptyState
+          variant="error"
+          title="Could not load invite code"
+          description={errorMsg}
+          actionLabel="Try again"
+          onAction={loadInvite}
+        />
+      ) : (
+        <Card padding="lg" style={{ textAlign: 'center' }}>
+          <div
+            style={{
+              width: '56px',
+              height: '56px',
+              borderRadius: tokens.radius.lg,
+              backgroundColor: tokens.colors.primaryLight,
+              color: tokens.colors.primary,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              margin: `0 auto ${tokens.spacing[4]}`,
+            }}
+          >
+            <Gift size={28} aria-hidden="true" />
+          </div>
+
+          <h2 className="vit-h2" style={{ marginBottom: tokens.spacing[2] }}>
+            Invite friends to Vitlojas
+          </h2>
+          <p
+            style={{
+              fontSize: tokens.fontSize.sm,
+              color: tokens.colors.textMuted,
+              lineHeight: 1.55,
+              maxWidth: '460px',
+              margin: `0 auto ${tokens.spacing[6]}`,
+            }}
+          >
+            Share your personal code so loved ones can book verified physiotherapists, elder caregivers, and home laboratory sample collection.
+          </p>
+
+          <div
+            style={{
+              backgroundColor: tokens.colors.surfaceSubtle,
+              border: `1.5px dashed ${tokens.colors.primary}`,
+              borderRadius: tokens.radius.lg,
+              padding: tokens.spacing[4],
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: tokens.spacing[3],
+              marginBottom: tokens.spacing[4],
+            }}
+          >
+            <div style={{ textAlign: 'left' }}>
+              <div className="vit-eyebrow">Your personal invite code</div>
+              <div
+                style={{
+                  fontSize: tokens.fontSize.xl,
+                  fontWeight: 700,
+                  color: tokens.colors.text,
+                  letterSpacing: '0.06em',
+                  marginTop: '2px',
+                }}
+              >
+                {referralCode}
+              </div>
+            </div>
+
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={handleCopy}
+              leftIcon={
+                copied ? (
+                  <CheckCircle2 size={15} color={tokens.colors.successText} aria-hidden="true" />
+                ) : (
+                  <Copy size={15} aria-hidden="true" />
+                )
+              }
+            >
+              {copied ? 'Copied' : 'Copy code'}
+            </Button>
+          </div>
+
+          <Button
+            type="button"
+            variant="primary"
+            size="lg"
+            fullWidth
+            onClick={handleShare}
+            leftIcon={<Share2 size={17} aria-hidden="true" />}
+          >
+            Share invite link
+          </Button>
+
+          <div
+            style={{
+              marginTop: tokens.spacing[6],
+              paddingTop: tokens.spacing[4],
+              borderTop: `1px solid ${tokens.colors.border}`,
+              display: 'flex',
+              justifyContent: 'center',
+              alignItems: 'center',
+              gap: tokens.spacing[2],
+              fontSize: tokens.fontSize.sm,
+              color: tokens.colors.textSecondary,
+              fontWeight: 600,
+            }}
+          >
+            <Users size={16} color={tokens.colors.primary} aria-hidden="true" />
+            <span>Successful referrals: {successfulReferrals}</span>
+          </div>
+        </Card>
+      )}
     </div>
   );
 };
+
+export default ReferEarnPage;

@@ -1,8 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Star, MessageSquare, Calendar } from 'lucide-react';
+import { ArrowLeft, Calendar, MessageSquare, Star } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { tokens } from '../theme/tokens';
+import {
+  Badge,
+  Card,
+  EmptyState,
+  SkeletonCard,
+} from '../components/ui';
 
 export const MyRatingsPage: React.FC = () => {
   const { user } = useAuth();
@@ -10,147 +17,224 @@ export const MyRatingsPage: React.FC = () => {
   const isProvider = String(user?.role || '').toUpperCase() === 'PROVIDER';
 
   const [loading, setLoading] = useState(true);
-  const [averageRating, setAverageRating] = useState<number>(isProvider ? 5.0 : 0);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [averageRating, setAverageRating] = useState<number | null>(null);
   const [totalReviews, setTotalReviews] = useState<number>(0);
   const [reviews, setReviews] = useState<any[]>([]);
 
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const res = await api.get('/reviews/my-reviews');
-        if (res.data?.success) {
-          setAverageRating(res.data.averageRating ?? (isProvider ? 5.0 : 0));
-          setTotalReviews(res.data.totalReviews ?? 0);
-          setReviews(res.data.reviews || []);
-        }
-      } catch (err) {
-        console.error('Failed to fetch ratings:', err);
-      } finally {
-        setLoading(false);
+  const load = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await api.get('/reviews/my-reviews');
+      if (res.data?.success) {
+        const count = Number(res.data.totalReviews ?? (res.data.reviews?.length || 0));
+        setTotalReviews(count);
+        setAverageRating(
+          res.data.averageRating !== undefined && res.data.averageRating !== null
+            ? Number(res.data.averageRating)
+            : null
+        );
+        setReviews(Array.isArray(res.data.reviews) ? res.data.reviews : []);
+      } else {
+        setErrorMsg('Unable to load ratings and reviews.');
       }
-    };
+    } catch (err: any) {
+      setErrorMsg(err?.response?.data?.message || 'Unable to load ratings. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
     load();
-  }, [isProvider]);
+  }, [load]);
+
+  const hasScore = totalReviews > 0 && averageRating !== null && !Number.isNaN(averageRating);
 
   return (
-    <div style={{ backgroundColor: '#f8fafc', minHeight: 'calc(100vh - 64px)', padding: '1.5rem 1rem 5rem' }}>
-      <div style={{ maxWidth: '680px', margin: '0 auto' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.25rem' }}>
-          <button
-            type="button"
-            onClick={() => navigate(isProvider ? '/provider/menu' : '/customer/menu')}
-            style={{
-              width: '38px',
-              height: '38px',
-              borderRadius: '50%',
-              backgroundColor: '#ffffff',
-              border: '1px solid #e2e8f0',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-            }}
-          >
-            <ArrowLeft size={18} />
-          </button>
-          <div>
-            <h1 style={{ fontSize: '1.3rem', fontWeight: 800, color: '#0f172a', margin: 0 }}>
-              My Ratings & Reviews
-            </h1>
-            <p style={{ fontSize: '0.8rem', color: '#64748b', margin: 0 }}>
-              {isProvider ? 'Patient ratings and feedback received for your home visits' : 'Ratings and reviews you submitted for completed visits'}
-            </p>
-          </div>
-        </div>
-
-        {/* Hero Summary Card */}
-        <div
-          style={{
-            backgroundColor: '#ffffff',
-            borderRadius: '18px',
-            border: '1px solid #e2e8f0',
-            padding: '1.5rem',
-            marginBottom: '1.25rem',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '1rem',
-          }}
+    <div className="vit-page vit-page--narrow">
+      <div
+        className="vit-page-header"
+        style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}
+      >
+        <button
+          type="button"
+          className="ui-icon-btn"
+          aria-label="Back to menu"
+          onClick={() => navigate(isProvider ? '/provider/menu' : '/customer/menu')}
         >
-          <div>
-            <div style={{ fontSize: '0.75rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>
-              {isProvider ? 'Specialist Average Score' : 'Reviews Submitted'}
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.3rem' }}>
-              <span style={{ fontSize: '2rem', fontWeight: 900, color: '#0f172a' }}>
-                {totalReviews > 0 || isProvider ? Number(averageRating).toFixed(1) : '—'}
-              </span>
-              <Star size={26} color="#f59e0b" fill="#f59e0b" />
-            </div>
-          </div>
-          <div style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#0284c7' }}>{totalReviews}</div>
-            <div style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 600 }}>
-              {totalReviews === 1 ? 'Verified Review' : 'Verified Reviews'}
-            </div>
-          </div>
+          <ArrowLeft size={18} aria-hidden="true" />
+        </button>
+        <div>
+          <h1 className="vit-h1">My ratings and reviews</h1>
+          <p className="vit-subtitle">
+            {isProvider
+              ? 'Patient ratings and feedback received for your home visits'
+              : 'Ratings and reviews you submitted for completed visits'}
+          </p>
         </div>
+      </div>
 
-        {/* Reviews List */}
-        {loading ? (
-          <div style={{ textAlign: 'center', padding: '2.5rem', color: '#64748b' }}>Loading ratings...</div>
-        ) : reviews.length === 0 ? (
+      {/* Summary Card */}
+      <Card
+        padding="md"
+        style={{
+          marginBottom: tokens.spacing[6],
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: tokens.spacing[4],
+        }}
+      >
+        <div>
+          <div className="vit-eyebrow">
+            {isProvider ? 'Specialist average score' : 'Average rating submitted'}
+          </div>
           <div
             style={{
-              backgroundColor: '#ffffff',
-              borderRadius: '18px',
-              border: '1px solid #e2e8f0',
-              padding: '2.5rem 1.5rem',
-              textAlign: 'center',
+              display: 'flex',
+              alignItems: 'center',
+              gap: tokens.spacing[2],
+              marginTop: tokens.spacing[1],
             }}
           >
-            <MessageSquare size={36} color="#cbd5e1" style={{ margin: '0 auto 0.75rem' }} />
-            <h3 style={{ fontSize: '1rem', fontWeight: 800, color: '#0f172a', margin: 0 }}>No reviews yet</h3>
-            <p style={{ fontSize: '0.84rem', color: '#64748b', marginTop: '0.35rem' }}>
-              {isProvider
-                ? 'Complete home healthcare sessions to receive verified patient ratings and feedback.'
-                : 'After completing a visit, you can rate your specialist from your Booking History.'}
-            </p>
+            <span
+              style={{
+                fontSize: tokens.fontSize['2xl'],
+                fontWeight: 700,
+                color: tokens.colors.text,
+              }}
+            >
+              {loading ? '...' : hasScore ? Number(averageRating).toFixed(1) : '—'}
+            </span>
+            <Star
+              size={22}
+              color={hasScore ? tokens.colors.warning : tokens.colors.borderStrong}
+              fill={hasScore ? tokens.colors.warning : 'none'}
+              aria-hidden="true"
+            />
           </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-            {reviews.map((r) => (
+        </div>
+
+        <div style={{ textAlign: 'right' }}>
+          <div
+            style={{
+              fontSize: tokens.fontSize.xl,
+              fontWeight: 700,
+              color: tokens.colors.primary,
+            }}
+          >
+            {loading ? '...' : totalReviews}
+          </div>
+          <div
+            style={{
+              fontSize: tokens.fontSize.xs,
+              color: tokens.colors.textMuted,
+              fontWeight: 600,
+            }}
+          >
+            {totalReviews === 1 ? 'Verified review' : 'Verified reviews'}
+          </div>
+        </div>
+      </Card>
+
+      {loading ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
+          <SkeletonCard lines={2} />
+          <SkeletonCard lines={2} />
+        </div>
+      ) : errorMsg ? (
+        <EmptyState
+          variant="error"
+          title="Could not load reviews"
+          description={errorMsg}
+          actionLabel="Try again"
+          onAction={load}
+        />
+      ) : reviews.length === 0 ? (
+        <EmptyState
+          variant="empty"
+          icon={<MessageSquare size={28} aria-hidden="true" />}
+          title="No reviews yet"
+          description={
+            isProvider
+              ? 'Complete home healthcare sessions to receive verified patient ratings and feedback.'
+              : 'After completing a visit, you can rate your specialist from your booking history.'
+          }
+        />
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
+          {reviews.map((r) => (
+            <Card key={r._id} padding="md">
               <div
-                key={r._id}
                 style={{
-                  backgroundColor: '#ffffff',
-                  borderRadius: '16px',
-                  border: '1px solid #e2e8f0',
-                  padding: '1rem 1.2rem',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: tokens.spacing[3],
+                  marginBottom: tokens.spacing[2],
+                  flexWrap: 'wrap',
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem' }}>
-                  <div style={{ fontWeight: 800, fontSize: '0.92rem', color: '#0f172a' }}>
-                    {isProvider ? r.customerName || 'Verified Patient' : r.bookingId?.bookingNumber || 'Completed Visit'}
-                  </div>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: '#fef3c7', color: '#b45309', padding: '0.2rem 0.55rem', borderRadius: '999px', fontSize: '0.76rem', fontWeight: 800 }}>
-                    <Star size={13} fill="#f59e0b" color="#f59e0b" /> {r.rating}.0
-                  </div>
+                <div
+                  style={{
+                    fontWeight: 700,
+                    fontSize: tokens.fontSize.base,
+                    color: tokens.colors.text,
+                  }}
+                >
+                  {isProvider
+                    ? r.customerName || 'Verified Patient'
+                    : r.bookingId?.bookingNumber || 'Completed Visit'}
                 </div>
-                {r.comment && (
-                  <p style={{ fontSize: '0.86rem', color: '#334155', lineHeight: 1.5, margin: '0 0 0.5rem' }}>
-                    “{r.comment}”
-                  </p>
-                )}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.73rem', color: '#94a3b8' }}>
-                  <Calendar size={12} /> {new Date(r.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
-                </div>
+                <Badge
+                  variant="warning"
+                  hideIcon
+                  icon={<Star size={13} fill={tokens.colors.warning} color={tokens.colors.warning} aria-hidden="true" />}
+                >
+                  {r.rating}.0 / 5
+                </Badge>
               </div>
-            ))}
-          </div>
-        )}
-      </div>
+
+              {r.comment && (
+                <p
+                  style={{
+                    fontSize: tokens.fontSize.sm,
+                    color: tokens.colors.textSecondary,
+                    lineHeight: 1.55,
+                    margin: `0 0 ${tokens.spacing[2]}`,
+                  }}
+                >
+                  {r.comment}
+                </p>
+              )}
+
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: tokens.spacing[1],
+                  fontSize: tokens.fontSize.xs,
+                  color: tokens.colors.textSubtle,
+                }}
+              >
+                <Calendar size={13} aria-hidden="true" />
+                <span>
+                  {new Date(r.createdAt).toLocaleDateString('en-IN', {
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                  })}
+                </span>
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
     </div>
   );
 };
+
+export default MyRatingsPage;

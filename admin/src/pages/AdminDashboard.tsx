@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import adminApi from '../api/adminClient';
-import { ShieldAlert, CalendarCheck, Activity, Building, DollarSign } from 'lucide-react';
+import { ShieldAlert, CalendarCheck, Activity, Building2, IndianRupee, RefreshCw } from 'lucide-react';
+import { Button, Card, EmptyState, SkeletonCard } from '../components/ui';
+import { tokens } from '../theme/tokens';
 
 export const AdminDashboard: React.FC = () => {
   const navigate = useNavigate();
@@ -42,7 +44,7 @@ export const AdminDashboard: React.FC = () => {
       }
     } catch (err: any) {
       console.error('Failed to load admin stats', err);
-      setError(err.response?.data?.message || 'Failed to connect to backend server. Please check authentication.');
+      setError(err.response?.data?.message || 'Failed to connect to backend server. Check your session or network connection.');
     } finally {
       setLoading(false);
     }
@@ -52,169 +54,198 @@ export const AdminDashboard: React.FC = () => {
     fetchDashboardData();
   }, []);
 
-  const handleKeyDown = (e: React.KeyboardEvent, path: string) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      navigate(path);
-    }
-  };
+  const kpiCards = [
+    {
+      label: 'Pending Verifications',
+      value: stats.pendingVerificationsCount,
+      hint: 'Providers / Clinics / Labs waiting approval',
+      path: '/verifications',
+      accent: tokens.colors.warning,
+      icon: <ShieldAlert size={20} strokeWidth={2} color={tokens.colors.warning} aria-hidden="true" />,
+      ariaLabel: 'Pending Verifications Queue',
+    },
+    {
+      label: 'Total Bookings',
+      value: stats.totalBookingsCount,
+      hint: 'All-time online and manual orders',
+      path: '/bookings',
+      accent: tokens.colors.primary,
+      icon: <CalendarCheck size={20} strokeWidth={2} color={tokens.colors.primary} aria-hidden="true" />,
+      ariaLabel: 'Total Bookings Master Ledger',
+    },
+    {
+      label: 'Manual Bookings',
+      value: stats.manualBookingsCount,
+      hint: 'Created via Staff/Phone Desk',
+      path: '/bookings?source=MANUAL',
+      accent: tokens.colors.secondary,
+      icon: <Building2 size={20} strokeWidth={2} color={tokens.colors.secondary} aria-hidden="true" />,
+      ariaLabel: 'Manual Bookings Desk',
+    },
+    {
+      label: 'Online Bookings',
+      value: stats.onlineBookingsCount,
+      hint: 'Created directly by customers',
+      path: '/bookings?source=ONLINE',
+      accent: tokens.colors.success,
+      icon: <Activity size={20} strokeWidth={2} color={tokens.colors.success} aria-hidden="true" />,
+      ariaLabel: 'Online Bookings Ledger',
+    },
+  ];
+
+  const financialCards = [
+    {
+      label: 'Total Gross Volume',
+      value: `₹${financials.totalGross}`,
+      hint: 'View payment transactions',
+      path: '/payments',
+      accent: tokens.colors.primary,
+      ariaLabel: 'Total Gross Volume Payment Ledger',
+    },
+    {
+      label: 'Platform Revenue',
+      value: `₹${financials.totalPlatformFees}`,
+      hint: 'View commission records',
+      path: '/payments',
+      accent: tokens.colors.warning,
+      ariaLabel: 'Platform Revenue Payment Analytics',
+    },
+    {
+      label: 'Pending Payouts',
+      value: `₹${financials.pendingPayable}`,
+      hint: 'View pending settlements',
+      path: '/settlements?status=PENDING',
+      accent: tokens.colors.danger,
+      ariaLabel: 'Pending Payouts Partner Settlements',
+    },
+    {
+      label: 'Settled Payouts',
+      value: `₹${financials.settledTotal}`,
+      hint: 'View completed payouts',
+      path: '/settlements?status=SETTLED',
+      accent: tokens.colors.success,
+      ariaLabel: 'Settled Payouts Partner Settlements',
+    },
+  ];
 
   return (
-    <div>
-      <div style={{ marginBottom: '2rem' }}>
-        <h1 style={{ fontSize: '1.75rem', fontWeight: 800 }}>Admin Command Center</h1>
-        <p style={{ color: '#64748b' }}>Platform performance, provider verification queue & financial metrics</p>
+    <div className="admin-page-container">
+      <div className="admin-page-header">
+        <div>
+          <h1 className="admin-page-title">Admin Command Center</h1>
+          <p className="admin-page-subtitle">
+            Platform operations, partner verification queue, and financial metrics
+          </p>
+        </div>
+        <div className="admin-page-actions">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={fetchDashboardData}
+            loading={loading}
+            leftIcon={<RefreshCw size={16} strokeWidth={2} />}
+          >
+            Refresh
+          </Button>
+        </div>
       </div>
 
-      {error && (
-        <div style={{ padding: '1rem 1.5rem', backgroundColor: '#fef2f2', border: '1px solid #fca5a5', borderRadius: '8px', color: '#991b1b', marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div>
-            <strong>Error loading dashboard stats:</strong> {error}
-          </div>
-          <button onClick={fetchDashboardData} className="btn btn-outline" style={{ borderColor: '#fca5a5', color: '#991b1b' }}>
-            Retry
-          </button>
+      {error ? (
+        <EmptyState
+          variant="error"
+          title="Unable to load dashboard stats"
+          description={error}
+          actionLabel="Retry"
+          onAction={fetchDashboardData}
+        />
+      ) : loading ? (
+        <div className="kpi-grid">
+          {[1, 2, 3, 4].map((idx) => (
+            <SkeletonCard key={idx} lines={2} />
+          ))}
         </div>
+      ) : (
+        <>
+          <section aria-label="Operational metrics">
+            <div className="kpi-grid">
+              {kpiCards.map((item) => (
+                <Card
+                  key={item.label}
+                  variant="interactive"
+                  onClick={() => navigate(item.path)}
+                  aria-label={item.ariaLabel}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: tokens.spacing[2] }}>
+                    <span
+                      style={{
+                        color: tokens.colors.textMuted,
+                        fontSize: tokens.fontSize.xs,
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.04em',
+                      }}
+                    >
+                      {item.label}
+                    </span>
+                    {item.icon}
+                  </div>
+                  <div style={{ fontSize: tokens.fontSize['2xl'], fontWeight: 700, color: item.accent, lineHeight: 1.2 }}>
+                    {item.value}
+                  </div>
+                  <p style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textSubtle, marginTop: tokens.spacing[2] }}>
+                    {item.hint} &rarr;
+                  </p>
+                </Card>
+              ))}
+            </div>
+          </section>
+
+          <section aria-label="Financial analytics">
+            <h2
+              style={{
+                fontSize: tokens.fontSize.lg,
+                fontWeight: 700,
+                color: tokens.colors.text,
+                marginBottom: tokens.spacing[3],
+              }}
+            >
+              Financial Analytics
+            </h2>
+            <div className="kpi-grid">
+              {financialCards.map((item) => (
+                <Card
+                  key={item.label}
+                  variant="interactive"
+                  style={{ borderLeft: `4px solid ${item.accent}` }}
+                  onClick={() => navigate(item.path)}
+                  aria-label={item.ariaLabel}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: tokens.spacing[2] }}>
+                    <span
+                      style={{
+                        color: tokens.colors.textMuted,
+                        fontSize: tokens.fontSize.xs,
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.04em',
+                      }}
+                    >
+                      {item.label}
+                    </span>
+                    <IndianRupee size={18} strokeWidth={2} color={item.accent} aria-hidden="true" />
+                  </div>
+                  <div style={{ fontSize: tokens.fontSize['2xl'], fontWeight: 700, color: item.accent, lineHeight: 1.2 }}>
+                    {item.value}
+                  </div>
+                  <p style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textSubtle, marginTop: tokens.spacing[2] }}>
+                    {item.hint} &rarr;
+                  </p>
+                </Card>
+              ))}
+            </div>
+          </section>
+        </>
       )}
-
-      {/* Operational KPI Cards */}
-      <div className="kpi-grid" style={{ marginBottom: '2rem' }}>
-        <div
-          className="kpi-card kpi-card-clickable"
-          role="button"
-          tabIndex={0}
-          onClick={() => navigate('/verifications')}
-          onKeyDown={(e) => handleKeyDown(e, '/verifications')}
-          aria-label="Pending Verifications Queue"
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-            <span style={{ color: '#64748b', fontSize: '0.85rem', fontWeight: 600 }}>PENDING VERIFICATIONS</span>
-            <ShieldAlert color="#d97706" size={20} />
-          </div>
-          <h2 style={{ fontSize: '2rem', fontWeight: 800, color: '#d97706' }}>{stats.pendingVerificationsCount}</h2>
-          <p style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: '0.25rem' }}>Providers / Clinics / Labs waiting approval →</p>
-        </div>
-
-        <div
-          className="kpi-card kpi-card-clickable"
-          role="button"
-          tabIndex={0}
-          onClick={() => navigate('/bookings')}
-          onKeyDown={(e) => handleKeyDown(e, '/bookings')}
-          aria-label="Total Bookings Master Ledger"
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-            <span style={{ color: '#64748b', fontSize: '0.85rem', fontWeight: 600 }}>TOTAL BOOKINGS</span>
-            <CalendarCheck color="#0284c7" size={20} />
-          </div>
-          <h2 style={{ fontSize: '2rem', fontWeight: 800, color: '#0284c7' }}>{stats.totalBookingsCount}</h2>
-          <p style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: '0.25rem' }}>All-time online & manual orders →</p>
-        </div>
-
-        <div
-          className="kpi-card kpi-card-clickable"
-          role="button"
-          tabIndex={0}
-          onClick={() => navigate('/bookings?source=MANUAL')}
-          onKeyDown={(e) => handleKeyDown(e, '/bookings?source=MANUAL')}
-          aria-label="Manual Bookings Desk"
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-            <span style={{ color: '#64748b', fontSize: '0.85rem', fontWeight: 600 }}>MANUAL BOOKINGS</span>
-            <Building color="#6b21a8" size={20} />
-          </div>
-          <h2 style={{ fontSize: '2rem', fontWeight: 800, color: '#6b21a8' }}>{stats.manualBookingsCount}</h2>
-          <p style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: '0.25rem' }}>Created via Staff/Phone Desk →</p>
-        </div>
-
-        <div
-          className="kpi-card kpi-card-clickable"
-          role="button"
-          tabIndex={0}
-          onClick={() => navigate('/bookings?source=ONLINE')}
-          onKeyDown={(e) => handleKeyDown(e, '/bookings?source=ONLINE')}
-          aria-label="Online Bookings Ledger"
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-            <span style={{ color: '#64748b', fontSize: '0.85rem', fontWeight: 600 }}>ONLINE BOOKINGS</span>
-            <Activity color="#10b981" size={20} />
-          </div>
-          <h2 style={{ fontSize: '2rem', fontWeight: 800, color: '#10b981' }}>{stats.onlineBookingsCount}</h2>
-          <p style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: '0.25rem' }}>Created directly by Customers →</p>
-        </div>
-      </div>
-
-      {/* Financial Analytics KPI Cards */}
-      <h3 style={{ fontSize: '1.2rem', fontWeight: 700, marginBottom: '1rem' }}>Financial Analytics</h3>
-      <div className="kpi-grid">
-        <div
-          className="kpi-card kpi-card-clickable"
-          style={{ borderLeft: '4px solid #0284c7' }}
-          role="button"
-          tabIndex={0}
-          onClick={() => navigate('/payments')}
-          onKeyDown={(e) => handleKeyDown(e, '/payments')}
-          aria-label="Total Gross Volume Payment Ledger"
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-            <span style={{ color: '#64748b', fontSize: '0.85rem', fontWeight: 600 }}>TOTAL GROSS VOLUME</span>
-            <DollarSign color="#0284c7" size={20} />
-          </div>
-          <h2 style={{ fontSize: '2rem', fontWeight: 800, color: '#0284c7' }}>₹{financials.totalGross}</h2>
-          <p style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: '0.25rem' }}>View payment transactions →</p>
-        </div>
-
-        <div
-          className="kpi-card kpi-card-clickable"
-          style={{ borderLeft: '4px solid #d97706' }}
-          role="button"
-          tabIndex={0}
-          onClick={() => navigate('/payments')}
-          onKeyDown={(e) => handleKeyDown(e, '/payments')}
-          aria-label="Platform Revenue Payment Analytics"
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-            <span style={{ color: '#64748b', fontSize: '0.85rem', fontWeight: 600 }}>PLATFORM REVENUE</span>
-            <DollarSign color="#d97706" size={20} />
-          </div>
-          <h2 style={{ fontSize: '2rem', fontWeight: 800, color: '#d97706' }}>₹{financials.totalPlatformFees}</h2>
-          <p style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: '0.25rem' }}>View commission records →</p>
-        </div>
-
-        <div
-          className="kpi-card kpi-card-clickable"
-          style={{ borderLeft: '4px solid #dc2626' }}
-          role="button"
-          tabIndex={0}
-          onClick={() => navigate('/settlements?status=PENDING')}
-          onKeyDown={(e) => handleKeyDown(e, '/settlements?status=PENDING')}
-          aria-label="Pending Payouts Partner Settlements"
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-            <span style={{ color: '#64748b', fontSize: '0.85rem', fontWeight: 600 }}>PENDING PAYOUTS</span>
-            <DollarSign color="#dc2626" size={20} />
-          </div>
-          <h2 style={{ fontSize: '2rem', fontWeight: 800, color: '#dc2626' }}>₹{financials.pendingPayable}</h2>
-          <p style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: '0.25rem' }}>View pending settlements →</p>
-        </div>
-
-        <div
-          className="kpi-card kpi-card-clickable"
-          style={{ borderLeft: '4px solid #16a34a' }}
-          role="button"
-          tabIndex={0}
-          onClick={() => navigate('/settlements?status=SETTLED')}
-          onKeyDown={(e) => handleKeyDown(e, '/settlements?status=SETTLED')}
-          aria-label="Settled Payouts Partner Settlements"
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-            <span style={{ color: '#64748b', fontSize: '0.85rem', fontWeight: 600 }}>SETTLED PAYOUTS</span>
-            <DollarSign color="#16a34a" size={20} />
-          </div>
-          <h2 style={{ fontSize: '2rem', fontWeight: 800, color: '#16a34a' }}>₹{financials.settledTotal}</h2>
-          <p style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: '0.25rem' }}>View completed payouts →</p>
-        </div>
-      </div>
     </div>
   );
 };

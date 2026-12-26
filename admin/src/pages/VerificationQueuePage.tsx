@@ -1,21 +1,57 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import adminApi from '../api/adminClient';
-import { CheckCircle, XCircle, FileText, Eye, AlertTriangle, ShieldCheck, Filter } from 'lucide-react';
+import {
+  CheckCircle2,
+  XCircle,
+  FileText,
+  Eye,
+  Mail,
+  Phone,
+  FlaskConical,
+  GraduationCap,
+  FolderOpen,
+  ShieldCheck,
+  Stethoscope,
+} from 'lucide-react';
 import { DocumentViewerModal } from '../components/DocumentViewerModal';
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmDialog,
+  EmptyState,
+  Modal,
+  SkeletonCard,
+  focusFirstInvalidField,
+  useToast,
+} from '../components/ui';
+import type { BadgeVariant } from '../components/ui';
+import { tokens } from '../theme/tokens';
 
 export const VerificationQueuePage: React.FC = () => {
+  const toast = useToast();
+  const rejectFormRef = useRef<HTMLFormElement>(null);
+  const rejectTextareaRef = useRef<HTMLTextAreaElement>(null);
+
   const [pendingList, setPendingList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
 
-  // Rejection Modal
+  const [approveTargetUserId, setApproveTargetUserId] = useState<string | null>(null);
+  const [approving, setApproving] = useState(false);
+
   const [rejectionModalUser, setRejectionModalUser] = useState<any | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
+  const [rejectionError, setRejectionError] = useState('');
+  const [rejectSubmitting, setRejectSubmitting] = useState(false);
 
-  // Document Inspection Modal State
-  const [selectedDocModal, setSelectedDocModal] = useState<{ docId: string; docType: string; originalName?: string; mimeType?: string } | null>(null);
-  const [docRejectReason, setDocRejectReason] = useState('');
+  const [selectedDocModal, setSelectedDocModal] = useState<{
+    docId: string;
+    docType: string;
+    originalName?: string;
+    mimeType?: string;
+  } | null>(null);
 
   const fetchPendingQueue = async () => {
     setLoading(true);
@@ -27,7 +63,7 @@ export const VerificationQueuePage: React.FC = () => {
       }
     } catch (err: any) {
       console.error('Failed to load pending queue', err);
-      setError(err.response?.data?.message || 'Failed to load pending verification queue');
+      setError(err.response?.data?.message || 'Failed to load pending verification queue.');
     } finally {
       setLoading(false);
     }
@@ -37,36 +73,53 @@ export const VerificationQueuePage: React.FC = () => {
     fetchPendingQueue();
   }, []);
 
-  const handleApproveUser = async (userId: string) => {
-    if (!window.confirm('Are you sure you want to VERIFY and approve this healthcare account?')) return;
+  const handleConfirmApproveUser = async () => {
+    if (!approveTargetUserId) return;
+    setApproving(true);
     try {
-      const res = await adminApi.patch(`/verifications/${userId}`, {
+      const res = await adminApi.patch(`/verifications/${approveTargetUserId}`, {
         status: 'VERIFIED',
       });
       if (res.data.success) {
-        alert('Healthcare account verified and approved successfully!');
+        toast.success('Healthcare account verified and approved.');
+        setApproveTargetUserId(null);
         fetchPendingQueue();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Verification approval failed');
+      toast.error(err.response?.data?.message || 'Verification approval failed.');
+    } finally {
+      setApproving(false);
     }
   };
 
   const handleRejectSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!rejectionModalUser) return;
+
+    const trimmed = rejectionReason.trim();
+    if (!trimmed) {
+      setRejectionError('Enter a clear rejection reason so the applicant knows what to fix.');
+      window.setTimeout(() => focusFirstInvalidField(rejectFormRef.current, ['rejectionReason']), 0);
+      return;
+    }
+
+    setRejectionError('');
+    setRejectSubmitting(true);
     try {
       const res = await adminApi.patch(`/verifications/${rejectionModalUser.user._id}`, {
         status: 'REJECTED',
-        rejectionReason,
+        rejectionReason: trimmed,
       });
       if (res.data.success) {
+        toast.success('Applicant rejected and notified.');
         setRejectionModalUser(null);
         setRejectionReason('');
         fetchPendingQueue();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Rejection failed');
+      toast.error(err.response?.data?.message || 'Rejection failed.');
+    } finally {
+      setRejectSubmitting(false);
     }
   };
 
@@ -77,19 +130,17 @@ export const VerificationQueuePage: React.FC = () => {
         rejectionReason: reason,
       });
       if (res.data.success) {
-        alert(`Document ${status === 'VERIFIED' ? 'verified' : 'rejected'} successfully!`);
+        toast.success(`Document ${status === 'VERIFIED' ? 'verified' : 'rejected'}.`);
         setSelectedDocModal(null);
-        setDocRejectReason('');
         fetchPendingQueue();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Document verification update failed');
+      toast.error(err.response?.data?.message || 'Document verification update failed.');
     }
   };
 
   const filteredQueue = pendingList.filter((item) => {
     if (categoryFilter === 'ALL') return true;
-
     const role = item.user?.role;
     const catName = (item.profile?.category?.name || '').toLowerCase();
     const catSlug = (item.profile?.category?.slug || '').toLowerCase();
@@ -102,11 +153,25 @@ export const VerificationQueuePage: React.FC = () => {
     return true;
   });
 
-  const renderDocBadge = (docObj: any, label: string) => {
+  const renderDocRow = (docObj: any, label: string) => {
     if (!docObj) {
       return (
-        <div style={{ padding: '0.5rem', backgroundColor: '#f1f5f9', borderRadius: '8px', fontSize: '0.785rem', color: '#64748b' }}>
-          📄 {label}: <em style={{ color: '#94a3b8' }}>Not Provided</em>
+        <div
+          key={label}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: tokens.spacing[2],
+            padding: `${tokens.spacing[2]} ${tokens.spacing[3]}`,
+            backgroundColor: tokens.colors.surfaceSubtle,
+            borderRadius: tokens.radius.sm,
+            fontSize: tokens.fontSize.xs,
+            color: tokens.colors.textMuted,
+          }}
+        >
+          <FileText size={14} strokeWidth={2} aria-hidden="true" />
+          <span>{label}:</span>
+          <em>Not provided</em>
         </div>
       );
     }
@@ -116,6 +181,7 @@ export const VerificationQueuePage: React.FC = () => {
     const docName = typeof docObj === 'object' ? docObj.originalName || label : label;
     const isRejected = docStatus === 'REJECTED';
     const isVerified = docStatus === 'VERIFIED';
+    const badgeVariant: BadgeVariant = isVerified ? 'success' : isRejected ? 'danger' : 'info';
 
     return (
       <div
@@ -124,172 +190,221 @@ export const VerificationQueuePage: React.FC = () => {
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          padding: '0.6rem 0.85rem',
-          backgroundColor: isVerified ? '#f0fdf4' : isRejected ? '#fef2f2' : '#eff6ff',
-          border: `1px solid ${isVerified ? '#bbf7d0' : isRejected ? '#fca5a5' : '#bfdbfe'}`,
-          borderRadius: '10px',
-          fontSize: '0.8rem',
-          gap: '0.5rem',
+          flexWrap: 'wrap',
+          padding: `${tokens.spacing[2]} ${tokens.spacing[3]}`,
+          backgroundColor: isVerified
+            ? tokens.colors.successBg
+            : isRejected
+            ? tokens.colors.dangerBg
+            : tokens.colors.infoBg,
+          border: `1px solid ${
+            isVerified
+              ? tokens.colors.successBorder
+              : isRejected
+              ? tokens.colors.dangerBorder
+              : tokens.colors.infoBorder
+          }`,
+          borderRadius: tokens.radius.sm,
+          fontSize: tokens.fontSize.sm,
+          gap: tokens.spacing[2],
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', overflow: 'hidden' }}>
-          <FileText size={16} color={isVerified ? '#16a34a' : isRejected ? '#dc2626' : '#2563eb'} />
-          <span style={{ fontWeight: 700, whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden', maxWidth: '160px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], minWidth: 0, flex: 1 }}>
+          <FileText
+            size={16}
+            strokeWidth={2}
+            color={isVerified ? tokens.colors.success : isRejected ? tokens.colors.danger : tokens.colors.info}
+            aria-hidden="true"
+          />
+          <span
+            style={{
+              fontWeight: 600,
+              color: tokens.colors.text,
+              whiteSpace: 'nowrap',
+              textOverflow: 'ellipsis',
+              overflow: 'hidden',
+            }}
+          >
             {label} ({docName})
           </span>
         </div>
 
-        <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
-          <span
-            style={{
-              fontSize: '0.675rem',
-              fontWeight: 800,
-              padding: '2px 6px',
-              borderRadius: '6px',
-              backgroundColor: isVerified ? '#dcfce7' : isRejected ? '#fee2e2' : '#dbeafe',
-              color: isVerified ? '#15803d' : isRejected ? '#b91c1c' : '#1e40af',
-            }}
-          >
-            {docStatus}
-          </span>
-          <button
+        <div style={{ display: 'flex', gap: tokens.spacing[2], alignItems: 'center' }}>
+          <Badge variant={badgeVariant}>{docStatus}</Badge>
+          <Button
             type="button"
+            variant="secondary"
+            size="sm"
             onClick={() => setSelectedDocModal({ docId, docType: label, originalName: docName })}
-            className="btn btn-outline btn-sm"
-            style={{ padding: '2px 6px', fontSize: '0.725rem', borderRadius: '4px' }}
+            leftIcon={<Eye size={14} strokeWidth={2} />}
           >
-            <Eye size={12} /> Inspect
-          </button>
+            Inspect
+          </Button>
         </div>
       </div>
     );
   };
 
+  const tabs = [
+    { key: 'ALL', label: `All Categories (${pendingList.length})` },
+    { key: 'PHYSIOTHERAPY', label: 'Physiotherapy' },
+    { key: 'OCCUPATIONAL_THERAPY', label: 'Occupational Therapy' },
+    { key: 'LAB_TEST', label: 'Laboratory Test' },
+    { key: 'ELDER_CARE', label: 'Elder Care' },
+  ];
+
   return (
-    <div>
-      <div style={{ marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+    <div className="admin-page-container">
+      <div className="admin-page-header">
         <div>
-          <h1 style={{ fontSize: '1.75rem', fontWeight: 800 }}>Category-Wise Document Verification Queue</h1>
-          <p style={{ color: '#64748b', marginTop: '0.2rem' }}>
-            Inspect education degrees, identity docs, lab certificates & approve eligible healthcare applicants
+          <h1 className="admin-page-title">Document Verification Queue</h1>
+          <p className="admin-page-subtitle">
+            Inspect degrees, identity documents, and lab certificates before approving applicants.
           </p>
         </div>
 
-        {/* Category Filter Tabs */}
-        <div style={{ display: 'flex', gap: '0.35rem', backgroundColor: '#f1f5f9', padding: '0.25rem', borderRadius: '10px' }}>
-          <button onClick={() => setCategoryFilter('ALL')} style={{ padding: '0.45rem 0.85rem', borderRadius: '8px', fontWeight: 700, fontSize: '0.8rem', border: 'none', cursor: 'pointer', backgroundColor: categoryFilter === 'ALL' ? '#0284c7' : 'transparent', color: categoryFilter === 'ALL' ? 'white' : '#64748b' }}>
-            All Categories ({pendingList.length})
-          </button>
-          <button onClick={() => setCategoryFilter('PHYSIOTHERAPY')} style={{ padding: '0.45rem 0.85rem', borderRadius: '8px', fontWeight: 700, fontSize: '0.8rem', border: 'none', cursor: 'pointer', backgroundColor: categoryFilter === 'PHYSIOTHERAPY' ? '#0284c7' : 'transparent', color: categoryFilter === 'PHYSIOTHERAPY' ? 'white' : '#64748b' }}>
-            Physiotherapy
-          </button>
-          <button onClick={() => setCategoryFilter('OCCUPATIONAL_THERAPY')} style={{ padding: '0.45rem 0.85rem', borderRadius: '8px', fontWeight: 700, fontSize: '0.8rem', border: 'none', cursor: 'pointer', backgroundColor: categoryFilter === 'OCCUPATIONAL_THERAPY' ? '#0284c7' : 'transparent', color: categoryFilter === 'OCCUPATIONAL_THERAPY' ? 'white' : '#64748b' }}>
-            Occupational Therapy
-          </button>
-          <button onClick={() => setCategoryFilter('LAB_TEST')} style={{ padding: '0.45rem 0.85rem', borderRadius: '8px', fontWeight: 700, fontSize: '0.8rem', border: 'none', cursor: 'pointer', backgroundColor: categoryFilter === 'LAB_TEST' ? '#0284c7' : 'transparent', color: categoryFilter === 'LAB_TEST' ? 'white' : '#64748b' }}>
-            Laboratory Test
-          </button>
-          <button onClick={() => setCategoryFilter('ELDER_CARE')} style={{ padding: '0.45rem 0.85rem', borderRadius: '8px', fontWeight: 700, fontSize: '0.8rem', border: 'none', cursor: 'pointer', backgroundColor: categoryFilter === 'ELDER_CARE' ? '#0284c7' : 'transparent', color: categoryFilter === 'ELDER_CARE' ? 'white' : '#64748b' }}>
-            Elder Care
-          </button>
+        <div role="tablist" aria-label="Filter applications by category" className="admin-tabs">
+          {tabs.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={categoryFilter === tab.key}
+              onClick={() => setCategoryFilter(tab.key)}
+              className={`admin-tab ${categoryFilter === tab.key ? 'admin-tab--active' : ''}`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
       </div>
 
       {loading ? (
-        <div style={{ padding: '3rem', textAlign: 'center' }}>Loading document verification queue...</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+          {[1, 2].map((i) => (
+            <SkeletonCard key={i} lines={4} />
+          ))}
+        </div>
       ) : error ? (
-        <div style={{ backgroundColor: '#fef2f2', border: '1px solid #fca5a5', padding: '2rem', borderRadius: '12px', textAlign: 'center', color: '#991b1b' }}>
-          <p style={{ fontWeight: 600, marginBottom: '1rem' }}>⚠️ {error}</p>
-          <button onClick={fetchPendingQueue} className="btn btn-outline" style={{ borderColor: '#fca5a5', color: '#991b1b' }}>
-            Retry Loading Queue
-          </button>
-        </div>
+        <EmptyState
+          variant="error"
+          title="Unable to load verification queue"
+          description={error}
+          actionLabel="Retry Loading Queue"
+          onAction={fetchPendingQueue}
+        />
       ) : filteredQueue.length === 0 ? (
-        <div style={{ backgroundColor: 'white', padding: '3rem', borderRadius: '12px', textAlign: 'center', color: '#64748b', border: '1px solid #e2e8f0' }}>
-          ✨ No pending applications for this category! All accounts verified.
-        </div>
+        <EmptyState
+          icon={<ShieldCheck size={24} strokeWidth={2} color={tokens.colors.success} />}
+          title="No pending applications"
+          description="All submitted applications in this category have been processed."
+        />
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
           {filteredQueue.map((item) => {
             const u = item.user;
             const p = item.profile || {};
             const isLab = u.role === 'LAB';
 
             return (
-              <div key={u._id} className="card" style={{ padding: '1.5rem', borderRadius: '16px', backgroundColor: 'white', border: '1px solid #cbd5e1' }}>
-                {/* Header Row */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.25rem', paddingBottom: '1rem', borderBottom: '1px solid #f1f5f9' }}>
+              <Card key={u._id} padding="lg">
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'flex-start',
+                    flexWrap: 'wrap',
+                    gap: tokens.spacing[4],
+                    marginBottom: tokens.spacing[4],
+                    paddingBottom: tokens.spacing[4],
+                    borderBottom: `1px solid ${tokens.colors.border}`,
+                  }}
+                >
                   <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.25rem' }}>
-                      <span className="badge badge-pending" style={{ fontWeight: 800 }}>{u.role}</span>
-                      {p.category?.name && (
-                        <span style={{ backgroundColor: '#e0f2fe', color: '#0369a1', fontSize: '0.75rem', fontWeight: 800, padding: '0.25rem 0.65rem', borderRadius: '999px' }}>
-                          Category: {p.category.name}
-                        </span>
-                      )}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap', marginBottom: tokens.spacing[2] }}>
+                      <Badge variant="warning">{u.role}</Badge>
+                      {p.category?.name ? <Badge variant="info">Category: {p.category.name}</Badge> : null}
                     </div>
-                    <h2 style={{ fontSize: '1.35rem', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                    <h2 style={{ fontSize: tokens.fontSize.lg, fontWeight: 700, color: tokens.colors.text, margin: 0 }}>
                       {p.fullName || p.labName || p.clinicName || 'Applicant'}
                     </h2>
-                    <div style={{ color: '#64748b', fontSize: '0.85rem', marginTop: '0.2rem' }}>
-                      📧 {u.email} | 📞 {u.phone} | Registered: {new Date(u.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+                    <div
+                      style={{
+                        color: tokens.colors.textMuted,
+                        fontSize: tokens.fontSize.sm,
+                        marginTop: tokens.spacing[1],
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: tokens.spacing[3],
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                        <Mail size={14} strokeWidth={2} aria-hidden="true" /> {u.email}
+                      </span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                        <Phone size={14} strokeWidth={2} aria-hidden="true" /> {u.phone}
+                      </span>
+                      <span>
+                        Registered: {new Date(u.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+                      </span>
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', gap: '0.6rem' }}>
-                    <button onClick={() => handleApproveUser(u._id)} className="btn btn-success" style={{ fontWeight: 800 }}>
-                      <CheckCircle size={16} /> Verify & Approve Account
-                    </button>
-                    <button onClick={() => setRejectionModalUser(item)} className="btn btn-danger" style={{ fontWeight: 800 }}>
-                      <XCircle size={16} /> Reject Account
-                    </button>
+                  <div style={{ display: 'flex', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                    <Button
+                      variant="primary"
+                      onClick={() => setApproveTargetUserId(u._id)}
+                      leftIcon={<CheckCircle2 size={16} strokeWidth={2} />}
+                    >
+                      Verify & Approve Account
+                    </Button>
+                    <Button
+                      variant="danger"
+                      onClick={() => {
+                        setRejectionModalUser(item);
+                        setRejectionReason('');
+                        setRejectionError('');
+                      }}
+                      leftIcon={<XCircle size={16} strokeWidth={2} />}
+                    >
+                      Reject Account
+                    </Button>
                   </div>
                 </div>
 
-                {/* Registration Completion & Dynamic Progress Section */}
-                {item.registrationBreakdown && (
-                  <div
-                    style={{
-                      marginBottom: '1.25rem',
-                      padding: '1rem',
-                      backgroundColor: '#f8fafc',
-                      borderRadius: '12px',
-                      border: '1px solid #e2e8f0',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        <span style={{ fontWeight: 800, fontSize: '0.85rem', color: '#1e293b' }}>
-                          Registration Completion Progress:
+                {item.registrationBreakdown ? (
+                  <Card variant="subtle" padding="sm" style={{ marginBottom: tokens.spacing[4] }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: tokens.spacing[2],
+                        marginBottom: tokens.spacing[2],
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                        <span style={{ fontWeight: 700, fontSize: tokens.fontSize.sm, color: tokens.colors.text }}>
+                          Registration Completion:
                         </span>
-                        <span
-                          style={{
-                            fontWeight: 800,
-                            fontSize: '0.85rem',
-                            padding: '2px 8px',
-                            borderRadius: '999px',
-                            backgroundColor:
-                              item.registrationBreakdown.progressPercentage >= 80
-                                ? '#dcfce7'
-                                : item.registrationBreakdown.progressPercentage >= 50
-                                ? '#fef3c7'
-                                : '#fee2e2',
-                            color:
-                              item.registrationBreakdown.progressPercentage >= 80
-                                ? '#166534'
-                                : item.registrationBreakdown.progressPercentage >= 50
-                                ? '#92400e'
-                                : '#991b1b',
-                          }}
+                        <Badge
+                          variant={
+                            item.registrationBreakdown.progressPercentage >= 80
+                              ? 'success'
+                              : item.registrationBreakdown.progressPercentage >= 50
+                              ? 'warning'
+                              : 'danger'
+                          }
                         >
                           {item.registrationBreakdown.progressPercentage}%
-                        </span>
-                        <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                          (Status: {item.registrationBreakdown.status})
+                        </Badge>
+                        <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                          Status: {item.registrationBreakdown.status}
                         </span>
                       </div>
-                      <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                        Last Activity:{' '}
+                      <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                        Last activity:{' '}
                         {new Date(item.registrationBreakdown.lastActivityAt).toLocaleString('en-IN', {
                           day: 'numeric',
                           month: 'short',
@@ -299,14 +414,13 @@ export const VerificationQueuePage: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Progress Bar */}
                     <div
                       style={{
                         height: '8px',
-                        backgroundColor: '#e2e8f0',
-                        borderRadius: '999px',
+                        backgroundColor: tokens.colors.border,
+                        borderRadius: tokens.radius.full,
                         overflow: 'hidden',
-                        marginBottom: '0.75rem',
+                        marginBottom: tokens.spacing[3],
                       }}
                     >
                       <div
@@ -315,67 +429,71 @@ export const VerificationQueuePage: React.FC = () => {
                           width: `${item.registrationBreakdown.progressPercentage}%`,
                           backgroundColor:
                             item.registrationBreakdown.progressPercentage >= 80
-                              ? '#10b981'
+                              ? tokens.colors.success
                               : item.registrationBreakdown.progressPercentage >= 50
-                              ? '#f59e0b'
-                              : '#ef4444',
-                          transition: 'width 0.3s ease',
+                              ? tokens.colors.warning
+                              : tokens.colors.danger,
                         }}
                       />
                     </div>
 
-                    {/* Completed Sections & Missing Requirements */}
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
-                      <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#475569' }}>Completed:</span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: tokens.spacing[2], alignItems: 'center' }}>
+                      <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textSecondary }}>
+                        Sections:
+                      </span>
                       {['PERSONAL', 'PROFESSIONAL', 'DOCUMENTS', 'BANK', 'SUBMISSION'].map((sec) => {
                         const isDone = item.registrationBreakdown.completedSections?.includes(sec);
                         return (
-                          <span
-                            key={sec}
-                            style={{
-                              fontSize: '0.7rem',
-                              fontWeight: 700,
-                              padding: '2px 6px',
-                              borderRadius: '4px',
-                              backgroundColor: isDone ? '#dcfce7' : '#f1f5f9',
-                              color: isDone ? '#166534' : '#94a3b8',
-                              border: `1px solid ${isDone ? '#bbf7d0' : '#e2e8f0'}`,
-                            }}
-                          >
-                            {isDone ? '✓ ' : '○ '}
+                          <Badge key={sec} variant={isDone ? 'success' : 'neutral'} hideIcon>
+                            {isDone ? 'Done: ' : 'Pending: '}
                             {sec}
-                          </span>
+                          </Badge>
                         );
                       })}
                     </div>
 
-                    {item.registrationBreakdown.missingRequirements?.length > 0 && (
-                      <div style={{ marginTop: '0.5rem', fontSize: '0.75rem', color: '#b45309' }}>
+                    {item.registrationBreakdown.missingRequirements?.length > 0 ? (
+                      <div style={{ marginTop: tokens.spacing[2], fontSize: tokens.fontSize.xs, color: tokens.colors.warningText }}>
                         <strong>Missing Items:</strong> {item.registrationBreakdown.missingRequirements.join(', ')}
                       </div>
-                    )}
+                    ) : null}
 
-                    {item.registrationBreakdown.rejectedDocuments?.length > 0 && (
-                      <div style={{ marginTop: '0.4rem', fontSize: '0.75rem', color: '#b91c1c' }}>
+                    {item.registrationBreakdown.rejectedDocuments?.length > 0 ? (
+                      <div style={{ marginTop: tokens.spacing[1], fontSize: tokens.fontSize.xs, color: tokens.colors.dangerText }}>
                         <strong>Rejected Documents:</strong>{' '}
                         {item.registrationBreakdown.rejectedDocuments
                           .map((d: any) => `${d.documentType}: "${d.rejectionReason}"`)
                           .join('; ')}
                       </div>
-                    )}
-                  </div>
-                )}
+                    ) : null}
+                  </Card>
+                ) : null}
 
-                {/* Body Content - Category Specific Details */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1.25rem' }}>
-                  {/* Left Column: Education & Experience Details */}
-                  <div style={{ backgroundColor: '#f8fafc', padding: '1.15rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                    <h4 style={{ fontSize: '0.9rem', fontWeight: 800, color: '#334155', marginBottom: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                      {isLab ? '🧪 Diagnostic Laboratory Info' : '🎓 Education & Professional Experience'}
-                    </h4>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: tokens.spacing[4] }}>
+                  <Card variant="subtle" padding="md">
+                    <h3
+                      style={{
+                        fontSize: tokens.fontSize.sm,
+                        fontWeight: 700,
+                        color: tokens.colors.text,
+                        marginBottom: tokens.spacing[3],
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: tokens.spacing[2],
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.04em',
+                      }}
+                    >
+                      {isLab ? (
+                        <FlaskConical size={16} strokeWidth={2} aria-hidden="true" />
+                      ) : (
+                        <GraduationCap size={16} strokeWidth={2} aria-hidden="true" />
+                      )}
+                      {isLab ? 'Diagnostic Laboratory Info' : 'Education & Experience'}
+                    </h3>
 
                     {isLab ? (
-                      <div style={{ fontSize: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                      <div style={{ fontSize: tokens.fontSize.sm, display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
                         <div><strong>Lab Name:</strong> {p.labName}</div>
                         <div><strong>License/Cert #:</strong> {p.labCertNumber || 'Not specified'}</div>
                         <div><strong>Owner Name:</strong> {p.ownerFullName || p.contactPerson}</div>
@@ -383,79 +501,90 @@ export const VerificationQueuePage: React.FC = () => {
                         <div><strong>Lab Address:</strong> {p.addressLine1}, {p.city}, {p.district ? `${p.district}, ` : ''}{p.state} - {p.pincode}</div>
                       </div>
                     ) : (
-                      <div style={{ fontSize: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                      <div style={{ fontSize: tokens.fontSize.sm, display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
                         <div><strong>College / University:</strong> {p.education?.collegeName || 'N/A'} (Student ID: {p.education?.studentIdNumber || 'N/A'})</div>
                         <div><strong>Course & Status:</strong> {p.education?.courseName || p.qualification} ({p.education?.courseStatus === 'CURRENTLY_STUDYING' ? 'Currently Studying' : 'Completed'})</div>
                         <div><strong>Total Experience:</strong> {p.experienceValue || p.experienceYears || 0} {p.experienceType || 'Years'}</div>
-                        {p.isNurse && (
-                          <div style={{ color: '#059669', fontWeight: 700 }}>
-                            🩺 Certified Nurse (Qualification: {p.nursingDetails?.qualification || 'N/A'}, Reg #: {p.nursingDetails?.registrationNumber || 'N/A'})
+                        {p.isNurse ? (
+                          <div style={{ color: tokens.colors.successText, fontWeight: 700, display: 'flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+                            <Stethoscope size={15} strokeWidth={2} aria-hidden="true" />
+                            <span>
+                              Certified Nurse (Qualification: {p.nursingDetails?.qualification || 'N/A'}, Reg #: {p.nursingDetails?.registrationNumber || 'N/A'})
+                            </span>
                           </div>
-                        )}
+                        ) : null}
 
-                        {Array.isArray(p.experienceWorkplaces) && p.experienceWorkplaces.length > 0 && (
-                          <div style={{ marginTop: '0.5rem', paddingTop: '0.5rem', borderTop: '1px dashed #cbd5e1' }}>
-                            <strong style={{ fontSize: '0.8rem', color: '#475569' }}>Workplace History:</strong>
+                        {Array.isArray(p.experienceWorkplaces) && p.experienceWorkplaces.length > 0 ? (
+                          <div style={{ marginTop: tokens.spacing[2], paddingTop: tokens.spacing[2], borderTop: `1px dashed ${tokens.colors.borderStrong}` }}>
+                            <strong style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>Workplace History:</strong>
                             {p.experienceWorkplaces.map((wp: any, wIdx: number) => (
-                              <div key={wIdx} style={{ fontSize: '0.785rem', color: '#334155', marginTop: '0.2rem' }}>
-                                • {wp.facilityName} ({wp.fromYear} - {wp.toYear})
+                              <div key={wIdx} style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textSecondary, marginTop: '4px' }}>
+                                {wp.facilityName} ({wp.fromYear} - {wp.toYear})
                               </div>
                             ))}
                           </div>
-                        )}
+                        ) : null}
                       </div>
                     )}
-                  </div>
+                  </Card>
 
-                  {/* Right Column: Attached Category Documents Grid */}
-                  <div style={{ backgroundColor: '#f8fafc', padding: '1.15rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                    <h4 style={{ fontSize: '0.9rem', fontWeight: 800, color: '#334155', marginBottom: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                      📁 Mandatory Category Documents ({isLab ? 'Lab & Owner Docs' : 'Identity & Degree Docs'})
-                    </h4>
+                  <Card variant="subtle" padding="md">
+                    <h3
+                      style={{
+                        fontSize: tokens.fontSize.sm,
+                        fontWeight: 700,
+                        color: tokens.colors.text,
+                        marginBottom: tokens.spacing[3],
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: tokens.spacing[2],
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.04em',
+                      }}
+                    >
+                      <FolderOpen size={16} strokeWidth={2} aria-hidden="true" />
+                      Mandatory Category Documents
+                    </h3>
 
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
                       {isLab ? (
                         <>
-                          {renderDocBadge(p.labCertDocId, 'Laboratory Registration Certificate')}
-                          {renderDocBadge(p.ownerAadhaarDocId, 'Owner Aadhaar Card')}
-                          {renderDocBadge(p.ownerPanDocId, 'Owner PAN Card')}
-                          {renderDocBadge(p.dmltCertDocId, 'DMLT Qualification Certificate')}
+                          {renderDocRow(p.labCertDocId, 'Laboratory Registration Certificate')}
+                          {renderDocRow(p.ownerAadhaarDocId, 'Owner Aadhaar Card')}
+                          {renderDocRow(p.ownerPanDocId, 'Owner PAN Card')}
+                          {renderDocRow(p.dmltCertDocId, 'DMLT Qualification Certificate')}
                         </>
                       ) : (
                         <>
-                          {renderDocBadge(p.selfieDocId || p.profilePhotoDocId, 'Provider Live Selfie')}
-
+                          {renderDocRow(p.selfieDocId || p.profilePhotoDocId, 'Provider Live Selfie')}
                           {p.education?.courseStatus === 'CURRENTLY_STUDYING'
-                            ? renderDocBadge(p.studentIdDocId, 'College / Student ID Card')
-                            : renderDocBadge(p.degreeDocId, 'Degree / Diploma Certificate')}
-
-                          {renderDocBadge(p.aadhaarDocId, 'Aadhaar Card Document')}
-                          {renderDocBadge(p.panDocId, 'PAN Card Document')}
-
-                          {p.isNurse && (
+                            ? renderDocRow(p.studentIdDocId, 'College / Student ID Card')
+                            : renderDocRow(p.degreeDocId, 'Degree / Diploma Certificate')}
+                          {renderDocRow(p.aadhaarDocId, 'Aadhaar Card Document')}
+                          {renderDocRow(p.panDocId, 'PAN Card Document')}
+                          {p.isNurse ? (
                             <>
-                              {renderDocBadge(p.nursingDetails?.degreeDocId, 'Nursing Degree / Diploma')}
-                              {renderDocBadge(p.nursingDetails?.registrationDocId, 'Nursing Registration Certificate')}
+                              {renderDocRow(p.nursingDetails?.degreeDocId, 'Nursing Degree / Diploma')}
+                              {renderDocRow(p.nursingDetails?.registrationDocId, 'Nursing Registration Certificate')}
                             </>
-                          )}
-
-                          {Array.isArray(p.experienceWorkplaces) &&
-                            p.experienceWorkplaces.map((wp: any, wIdx: number) =>
-                              renderDocBadge(wp.certificateDocId, `Workplace #${wIdx + 1} (${wp.facilityName}) Certificate`)
-                            )}
+                          ) : null}
+                          {Array.isArray(p.experienceWorkplaces)
+                            ? p.experienceWorkplaces.map((wp: any, wIdx: number) =>
+                                renderDocRow(wp.certificateDocId, `Workplace #${wIdx + 1} (${wp.facilityName}) Certificate`)
+                              )
+                            : null}
                         </>
                       )}
                     </div>
-                  </div>
+                  </Card>
                 </div>
-              </div>
+              </Card>
             );
           })}
         </div>
       )}
 
-      {/* PROFESSIONAL SECURE DOCUMENT VIEWER MODAL */}
-      {selectedDocModal && (
+      {selectedDocModal ? (
         <DocumentViewerModal
           docId={selectedDocModal.docId}
           docType={selectedDocModal.docType}
@@ -464,36 +593,82 @@ export const VerificationQueuePage: React.FC = () => {
           onVerify={(docId) => handleVerifyDocument(docId, 'VERIFIED')}
           onReject={(docId, reason) => handleVerifyDocument(docId, 'REJECTED', reason)}
         />
-      )}
+      ) : null}
 
-      {/* ACCOUNT REJECTION MODAL */}
-      {rejectionModalUser && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-          <div style={{ background: 'white', padding: '2rem', borderRadius: '12px', width: '100%', maxWidth: '480px' }}>
-            <h3 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '1rem' }}>Reject Application</h3>
-            <p style={{ fontSize: '0.9rem', color: '#64748b', marginBottom: '1rem' }}>
-              Specify rejection reason for {rejectionModalUser.profile?.fullName || rejectionModalUser.profile?.labName}:
-            </p>
+      <ConfirmDialog
+        open={Boolean(approveTargetUserId)}
+        onClose={() => setApproveTargetUserId(null)}
+        onConfirm={handleConfirmApproveUser}
+        loading={approving}
+        confirmVariant="primary"
+        confirmLabel="Verify & Approve"
+        title="Approve healthcare account?"
+        message="This applicant will be marked VERIFIED and allowed to receive bookings immediately."
+      />
 
-            <form onSubmit={handleRejectSubmit}>
-              <div className="form-group">
-                <textarea
-                  rows={3}
-                  required
-                  value={rejectionReason}
-                  onChange={(e) => setRejectionReason(e.target.value)}
-                  className="form-textarea"
-                  placeholder="e.g. Mandatory degree and identity documents missing or invalid."
-                />
+      <Modal
+        open={Boolean(rejectionModalUser)}
+        onClose={() => {
+          if (!rejectSubmitting) {
+            setRejectionModalUser(null);
+            setRejectionReason('');
+            setRejectionError('');
+          }
+        }}
+        title="Reject Application"
+        description={
+          rejectionModalUser
+            ? `Specify rejection reason for ${rejectionModalUser.profile?.fullName || rejectionModalUser.profile?.labName || 'applicant'}`
+            : undefined
+        }
+        size="sm"
+        initialFocusRef={rejectTextareaRef}
+      >
+        <form ref={rejectFormRef} onSubmit={handleRejectSubmit} noValidate>
+          <div className="form-group">
+            <label htmlFor="rejectionReasonInput" className="form-label">
+              Rejection Reason <span style={{ color: tokens.colors.danger }}>*</span>
+            </label>
+            <textarea
+              ref={rejectTextareaRef}
+              id="rejectionReasonInput"
+              name="rejectionReason"
+              rows={3}
+              required
+              aria-invalid={Boolean(rejectionError) || undefined}
+              value={rejectionReason}
+              onChange={(e) => {
+                setRejectionReason(e.target.value);
+                if (rejectionError && e.target.value.trim()) setRejectionError('');
+              }}
+              className="form-textarea"
+              placeholder="e.g., Mandatory degree and identity documents missing or blurry."
+            />
+            {rejectionError ? (
+              <div role="alert" className="ui-field__error" style={{ marginTop: tokens.spacing[1] }}>
+                {rejectionError}
               </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem' }}>
-                <button type="button" onClick={() => setRejectionModalUser(null)} className="btn btn-outline">Cancel</button>
-                <button type="submit" className="btn btn-danger">Confirm Account Rejection</button>
-              </div>
-            </form>
+            ) : null}
           </div>
-        </div>
-      )}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[3], marginTop: tokens.spacing[4] }}>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={rejectSubmitting}
+              onClick={() => {
+                setRejectionModalUser(null);
+                setRejectionReason('');
+                setRejectionError('');
+              }}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="danger" loading={rejectSubmitting} loadingText="Rejecting...">
+              Confirm Rejection
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };

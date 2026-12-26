@@ -1,7 +1,35 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import adminApi, { getAdminApiBaseUrl } from '../api/adminClient';
 import { DocumentViewerModal } from '../components/DocumentViewerModal';
-import { Search, ShieldAlert, CheckCircle, XCircle, Ban, RefreshCw, X, ExternalLink, Award, MapPin, DollarSign, Calendar, Users, Eye } from 'lucide-react';
+import {
+  Search,
+  CheckCircle2,
+  XCircle,
+  Ban,
+  RefreshCw,
+  ExternalLink,
+  Calendar,
+  Users,
+  Eye,
+  Phone,
+  Mail,
+} from 'lucide-react';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  Modal,
+  Select,
+  SkeletonCard,
+  Table,
+  TableColumn,
+  focusFirstInvalidField,
+  useToast,
+} from '../components/ui';
+import type { BadgeVariant } from '../components/ui';
+import { tokens } from '../theme/tokens';
 
 const resolveAdminPhotoUrl = (photo?: string | null): string | null => {
   if (!photo || typeof photo !== 'string') return null;
@@ -13,7 +41,7 @@ const resolveAdminPhotoUrl = (photo?: string | null): string | null => {
 };
 
 interface ProviderManagementPageProps {
-  initialCategory?: string; // Optional category override (e.g. 'physiotherapy', 'occupational-therapy', 'elder-care')
+  initialCategory?: string;
   title?: string;
   subtitle?: string;
 }
@@ -21,10 +49,17 @@ interface ProviderManagementPageProps {
 export const ProviderManagementPage: React.FC<ProviderManagementPageProps> = ({
   initialCategory = '',
   title = 'Healthcare Providers Directory',
-  subtitle = 'Manage registered specialists, verify credentials, monitor performance, and manage account statuses',
+  subtitle = 'Manage registered specialists, verify credentials, monitor performance, and manage account statuses.',
 }) => {
+  const toast = useToast();
+  const rejectFormRef = useRef<HTMLFormElement>(null);
+  const rejectTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const blockReasonRef = useRef<HTMLTextAreaElement>(null);
+  const teamRejectInputRef = useRef<HTMLInputElement>(null);
+
   const [providers, setProviders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState(initialCategory || 'ALL');
   const [verifFilter, setVerifFilter] = useState('ALL');
@@ -32,27 +67,23 @@ export const ProviderManagementPage: React.FC<ProviderManagementPageProps> = ({
   const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null);
   const [providerDetail, setProviderDetail] = useState<any | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
-  const [viewingTeamDoc, setViewingTeamDoc] = useState<{ docId: string; docType: string; originalName: string } | null>(null);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const [viewingTeamDoc, setViewingTeamDoc] = useState<{
+    docId: string;
+    docType: string;
+    originalName: string;
+  } | null>(null);
 
-  const handleVerifyTeamMember = async (memberId: string, status: 'VERIFIED' | 'REJECTED') => {
-    let reason: string | undefined;
-    if (status === 'REJECTED') {
-      reason = window.prompt('Enter rejection reason for this team member:') || undefined;
-      if (!reason) return;
-    }
-    try {
-      await adminApi.patch(`/admin/team-members/${memberId}/verify`, { status, rejectionReason: reason });
-      if (selectedProviderId) await handleOpenDetail(selectedProviderId);
-    } catch (err: any) {
-      alert(err.response?.data?.message || 'Team member verification failed');
-    }
-  };
+  const [rejectTeamMemberTarget, setRejectTeamMemberTarget] = useState<any | null>(null);
+  const [teamRejectReason, setTeamRejectReason] = useState('');
+  const [teamRejectError, setTeamRejectError] = useState('');
+  const [teamVerifySubmitting, setTeamVerifySubmitting] = useState(false);
 
-  // Rejection Modal state
   const [rejectionModalUser, setRejectionModalUser] = useState<any | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
+  const [rejectionError, setRejectionError] = useState('');
+  const [rejectSubmitting, setRejectSubmitting] = useState(false);
 
-  // Block / Unblock Modal state
   const [blockModalOpen, setBlockModalOpen] = useState(false);
   const [targetProvider, setTargetProvider] = useState<any | null>(null);
   const [isUnblocking, setIsUnblocking] = useState(false);
@@ -60,8 +91,13 @@ export const ProviderManagementPage: React.FC<ProviderManagementPageProps> = ({
   const [blockSubmitting, setBlockSubmitting] = useState(false);
   const [blockActionError, setBlockActionError] = useState<string | null>(null);
 
+  const markImageFailed = (key: string) => {
+    setFailedImages((prev) => ({ ...prev, [key]: true }));
+  };
+
   const fetchProviders = async () => {
     setLoading(true);
+    setError(null);
     try {
       let query = `search=${encodeURIComponent(searchQuery)}&`;
       const cat = categoryFilter !== 'ALL' ? categoryFilter : initialCategory;
@@ -77,10 +113,115 @@ export const ProviderManagementPage: React.FC<ProviderManagementPageProps> = ({
       if (res.data.success) {
         setProviders(res.data.providers || []);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load providers', err);
+      setError(err.response?.data?.message || 'Failed to load provider records.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    setCategoryFilter(initialCategory || 'ALL');
+  }, [initialCategory]);
+
+  useEffect(() => {
+    fetchProviders();
+  }, [categoryFilter, verifFilter, activeFilter]);
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    fetchProviders();
+  };
+
+  const handleOpenDetail = async (providerId: string) => {
+    setSelectedProviderId(providerId);
+    setLoadingDetail(true);
+    setProviderDetail(null);
+    try {
+      const res = await adminApi.get(`/admin/providers/${providerId}`);
+      if (res.data.success) {
+        setProviderDetail(res.data);
+      }
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Failed to load provider details.');
+    } finally {
+      setLoadingDetail(false);
+    }
+  };
+
+  const handleApprove = async (userId: string) => {
+    try {
+      const res = await adminApi.patch(`/verifications/${userId}`, {
+        status: 'VERIFIED',
+      });
+      if (res.data.success) {
+        toast.success('Provider account verified successfully.');
+        fetchProviders();
+        if (selectedProviderId === userId) handleOpenDetail(userId);
+      }
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Verification failed.');
+    }
+  };
+
+  const handleRejectSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectionModalUser) return;
+    const trimmed = rejectionReason.trim();
+    if (!trimmed) {
+      setRejectionError('Enter a reason before rejecting this application.');
+      window.setTimeout(() => focusFirstInvalidField(rejectFormRef.current, ['rejectionReason']), 0);
+      return;
+    }
+
+    setRejectionError('');
+    setRejectSubmitting(true);
+    try {
+      const res = await adminApi.patch(`/verifications/${rejectionModalUser._id || rejectionModalUser.userId}`, {
+        status: 'REJECTED',
+        rejectionReason: trimmed,
+      });
+      if (res.data.success) {
+        toast.success('Provider application rejected.');
+        setRejectionModalUser(null);
+        setRejectionReason('');
+        fetchProviders();
+        if (selectedProviderId) setSelectedProviderId(null);
+      }
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Rejection failed.');
+    } finally {
+      setRejectSubmitting(false);
+    }
+  };
+
+  const handleToggleActive = async (userId: string) => {
+    try {
+      const res = await adminApi.patch(`/admin/providers/${userId}/status`);
+      if (res.data.success) {
+        toast.success(res.data.message || 'Provider status updated.');
+        fetchProviders();
+        if (selectedProviderId === userId) handleOpenDetail(userId);
+      }
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Status toggle failed.');
+    }
+  };
+
+  const handleVerifyTeamMember = async (memberId: string, status: 'VERIFIED' | 'REJECTED', reason?: string) => {
+    setTeamVerifySubmitting(true);
+    try {
+      await adminApi.patch(`/admin/team-members/${memberId}/verify`, { status, rejectionReason: reason });
+      toast.success(`Team member ${status === 'VERIFIED' ? 'approved' : 'rejected'}.`);
+      setRejectTeamMemberTarget(null);
+      setTeamRejectReason('');
+      setTeamRejectError('');
+      if (selectedProviderId) await handleOpenDetail(selectedProviderId);
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Team member verification failed.');
+    } finally {
+      setTeamVerifySubmitting(false);
     }
   };
 
@@ -102,8 +243,15 @@ export const ProviderManagementPage: React.FC<ProviderManagementPageProps> = ({
 
   const handleConfirmBlockAction = async () => {
     if (!targetProvider) return;
-    setBlockSubmitting(true);
     setBlockActionError(null);
+
+    if (!isUnblocking && !blockReason.trim()) {
+      setBlockActionError('Enter a reason before blocking this provider.');
+      window.setTimeout(() => blockReasonRef.current?.focus(), 0);
+      return;
+    }
+
+    setBlockSubmitting(true);
     try {
       const targetId = targetProvider.userId || targetProvider._id;
       if (isUnblocking) {
@@ -118,14 +266,10 @@ export const ProviderManagementPage: React.FC<ProviderManagementPageProps> = ({
                 : p
             )
           );
+          toast.success('Healthcare provider unblocked.');
           setBlockModalOpen(false);
         }
       } else {
-        if (!blockReason.trim()) {
-          setBlockActionError('Please enter a valid reason for blocking this provider.');
-          setBlockSubmitting(false);
-          return;
-        }
         const res = await adminApi.patch(`/admin/users/${targetId}/block`, {
           reason: blockReason.trim(),
         });
@@ -137,6 +281,7 @@ export const ProviderManagementPage: React.FC<ProviderManagementPageProps> = ({
                 : p
             )
           );
+          toast.success('Healthcare provider blocked.');
           setBlockModalOpen(false);
         }
       }
@@ -147,615 +292,796 @@ export const ProviderManagementPage: React.FC<ProviderManagementPageProps> = ({
     }
   };
 
-  useEffect(() => {
-    fetchProviders();
-  }, [categoryFilter, verifFilter, activeFilter]);
-
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    fetchProviders();
+  const getStatusBadgeVariant = (status?: string): BadgeVariant => {
+    const s = String(status || '').toUpperCase();
+    if (['VERIFIED', 'COMPLETED', 'ACCEPTED'].includes(s)) return 'success';
+    if (['REJECTED', 'CANCELLED', 'FAILED'].includes(s)) return 'danger';
+    if (['IN_PROGRESS', 'ASSIGNED'].includes(s)) return 'info';
+    return 'warning';
   };
 
-  const handleOpenDetail = async (providerId: string) => {
-    setSelectedProviderId(providerId);
-    setLoadingDetail(true);
-    setProviderDetail(null);
-    try {
-      const res = await adminApi.get(`/admin/providers/${providerId}`);
-      if (res.data.success) {
-        setProviderDetail(res.data);
-      }
-    } catch (err) {
-      console.error('Failed to load provider details', err);
-    } finally {
-      setLoadingDetail(false);
-    }
-  };
-
-  const handleApprove = async (userId: string) => {
-    try {
-      const res = await adminApi.patch(`/verifications/${userId}`, {
-        status: 'VERIFIED',
-      });
-      if (res.data.success) {
-        alert('Provider account verified successfully!');
-        fetchProviders();
-        if (selectedProviderId === userId) handleOpenDetail(userId);
-      }
-    } catch (err: any) {
-      alert(err.response?.data?.message || 'Verification failed');
-    }
-  };
-
-  const handleRejectSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!rejectionModalUser) return;
-    try {
-      const res = await adminApi.patch(`/verifications/${rejectionModalUser._id || rejectionModalUser.userId}`, {
-        status: 'REJECTED',
-        rejectionReason,
-      });
-      if (res.data.success) {
-        setRejectionModalUser(null);
-        setRejectionReason('');
-        fetchProviders();
-        if (selectedProviderId) setSelectedProviderId(null);
-      }
-    } catch (err: any) {
-      alert(err.response?.data?.message || 'Rejection failed');
-    }
-  };
-
-  const handleToggleActive = async (userId: string) => {
-    try {
-      const res = await adminApi.patch(`/admin/providers/${userId}/status`);
-      if (res.data.success) {
-        alert(res.data.message);
-        fetchProviders();
-        if (selectedProviderId === userId) handleOpenDetail(userId);
-      }
-    } catch (err: any) {
-      alert(err.response?.data?.message || 'Status toggle failed');
-    }
-  };
+  const columns: TableColumn<any>[] = [
+    {
+      key: 'provider',
+      header: 'Provider',
+      render: (p) => {
+        const photoUrl = p.photo && !failedImages[`row-${p._id}`] ? resolveAdminPhotoUrl(p.photo) : null;
+        return (
+          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+            {photoUrl ? (
+              <img
+                src={photoUrl}
+                alt={p.fullName}
+                onError={() => markImageFailed(`row-${p._id}`)}
+                style={{ width: '38px', height: '38px', borderRadius: tokens.radius.full, objectFit: 'cover', flexShrink: 0 }}
+              />
+            ) : (
+              <div
+                style={{
+                  width: '38px',
+                  height: '38px',
+                  borderRadius: tokens.radius.full,
+                  backgroundColor: p.isBlocked ? tokens.colors.dangerBg : tokens.colors.warningBg,
+                  color: p.isBlocked ? tokens.colors.dangerText : tokens.colors.warningText,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontWeight: 700,
+                  flexShrink: 0,
+                }}
+              >
+                {p.fullName ? p.fullName.charAt(0).toUpperCase() : 'P'}
+              </div>
+            )}
+            <div>
+              <div style={{ fontWeight: 700, color: tokens.colors.text }}>{p.fullName}</div>
+              <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.primary, fontWeight: 600 }}>
+                ₹{p.chargesPerSession}/session
+              </div>
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'category',
+      header: 'Category & Qualification',
+      render: (p) => (
+        <div>
+          <div style={{ fontWeight: 600 }}>{p.categoryName}</div>
+          <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>{p.qualification}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'experience',
+      header: 'Experience',
+      hideOnMobile: true,
+      render: (p) => <strong>{p.experienceYears} yrs</strong>,
+    },
+    {
+      key: 'contact',
+      header: 'Contact Details',
+      render: (p) => (
+        <div>
+          <div>{p.phone}</div>
+          <div style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.xs }}>{p.email}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'location',
+      header: 'Location',
+      hideOnMobile: true,
+      render: (p) => (
+        <div>
+          <div>{p.city || 'N/A'}</div>
+          <div style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.xs }}>
+            {p.pincode ? `PIN: ${p.pincode}` : 'India'}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'verification',
+      header: 'Verification',
+      render: (p) => (
+        <Badge variant={getStatusBadgeVariant(p.verificationStatus)}>
+          {p.verificationStatus === 'VERIFIED' ? 'VERIFIED' : p.verificationStatus === 'REJECTED' ? 'REJECTED' : 'PENDING'}
+        </Badge>
+      ),
+    },
+    {
+      key: 'account',
+      header: 'Account',
+      render: (p) => {
+        if (p.isBlocked) {
+          return (
+            <div>
+              <Badge variant="danger">BLOCKED</Badge>
+              {p.blockedReason ? (
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.dangerText, marginTop: '4px', maxWidth: '170px' }}>
+                  <strong>Reason:</strong> {p.blockedReason}
+                </div>
+              ) : null}
+              {p.blockedAt ? (
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                  {new Date(p.blockedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+                </div>
+              ) : null}
+            </div>
+          );
+        }
+        return <Badge variant={p.isActive ? 'success' : 'danger'}>{p.isActive ? 'ACTIVE' : 'SUSPENDED'}</Badge>;
+      },
+    },
+    {
+      key: 'bookings',
+      header: 'Bookings',
+      hideOnMobile: true,
+      render: (p) => (
+        <div>
+          <strong style={{ color: tokens.colors.primary }}>{p.totalBookings}</strong> total
+          <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.successText }}>{p.completedBookings} done</div>
+        </div>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      render: (p) => (
+        <div style={{ display: 'flex', gap: tokens.spacing[2], alignItems: 'center', flexWrap: 'wrap' }}>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => handleOpenDetail(p._id)}
+            leftIcon={<ExternalLink size={14} strokeWidth={2} />}
+          >
+            Details
+          </Button>
+          {p.isBlocked ? (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => handleOpenUnblockModal(p)}
+              leftIcon={<CheckCircle2 size={14} strokeWidth={2} />}
+            >
+              Unblock
+            </Button>
+          ) : (
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => handleOpenBlockModal(p)}
+              leftIcon={<Ban size={14} strokeWidth={2} />}
+            >
+              Block
+            </Button>
+          )}
+        </div>
+      ),
+    },
+  ];
 
   return (
-    <div>
-      <div style={{ marginBottom: '2rem' }}>
-        <h1 style={{ fontSize: '1.75rem', fontWeight: 800 }}>{title}</h1>
-        <p style={{ color: '#64748b' }}>{subtitle}</p>
+    <div className="admin-page-container">
+      <div className="admin-page-header">
+        <div>
+          <h1 className="admin-page-title">{title}</h1>
+          <p className="admin-page-subtitle">{subtitle}</p>
+        </div>
       </div>
 
-      {/* Search and Filters Bar */}
-      <form onSubmit={handleSearchSubmit} style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '1.5rem', backgroundColor: 'white', padding: '1.25rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-        <div style={{ flex: 1, minWidth: '220px', display: 'flex', gap: '0.5rem' }}>
-          <input
-            type="text"
-            placeholder="Search Provider Name, Qualification, Phone, City..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="form-input"
-          />
-          <button type="submit" className="btn btn-primary">
-            <Search size={16} /> Search
-          </button>
-        </div>
-
-        {!initialCategory && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Category:</span>
-            <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className="form-select" style={{ width: '170px' }}>
-              <option value="ALL">All Categories</option>
-              <option value="physiotherapy">Physiotherapy</option>
-              <option value="occupational-therapy">Occupational Therapy</option>
-              <option value="elder-care">Elder Care</option>
-            </select>
+      <Card>
+        <form onSubmit={handleSearchSubmit} noValidate className="admin-toolbar">
+          <div style={{ flex: 1, minWidth: '220px' }}>
+            <Input
+              label="Search providers"
+              type="text"
+              placeholder="Name, Qualification, Phone, or City"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              leftAdornment={<Search size={18} strokeWidth={2} aria-hidden="true" />}
+            />
           </div>
-        )}
+          <Button type="submit" variant="primary" leftIcon={<Search size={16} strokeWidth={2} />}>
+            Search
+          </Button>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Verification:</span>
-          <select value={verifFilter} onChange={(e) => setVerifFilter(e.target.value)} className="form-select" style={{ width: '160px' }}>
-            <option value="ALL">All Statuses</option>
-            <option value="PENDING_VERIFICATION">Pending Approval</option>
-            <option value="VERIFIED">Verified</option>
-            <option value="REJECTED">Rejected</option>
-          </select>
-        </div>
+          {!initialCategory ? (
+            <div style={{ minWidth: '190px' }}>
+              <Select
+                label="Category"
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                options={[
+                  { value: 'ALL', label: 'All Categories' },
+                  { value: 'physiotherapy', label: 'Physiotherapy' },
+                  { value: 'occupational-therapy', label: 'Occupational Therapy' },
+                  { value: 'elder-care', label: 'Elder Care' },
+                ]}
+              />
+            </div>
+          ) : null}
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Account:</span>
-          <select value={activeFilter} onChange={(e) => setActiveFilter(e.target.value)} className="form-select" style={{ width: '150px' }}>
-            <option value="ALL">All Accounts</option>
-            <option value="ACTIVE">Active</option>
-            <option value="BLOCKED">Blocked</option>
-            <option value="INACTIVE">Suspended</option>
-          </select>
-        </div>
-      </form>
+          <div style={{ minWidth: '180px' }}>
+            <Select
+              label="Verification"
+              value={verifFilter}
+              onChange={(e) => setVerifFilter(e.target.value)}
+              options={[
+                { value: 'ALL', label: 'All Statuses' },
+                { value: 'PENDING_VERIFICATION', label: 'Pending Approval' },
+                { value: 'VERIFIED', label: 'Verified' },
+                { value: 'REJECTED', label: 'Rejected' },
+              ]}
+            />
+          </div>
 
-      {loading ? (
-        <div style={{ padding: '3rem', textAlign: 'center' }}>Loading provider records...</div>
-      ) : providers.length === 0 ? (
-        <div style={{ backgroundColor: 'white', padding: '3rem', borderRadius: '12px', textAlign: 'center', color: '#64748b', border: '1px solid #e2e8f0' }}>
-          No registered healthcare providers found for the selected criteria.
-        </div>
+          <div style={{ minWidth: '160px' }}>
+            <Select
+              label="Account"
+              value={activeFilter}
+              onChange={(e) => setActiveFilter(e.target.value)}
+              options={[
+                { value: 'ALL', label: 'All Accounts' },
+                { value: 'ACTIVE', label: 'Active' },
+                { value: 'BLOCKED', label: 'Blocked' },
+                { value: 'INACTIVE', label: 'Suspended' },
+              ]}
+            />
+          </div>
+        </form>
+      </Card>
+
+      {error ? (
+        <EmptyState
+          variant="error"
+          title="Unable to load healthcare providers"
+          description={error}
+          actionLabel="Retry"
+          onAction={fetchProviders}
+        />
       ) : (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Provider Name</th>
-              <th>Category & Qualification</th>
-              <th>Experience</th>
-              <th>Contact Details</th>
-              <th>Location</th>
-              <th>Verification</th>
-              <th>Account</th>
-              <th>Bookings</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {providers.map((p) => (
-              <tr key={p._id} style={{ backgroundColor: p.isBlocked ? '#fff1f2' : undefined }}>
-                <td style={{ fontWeight: 700 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                    {p.photo ? (
-                      <img src={p.photo} alt={p.fullName} style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover' }} />
-                    ) : (
-                      <div style={{ width: '36px', height: '36px', borderRadius: '50%', backgroundColor: p.isBlocked ? '#fecdd3' : '#fef3c7', color: p.isBlocked ? '#e11d48' : '#d97706', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700 }}>
-                        {p.fullName ? p.fullName.charAt(0).toUpperCase() : 'P'}
-                      </div>
-                    )}
-                    <div>
-                      <div>{p.fullName}</div>
-                      <div style={{ fontSize: '0.75rem', color: '#0284c7', fontWeight: 600 }}>₹{p.chargesPerSession}/session</div>
-                    </div>
-                  </div>
-                </td>
-                <td>
-                  <div style={{ fontWeight: 600 }}>{p.categoryName}</div>
-                  <div style={{ fontSize: '0.8rem', color: '#64748b' }}>{p.qualification}</div>
-                </td>
-                <td style={{ fontWeight: 600 }}>{p.experienceYears} yrs</td>
-                <td>
-                  <div>{p.phone}</div>
-                  <div style={{ color: '#64748b', fontSize: '0.8rem' }}>{p.email}</div>
-                </td>
-                <td>
-                  <div>{p.city || 'N/A'}</div>
-                  <div style={{ color: '#64748b', fontSize: '0.8rem' }}>{p.pincode ? `PIN: ${p.pincode}` : 'India'}</div>
-                </td>
-                <td>
-                  {p.verificationStatus === 'VERIFIED' ? (
-                    <span className="badge badge-verified">VERIFIED</span>
-                  ) : p.verificationStatus === 'REJECTED' ? (
-                    <span className="badge badge-rejected">REJECTED</span>
-                  ) : (
-                    <span className="badge badge-pending">PENDING</span>
-                  )}
-                </td>
-                <td>
-                  {p.isBlocked ? (
-                    <div>
-                      <span className="badge" style={{ backgroundColor: '#fee2e2', color: '#991b1b', border: '1px solid #f87171', display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 700 }}>
-                        <Ban size={12} /> BLOCKED
-                      </span>
-                      {p.blockedReason && (
-                        <div style={{ fontSize: '0.72rem', color: '#dc2626', marginTop: '3px', maxWidth: '160px', wordBreak: 'break-word', lineHeight: 1.2 }}>
-                          <strong>Reason:</strong> {p.blockedReason}
-                        </div>
-                      )}
-                      {p.blockedAt && (
-                        <div style={{ fontSize: '0.68rem', color: '#64748b', marginTop: '2px' }}>
-                          Blocked: {new Date(p.blockedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
-                        </div>
-                      )}
-                    </div>
-                  ) : p.isActive ? (
-                    <span className="badge badge-verified">ACTIVE</span>
-                  ) : (
-                    <span className="badge badge-rejected">SUSPENDED</span>
-                  )}
-                </td>
-                <td>
-                  <span style={{ fontWeight: 700, color: '#0284c7' }}>{p.totalBookings}</span> total
-                  <div style={{ fontSize: '0.75rem', color: '#16a34a' }}>{p.completedBookings} done</div>
-                </td>
-                <td>
-                  <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                    <button onClick={() => handleOpenDetail(p._id)} className="btn btn-outline btn-sm">
-                      <ExternalLink size={14} /> Details
-                    </button>
-                    {p.isBlocked ? (
-                      <button
-                        onClick={() => handleOpenUnblockModal(p)}
-                        className="btn btn-sm"
-                        style={{ backgroundColor: '#10b981', color: 'white', border: 'none', display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}
-                        title="Unblock Provider"
-                      >
-                        <CheckCircle size={13} /> Unblock
-                      </button>
-                    ) : (
-                      <button
-                        onClick={() => handleOpenBlockModal(p)}
-                        className="btn btn-sm btn-outline"
-                        style={{ borderColor: '#ef4444', color: '#ef4444', display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}
-                        title="Block Provider"
-                      >
-                        <Ban size={13} /> Block
-                      </button>
-                    )}
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <Table
+          caption={title}
+          columns={columns}
+          data={providers}
+          rowKey={(p) => p._id}
+          loading={loading}
+          emptyState={
+            <EmptyState
+              icon={<Users size={24} strokeWidth={2} />}
+              title="No healthcare providers found"
+              description="No registered providers match the selected search and filters."
+            />
+          }
+        />
       )}
 
-      {/* Detail Drawer / Modal */}
-      {selectedProviderId && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '1.5rem' }}>
-          <div style={{ background: 'white', borderRadius: '16px', width: '100%', maxWidth: '900px', maxHeight: '90vh', overflowY: 'auto', padding: '2rem', boxShadow: '0 20px 25px -5px rgba(0,0,0,0.1)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', borderBottom: '1px solid #e2e8f0', paddingBottom: '1rem' }}>
-              <div>
-                <h2 style={{ fontSize: '1.4rem', fontWeight: 800 }}>Healthcare Provider Dossier</h2>
-                <p style={{ fontSize: '0.85rem', color: '#64748b' }}>Provider User ID: {selectedProviderId}</p>
+      <Modal
+        open={Boolean(selectedProviderId)}
+        onClose={() => setSelectedProviderId(null)}
+        title="Healthcare Provider Dossier"
+        description={selectedProviderId ? `Provider User ID: ${selectedProviderId}` : undefined}
+        size="lg"
+        footer={
+          <Button variant="secondary" onClick={() => setSelectedProviderId(null)}>
+            Close
+          </Button>
+        }
+      >
+        {loadingDetail ? (
+          <SkeletonCard lines={5} />
+        ) : providerDetail ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+            <Card variant="subtle" padding="md">
+              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: tokens.spacing[4], alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: tokens.spacing[3], alignItems: 'center' }}>
+                  {resolveAdminPhotoUrl(providerDetail.provider.photo) && !failedImages[`detail-${providerDetail.provider._id}`] ? (
+                    <img
+                      src={resolveAdminPhotoUrl(providerDetail.provider.photo)!}
+                      alt={providerDetail.provider.fullName}
+                      onError={() => markImageFailed(`detail-${providerDetail.provider._id}`)}
+                      style={{
+                        width: '64px',
+                        height: '64px',
+                        borderRadius: tokens.radius.full,
+                        objectFit: 'cover',
+                        border: `2px solid ${tokens.colors.primary}`,
+                      }}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        width: '64px',
+                        height: '64px',
+                        borderRadius: tokens.radius.full,
+                        backgroundColor: tokens.colors.primary,
+                        color: tokens.colors.textInverse,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: tokens.fontSize.xl,
+                        fontWeight: 700,
+                      }}
+                    >
+                      {providerDetail.provider.fullName?.charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  <div>
+                    <h3 style={{ fontSize: tokens.fontSize.lg, fontWeight: 700, margin: 0 }}>{providerDetail.provider.fullName}</h3>
+                    <p style={{ color: tokens.colors.primary, fontWeight: 600, fontSize: tokens.fontSize.sm, margin: '4px 0' }}>
+                      {providerDetail.provider.category?.name || 'Healthcare Specialist'} &middot; {providerDetail.provider.qualification} ({providerDetail.provider.experienceYears} yrs exp)
+                    </p>
+                    <div style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.xs, display: 'flex', flexWrap: 'wrap', gap: tokens.spacing[3] }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                        <Phone size={12} strokeWidth={2} aria-hidden="true" /> {providerDetail.provider.phone}
+                      </span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                        <Mail size={12} strokeWidth={2} aria-hidden="true" /> {providerDetail.provider.email}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: tokens.spacing[2], alignItems: 'center', flexWrap: 'wrap' }}>
+                  {providerDetail.provider.verificationStatus !== 'VERIFIED' ? (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => handleApprove(providerDetail.provider._id)}
+                      leftIcon={<CheckCircle2 size={16} strokeWidth={2} />}
+                    >
+                      Approve Credentials
+                    </Button>
+                  ) : null}
+
+                  {providerDetail.provider.verificationStatus !== 'REJECTED' ? (
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => {
+                        setRejectionModalUser(providerDetail.provider);
+                        setRejectionReason('');
+                        setRejectionError('');
+                      }}
+                      leftIcon={<XCircle size={16} strokeWidth={2} />}
+                    >
+                      Reject Application
+                    </Button>
+                  ) : null}
+
+                  <Button
+                    variant={providerDetail.provider.isActive ? 'secondary' : 'primary'}
+                    size="sm"
+                    onClick={() => handleToggleActive(providerDetail.provider._id)}
+                    leftIcon={providerDetail.provider.isActive ? <Ban size={16} strokeWidth={2} /> : <RefreshCw size={16} strokeWidth={2} />}
+                  >
+                    {providerDetail.provider.isActive ? 'Suspend Account' : 'Reactivate Account'}
+                  </Button>
+                </div>
               </div>
-              <button onClick={() => setSelectedProviderId(null)} className="btn btn-outline" style={{ padding: '0.4rem' }}>
-                <X size={18} />
-              </button>
+            </Card>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: tokens.spacing[3] }}>
+              <Card padding="sm">
+                <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>VERIFICATION</span>
+                <div style={{ marginTop: tokens.spacing[1] }}>
+                  <Badge variant={getStatusBadgeVariant(providerDetail.provider.verificationStatus)}>
+                    {providerDetail.provider.verificationStatus}
+                  </Badge>
+                </div>
+                {providerDetail.provider.rejectionReason ? (
+                  <p style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.dangerText, marginTop: tokens.spacing[2] }}>
+                    Reason: {providerDetail.provider.rejectionReason}
+                  </p>
+                ) : null}
+              </Card>
+
+              <Card padding="sm">
+                <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>SERVICE RATES</span>
+                <p style={{ fontWeight: 700, color: tokens.colors.primary, fontSize: tokens.fontSize.base, margin: '4px 0 0' }}>
+                  ₹{providerDetail.provider.chargesPerSession} / session
+                </p>
+                <p style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: '4px' }}>
+                  Home: {providerDetail.provider.homeVisitAvailable ? 'Yes' : 'No'} &middot; Clinic: {providerDetail.provider.clinicVisitAvailable ? 'Yes' : 'No'}
+                </p>
+              </Card>
+
+              <Card padding="sm">
+                <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>LOCATION</span>
+                <p style={{ fontWeight: 600, fontSize: tokens.fontSize.sm, margin: '4px 0 0' }}>
+                  {providerDetail.provider.address || 'Address registered'}
+                </p>
+                <p style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                  {providerDetail.provider.city}, {providerDetail.provider.pincode}
+                </p>
+              </Card>
+
+              <Card padding="sm">
+                <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>EARNINGS &amp; PAYOUTS</span>
+                <p style={{ fontWeight: 700, color: tokens.colors.successText, fontSize: tokens.fontSize.base, margin: '4px 0 0' }}>
+                  ₹{providerDetail.earningsSummary?.netEarnings || 0} Net
+                </p>
+                <p style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: '4px' }}>
+                  Gross: ₹{providerDetail.earningsSummary?.grossTotal || 0} &middot; Fee: ₹{providerDetail.earningsSummary?.platformFees || 0}
+                </p>
+              </Card>
             </div>
 
-            {loadingDetail ? (
-              <div style={{ padding: '3rem', textAlign: 'center' }}>Loading full provider file & earnings...</div>
-            ) : providerDetail ? (
-              <div>
-                {/* Main Header Card */}
-                <div style={{ backgroundColor: '#f8fafc', padding: '1.5rem', borderRadius: '12px', border: '1px solid #e2e8f0', marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
-                  <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-                    {resolveAdminPhotoUrl(providerDetail.provider.photo) ? (
-                      <img src={resolveAdminPhotoUrl(providerDetail.provider.photo)!} alt={providerDetail.provider.fullName} style={{ width: '64px', height: '64px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #0284c7' }} />
-                    ) : (
-                      <div style={{ width: '64px', height: '64px', borderRadius: '50%', backgroundColor: '#0284c7', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.5rem', fontWeight: 800 }}>
-                        {providerDetail.provider.fullName.charAt(0).toUpperCase()}
-                      </div>
-                    )}
-                    <div>
-                      <h3 style={{ fontSize: '1.25rem', fontWeight: 800 }}>{providerDetail.provider.fullName}</h3>
-                      <p style={{ color: '#0284c7', fontWeight: 700, fontSize: '0.9rem' }}>
-                        {providerDetail.provider.category?.name || 'Healthcare Specialist'} • {providerDetail.provider.qualification} ({providerDetail.provider.experienceYears} yrs exp)
-                      </p>
-                      <p style={{ color: '#64748b', fontSize: '0.85rem' }}>
-                        📞 {providerDetail.provider.phone} • ✉️ {providerDetail.provider.email}
-                      </p>
-                    </div>
-                  </div>
+            <div>
+              <h4 style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, marginBottom: tokens.spacing[2] }}>
+                Offered Services / Treatments
+              </h4>
+              <div style={{ display: 'flex', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                {providerDetail.provider.servicesOffered?.length ? (
+                  providerDetail.provider.servicesOffered.map((srv: any) => (
+                    <Badge key={srv._id || srv} variant="neutral" hideIcon>
+                      {srv.name || 'Treatment Service'}
+                    </Badge>
+                  ))
+                ) : (
+                  <span style={{ fontSize: tokens.fontSize.sm, color: tokens.colors.textMuted }}>No services mapped yet.</span>
+                )}
+              </div>
+            </div>
 
-                  {/* Actions Bar */}
-                  <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                    {providerDetail.provider.verificationStatus !== 'VERIFIED' && (
-                      <button onClick={() => handleApprove(providerDetail.provider._id)} className="btn btn-success">
-                        <CheckCircle size={16} /> Approve Credentials
-                      </button>
-                    )}
-
-                    {providerDetail.provider.verificationStatus !== 'REJECTED' && (
-                      <button onClick={() => setRejectionModalUser(providerDetail.provider)} className="btn btn-danger">
-                        <XCircle size={16} /> Reject Application
-                      </button>
-                    )}
-
-                    <button
-                      onClick={() => handleToggleActive(providerDetail.provider._id)}
-                      className={`btn ${providerDetail.provider.isActive ? 'btn-outline' : 'btn-primary'}`}
-                    >
-                      {providerDetail.provider.isActive ? <Ban size={16} color="#ef4444" /> : <RefreshCw size={16} />}
-                      {providerDetail.provider.isActive ? 'Suspend Account' : 'Reactivate Account'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Professional Specs */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
-                  <div style={{ padding: '1rem', border: '1px solid #e2e8f0', borderRadius: '10px', backgroundColor: 'white' }}>
-                    <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>VERIFICATION STATUS</span>
-                    <div style={{ marginTop: '0.25rem' }}>
-                      <span className={`badge badge-${providerDetail.provider.verificationStatus.toLowerCase()}`}>
-                        {providerDetail.provider.verificationStatus}
-                      </span>
-                    </div>
-                    {providerDetail.provider.rejectionReason && (
-                      <p style={{ fontSize: '0.8rem', color: '#991b1b', marginTop: '0.4rem' }}>
-                        Reason: {providerDetail.provider.rejectionReason}
-                      </p>
-                    )}
-                  </div>
-
-                  <div style={{ padding: '1rem', border: '1px solid #e2e8f0', borderRadius: '10px', backgroundColor: 'white' }}>
-                    <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>SERVICE RATES & MODES</span>
-                    <p style={{ fontWeight: 800, color: '#0284c7', fontSize: '1.1rem', marginTop: '0.2rem' }}>₹{providerDetail.provider.chargesPerSession} / session</p>
-                    <p style={{ fontSize: '0.8rem', color: '#64748b' }}>
-                      Home Visit: {providerDetail.provider.homeVisitAvailable ? 'YES' : 'NO'} • Clinic Visit: {providerDetail.provider.clinicVisitAvailable ? 'YES' : 'NO'}
-                    </p>
-                  </div>
-
-                  <div style={{ padding: '1rem', border: '1px solid #e2e8f0', borderRadius: '10px', backgroundColor: 'white' }}>
-                    <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>LOCATION & PINCODE</span>
-                    <p style={{ fontWeight: 600, fontSize: '0.9rem', marginTop: '0.2rem' }}>{providerDetail.provider.address || 'Address registered'}</p>
-                    <p style={{ fontSize: '0.8rem', color: '#64748b' }}>{providerDetail.provider.city}, {providerDetail.provider.pincode} • India</p>
-                  </div>
-
-                  <div style={{ padding: '1rem', border: '1px solid #e2e8f0', borderRadius: '10px', backgroundColor: 'white' }}>
-                    <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>EARNINGS & PAYOUTS</span>
-                    <p style={{ fontWeight: 800, color: '#16a34a', fontSize: '1.1rem', marginTop: '0.2rem' }}>
-                      ₹{providerDetail.earningsSummary?.netEarnings || 0} Net
-                    </p>
-                    <p style={{ fontSize: '0.8rem', color: '#64748b' }}>
-                      Gross: ₹{providerDetail.earningsSummary?.grossTotal || 0} • Platform Fee: ₹{providerDetail.earningsSummary?.platformFees || 0}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Services Offered list */}
-                <div style={{ marginBottom: '1.5rem' }}>
-                  <h4 style={{ fontSize: '0.95rem', fontWeight: 700, marginBottom: '0.5rem' }}>Offered Services / Treatments</h4>
-                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                    {providerDetail.provider.servicesOffered?.map((srv: any) => (
-                      <span key={srv._id || srv} style={{ padding: '4px 10px', borderRadius: '20px', backgroundColor: '#f1f5f9', fontSize: '0.8rem', fontWeight: 600, color: '#334155' }}>
-                        {srv.name || 'Treatment Service'}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Healthcare Team Members Verification */}
-                <div style={{ marginBottom: '1.5rem' }}>
-                  <h4 style={{ fontSize: '0.95rem', fontWeight: 700, marginBottom: '0.6rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                    <Users size={16} color="#0284c7" /> Healthcare Team Members ({providerDetail.teamMembers?.length || 0}/10)
-                  </h4>
-                  {!providerDetail.teamMembers?.length ? (
-                    <p style={{ color: '#64748b', fontSize: '0.84rem' }}>Individual provider (no sub-team members added).</p>
-                  ) : (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(295px, 1fr))', gap: '0.75rem' }}>
-                      {providerDetail.teamMembers.map((tm: any) => (
-                        <div key={tm._id} style={{ border: '1px solid #e2e8f0', borderRadius: '10px', padding: '0.85rem', backgroundColor: '#f8fafc', display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
-                          <div style={{ width: '50px', height: '50px', borderRadius: '50%', overflow: 'hidden', backgroundColor: '#e0f2fe', border: '2px solid #0284c7', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                            {resolveAdminPhotoUrl(tm.photo) ? (
-                              <img src={resolveAdminPhotoUrl(tm.photo)!} alt={tm.fullName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            <div>
+              <h4 style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, marginBottom: tokens.spacing[2], display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                <Users size={16} strokeWidth={2} color={tokens.colors.primary} aria-hidden="true" />
+                Healthcare Team Members ({providerDetail.teamMembers?.length || 0}/10)
+              </h4>
+              {!providerDetail.teamMembers?.length ? (
+                <p style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.sm }}>
+                  Individual provider (no sub-team members added).
+                </p>
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: tokens.spacing[3] }}>
+                  {providerDetail.teamMembers.map((tm: any) => {
+                    const tmPhoto = tm.photo && !failedImages[`tm-${tm._id}`] ? resolveAdminPhotoUrl(tm.photo) : null;
+                    return (
+                      <Card key={tm._id} variant="subtle" padding="sm">
+                        <div style={{ display: 'flex', gap: tokens.spacing[3], alignItems: 'center' }}>
+                          <div
+                            style={{
+                              width: '48px',
+                              height: '48px',
+                              borderRadius: tokens.radius.full,
+                              overflow: 'hidden',
+                              backgroundColor: tokens.colors.primaryLight,
+                              border: `2px solid ${tokens.colors.primaryBorder}`,
+                              flexShrink: 0,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            {tmPhoto ? (
+                              <img
+                                src={tmPhoto}
+                                alt={tm.fullName}
+                                onError={() => markImageFailed(`tm-${tm._id}`)}
+                                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                              />
                             ) : (
                               <strong>{tm.fullName?.charAt(0)}</strong>
                             )}
                           </div>
+
                           <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ fontWeight: 800, fontSize: '0.88rem' }}>{tm.fullName}</div>
-                            <div style={{ fontSize: '0.74rem', color: '#475569' }}>{tm.category} • {tm.qualification} ({tm.experienceYears} Yrs)</div>
-                            <div style={{ fontSize: '0.72rem', fontWeight: 700, color: tm.verificationStatus === 'VERIFIED' ? '#15803d' : tm.verificationStatus === 'REJECTED' ? '#dc2626' : '#b45309' }}>
-                              {tm.verificationStatus}
+                            <div style={{ fontWeight: 700, fontSize: tokens.fontSize.sm }}>{tm.fullName}</div>
+                            <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                              {tm.category} &middot; {tm.qualification} ({tm.experienceYears} Yrs)
                             </div>
-                            <div style={{ display: 'flex', gap: '4px', marginTop: '4px', flexWrap: 'wrap' }}>
-                              {tm.qualificationDocIds?.[0]?._id && (
-                                <button
+                            <div style={{ marginTop: '4px' }}>
+                              <Badge variant={getStatusBadgeVariant(tm.verificationStatus)}>{tm.verificationStatus}</Badge>
+                            </div>
+                            <div style={{ display: 'flex', gap: tokens.spacing[1], marginTop: tokens.spacing[2], flexWrap: 'wrap' }}>
+                              {tm.qualificationDocIds?.[0]?._id ? (
+                                <Button
                                   type="button"
-                                  onClick={() => setViewingTeamDoc({ docId: tm.qualificationDocIds[0]._id, docType: `${tm.fullName} Qualification`, originalName: tm.qualificationDocIds[0].originalName || 'certificate' })}
-                                  className="btn btn-outline btn-sm"
-                                  style={{ fontSize: '0.68rem', padding: '0.15rem 0.45rem' }}
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() =>
+                                    setViewingTeamDoc({
+                                      docId: tm.qualificationDocIds[0]._id,
+                                      docType: `${tm.fullName} Qualification`,
+                                      originalName: tm.qualificationDocIds[0].originalName || 'certificate',
+                                    })
+                                  }
+                                  leftIcon={<Eye size={12} strokeWidth={2} />}
                                 >
-                                  <Eye size={11} /> Cert
-                                </button>
-                              )}
-                              {tm.idProofDocId?._id && (
-                                <button
+                                  Cert
+                                </Button>
+                              ) : null}
+                              {tm.idProofDocId?._id ? (
+                                <Button
                                   type="button"
-                                  onClick={() => setViewingTeamDoc({ docId: tm.idProofDocId._id, docType: `${tm.fullName} ID Proof`, originalName: tm.idProofDocId.originalName || 'id-proof' })}
-                                  className="btn btn-outline btn-sm"
-                                  style={{ fontSize: '0.68rem', padding: '0.15rem 0.45rem' }}
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() =>
+                                    setViewingTeamDoc({
+                                      docId: tm.idProofDocId._id,
+                                      docType: `${tm.fullName} ID Proof`,
+                                      originalName: tm.idProofDocId.originalName || 'id-proof',
+                                    })
+                                  }
+                                  leftIcon={<Eye size={12} strokeWidth={2} />}
                                 >
-                                  <Eye size={11} /> ID
-                                </button>
-                              )}
+                                  ID
+                                </Button>
+                              ) : null}
                             </div>
                           </div>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                            {tm.verificationStatus !== 'VERIFIED' && (
-                              <button type="button" onClick={() => handleVerifyTeamMember(tm._id, 'VERIFIED')} className="btn btn-success btn-sm" style={{ fontSize: '0.7rem', padding: '0.2rem 0.5rem' }}>
+
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[1] }}>
+                            {tm.verificationStatus !== 'VERIFIED' ? (
+                              <Button
+                                type="button"
+                                variant="primary"
+                                size="sm"
+                                disabled={teamVerifySubmitting}
+                                onClick={() => handleVerifyTeamMember(tm._id, 'VERIFIED')}
+                              >
                                 Approve
-                              </button>
-                            )}
-                            {tm.verificationStatus !== 'REJECTED' && (
-                              <button type="button" onClick={() => handleVerifyTeamMember(tm._id, 'REJECTED')} className="btn btn-danger btn-sm" style={{ fontSize: '0.7rem', padding: '0.2rem 0.5rem' }}>
+                              </Button>
+                            ) : null}
+                            {tm.verificationStatus !== 'REJECTED' ? (
+                              <Button
+                                type="button"
+                                variant="danger"
+                                size="sm"
+                                disabled={teamVerifySubmitting}
+                                onClick={() => {
+                                  setRejectTeamMemberTarget(tm);
+                                  setTeamRejectReason('');
+                                  setTeamRejectError('');
+                                }}
+                              >
                                 Reject
-                              </button>
-                            )}
+                              </Button>
+                            ) : null}
                           </div>
                         </div>
-                      ))}
-                    </div>
-                  )}
+                      </Card>
+                    );
+                  })}
                 </div>
+              )}
+            </div>
 
-                {/* Booking History Table */}
-                <div>
-                  <h4 style={{ fontSize: '0.95rem', fontWeight: 700, marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                    <Calendar size={16} color="#0284c7" /> Patient Appointments History ({providerDetail.bookings?.length || 0})
-                  </h4>
-                  {!providerDetail.bookings?.length ? (
-                    <p style={{ color: '#64748b', fontSize: '0.85rem' }}>No booking records linked to this provider.</p>
-                  ) : (
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th>Booking #</th>
-                          <th>Customer Phone</th>
-                          <th>Service & Mode</th>
-                          <th>Date & Slot</th>
-                          <th>Amount</th>
-                          <th>Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(providerDetail.bookings || []).map((b: any) => (
-                          <tr key={b._id}>
-                            <td style={{ fontWeight: 700 }}>#{b.bookingNumber}</td>
-                            <td>
-                              <div>{b.customerDetails?.name}</div>
-                              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{b.customerDetails?.phone}</div>
-                            </td>
-                            <td>
-                              <div>{b.serviceId?.name || 'Service'}</div>
-                              <span style={{ fontSize: '0.75rem', color: '#0284c7' }}>{b.serviceMode}</span>
-                            </td>
-                            <td>
-                              <div>{b.bookingDate}</div>
-                              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{b.timeSlot?.startTime} - {b.timeSlot?.endTime}</div>
-                            </td>
-                            <td style={{ fontWeight: 700 }}>₹{b.pricing?.totalAmount}</td>
-                            <td>
-                              <span className={`badge badge-${String(b.status || 'pending').toLowerCase()}`}>{b.status}</span>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <p style={{ color: '#ef4444' }}>Failed to load provider details.</p>
-            )}
+            <div>
+              <h4 style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, marginBottom: tokens.spacing[2], display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                <Calendar size={16} strokeWidth={2} color={tokens.colors.primary} aria-hidden="true" />
+                Patient Appointments History ({providerDetail.bookings?.length || 0})
+              </h4>
+              <Table
+                caption="Provider appointment history"
+                data={providerDetail.bookings || []}
+                rowKey={(b: any) => b._id}
+                emptyState={<EmptyState title="No bookings yet" description="No booking records linked to this provider." />}
+                columns={[
+                  { key: 'num', header: 'Booking #', render: (b) => <strong>#{b.bookingNumber}</strong> },
+                  {
+                    key: 'customer',
+                    header: 'Customer',
+                    render: (b) => (
+                      <div>
+                        <div>{b.customerDetails?.name}</div>
+                        <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>{b.customerDetails?.phone}</div>
+                      </div>
+                    ),
+                  },
+                  {
+                    key: 'service',
+                    header: 'Service & Mode',
+                    render: (b) => (
+                      <div>
+                        <div>{b.serviceId?.name || 'Service'}</div>
+                        <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.primary }}>{b.serviceMode}</div>
+                      </div>
+                    ),
+                  },
+                  {
+                    key: 'date',
+                    header: 'Date & Slot',
+                    hideOnMobile: true,
+                    render: (b) => (
+                      <div>
+                        <div>{b.bookingDate}</div>
+                        <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                          {b.timeSlot?.startTime} - {b.timeSlot?.endTime}
+                        </div>
+                      </div>
+                    ),
+                  },
+                  { key: 'amount', header: 'Amount', render: (b) => <strong>₹{b.pricing?.totalAmount}</strong> },
+                  { key: 'status', header: 'Status', render: (b) => <Badge variant={getStatusBadgeVariant(b.status)}>{b.status}</Badge> },
+                ]}
+              />
+            </div>
           </div>
-        </div>
-      )}
+        ) : (
+          <EmptyState variant="error" title="Failed to load provider details" />
+        )}
+      </Modal>
 
-      {viewingTeamDoc && (
+      {viewingTeamDoc ? (
         <DocumentViewerModal
           docId={viewingTeamDoc.docId}
           docType={viewingTeamDoc.docType}
           originalName={viewingTeamDoc.originalName}
           onClose={() => setViewingTeamDoc(null)}
         />
-      )}
+      ) : null}
 
-      {/* Rejection Reason Modal */}
-      {rejectionModalUser && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }}>
-          <div style={{ background: 'white', padding: '2rem', borderRadius: '12px', width: '100%', maxWidth: '480px' }}>
-            <h3 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '1rem' }}>Reject Provider Credentials</h3>
-            <p style={{ fontSize: '0.9rem', color: '#64748b', marginBottom: '1rem' }}>
-              State the reason for rejecting {rejectionModalUser.fullName || rejectionModalUser.name}:
-            </p>
+      <Modal
+        open={Boolean(rejectTeamMemberTarget)}
+        onClose={() => {
+          if (!teamVerifySubmitting) setRejectTeamMemberTarget(null);
+        }}
+        title="Reject Team Member"
+        description={rejectTeamMemberTarget ? `Reject credentials for ${rejectTeamMemberTarget.fullName}` : undefined}
+        size="sm"
+        initialFocusRef={teamRejectInputRef}
+        footer={
+          <>
+            <Button variant="secondary" disabled={teamVerifySubmitting} onClick={() => setRejectTeamMemberTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              loading={teamVerifySubmitting}
+              onClick={() => {
+                if (!teamRejectReason.trim()) {
+                  setTeamRejectError('Enter a reason for rejecting this team member.');
+                  window.setTimeout(() => teamRejectInputRef.current?.focus(), 0);
+                  return;
+                }
+                if (rejectTeamMemberTarget) {
+                  handleVerifyTeamMember(rejectTeamMemberTarget._id, 'REJECTED', teamRejectReason.trim());
+                }
+              }}
+            >
+              Confirm Rejection
+            </Button>
+          </>
+        }
+      >
+        <Input
+          ref={teamRejectInputRef}
+          label="Rejection Reason"
+          required
+          value={teamRejectReason}
+          onChange={(e) => {
+            setTeamRejectReason(e.target.value);
+            if (teamRejectError && e.target.value.trim()) setTeamRejectError('');
+          }}
+          error={teamRejectError}
+          placeholder="e.g., Qualification certificate is unclear or expired"
+        />
+      </Modal>
 
-            <form onSubmit={handleRejectSubmit}>
-              <div className="form-group">
-                <textarea
-                  rows={3}
-                  required
-                  value={rejectionReason}
-                  onChange={(e) => setRejectionReason(e.target.value)}
-                  className="form-textarea"
-                  placeholder="e.g. Council registration certificate expired or unreadable."
-                />
+      <Modal
+        open={Boolean(rejectionModalUser)}
+        onClose={() => {
+          if (!rejectSubmitting) setRejectionModalUser(null);
+        }}
+        title="Reject Provider Credentials"
+        description={
+          rejectionModalUser
+            ? `State the reason for rejecting ${rejectionModalUser.fullName || rejectionModalUser.name}`
+            : undefined
+        }
+        size="sm"
+        initialFocusRef={rejectTextareaRef}
+      >
+        <form ref={rejectFormRef} onSubmit={handleRejectSubmit} noValidate>
+          <div className="form-group">
+            <label htmlFor="providerRejectReason" className="form-label">
+              Rejection Reason <span style={{ color: tokens.colors.danger }}>*</span>
+            </label>
+            <textarea
+              ref={rejectTextareaRef}
+              id="providerRejectReason"
+              name="rejectionReason"
+              rows={3}
+              required
+              aria-invalid={Boolean(rejectionError) || undefined}
+              value={rejectionReason}
+              onChange={(e) => {
+                setRejectionReason(e.target.value);
+                if (rejectionError && e.target.value.trim()) setRejectionError('');
+              }}
+              className="form-textarea"
+              placeholder="e.g., Council registration certificate expired or unreadable."
+            />
+            {rejectionError ? (
+              <div role="alert" className="ui-field__error" style={{ marginTop: tokens.spacing[1] }}>
+                {rejectionError}
               </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem' }}>
-                <button type="button" onClick={() => setRejectionModalUser(null)} className="btn btn-outline">Cancel</button>
-                <button type="submit" className="btn btn-danger">Confirm Rejection</button>
-              </div>
-            </form>
+            ) : null}
           </div>
-        </div>
-      )}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[3] }}>
+            <Button type="button" variant="secondary" disabled={rejectSubmitting} onClick={() => setRejectionModalUser(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="danger" loading={rejectSubmitting}>
+              Confirm Rejection
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
-      {/* Block / Unblock Confirmation Modal */}
-      {blockModalOpen && targetProvider && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100, padding: '1.5rem' }}>
-          <div style={{ background: 'white', borderRadius: '16px', width: '100%', maxWidth: '480px', padding: '1.75rem', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.25)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
-              <div style={{ width: '40px', height: '40px', borderRadius: '10px', backgroundColor: isUnblocking ? '#d1fae5' : '#fee2e2', color: isUnblocking ? '#059669' : '#dc2626', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                {isUnblocking ? <CheckCircle size={22} /> : <Ban size={22} />}
-              </div>
-              <div>
-                <h3 style={{ fontSize: '1.2rem', fontWeight: 800, margin: 0 }}>
-                  {isUnblocking ? 'Unblock Healthcare Provider' : 'Block Healthcare Provider'}
-                </h3>
-                <p style={{ fontSize: '0.8rem', color: '#64748b', margin: 0 }}>
-                  {targetProvider.fullName} ({targetProvider.email})
-                </p>
-              </div>
+      <Modal
+        open={blockModalOpen && Boolean(targetProvider)}
+        onClose={() => {
+          if (!blockSubmitting) setBlockModalOpen(false);
+        }}
+        title={isUnblocking ? 'Unblock Healthcare Provider' : 'Block Healthcare Provider'}
+        description={targetProvider ? `${targetProvider.fullName} (${targetProvider.email})` : undefined}
+        size="sm"
+        initialFocusRef={blockReasonRef}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setBlockModalOpen(false)} disabled={blockSubmitting}>
+              Cancel
+            </Button>
+            <Button
+              variant={isUnblocking ? 'primary' : 'danger'}
+              onClick={handleConfirmBlockAction}
+              loading={blockSubmitting}
+            >
+              {isUnblocking ? 'Confirm Unblock' : 'Confirm Block'}
+            </Button>
+          </>
+        }
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
+          <p style={{ fontSize: tokens.fontSize.sm, color: tokens.colors.textSecondary, margin: 0 }}>
+            {isUnblocking
+              ? 'Are you sure you want to unblock this provider? Their account will be restored so they appear in searches and can accept bookings.'
+              : 'Are you sure you want to block this provider? Blocked providers cannot log in, active sessions are invalidated, and they are hidden from public directories.'}
+          </p>
+
+          {blockActionError ? (
+            <div role="alert" className="ui-field__error">
+              {blockActionError}
             </div>
+          ) : null}
 
-            {blockActionError && (
-              <div style={{ backgroundColor: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', padding: '0.65rem 0.85rem', borderRadius: '8px', fontSize: '0.825rem', marginBottom: '1rem' }}>
-                {blockActionError}
-              </div>
-            )}
-
-            <p style={{ fontSize: '0.9rem', color: '#334155', lineHeight: 1.5, marginBottom: '1rem' }}>
-              {isUnblocking ? (
-                <>Are you sure you want to unblock this provider? Their account will be restored, making them visible in searches and allowing them to accept bookings.</>
-              ) : (
-                <>
-                  Are you sure you want to block this provider? <strong>Blocked providers cannot log in, their active sessions are invalidated, they cannot accept new bookings, and they are immediately hidden from public directories.</strong>
-                </>
-              )}
-            </p>
-
-            {!isUnblocking ? (
-              <div style={{ marginBottom: '1.25rem' }}>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, color: '#1e293b', marginBottom: '0.4rem' }}>
-                  Reason for Blocking <span style={{ color: '#ef4444' }}>*</span>
-                </label>
-                <textarea
-                  rows={3}
-                  value={blockReason}
-                  onChange={(e) => setBlockReason(e.target.value)}
-                  placeholder="Enter specific violation reason (e.g. Unverified credentials, patient safety complaint, no-shows)..."
-                  className="form-input"
-                  style={{ width: '100%', resize: 'vertical', fontSize: '0.85rem' }}
-                />
-              </div>
-            ) : (
-              targetProvider.blockedReason && (
-                <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '0.75rem', marginBottom: '1.25rem', fontSize: '0.825rem' }}>
-                  <div style={{ color: '#64748b', fontWeight: 600 }}>Previous Block Reason:</div>
-                  <div style={{ color: '#dc2626', marginTop: '2px' }}>{targetProvider.blockedReason}</div>
-                </div>
-              )
-            )}
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-              <button
-                type="button"
-                onClick={() => setBlockModalOpen(false)}
-                disabled={blockSubmitting}
-                className="btn btn-outline"
-                style={{ padding: '0.6rem 1.25rem' }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmBlockAction}
-                disabled={blockSubmitting}
-                className="btn"
-                style={{
-                  padding: '0.6rem 1.25rem',
-                  backgroundColor: isUnblocking ? '#10b981' : '#dc2626',
-                  color: 'white',
-                  border: 'none',
-                  fontWeight: 700,
+          {!isUnblocking ? (
+            <div>
+              <label htmlFor="providerBlockReason" className="form-label">
+                Reason for Blocking <span style={{ color: tokens.colors.danger }}>*</span>
+              </label>
+              <textarea
+                ref={blockReasonRef}
+                id="providerBlockReason"
+                rows={3}
+                aria-invalid={Boolean(blockActionError) || undefined}
+                value={blockReason}
+                onChange={(e) => {
+                  setBlockReason(e.target.value);
+                  if (blockActionError && e.target.value.trim()) setBlockActionError(null);
                 }}
-              >
-                {blockSubmitting
-                  ? 'Processing...'
-                  : isUnblocking
-                  ? 'Confirm Unblock'
-                  : 'Confirm Block'}
-              </button>
+                placeholder="Enter specific violation reason (e.g., Unverified credentials, patient safety complaint)..."
+                className="form-textarea"
+              />
             </div>
-          </div>
+          ) : targetProvider?.blockedReason ? (
+            <Card variant="subtle" padding="sm">
+              <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, fontWeight: 700 }}>
+                Previous Block Reason:
+              </div>
+              <div style={{ fontSize: tokens.fontSize.sm, color: tokens.colors.dangerText, marginTop: '4px' }}>
+                {targetProvider.blockedReason}
+              </div>
+            </Card>
+          ) : null}
         </div>
-      )}
+      </Modal>
     </div>
   );
 };

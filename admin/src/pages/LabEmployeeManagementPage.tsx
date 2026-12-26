@@ -1,18 +1,33 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import adminApi, { getAdminApiBaseUrl } from '../api/adminClient';
 import { DocumentViewerModal } from '../components/DocumentViewerModal';
 import {
   Search,
-  CheckCircle,
+  CheckCircle2,
   XCircle,
   Ban,
   RefreshCw,
   Eye,
-  X,
   FileText,
   Calendar,
-  UserCheck,
+  Phone,
+  Users,
 } from 'lucide-react';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  Modal,
+  Select,
+  SkeletonCard,
+  Table,
+  TableColumn,
+  useToast,
+} from '../components/ui';
+import type { BadgeVariant } from '../components/ui';
+import { tokens } from '../theme/tokens';
 
 const resolveAdminPhotoUrl = (photo?: string | null): string | null => {
   if (!photo || typeof photo !== 'string') return null;
@@ -24,18 +39,37 @@ const resolveAdminPhotoUrl = (photo?: string | null): string | null => {
 };
 
 export const LabEmployeeManagementPage: React.FC = () => {
+  const toast = useToast();
+  const rejectReasonRef = useRef<HTMLInputElement>(null);
+
   const [employees, setEmployees] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<any | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
-  const [viewingDoc, setViewingDoc] = useState<{ docId: string; docType: string; originalName: string } | null>(null);
+  const [viewingDoc, setViewingDoc] = useState<{
+    docId: string;
+    docType: string;
+    originalName: string;
+  } | null>(null);
+
+  const [rejectTarget, setRejectTarget] = useState<any | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectError, setRejectError] = useState('');
+  const [actionSubmitting, setActionSubmitting] = useState(false);
+
+  const markImageFailed = (key: string) => {
+    setFailedImages((prev) => ({ ...prev, [key]: true }));
+  };
 
   const fetchEmployees = async () => {
     setLoading(true);
+    setError(null);
     try {
       const q = new URLSearchParams();
       if (search.trim()) q.set('search', search.trim());
@@ -44,8 +78,9 @@ export const LabEmployeeManagementPage: React.FC = () => {
       if (res.data?.success) {
         setEmployees(res.data.employees || []);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load lab employees', err);
+      setError(err.response?.data?.message || 'Failed to load lab employees.');
     } finally {
       setLoading(false);
     }
@@ -64,284 +99,509 @@ export const LabEmployeeManagementPage: React.FC = () => {
       if (res.data?.success) {
         setDetail(res.data);
       }
-    } catch (err) {
-      console.error('Failed to load employee dossier', err);
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Failed to load employee dossier.');
     } finally {
       setLoadingDetail(false);
     }
   };
 
-  const handleVerify = async (empId: string, status: 'VERIFIED' | 'REJECTED') => {
-    let reason: string | undefined;
-    if (status === 'REJECTED') {
-      reason = window.prompt('Enter rejection reason for this Lab Employee:') || undefined;
-      if (!reason) return;
-    }
+  const handleVerify = async (empId: string, status: 'VERIFIED' | 'REJECTED', reason?: string) => {
+    setActionSubmitting(true);
     try {
       await adminApi.patch(`/admin/lab-employees/${empId}/verify`, { status, rejectionReason: reason });
+      toast.success(`Employee ${status === 'VERIFIED' ? 'verified' : 'rejected'}.`);
+      setRejectTarget(null);
+      setRejectReason('');
+      setRejectError('');
       await fetchEmployees();
       if (selectedId === empId) await openDetail(empId);
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Verification action failed');
+      toast.error(err.response?.data?.message || 'Verification action failed.');
+    } finally {
+      setActionSubmitting(false);
     }
   };
 
   const handleToggleSuspend = async (emp: any) => {
     try {
       await adminApi.patch(`/admin/lab-employees/${emp._id}/status`, { isSuspended: !emp.isSuspended });
+      toast.success(`Employee ${emp.isSuspended ? 'activated' : 'suspended'}.`);
       await fetchEmployees();
       if (selectedId === emp._id) await openDetail(emp._id);
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Status update failed');
+      toast.error(err.response?.data?.message || 'Status update failed.');
     }
   };
 
-  return (
-    <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
+  const getBadgeVariant = (status?: string): BadgeVariant => {
+    const s = String(status || '').toUpperCase();
+    if (['VERIFIED', 'COMPLETED', 'ACCEPTED'].includes(s)) return 'success';
+    if (['REJECTED', 'CANCELLED', 'FAILED'].includes(s)) return 'danger';
+    if (['IN_PROGRESS', 'ASSIGNED'].includes(s)) return 'info';
+    return 'warning';
+  };
+
+  const columns: TableColumn<any>[] = [
+    {
+      key: 'employee',
+      header: 'Employee',
+      render: (emp) => {
+        const photoUrl = !failedImages[`row-${emp._id}`] ? resolveAdminPhotoUrl(emp.photo) : null;
+        return (
+          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+            <div
+              style={{
+                width: '40px',
+                height: '40px',
+                borderRadius: tokens.radius.full,
+                overflow: 'hidden',
+                backgroundColor: tokens.colors.primaryLight,
+                border: `1px solid ${tokens.colors.primaryBorder}`,
+                flexShrink: 0,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              {photoUrl ? (
+                <img
+                  src={photoUrl}
+                  alt={emp.fullName}
+                  onError={() => markImageFailed(`row-${emp._id}`)}
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                />
+              ) : (
+                <strong>{emp.fullName?.charAt(0)}</strong>
+              )}
+            </div>
+            <div>
+              <div style={{ fontWeight: 700, color: tokens.colors.text }}>{emp.fullName}</div>
+              <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                <Phone size={12} strokeWidth={2} aria-hidden="true" /> {emp.phone}
+              </div>
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'employeeId',
+      header: 'Employee ID',
+      render: (emp) => <strong style={{ color: tokens.colors.primary }}>{emp.employeeId}</strong>,
+    },
+    {
+      key: 'lab',
+      header: 'Laboratory & Owner',
+      render: (emp) => (
         <div>
-          <h1 style={{ fontSize: '1.65rem', fontWeight: 900, margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <UserCheck size={24} color="#0284c7" /> Lab Employee &amp; Phlebotomist Management
-          </h1>
-          <p style={{ color: '#64748b', fontSize: '0.88rem', margin: '0.25rem 0 0' }}>
-            Review employee photos, DMLT/qualification certificates, verify credentials, suspend/activate staff, and audit assigned blood sample collections.
+          <div style={{ fontWeight: 700 }}>{emp.labName}</div>
+          <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>Owner: {emp.labOwnerName}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'qualification',
+      header: 'Qualification',
+      hideOnMobile: true,
+      render: (emp) => (
+        <div>
+          <div style={{ fontWeight: 600 }}>{emp.qualification || 'Phlebotomist'}</div>
+          <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+            {emp.experienceYears ?? 1} yrs &middot; {emp.professionalCategory || emp.role}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'verification',
+      header: 'Verification',
+      render: (emp) => (
+        <Badge variant={getBadgeVariant(emp.verificationStatus)}>
+          {emp.verificationStatus || 'PENDING_VERIFICATION'}
+        </Badge>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (emp) => {
+        const active = emp.isActive && !emp.isSuspended;
+        return <Badge variant={active ? 'success' : 'danger'}>{active ? 'ACTIVE' : 'SUSPENDED'}</Badge>;
+      },
+    },
+    {
+      key: 'bookings',
+      header: 'Bookings',
+      hideOnMobile: true,
+      render: (emp) => (
+        <div>
+          <strong>{emp.totalAssignedBookings || 0} Assigned</strong>
+          <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.successText }}>
+            {emp.completedCollections || 0} Done
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      render: (emp) => (
+        <div style={{ display: 'flex', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => openDetail(emp._id)}
+            leftIcon={<Eye size={14} strokeWidth={2} />}
+          >
+            Dossier
+          </Button>
+          {emp.verificationStatus !== 'VERIFIED' ? (
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              disabled={actionSubmitting}
+              onClick={() => handleVerify(emp._id, 'VERIFIED')}
+              leftIcon={<CheckCircle2 size={14} strokeWidth={2} />}
+            >
+              Approve
+            </Button>
+          ) : null}
+          {emp.verificationStatus !== 'REJECTED' ? (
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              disabled={actionSubmitting}
+              onClick={() => {
+                setRejectTarget(emp);
+                setRejectReason('');
+                setRejectError('');
+              }}
+              leftIcon={<XCircle size={14} strokeWidth={2} />}
+            >
+              Reject
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => handleToggleSuspend(emp)}
+            leftIcon={<Ban size={14} strokeWidth={2} />}
+          >
+            {emp.isSuspended || !emp.isActive ? 'Activate' : 'Suspend'}
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <div className="admin-page-container">
+      <div className="admin-page-header">
+        <div>
+          <h1 className="admin-page-title">Lab Employee &amp; Phlebotomist Management</h1>
+          <p className="admin-page-subtitle">
+            Review employee photos, DMLT certificates, verify credentials, suspend or activate staff, and audit collections.
           </p>
         </div>
-
-        <button type="button" onClick={fetchEmployees} className="btn btn-outline">
-          <RefreshCw size={15} /> Refresh
-        </button>
+        <div className="admin-page-actions">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={fetchEmployees}
+            loading={loading}
+            leftIcon={<RefreshCw size={16} strokeWidth={2} />}
+          >
+            Refresh
+          </Button>
+        </div>
       </div>
 
-      {/* Filters */}
-      <div className="card" style={{ padding: '1rem', marginBottom: '1.25rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
+      <Card>
         <form
           onSubmit={(e) => {
             e.preventDefault();
             fetchEmployees();
           }}
-          style={{ display: 'flex', gap: '0.5rem', flex: 1, minWidth: '240px' }}
+          noValidate
+          className="admin-toolbar"
         >
-          <input
-            type="text"
-            className="form-input"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by Name, Employee ID (VIT-LAB-0001), Phone, or Lab Name..."
-            style={{ flex: 1 }}
-          />
-          <button type="submit" className="btn btn-primary">
-            <Search size={15} /> Search
-          </button>
+          <div style={{ flex: 1, minWidth: '240px' }}>
+            <Input
+              label="Search lab employees"
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Name, Employee ID (VIT-LAB-0001), Phone, or Lab Name"
+              leftAdornment={<Search size={18} strokeWidth={2} aria-hidden="true" />}
+            />
+          </div>
+          <Button type="submit" variant="primary" leftIcon={<Search size={16} strokeWidth={2} />}>
+            Search
+          </Button>
+
+          <div style={{ minWidth: '220px' }}>
+            <Select
+              label="Verification Status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              options={[
+                { value: 'ALL', label: 'All Verification Statuses' },
+                { value: 'PENDING_VERIFICATION', label: 'Pending Verification' },
+                { value: 'VERIFIED', label: 'Verified' },
+                { value: 'REJECTED', label: 'Rejected' },
+              ]}
+            />
+          </div>
         </form>
+      </Card>
 
-        <select className="form-input" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ width: '210px' }}>
-          <option value="ALL">All Verification Statuses</option>
-          <option value="PENDING_VERIFICATION">Pending Verification</option>
-          <option value="VERIFIED">Verified</option>
-          <option value="REJECTED">Rejected</option>
-        </select>
-      </div>
-
-      {/* Table */}
-      {loading ? (
-        <div className="card" style={{ padding: '3rem', textAlign: 'center', color: '#64748b' }}>Loading lab employees...</div>
-      ) : employees.length === 0 ? (
-        <div className="card" style={{ padding: '3rem', textAlign: 'center', color: '#64748b' }}>No lab employees found matching your filters.</div>
+      {error ? (
+        <EmptyState
+          variant="error"
+          title="Unable to load lab employees"
+          description={error}
+          actionLabel="Retry"
+          onAction={fetchEmployees}
+        />
       ) : (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Employee</th>
-              <th>Employee ID</th>
-              <th>Laboratory &amp; Owner</th>
-              <th>Qualification</th>
-              <th>Verification</th>
-              <th>Status</th>
-              <th>Bookings</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {employees.map((emp) => {
-              const photoUrl = resolveAdminPhotoUrl(emp.photo);
-              return (
-                <tr key={emp._id}>
-                  <td>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                      <div style={{ width: '40px', height: '40px', borderRadius: '50%', overflow: 'hidden', backgroundColor: '#e0f2fe', border: '1.5px solid #0284c7', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                        {photoUrl ? (
-                          <img src={photoUrl} alt={emp.fullName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                        ) : (
-                          <strong>{emp.fullName?.charAt(0)}</strong>
-                        )}
-                      </div>
-                      <div>
-                        <div style={{ fontWeight: 800, color: '#0f172a' }}>{emp.fullName}</div>
-                        <div style={{ fontSize: '0.76rem', color: '#64748b' }}>📞 {emp.phone}</div>
-                      </div>
-                    </div>
-                  </td>
-                  <td style={{ fontWeight: 800, color: '#0284c7' }}>{emp.employeeId}</td>
-                  <td>
-                    <div style={{ fontWeight: 700 }}>{emp.labName}</div>
-                    <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Owner: {emp.labOwnerName}</div>
-                  </td>
-                  <td>
-                    <div style={{ fontWeight: 600 }}>{emp.qualification || 'Phlebotomist'}</div>
-                    <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{emp.experienceYears ?? 1} yrs • {emp.professionalCategory || emp.role}</div>
-                  </td>
-                  <td>
-                    <span className={`badge badge-${String(emp.verificationStatus || 'pending_verification').toLowerCase()}`}>
-                      {emp.verificationStatus}
-                    </span>
-                  </td>
-                  <td>
-                    <span style={{ fontSize: '0.75rem', fontWeight: 800, color: emp.isActive && !emp.isSuspended ? '#15803d' : '#dc2626' }}>
-                      {emp.isActive && !emp.isSuspended ? 'ACTIVE' : 'SUSPENDED'}
-                    </span>
-                  </td>
-                  <td>
-                    <div style={{ fontWeight: 700 }}>{emp.totalAssignedBookings || 0} Assigned</div>
-                    <div style={{ fontSize: '0.73rem', color: '#15803d' }}>{emp.completedCollections || 0} Done</div>
-                  </td>
-                  <td>
-                    <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                      <button type="button" onClick={() => openDetail(emp._id)} className="btn btn-outline btn-sm">
-                        <Eye size={13} /> Dossier
-                      </button>
-                      {emp.verificationStatus !== 'VERIFIED' && (
-                        <button type="button" onClick={() => handleVerify(emp._id, 'VERIFIED')} className="btn btn-success btn-sm">
-                          <CheckCircle size={13} /> Approve
-                        </button>
-                      )}
-                      {emp.verificationStatus !== 'REJECTED' && (
-                        <button type="button" onClick={() => handleVerify(emp._id, 'REJECTED')} className="btn btn-danger btn-sm">
-                          <XCircle size={13} /> Reject
-                        </button>
-                      )}
-                      <button type="button" onClick={() => handleToggleSuspend(emp)} className="btn btn-outline btn-sm">
-                        <Ban size={13} /> {emp.isSuspended || !emp.isActive ? 'Activate' : 'Suspend'}
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <Table
+          caption="Lab employees directory"
+          columns={columns}
+          data={employees}
+          rowKey={(emp) => emp._id}
+          loading={loading}
+          emptyState={
+            <EmptyState
+              icon={<Users size={24} strokeWidth={2} />}
+              title="No lab employees found"
+              description="No lab employees match your current filters."
+            />
+          }
+        />
       )}
 
-      {/* Employee Dossier Modal */}
-      {selectedId && (
-        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15,23,42,0.65)', zIndex: 1200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }} onClick={() => setSelectedId(null)}>
-          <div onClick={(e) => e.stopPropagation()} style={{ backgroundColor: '#ffffff', borderRadius: '16px', width: '100%', maxWidth: '820px', maxHeight: '90vh', overflowY: 'auto', padding: '1.75rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #e2e8f0', paddingBottom: '0.85rem', marginBottom: '1.25rem' }}>
-              <h2 style={{ margin: 0, fontSize: '1.3rem', fontWeight: 900 }}>Lab Employee Dossier</h2>
-              <button type="button" onClick={() => setSelectedId(null)} className="btn btn-outline btn-sm"><X size={16} /></button>
-            </div>
-
-            {loadingDetail ? (
-              <div style={{ padding: '2.5rem', textAlign: 'center' }}>Loading employee records...</div>
-            ) : detail?.employee ? (
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', backgroundColor: '#f8fafc', padding: '1.15rem', borderRadius: '12px', marginBottom: '1.25rem', flexWrap: 'wrap' }}>
-                  <div style={{ width: '68px', height: '68px', borderRadius: '50%', overflow: 'hidden', border: '2px solid #0284c7', backgroundColor: '#e0f2fe', flexShrink: 0 }}>
-                    {resolveAdminPhotoUrl(detail.employee.photo) && (
-                      <img src={resolveAdminPhotoUrl(detail.employee.photo)!} alt={detail.employee.fullName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                    )}
-                  </div>
-                  <div style={{ flex: 1 }}>
-                    <h3 style={{ margin: 0, fontWeight: 900 }}>{detail.employee.fullName} ({detail.employee.employeeId})</h3>
-                    <div style={{ fontSize: '0.86rem', color: '#0284c7', fontWeight: 700 }}>
-                      {detail.employee.professionalCategory || detail.employee.role} • {detail.employee.qualification} ({detail.employee.experienceYears} yrs)
-                    </div>
-                    <div style={{ fontSize: '0.8rem', color: '#64748b' }}>
-                      Lab: <strong>{detail.employee.labId?.labName}</strong> • Owner: {detail.employee.labId?.ownerFullName || detail.employee.labId?.contactPerson} • 📞 {detail.employee.phone}
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', gap: '0.45rem' }}>
-                    {detail.employee.verificationStatus !== 'VERIFIED' && (
-                      <button type="button" onClick={() => handleVerify(detail.employee._id, 'VERIFIED')} className="btn btn-success btn-sm">Approve</button>
-                    )}
-                    {detail.employee.verificationStatus !== 'REJECTED' && (
-                      <button type="button" onClick={() => handleVerify(detail.employee._id, 'REJECTED')} className="btn btn-danger btn-sm">Reject</button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Documents */}
-                <h4 style={{ fontSize: '0.95rem', fontWeight: 800, marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                  <FileText size={16} color="#0284c7" /> Verification Certificates &amp; Identity Documents
-                </h4>
-                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1.25rem' }}>
-                  {[
-                    { doc: detail.employee.dmltCertDocId, label: 'DMLT Certificate' },
-                    { doc: detail.employee.qualificationDocId, label: 'Qualification Certificate' },
-                    { doc: detail.employee.idProofDocId, label: 'Identity Proof (Aadhaar/PAN)' },
-                  ].map((item) =>
-                    item.doc?._id ? (
-                      <button
-                        key={item.label}
-                        type="button"
-                        onClick={() => setViewingDoc({ docId: item.doc._id, docType: `${detail.employee.fullName} — ${item.label}`, originalName: item.doc.originalName || item.label })}
-                        className="btn btn-outline btn-sm"
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                      >
-                        <Eye size={13} /> View {item.label}
-                      </button>
-                    ) : (
-                      <span key={item.label} style={{ fontSize: '0.78rem', color: '#94a3b8', padding: '0.35rem 0.6rem', backgroundColor: '#f8fafc', borderRadius: '8px' }}>
-                        {item.label}: Not Uploaded
-                      </span>
-                    )
+      <Modal
+        open={Boolean(selectedId)}
+        onClose={() => setSelectedId(null)}
+        title="Lab Employee Dossier"
+        size="lg"
+        footer={
+          <Button variant="secondary" onClick={() => setSelectedId(null)}>
+            Close
+          </Button>
+        }
+      >
+        {loadingDetail ? (
+          <SkeletonCard lines={4} />
+        ) : detail?.employee ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+            <Card variant="subtle" padding="md">
+              <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[4], flexWrap: 'wrap' }}>
+                <div
+                  style={{
+                    width: '68px',
+                    height: '68px',
+                    borderRadius: tokens.radius.full,
+                    overflow: 'hidden',
+                    border: `2px solid ${tokens.colors.primary}`,
+                    backgroundColor: tokens.colors.primaryLight,
+                    flexShrink: 0,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  {resolveAdminPhotoUrl(detail.employee.photo) && !failedImages[`detail-${detail.employee._id}`] ? (
+                    <img
+                      src={resolveAdminPhotoUrl(detail.employee.photo)!}
+                      alt={detail.employee.fullName}
+                      onError={() => markImageFailed(`detail-${detail.employee._id}`)}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
+                  ) : (
+                    <strong>{detail.employee.fullName?.charAt(0)}</strong>
                   )}
                 </div>
 
-                {/* Booking History */}
-                <h4 style={{ fontSize: '0.95rem', fontWeight: 800, marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                  <Calendar size={16} color="#0284c7" /> Assigned Booking History ({detail.bookings?.length || 0})
-                </h4>
-                {!detail.bookings?.length ? (
-                  <p style={{ color: '#64748b', fontSize: '0.84rem' }}>No bookings assigned to this employee yet.</p>
-                ) : (
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Booking #</th>
-                        <th>Patient</th>
-                        <th>Date &amp; Slot</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {detail.bookings.map((b: any) => (
-                        <tr key={b._id}>
-                          <td style={{ fontWeight: 700 }}>#{b.bookingNumber}</td>
-                          <td>{b.customerDetails?.name} ({b.customerDetails?.phone})</td>
-                          <td>{b.bookingDate} • {b.timeSlot?.startTime}</td>
-                          <td><span className={`badge badge-${String(b.status).toLowerCase()}`}>{b.status}</span></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div style={{ flex: 1, minWidth: '200px' }}>
+                  <h3 style={{ margin: 0, fontWeight: 700, fontSize: tokens.fontSize.lg }}>
+                    {detail.employee.fullName} ({detail.employee.employeeId})
+                  </h3>
+                  <div style={{ fontSize: tokens.fontSize.sm, color: tokens.colors.primary, fontWeight: 600, margin: '4px 0' }}>
+                    {detail.employee.professionalCategory || detail.employee.role} &middot; {detail.employee.qualification} ({detail.employee.experienceYears} yrs)
+                  </div>
+                  <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                    Lab: <strong>{detail.employee.labId?.labName}</strong> &middot; Owner:{' '}
+                    {detail.employee.labId?.ownerFullName || detail.employee.labId?.contactPerson} &middot;{' '}
+                    {detail.employee.phone}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: tokens.spacing[2] }}>
+                  {detail.employee.verificationStatus !== 'VERIFIED' ? (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      disabled={actionSubmitting}
+                      onClick={() => handleVerify(detail.employee._id, 'VERIFIED')}
+                    >
+                      Approve
+                    </Button>
+                  ) : null}
+                  {detail.employee.verificationStatus !== 'REJECTED' ? (
+                    <Button
+                      type="button"
+                      variant="danger"
+                      size="sm"
+                      disabled={actionSubmitting}
+                      onClick={() => {
+                        setRejectTarget(detail.employee);
+                        setRejectReason('');
+                        setRejectError('');
+                      }}
+                    >
+                      Reject
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            </Card>
+
+            <div>
+              <h4 style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, marginBottom: tokens.spacing[2], display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                <FileText size={16} strokeWidth={2} color={tokens.colors.primary} aria-hidden="true" />
+                Verification Certificates &amp; Identity Documents
+              </h4>
+              <div style={{ display: 'flex', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                {[
+                  { doc: detail.employee.dmltCertDocId, label: 'DMLT Certificate' },
+                  { doc: detail.employee.qualificationDocId, label: 'Qualification Certificate' },
+                  { doc: detail.employee.idProofDocId, label: 'Identity Proof (Aadhaar/PAN)' },
+                ].map((item) =>
+                  item.doc?._id ? (
+                    <Button
+                      key={item.label}
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() =>
+                        setViewingDoc({
+                          docId: item.doc._id,
+                          docType: `${detail.employee.fullName} - ${item.label}`,
+                          originalName: item.doc.originalName || item.label,
+                        })
+                      }
+                      leftIcon={<Eye size={14} strokeWidth={2} />}
+                    >
+                      View {item.label}
+                    </Button>
+                  ) : (
+                    <Badge key={item.label} variant="neutral" hideIcon>
+                      {item.label}: Not Uploaded
+                    </Badge>
+                  )
                 )}
               </div>
-            ) : (
-              <p style={{ color: '#dc2626' }}>Could not load employee details.</p>
-            )}
-          </div>
-        </div>
-      )}
+            </div>
 
-      {viewingDoc && (
+            <div>
+              <h4 style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, marginBottom: tokens.spacing[2], display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                <Calendar size={16} strokeWidth={2} color={tokens.colors.primary} aria-hidden="true" />
+                Assigned Booking History ({detail.bookings?.length || 0})
+              </h4>
+              <Table
+                caption="Assigned bookings"
+                data={detail.bookings || []}
+                rowKey={(b: any) => b._id}
+                emptyState={<EmptyState title="No bookings assigned" description="No bookings assigned to this employee yet." />}
+                columns={[
+                  { key: 'num', header: 'Booking #', render: (b) => <strong>#{b.bookingNumber}</strong> },
+                  {
+                    key: 'patient',
+                    header: 'Patient',
+                    render: (b) => `${b.customerDetails?.name || ''} (${b.customerDetails?.phone || ''})`,
+                  },
+                  {
+                    key: 'date',
+                    header: 'Date & Slot',
+                    render: (b) => `${b.bookingDate} - ${b.timeSlot?.startTime || ''}`,
+                  },
+                  {
+                    key: 'status',
+                    header: 'Status',
+                    render: (b) => <Badge variant={getBadgeVariant(b.status)}>{b.status}</Badge>,
+                  },
+                ]}
+              />
+            </div>
+          </div>
+        ) : (
+          <EmptyState variant="error" title="Could not load employee details" />
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(rejectTarget)}
+        onClose={() => {
+          if (!actionSubmitting) setRejectTarget(null);
+        }}
+        title="Reject Lab Employee"
+        description={rejectTarget ? `Enter rejection reason for ${rejectTarget.fullName}` : undefined}
+        size="sm"
+        initialFocusRef={rejectReasonRef}
+        footer={
+          <>
+            <Button variant="secondary" disabled={actionSubmitting} onClick={() => setRejectTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              loading={actionSubmitting}
+              onClick={() => {
+                if (!rejectReason.trim()) {
+                  setRejectError('Enter a reason before rejecting this employee.');
+                  window.setTimeout(() => rejectReasonRef.current?.focus(), 0);
+                  return;
+                }
+                if (rejectTarget) {
+                  handleVerify(rejectTarget._id, 'REJECTED', rejectReason.trim());
+                }
+              }}
+            >
+              Confirm Rejection
+            </Button>
+          </>
+        }
+      >
+        <Input
+          ref={rejectReasonRef}
+          label="Rejection Reason"
+          required
+          value={rejectReason}
+          onChange={(e) => {
+            setRejectReason(e.target.value);
+            if (rejectError && e.target.value.trim()) setRejectError('');
+          }}
+          error={rejectError}
+          placeholder="e.g., DMLT certificate expired or identity proof illegible"
+        />
+      </Modal>
+
+      {viewingDoc ? (
         <DocumentViewerModal
           docId={viewingDoc.docId}
           docType={viewingDoc.docType}
           originalName={viewingDoc.originalName}
           onClose={() => setViewingDoc(null)}
         />
-      )}
+      ) : null}
     </div>
   );
 };

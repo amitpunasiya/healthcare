@@ -1,22 +1,19 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import api from '../api/client';
-import { useAuth } from '../context/AuthContext';
 import {
-  HelpCircle,
-  Phone,
-  Send,
+  ArrowLeft,
   Bot,
-  User,
-  ShieldCheck,
-  CreditCard,
-  Key,
-  Calendar,
-  AlertTriangle,
-  RotateCw,
-  ExternalLink,
-  MessageSquare
+  CheckCircle2,
+  HelpCircle,
+  History,
+  Mail,
+  Phone,
+  Plus,
+  Send,
 } from 'lucide-react';
+import api from '../api/client';
+import { tokens } from '../theme/tokens';
+import { Badge, Button, Card } from '../components/ui';
 
 interface ChatMessage {
   id: string;
@@ -27,7 +24,6 @@ interface ChatMessage {
 }
 
 export const ProviderHelpSupportPage: React.FC = () => {
-  const { user } = useAuth();
   const navigate = useNavigate();
   const [supportPhone, setSupportPhone] = useState<string>('+918120966578');
   const [supportEmail, setSupportEmail] = useState<string>('support@vitlojas.com');
@@ -37,7 +33,7 @@ export const ProviderHelpSupportPage: React.FC = () => {
     {
       id: 'welcome',
       sender: 'bot',
-      text: 'Namaste Partner! 🙏 Welcome to the Vitlojas Healthcare Provider Help Center. I can assist you with registration progress, document verification, booking requests, ONLINE/OFFLINE availability, doorstep OTP verification, earnings, settlements, bank details, and partner safety.',
+      text: 'Welcome to the Vitlojas Partner Help Center. I can assist you with registration progress, document verification, booking requests, ONLINE/OFFLINE availability, doorstep OTP verification, earnings, settlements, bank details, and partner safety.',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
@@ -46,16 +42,13 @@ export const ProviderHelpSupportPage: React.FC = () => {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [chatSessions, setChatSessions] = useState<any[]>([]);
   const [showHistory, setShowHistory] = useState(false);
-  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [loadingHistory] = useState(false);
+  const [loadingHistoryItem, setLoadingHistoryItem] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
-
   useEffect(() => {
-    scrollToBottom();
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
   const fetchChatSessions = async () => {
@@ -77,7 +70,7 @@ export const ProviderHelpSupportPage: React.FC = () => {
           if (res.data.config.supportHours) setSupportHours(res.data.config.supportHours);
         }
       } catch {
-        // Fallback already pre-set
+        // fallback pre-set
       }
     };
     fetchConfig();
@@ -91,7 +84,7 @@ export const ProviderHelpSupportPage: React.FC = () => {
       {
         id: `welcome_${Date.now()}`,
         sender: 'bot',
-        text: 'Namaste Partner! 🙏 Started a new Provider Support conversation. Ask about registration, document verification, bookings, earnings, settlements, or bank details.',
+        text: 'Started a new Partner Support conversation. Ask about registration, document verification, bookings, earnings, settlements, or bank details.',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       },
     ]);
@@ -105,7 +98,7 @@ export const ProviderHelpSupportPage: React.FC = () => {
   };
 
   const handleOpenSession = async (targetSessionId: string) => {
-    setLoadingHistory(true);
+    setLoadingHistoryItem(true);
     try {
       const res = await api.get(`/support/chat/sessions/${targetSessionId}`);
       if (res.data?.success && res.data.session) {
@@ -124,7 +117,7 @@ export const ProviderHelpSupportPage: React.FC = () => {
       }
     } catch (_) {}
     finally {
-      setLoadingHistory(false);
+      setLoadingHistoryItem(false);
     }
   };
 
@@ -161,31 +154,30 @@ export const ProviderHelpSupportPage: React.FC = () => {
     }
   };
 
-  // Quick FAQ Prompts
   const PROVIDER_FAQS = [
     {
-      label: 'How do I check registration & document verification?',
+      label: 'How do I check registration and document verification?',
       answer: 'Open Profile → Registration Progress to see your completion percentage, missing fields, and document review status.',
     },
     {
-      label: 'How do I receive & accept bookings?',
-      answer: 'Turn your ONLINE/OFFLINE toggle ON on the Provider Dashboard. When a patient within your 5 km radius requests a home visit, tap "Accept". Note: Your account must be VERIFIED by Admin.',
+      label: 'How do I receive and accept bookings?',
+      answer: 'Turn your ONLINE/OFFLINE toggle ON on the Provider Dashboard. When a patient within your 5 km radius requests a home visit, tap "Accept". Your account must be VERIFIED by Admin.',
     },
     {
       label: 'How does Start OTP work?',
-      answer: 'For your security, every patient is assigned a unique 4-digit Start OTP. When you arrive at the doorstep, ask the patient for this OTP and enter it in "Arrived (OTP)" before starting the clinical session.',
+      answer: 'Every patient is assigned a unique 4-digit Start OTP. Ask the patient for this code upon arrival and enter it before starting the clinical session.',
     },
     {
-      label: 'How does cash settlement & earnings work?',
-      answer: 'For cash bookings, you collect the total gross payment from the patient at doorstep and remit Vitlojas\'s fixed platform fee within 24 hours. Settling dues keeps your account in good standing.',
+      label: 'How do cash settlements and earnings work?',
+      answer: 'For cash bookings, you collect the gross payment from the patient at the doorstep and remit the fixed platform charge within 24 hours.',
     },
     {
       label: 'How do I update my Bank Details?',
-      answer: 'Go to Profile → Bank Details or Registration Progress (Step 4) to add or review your settlement bank account. Account numbers are securely masked.',
+      answer: 'Go to Profile → Bank Details or Registration Progress (Step 4) to add or update your payout bank account.',
     },
     {
       label: 'What should I do if a customer refuses to pay?',
-      answer: 'Do not escalate in person. Open "Complaints" from your menu, select the booking, and file a dispute. Our administrative team will investigate and follow up.',
+      answer: 'Do not escalate in person. Open Complaints from your menu, select the booking, and file a dispute for Operations review.',
     },
   ];
 
@@ -204,8 +196,10 @@ export const ProviderHelpSupportPage: React.FC = () => {
     if (!textToSend) setInputText('');
     setSending(true);
 
-    const matchingFaq = PROVIDER_FAQS.find((f) =>
-      query.toLowerCase().includes(f.label.toLowerCase()) || f.label.toLowerCase().includes(query.toLowerCase())
+    const matchingFaq = PROVIDER_FAQS.find(
+      (f) =>
+        query.toLowerCase().includes(f.label.toLowerCase()) ||
+        f.label.toLowerCase().includes(query.toLowerCase())
     );
 
     try {
@@ -224,21 +218,23 @@ export const ProviderHelpSupportPage: React.FC = () => {
         botResponse = matchingFaq.answer;
       } else {
         botResponse =
-          'Thank you for reaching out. Vitlojas Partner Operations team is available to assist you. You can also call support directly using the Call Support button above.';
+          'Thank you for reaching out. Vitlojas Partner Operations team is available to assist you. You can also call support directly.';
       }
 
-      const botMsg: ChatMessage = {
-        id: `bot_${Date.now()}`,
-        sender: 'bot',
-        text: botResponse,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        actions: botActions,
-      };
-      setMessages((prev) => [...prev, botMsg]);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `bot_${Date.now()}`,
+          sender: 'bot',
+          text: botResponse,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          actions: botActions,
+        },
+      ]);
     } catch {
       const fallbackReply = matchingFaq
         ? matchingFaq.answer
-        : `Partner Support: For immediate assistance regarding active bookings or urgent queries, please call our 24/7 hotline at ${supportPhone}.`;
+        : `Partner Support: For urgent queries, please call our support helpline at ${supportPhone}.`;
       setMessages((prev) => [
         ...prev,
         {
@@ -254,110 +250,176 @@ export const ProviderHelpSupportPage: React.FC = () => {
   };
 
   return (
-    <div className="container" style={{ maxWidth: '960px', margin: '0 auto', padding: '1.5rem 1rem 5rem' }}>
-      {/* Top Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem' }}>
-        <div>
-          <span style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 600 }}>Vitlojas Partner Portal • Support</span>
-          <h1 style={{ fontSize: '1.65rem', fontWeight: 900, color: '#0f172a', margin: '0.2rem 0 0', letterSpacing: '-0.02em' }}>
-            Provider Help Center
-          </h1>
-        </div>
-
-        {/* SECTION B: CALL CAREPULSE SUPPORT BUTTON */}
-        <a
-          href={`tel:${supportPhone}`}
-          className="btn btn-primary"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.45rem',
-            padding: '0.6rem 1.25rem',
-            fontSize: '0.9rem',
-            fontWeight: 800,
-            borderRadius: '12px',
-            textDecoration: 'none',
-            boxShadow: '0 4px 12px rgba(2, 132, 199, 0.25)',
-          }}
-        >
-          <Phone size={17} /> Call Support ({supportPhone})
-        </a>
-      </div>
-
-      {/* Support Hours Card */}
+    <div className="vit-page" style={{ maxWidth: '1040px' }}>
+      {/* Header */}
       <div
+        className="vit-page-header"
         style={{
-          backgroundColor: '#f8fafc',
-          border: '1px solid #e2e8f0',
-          borderRadius: '16px',
-          padding: '1.15rem 1.4rem',
-          marginBottom: '1.75rem',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
           flexWrap: 'wrap',
-          gap: '1rem',
+          gap: tokens.spacing[3],
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+          <button
+            type="button"
+            className="ui-icon-btn"
+            aria-label="Back to provider menu"
+            onClick={() => navigate('/provider/menu')}
+          >
+            <ArrowLeft size={18} aria-hidden="true" />
+          </button>
+          <div>
+            <div className="vit-eyebrow">Vitlojas partner support</div>
+            <h1 className="vit-h1">Provider Help Center</h1>
+          </div>
+        </div>
+
+        <a
+          href={`tel:${supportPhone}`}
+          className="ui-btn ui-btn--primary ui-btn--md"
+          style={{ textDecoration: 'none' }}
+        >
+          <Phone size={16} aria-hidden="true" />
+          <span>Call support ({supportPhone})</span>
+        </a>
+      </div>
+
+      {/* Operations Desk Strip */}
+      <Card
+        padding="md"
+        style={{
+          backgroundColor: tokens.colors.surfaceSubtle,
+          marginBottom: tokens.spacing[6],
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: tokens.spacing[4],
         }}
       >
         <div>
-          <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a' }}>
+          <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text }}>
             Vitlojas Partner Operations Desk
           </div>
-          <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '0.2rem' }}>
-            Dedicated assistance for active visits, OTP verification, earnings reconciliation, and partner safety.
+          <div style={{ fontSize: tokens.fontSize.sm, color: tokens.colors.textMuted, marginTop: '2px' }}>
+            Dedicated assistance for active visits, OTP verification, earnings reconciliation, and partner safety ({supportHours}).
           </div>
         </div>
-        <div style={{ fontSize: '0.8rem', color: '#0284c7', fontWeight: 700 }}>
-          📞 {supportPhone} • ✉️ {supportEmail}
+        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[4], flexWrap: 'wrap', fontSize: tokens.fontSize.sm, fontWeight: 600 }}>
+          <a
+            href={`tel:${supportPhone}`}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[1], color: tokens.colors.primary, textDecoration: 'none' }}
+          >
+            <Phone size={15} aria-hidden="true" /> {supportPhone}
+          </a>
+          <a
+            href={`mailto:${supportEmail}`}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[1], color: tokens.colors.primary, textDecoration: 'none' }}
+          >
+            <Mail size={15} aria-hidden="true" /> {supportEmail}
+          </a>
         </div>
-      </div>
+      </Card>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.5rem' }}>
-        {/* SECTION A: SUPPORT CHATBOT */}
-        <div className="card" style={{ padding: '1.25rem', borderRadius: '18px', border: '1px solid #e2e8f0', backgroundColor: '#ffffff', display: 'flex', flexDirection: 'column', height: '560px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', marginBottom: '0.85rem', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.75rem', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <div style={{ width: '32px', height: '32px', borderRadius: '50%', backgroundColor: '#e0f2fe', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Bot size={18} color="#0284c7" />
+      {/* Main Split Grid */}
+      <div className="vit-grid vit-grid--2" style={{ alignItems: 'stretch' }}>
+        {/* Chat Panel */}
+        <Card
+          padding="md"
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            minHeight: '540px',
+            maxHeight: '620px',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: tokens.spacing[2],
+              marginBottom: tokens.spacing[3],
+              paddingBottom: tokens.spacing[3],
+              borderBottom: `1px solid ${tokens.colors.border}`,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+              <div
+                style={{
+                  width: '36px',
+                  height: '36px',
+                  borderRadius: tokens.radius.full,
+                  backgroundColor: tokens.colors.primaryLight,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Bot size={18} color={tokens.colors.primary} aria-hidden="true" />
               </div>
               <div>
-                <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a' }}>Vitlojas Partner Bot</div>
-                <div style={{ fontSize: '0.7rem', color: '#16a34a', fontWeight: 700 }}>● Online • Provider Support Assistant</div>
+                <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text }}>
+                  Vitlojas Partner Assistant
+                </div>
+                <div style={{ marginTop: '2px' }}>
+                  <Badge variant="success" hideIcon icon={<CheckCircle2 size={11} aria-hidden="true" />}>
+                    Online
+                  </Badge>
+                </div>
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: '0.4rem' }}>
-              <button
+            <div style={{ display: 'flex', gap: tokens.spacing[2] }}>
+              <Button
                 type="button"
+                variant="primary"
+                size="sm"
                 onClick={handleStartNewChat}
-                style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.3rem 0.6rem', borderRadius: '8px', border: 'none', backgroundColor: '#0284c7', color: '#fff', cursor: 'pointer' }}
+                leftIcon={<Plus size={14} aria-hidden="true" />}
               >
-                + New Chat
-              </button>
-              <button
+                New chat
+              </Button>
+              <Button
                 type="button"
+                variant={showHistory ? 'primary' : 'secondary'}
+                size="sm"
                 onClick={() => {
                   setShowHistory(!showHistory);
                   if (!showHistory) fetchChatSessions();
                 }}
-                style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.3rem 0.6rem', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: showHistory ? '#e0f2fe' : '#f8fafc', color: '#0f172a', cursor: 'pointer' }}
+                leftIcon={<History size={14} aria-hidden="true" />}
               >
                 History ({chatSessions.length})
-              </button>
+              </Button>
             </div>
           </div>
 
           {showHistory && (
-            <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '0.65rem', marginBottom: '0.75rem', maxHeight: '150px', overflowY: 'auto' }}>
-              <div style={{ fontSize: '0.74rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.4rem' }}>
-                Previous Partner Conversations
+            <div
+              style={{
+                backgroundColor: tokens.colors.surfaceSubtle,
+                border: `1px solid ${tokens.colors.border}`,
+                borderRadius: tokens.radius.md,
+                padding: tokens.spacing[3],
+                marginBottom: tokens.spacing[3],
+                maxHeight: '160px',
+                overflowY: 'auto',
+              }}
+            >
+              <div style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.text, marginBottom: tokens.spacing[2] }}>
+                Previous partner conversations
               </div>
-              {loadingHistory ? (
-                <div style={{ fontSize: '0.76rem', color: '#64748b' }}>Loading conversation...</div>
+              {loadingHistory || loadingHistoryItem ? (
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>Loading conversation...</div>
               ) : chatSessions.length === 0 ? (
-                <div style={{ fontSize: '0.76rem', color: '#64748b' }}>No previous conversations yet.</div>
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>No previous conversations yet.</div>
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[1] }}>
                   {chatSessions.map((s) => (
                     <button
                       key={s._id}
@@ -365,16 +427,19 @@ export const ProviderHelpSupportPage: React.FC = () => {
                       onClick={() => handleOpenSession(s._id)}
                       style={{
                         textAlign: 'left',
-                        backgroundColor: sessionId === s._id ? '#e0f2fe' : '#ffffff',
-                        border: sessionId === s._id ? '1px solid #0284c7' : '1px solid #e2e8f0',
-                        borderRadius: '8px',
-                        padding: '0.45rem 0.65rem',
+                        minHeight: '44px',
+                        backgroundColor: sessionId === s._id ? tokens.colors.primaryLight : tokens.colors.surface,
+                        border: `1px solid ${sessionId === s._id ? tokens.colors.primaryBorder : tokens.colors.border}`,
+                        borderRadius: tokens.radius.sm,
+                        padding: `${tokens.spacing[2]} ${tokens.spacing[3]}`,
                         cursor: 'pointer',
                       }}
                     >
-                      <div style={{ fontSize: '0.76rem', fontWeight: 800, color: '#0f172a' }}>{s.title}</div>
+                      <div style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.text }}>
+                        {s.title}
+                      </div>
                       {s.lastMessagePreview && (
-                        <div style={{ fontSize: '0.7rem', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                           {s.lastMessagePreview}
                         </div>
                       )}
@@ -385,8 +450,8 @@ export const ProviderHelpSupportPage: React.FC = () => {
             </div>
           )}
 
-          {/* Messages Container */}
-          <div style={{ flex: 1, overflowY: 'auto', padding: '0.5rem 0', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          {/* Messages */}
+          <div style={{ flex: 1, overflowY: 'auto', padding: `${tokens.spacing[2]} 0`, display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
             {messages.map((m) => (
               <div
                 key={m.id}
@@ -397,47 +462,39 @@ export const ProviderHelpSupportPage: React.FC = () => {
               >
                 <div
                   style={{
-                    maxWidth: '84%',
-                    padding: '0.75rem 1rem',
-                    borderRadius: m.sender === 'user' ? '14px 14px 2px 14px' : '14px 14px 14px 2px',
-                    backgroundColor: m.sender === 'user' ? '#0284c7' : '#f8fafc',
-                    color: m.sender === 'user' ? '#ffffff' : '#0f172a',
-                    border: m.sender === 'user' ? 'none' : '1px solid #e2e8f0',
-                    fontSize: '0.82rem',
-                    lineHeight: 1.5,
+                    maxWidth: '85%',
+                    padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`,
+                    borderRadius: tokens.radius.md,
+                    backgroundColor: m.sender === 'user' ? tokens.colors.primary : tokens.colors.surfaceSubtle,
+                    color: m.sender === 'user' ? tokens.colors.textInverse : tokens.colors.text,
+                    border: m.sender === 'user' ? 'none' : `1px solid ${tokens.colors.border}`,
+                    fontSize: tokens.fontSize.sm,
+                    lineHeight: 1.55,
                     whiteSpace: 'pre-line',
                   }}
                 >
                   <div>{m.text}</div>
                   {m.actions && m.actions.length > 0 && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.55rem' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: tokens.spacing[2], marginTop: tokens.spacing[2] }}>
                       {m.actions.map((act, aIdx) => (
-                        <button
+                        <Button
                           key={aIdx}
                           type="button"
+                          variant="secondary"
+                          size="sm"
                           onClick={() => handleActionClick(act)}
-                          style={{
-                            fontSize: '0.72rem',
-                            fontWeight: 800,
-                            padding: '0.3rem 0.65rem',
-                            borderRadius: '8px',
-                            border: '1px solid #bae6fd',
-                            backgroundColor: '#e0f2fe',
-                            color: '#0369a1',
-                            cursor: 'pointer',
-                          }}
                         >
                           {act.label}
-                        </button>
+                        </Button>
                       ))}
                     </div>
                   )}
                   <div
                     style={{
-                      fontSize: '0.65rem',
-                      marginTop: '0.35rem',
+                      fontSize: tokens.fontSize.xs,
+                      marginTop: tokens.spacing[1],
                       textAlign: 'right',
-                      color: m.sender === 'user' ? 'rgba(255,255,255,0.75)' : '#94a3b8',
+                      opacity: 0.78,
                     }}
                   >
                     {m.timestamp}
@@ -447,8 +504,16 @@ export const ProviderHelpSupportPage: React.FC = () => {
             ))}
             {sending && (
               <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
-                <div style={{ padding: '0.5rem 0.85rem', backgroundColor: '#f8fafc', borderRadius: '12px', fontSize: '0.75rem', color: '#64748b' }}>
-                  Vitlojas Assistant is typing...
+                <div
+                  style={{
+                    padding: `${tokens.spacing[2]} ${tokens.spacing[3]}`,
+                    backgroundColor: tokens.colors.surfaceSubtle,
+                    borderRadius: tokens.radius.md,
+                    fontSize: tokens.fontSize.xs,
+                    color: tokens.colors.textMuted,
+                  }}
+                >
+                  Partner assistant is typing...
                 </div>
               </div>
             )}
@@ -456,63 +521,82 @@ export const ProviderHelpSupportPage: React.FC = () => {
           </div>
 
           {/* Input Box */}
-          <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '0.75rem', display: 'flex', gap: '0.45rem' }}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSendMessage();
+            }}
+            style={{
+              borderTop: `1px solid ${tokens.colors.border}`,
+              paddingTop: tokens.spacing[3],
+              display: 'flex',
+              gap: tokens.spacing[2],
+              alignItems: 'center',
+            }}
+          >
             <input
               type="text"
-              placeholder="Ask a question about OTP, earnings, cash rules..."
+              aria-label="Ask a provider support question"
+              placeholder="Ask about OTP, earnings, cash settlements..."
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
-              className="form-input"
-              style={{ flex: 1, borderRadius: '10px', fontSize: '0.82rem' }}
+              className="ui-input"
+              style={{ flex: 1 }}
             />
-            <button
-              onClick={() => handleSendMessage()}
+            <Button
+              type="submit"
+              variant="primary"
+              size="md"
               disabled={sending || !inputText.trim()}
-              className="btn btn-primary"
-              style={{ borderRadius: '10px', padding: '0.55rem 0.85rem' }}
+              aria-label="Send message"
+              leftIcon={<Send size={16} aria-hidden="true" />}
             >
-              <Send size={15} />
-            </button>
-          </div>
-        </div>
+              Send
+            </Button>
+          </form>
+        </Card>
 
-        {/* FREQUENTLY ASKED TOPICS */}
-        <div className="card" style={{ padding: '1.25rem', borderRadius: '18px', border: '1px solid #e2e8f0', backgroundColor: '#ffffff', overflowY: 'auto', height: '520px' }}>
-          <h3 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.85rem' }}>
-            Popular Provider Questions
-          </h3>
-          <p style={{ fontSize: '0.75rem', color: '#64748b', marginBottom: '1rem' }}>
-            Tap any question to receive an immediate answer in chat:
+        {/* FAQs Panel */}
+        <Card padding="md" style={{ display: 'flex', flexDirection: 'column', maxHeight: '620px' }}>
+          <h2 className="vit-h2" style={{ marginBottom: tokens.spacing[1] }}>
+            Popular provider questions
+          </h2>
+          <p style={{ fontSize: tokens.fontSize.sm, color: tokens.colors.textMuted, margin: `0 0 ${tokens.spacing[4]}` }}>
+            Select a topic to ask the assistant immediately:
           </p>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2], overflowY: 'auto' }}>
             {PROVIDER_FAQS.map((faq, idx) => (
               <button
                 key={idx}
+                type="button"
                 onClick={() => handleSendMessage(faq.label)}
                 style={{
                   textAlign: 'left',
-                  padding: '0.75rem 0.95rem',
-                  borderRadius: '12px',
-                  backgroundColor: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  color: '#0f172a',
-                  fontSize: '0.8rem',
-                  fontWeight: 700,
+                  minHeight: '44px',
+                  padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`,
+                  borderRadius: tokens.radius.md,
+                  backgroundColor: tokens.colors.surfaceSubtle,
+                  border: `1px solid ${tokens.colors.border}`,
+                  color: tokens.colors.text,
+                  fontSize: tokens.fontSize.sm,
+                  fontWeight: 600,
                   cursor: 'pointer',
-                  transition: 'background 0.15s ease',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: tokens.spacing[2],
                   lineHeight: 1.4,
                 }}
-                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#e0f2fe')}
-                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#f8fafc')}
               >
-                ❓ {faq.label}
+                <HelpCircle size={16} color={tokens.colors.primary} style={{ flexShrink: 0 }} aria-hidden="true" />
+                <span>{faq.label}</span>
               </button>
             ))}
           </div>
-        </div>
+        </Card>
       </div>
     </div>
   );
 };
+
+export default ProviderHelpSupportPage;

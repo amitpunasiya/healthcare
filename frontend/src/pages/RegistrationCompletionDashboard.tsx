@@ -1,47 +1,62 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
-import api from '../api/client';
-import { useAuth } from '../context/AuthContext';
-import { showValidationAlert } from '../utils/formValidationAlert';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  CheckCircle2,
   AlertCircle,
   AlertTriangle,
-  FileText,
-  CreditCard,
-  User,
-  GraduationCap,
-  Upload,
-  ShieldCheck,
+  ArrowLeft,
   ArrowRight,
-  ChevronRight,
-  Clock,
-  Languages,
-  RotateCw,
-  Building2,
   Check,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  FileText,
+  GraduationCap,
+  Languages,
+  ShieldCheck,
+  Upload,
+  User,
   X,
 } from 'lucide-react';
+import api from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import { tokens } from '../theme/tokens';
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmDialog,
+  EmptyState,
+  Input,
+  PasswordInput,
+  Select,
+  SkeletonCard,
+  focusFirstInvalidField,
+  useToast,
+} from '../components/ui';
 
 export const RegistrationCompletionDashboard: React.FC = () => {
-  const { user, updateUser } = useAuth();
+  const { updateUser } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const toast = useToast();
+
+  const step1Ref = useRef<HTMLDivElement>(null);
+  const step2Ref = useRef<HTMLDivElement>(null);
+  const step4Ref = useRef<HTMLDivElement>(null);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [loadFailed, setLoadFailed] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [data, setData] = useState<any>(null);
+  const [stepErrors, setStepErrors] = useState<Record<string, string>>({});
 
-  // Localization Language (English / Hindi)
   const [lang, setLang] = useState<'en' | 'hi'>('en');
-
-  // Active step / modal for editing
   const [activeEditingStep, setActiveEditingStep] = useState<number | null>(null);
 
-  // Form State for editing / completing steps
   const [formData, setFormData] = useState({
     fullName: '',
     gender: 'UNDISCLOSED',
@@ -62,9 +77,10 @@ export const RegistrationCompletionDashboard: React.FC = () => {
 
   const [uploadingDoc, setUploadingDoc] = useState<string | null>(null);
 
-  const fetchProgress = async () => {
+  const fetchProgress = useCallback(async () => {
     setLoading(true);
     setErrorMsg('');
+    setLoadFailed(false);
     try {
       const res = await api.get('/providers/registration-progress');
       if (res.data?.success) {
@@ -90,18 +106,17 @@ export const RegistrationCompletionDashboard: React.FC = () => {
         });
       }
     } catch (err: any) {
-      console.error('Failed to load registration progress', err);
-      setErrorMsg(err.response?.data?.message || 'Failed to load registration progress');
+      setLoadFailed(true);
+      setErrorMsg(err?.response?.data?.message || 'Failed to load registration progress.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchProgress();
-  }, []);
+  }, [fetchProgress]);
 
-  // Check URL query parameters for step to jump to
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const stepParam = params.get('step');
@@ -120,7 +135,7 @@ export const RegistrationCompletionDashboard: React.FC = () => {
     if (file.size > 10 * 1024 * 1024) {
       const msg = 'Document file size exceeds the 10 MB limit.';
       setErrorMsg(msg);
-      showValidationAlert([msg]);
+      toast.error(msg);
       e.target.value = '';
       return;
     }
@@ -128,10 +143,13 @@ export const RegistrationCompletionDashboard: React.FC = () => {
     const lowerName = (file.name || '').toLowerCase();
     const declaredMime = String(file.type || '').trim().toLowerCase();
     const allowedMimes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
-    if (!/\.(pdf|jpe?g|png|webp)$/i.test(lowerName) || (declaredMime && declaredMime !== 'application/octet-stream' && !allowedMimes.includes(declaredMime))) {
+    if (
+      !/\.(pdf|jpe?g|png|webp)$/i.test(lowerName) ||
+      (declaredMime && declaredMime !== 'application/octet-stream' && !allowedMimes.includes(declaredMime))
+    ) {
       const msg = 'Invalid file format. Please upload PDF, JPG, JPEG, PNG, or WEBP.';
       setErrorMsg(msg);
-      showValidationAlert([msg]);
+      toast.error(msg);
       e.target.value = '';
       return;
     }
@@ -150,7 +168,6 @@ export const RegistrationCompletionDashboard: React.FC = () => {
       const uploadedDoc = res.data?.document;
       const uploadedDocId = uploadedDoc?.docId || uploadedDoc?.id || uploadedDoc?._id;
       if (res.data?.success && uploadedDocId) {
-        // Save to backend immediately
         const updatePayload: any = { step: 3 };
         if (docType === 'AADHAAR') updatePayload.aadhaarDocId = uploadedDocId;
         else if (docType === 'PAN') updatePayload.panDocId = uploadedDocId;
@@ -159,21 +176,24 @@ export const RegistrationCompletionDashboard: React.FC = () => {
 
         await api.post('/providers/save-registration-progress', updatePayload);
         await fetchProgress();
-        setSuccessMsg(
+        const msg =
           lang === 'hi'
             ? 'दस्तावेज़ सफलतापूर्वक अपलोड और सेव किया गया!'
-            : 'Document uploaded and progress saved successfully!'
-        );
+            : 'Document uploaded and progress saved.';
+        setSuccessMsg(msg);
+        toast.success(msg);
         setTimeout(() => setSuccessMsg(''), 3000);
       } else {
         const msg = res.data?.message || 'Document upload failed without a valid reference ID.';
         setErrorMsg(msg);
-        showValidationAlert([msg]);
+        toast.error(msg);
       }
     } catch (err: any) {
-      const msg = err.response?.data?.message || 'Failed to upload document. Please check file format (PDF/JPG/PNG/WEBP under 10MB).';
+      const msg =
+        err?.response?.data?.message ||
+        'Failed to upload document. Check file format (PDF/JPG/PNG/WEBP under 10 MB).';
       setErrorMsg(msg);
-      showValidationAlert([msg]);
+      toast.error(msg);
     } finally {
       setUploadingDoc(null);
       e.target.value = '';
@@ -181,6 +201,28 @@ export const RegistrationCompletionDashboard: React.FC = () => {
   };
 
   const handleSaveStep = async (stepNum: number) => {
+    const errs: Record<string, string> = {};
+    if (stepNum === 1) {
+      if (!formData.fullName.trim()) errs.fullName = 'Full name is required.';
+      if (!formData.city.trim()) errs.city = 'Service city is required.';
+    } else if (stepNum === 2) {
+      if (!formData.qualification.trim()) errs.qualification = 'Qualification degree is required.';
+    } else if (stepNum === 4) {
+      if (!formData.accountHolderName.trim()) errs.accountHolderName = 'Account holder name is required.';
+      if (!formData.ifscCode.trim() || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(formData.ifscCode.trim())) {
+        errs.ifscCode = 'Enter a valid 11-character IFSC code (e.g., SBIN0001234).';
+      }
+      if (!formData.bankName.trim()) errs.bankName = 'Bank name is required.';
+    }
+
+    if (Object.keys(errs).length > 0) {
+      setStepErrors(errs);
+      const container = stepNum === 1 ? step1Ref.current : stepNum === 2 ? step2Ref.current : step4Ref.current;
+      focusFirstInvalidField(container);
+      return;
+    }
+
+    setStepErrors({});
     setSaving(true);
     setErrorMsg('');
     try {
@@ -211,712 +253,846 @@ export const RegistrationCompletionDashboard: React.FC = () => {
       if (res.data?.success) {
         await fetchProgress();
         setActiveEditingStep(null);
-        setSuccessMsg(
-          lang === 'hi' ? 'विवरण सफलतापूर्वक सहेजा गया!' : 'Details saved successfully!'
-        );
+        const msg = lang === 'hi' ? 'विवरण सफलतापूर्वक सहेजा गया!' : 'Details saved successfully.';
+        setSuccessMsg(msg);
+        toast.success(msg);
         setTimeout(() => setSuccessMsg(''), 3000);
       }
     } catch (err: any) {
-      setErrorMsg(err.response?.data?.message || 'Failed to save progress');
+      const msg = err?.response?.data?.message || 'Failed to save progress.';
+      setErrorMsg(msg);
+      toast.error(msg);
     } finally {
       setSaving(false);
     }
   };
 
-  const handleSubmitFinal = async () => {
-    if (!window.confirm(
-      lang === 'hi'
-        ? 'क्या आप सुनिश्चित हैं कि आप अपनी प्रोफाइल एडमिन सत्यापन के लिए सबमिट करना चाहते हैं?'
-        : 'Are you sure you want to submit your profile for Admin Verification?'
-    )) return;
-
+  const handleConfirmSubmitFinal = async () => {
     setSubmitting(true);
     setErrorMsg('');
     try {
       const res = await api.post('/providers/submit-registration');
       if (res.data?.success) {
-        setSuccessMsg(
+        const msg =
           lang === 'hi'
-            ? 'बधाई हो! आपका आवेदन सफलतापूर्वक जमा कर दिया गया है। आपका खाता एडमिन सत्यापन के अधीन है।'
-            : 'Congratulations! Your application has been submitted successfully and is pending Admin Verification.'
-        );
+            ? 'आपका आवेदन सफलतापूर्वक जमा कर दिया गया है और एडमिन सत्यापन के अधीन है।'
+            : 'Your application has been submitted and is pending admin verification.';
+        setSuccessMsg(msg);
+        toast.success(msg);
+        setShowSubmitConfirm(false);
         if (updateUser) {
           updateUser({ verificationStatus: 'PENDING_VERIFICATION' as any });
         }
         await fetchProgress();
       }
     } catch (err: any) {
-      setErrorMsg(err.response?.data?.message || 'Failed to submit registration');
+      const msg = err?.response?.data?.message || 'Failed to submit registration.';
+      setErrorMsg(msg);
+      toast.error(msg);
+      setShowSubmitConfirm(false);
     } finally {
       setSubmitting(false);
     }
   };
 
-  if (loading) {
-    return (
-      <div className="container" style={{ maxWidth: '840px', margin: '4rem auto', textAlign: 'center' }}>
-        <RotateCw className="animate-spin" size={36} color="#0284c7" style={{ margin: '0 auto 1rem' }} />
-        <p style={{ fontWeight: 700, color: '#64748b' }}>
-          {lang === 'hi' ? 'रजिस्ट्रेशन डैशबोर्ड लोड हो रहा है...' : 'Loading registration dashboard...'}
-        </p>
-      </div>
-    );
-  }
-
   const breakdown = data?.breakdown || {};
   const sections = breakdown.sections || {};
   const progressPct = breakdown.progressPercentage || 0;
-  const isComplete = progressPct === 100 || breakdown.status === 'VERIFIED' || breakdown.status === 'PENDING_VERIFICATION';
+  const isComplete =
+    progressPct === 100 ||
+    breakdown.status === 'VERIFIED' ||
+    breakdown.status === 'PENDING_VERIFICATION';
 
   const t = {
-    title: lang === 'hi' ? 'प्रोवाइडर रजिस्ट्रेशन पूर्णता डैशबोर्ड' : 'Provider Registration Completion Dashboard',
+    title:
+      lang === 'hi'
+        ? 'प्रोवाइडर रजिस्ट्रेशन पूर्णता डैशबोर्ड'
+        : 'Provider Registration Completion Dashboard',
     subtitle:
       lang === 'hi'
         ? 'विट्लोजास हेल्थकेयर प्लेटफॉर्म पर अपनी सेवाओं को लाइव करने के लिए सभी अनिवार्य चरणों को पूरा करें।'
-        : 'Complete all mandatory sections to activate your healthcare profile on the Vitlojas marketplace.',
-    continueBtn: lang === 'hi' ? 'रजिस्ट्रेशन जारी रखें' : 'Continue Registration',
-    step1: lang === 'hi' ? '1. व्यक्तिगत विवरण' : '1. Personal Details',
-    step2: lang === 'hi' ? '2. व्यावसायिक विवरण' : '2. Professional Details',
-    step3: lang === 'hi' ? '3. दस्तावेज़ और प्रमाणपत्र' : '3. Documents & Certificates',
-    step4: lang === 'hi' ? '4. बैंक विवरण' : '4. Bank Details',
-    step5: lang === 'hi' ? '5. अंतिम सबमिशन' : '5. Final Submission',
+        : 'Complete all mandatory sections to activate your healthcare profile on Vitlojas.',
+    continueBtn: lang === 'hi' ? 'रजिस्ट्रेशन जारी रखें' : 'Continue registration',
+    step1: lang === 'hi' ? 'व्यक्तिगत विवरण' : 'Personal Details',
+    step2: lang === 'hi' ? 'व्यावसायिक विवरण' : 'Professional Details',
+    step3: lang === 'hi' ? 'दस्तावेज़ और प्रमाणपत्र' : 'Documents & Certificates',
+    step4: lang === 'hi' ? 'बैंक विवरण' : 'Bank Details',
+    step5: lang === 'hi' ? 'अंतिम सबमिशन' : 'Final Submission',
     completed: lang === 'hi' ? 'पूर्ण' : 'Completed',
     incomplete: lang === 'hi' ? 'अधूरा' : 'Incomplete',
-    underReview: lang === 'hi' ? 'समीक्षाधीन' : 'Under Review',
-    actionRequired: lang === 'hi' ? 'कार्रवाई आवश्यक (अस्वीकृत)' : 'Action Required (Rejected)',
-    notStarted: lang === 'hi' ? 'शुरू नहीं हुआ' : 'Not Started',
-    readyToSubmit: lang === 'hi' ? 'सबमिट करने के लिए तैयार' : 'Ready to Submit',
-    locked: lang === 'hi' ? 'अवरुद्ध (पहले पिछले चरण पूरे करें)' : 'Locked (Complete previous steps first)',
+    underReview: lang === 'hi' ? 'समीक्षाधीन' : 'Under review',
+    actionRequired: lang === 'hi' ? 'कार्रवाई आवश्यक (अस्वीकृत)' : 'Action required (Rejected)',
+    notStarted: lang === 'hi' ? 'शुरू नहीं हुआ' : 'Not started',
+    readyToSubmit: lang === 'hi' ? 'सबमिट करने के लिए तैयार' : 'Ready to submit',
+    locked: lang === 'hi' ? 'अवरुद्ध (पहले पिछले चरण पूरे करें)' : 'Locked (Complete previous steps)',
   };
 
-  const getStatusBadge = (status: string) => {
+  const getStatusBadgeProps = (
+    status: string
+  ): { label: string; variant: 'success' | 'info' | 'danger' | 'warning' | 'neutral'; icon: React.ReactNode } => {
     switch (status) {
       case 'COMPLETED':
       case 'VERIFIED':
-        return { label: t.completed, bg: '#dcfce7', color: '#166534', icon: <CheckCircle2 size={14} /> };
+        return { label: t.completed, variant: 'success', icon: <CheckCircle2 size={13} aria-hidden="true" /> };
       case 'UNDER_REVIEW':
-        return { label: t.underReview, bg: '#dbeafe', color: '#1e40af', icon: <Clock size={14} /> };
+        return { label: t.underReview, variant: 'info', icon: <Clock size={13} aria-hidden="true" /> };
       case 'REJECTED':
       case 'ACTION_REQUIRED':
-        return { label: t.actionRequired, bg: '#fee2e2', color: '#991b1b', icon: <AlertTriangle size={14} /> };
+        return { label: t.actionRequired, variant: 'danger', icon: <AlertTriangle size={13} aria-hidden="true" /> };
       case 'READY_TO_SUBMIT':
-        return { label: t.readyToSubmit, bg: '#fef3c7', color: '#92400e', icon: <Check size={14} /> };
+        return { label: t.readyToSubmit, variant: 'warning', icon: <Check size={13} aria-hidden="true" /> };
       case 'INCOMPLETE':
-        return { label: t.incomplete, bg: '#ffedd5', color: '#c2410c', icon: <AlertCircle size={14} /> };
+        return { label: t.incomplete, variant: 'warning', icon: <AlertCircle size={13} aria-hidden="true" /> };
       case 'LOCKED':
-        return { label: t.locked, bg: '#f1f5f9', color: '#64748b', icon: <X size={14} /> };
+        return { label: t.locked, variant: 'neutral', icon: <X size={13} aria-hidden="true" /> };
       default:
-        return { label: t.notStarted, bg: '#f1f5f9', color: '#94a3b8', icon: null };
+        return { label: t.notStarted, variant: 'neutral', icon: null };
     }
   };
 
+  const renderBadge = (status: string) => {
+    const b = getStatusBadgeProps(status);
+    return (
+      <Badge variant={b.variant} hideIcon icon={b.icon}>
+        {b.label}
+      </Badge>
+    );
+  };
+
   return (
-    <div className="container" style={{ maxWidth: '860px', margin: '0 auto', padding: '1.5rem 1rem 5rem' }}>
-      {/* Top Header & Language Toggle */}
+    <div className="vit-page" style={{ maxWidth: '860px' }}>
+      {/* Header */}
       <div
+        className="vit-page-header"
         style={{
           display: 'flex',
           justifyContent: 'space-between',
-          alignItems: 'center',
+          alignItems: 'flex-start',
           flexWrap: 'wrap',
-          gap: '1rem',
-          marginBottom: '1.5rem',
+          gap: tokens.spacing[4],
         }}
       >
-        <div>
-          <span style={{ fontSize: '0.8rem', color: '#0284c7', fontWeight: 800 }}>
-            VITLOJAS ONBOARDING • {breakdown.status || 'INCOMPLETE'}
-          </span>
-          <h1 style={{ fontSize: '1.75rem', fontWeight: 900, color: '#0f172a', margin: '0.2rem 0' }}>
-            {t.title}
-          </h1>
-          <p style={{ color: '#64748b', fontSize: '0.88rem', margin: 0 }}>{t.subtitle}</p>
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: tokens.spacing[3], flex: 1, minWidth: '240px' }}>
+          <button
+            type="button"
+            className="ui-icon-btn"
+            aria-label="Back to dashboard"
+            onClick={() => navigate('/provider/dashboard')}
+          >
+            <ArrowLeft size={18} aria-hidden="true" />
+          </button>
+          <div>
+            <div className="vit-eyebrow">
+              Vitlojas onboarding • {breakdown.status || 'INCOMPLETE'}
+            </div>
+            <h1 className="vit-h1">{t.title}</h1>
+            <p className="vit-subtitle">{t.subtitle}</p>
+          </div>
         </div>
 
-        {/* English / Hindi Toggle */}
-        <button
+        <Button
           type="button"
+          variant="secondary"
+          size="sm"
           onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}
-          className="btn btn-outline btn-sm"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.4rem',
-            fontWeight: 800,
-            borderRadius: '10px',
-            borderColor: '#cbd5e1',
-          }}
+          leftIcon={<Languages size={15} aria-hidden="true" />}
         >
-          <Languages size={15} color="#0284c7" />
-          <span>{lang === 'en' ? 'हिंदी में बदलें (Hindi)' : 'Switch to English'}</span>
-        </button>
+          {lang === 'en' ? 'हिंदी में बदलें (Hindi)' : 'Switch to English'}
+        </Button>
       </div>
 
-      {/* Success / Error Messages */}
-      {successMsg && (
-        <div
-          style={{
-            backgroundColor: '#f0fdf4',
-            border: '1px solid #bbf7d0',
-            color: '#166534',
-            padding: '1rem',
-            borderRadius: '12px',
-            marginBottom: '1.25rem',
-            fontWeight: 700,
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.5rem',
-          }}
-        >
-          <CheckCircle2 size={18} /> {successMsg}
+      {loading ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={2} />
+          <SkeletonCard lines={2} />
         </div>
-      )}
-
-      {errorMsg && (
-        <div
-          style={{
-            backgroundColor: '#fef2f2',
-            border: '1px solid #fca5a5',
-            color: '#991b1b',
-            padding: '1rem',
-            borderRadius: '12px',
-            marginBottom: '1.25rem',
-            fontWeight: 700,
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.5rem',
-          }}
-        >
-          <AlertCircle size={18} /> {errorMsg}
-        </div>
-      )}
-
-      {/* Prominent Progress Header Banner */}
-      <div
-        className="card"
-        style={{
-          padding: '1.5rem',
-          borderRadius: '18px',
-          border: '1px solid #e2e8f0',
-          backgroundColor: '#ffffff',
-          marginBottom: '1.5rem',
-          boxShadow: '0 4px 12px rgba(0,0,0,0.03)',
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-          <div>
-            <span style={{ fontSize: '0.82rem', color: '#64748b', fontWeight: 700 }}>
-              {lang === 'hi' ? 'कुल पूर्णता प्रगति' : 'Total Completion Progress'}
-            </span>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem' }}>
-              <span style={{ fontSize: '2rem', fontWeight: 900, color: progressPct >= 80 ? '#16a34a' : '#0284c7' }}>
-                {progressPct}%
-              </span>
-              <span style={{ fontSize: '0.85rem', color: '#64748b' }}>
-                ({breakdown.completedSections?.length || 0} / 5 {lang === 'hi' ? 'चरण पूर्ण' : 'sections completed'})
-              </span>
-            </div>
-          </div>
-
-          {!isComplete && (
-            <button
-              type="button"
-              onClick={() => setActiveEditingStep(breakdown.firstIncompleteStep || 1)}
-              className="btn btn-primary"
+      ) : loadFailed ? (
+        <EmptyState
+          variant="error"
+          title="Could not load registration progress"
+          description={errorMsg}
+          actionLabel="Try again"
+          onAction={fetchProgress}
+        />
+      ) : (
+        <>
+          {successMsg && (
+            <div
+              role="status"
               style={{
+                backgroundColor: tokens.colors.successBg,
+                border: `1px solid ${tokens.colors.successBorder}`,
+                color: tokens.colors.successText,
+                padding: tokens.spacing[4],
+                borderRadius: tokens.radius.md,
+                marginBottom: tokens.spacing[4],
+                fontWeight: 600,
+                fontSize: tokens.fontSize.sm,
                 display: 'flex',
                 alignItems: 'center',
-                gap: '0.5rem',
-                fontWeight: 800,
-                padding: '0.65rem 1.25rem',
-                borderRadius: '12px',
+                gap: tokens.spacing[2],
               }}
             >
-              <span>{t.continueBtn}</span>
-              <ArrowRight size={16} />
-            </button>
+              <CheckCircle2 size={18} aria-hidden="true" />
+              <span>{successMsg}</span>
+            </div>
           )}
-        </div>
 
-        {/* Dynamic Progress Bar */}
-        <div
-          style={{
-            height: '10px',
-            backgroundColor: '#e2e8f0',
-            borderRadius: '999px',
-            overflow: 'hidden',
-          }}
-        >
-          <div
-            style={{
-              height: '100%',
-              width: `${progressPct}%`,
-              backgroundColor: progressPct >= 80 ? '#16a34a' : progressPct >= 50 ? '#f59e0b' : '#0284c7',
-              borderRadius: '999px',
-              transition: 'width 0.4s ease',
-            }}
-          />
-        </div>
-
-        {/* Missing Requirements List */}
-        {breakdown.missingRequirements?.length > 0 && (
-          <div style={{ marginTop: '1rem', backgroundColor: '#fffbeb', padding: '0.75rem 1rem', borderRadius: '10px', border: '1px solid #fef3c7' }}>
-            <div style={{ fontSize: '0.8rem', fontWeight: 800, color: '#92400e', marginBottom: '0.25rem' }}>
-              {lang === 'hi' ? 'बाकी अनिवार्य आवश्यकताएं:' : 'Pending Mandatory Requirements:'}
+          {errorMsg && (
+            <div
+              role="alert"
+              style={{
+                backgroundColor: tokens.colors.dangerBg,
+                border: `1px solid ${tokens.colors.dangerBorder}`,
+                color: tokens.colors.dangerText,
+                padding: tokens.spacing[4],
+                borderRadius: tokens.radius.md,
+                marginBottom: tokens.spacing[4],
+                fontWeight: 600,
+                fontSize: tokens.fontSize.sm,
+                display: 'flex',
+                alignItems: 'center',
+                gap: tokens.spacing[2],
+              }}
+            >
+              <AlertCircle size={18} aria-hidden="true" />
+              <span>{errorMsg}</span>
             </div>
-            <ul style={{ margin: 0, paddingLeft: '1.2rem', fontSize: '0.78rem', color: '#b45309' }}>
-              {breakdown.missingRequirements.map((req: string, idx: number) => (
-                <li key={idx}>{req}</li>
-              ))}
-            </ul>
-          </div>
-        )}
+          )}
 
-        {/* Rejected Documents Alert */}
-        {breakdown.rejectedDocuments?.length > 0 && (
-          <div style={{ marginTop: '1rem', backgroundColor: '#fef2f2', padding: '0.75rem 1rem', borderRadius: '10px', border: '1px solid #fca5a5' }}>
-            <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#991b1b', marginBottom: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <AlertTriangle size={16} />
-              {lang === 'hi' ? 'अस्वीकृत दस्तावेज़ (प्रतिस्थापन आवश्यक):' : 'Rejected Documents (Replacement Required):'}
-            </div>
-            {breakdown.rejectedDocuments.map((doc: any, idx: number) => (
-              <div key={idx} style={{ fontSize: '0.8rem', color: '#7f1d1d', marginBottom: '0.25rem' }}>
-                • <strong>{doc.documentType}</strong>: {doc.rejectionReason}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* 5 CHECKLIST CARDS */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-        {/* CARD 1: PERSONAL DETAILS */}
-        <div
-          className="card"
-          style={{
-            padding: '1.25rem 1.5rem',
-            borderRadius: '16px',
-            border: '1px solid #e2e8f0',
-            backgroundColor: '#ffffff',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <div style={{ width: '40px', height: '40px', borderRadius: '10px', backgroundColor: '#e0f2fe', color: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <User size={20} />
-              </div>
+          {/* Progress Banner */}
+          <Card padding="lg" style={{ marginBottom: tokens.spacing[6] }}>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: tokens.spacing[3],
+                marginBottom: tokens.spacing[3],
+              }}
+            >
               <div>
-                <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800 }}>{t.step1}</h3>
-                <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
-                  {lang === 'hi' ? 'नाम, मोबाइल, ईमेल, लिंग और सेवा शहर' : 'Name, Mobile, Gmail, Gender & Service City'}
-                </span>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              {(() => {
-                const b = getStatusBadge(sections.personal?.status);
-                return (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: b.bg, color: b.color, padding: '4px 10px', borderRadius: '8px', fontSize: '0.78rem', fontWeight: 800 }}>
-                    {b.icon} {b.label}
-                  </span>
-                );
-              })()}
-              <button
-                type="button"
-                onClick={() => setActiveEditingStep(activeEditingStep === 1 ? null : 1)}
-                className="btn btn-outline btn-sm"
-                style={{ fontWeight: 700 }}
-              >
-                {activeEditingStep === 1 ? 'Collapse' : 'Update'}
-              </button>
-            </div>
-          </div>
-
-          {activeEditingStep === 1 && (
-            <div style={{ marginTop: '1.25rem', paddingTop: '1.25rem', borderTop: '1px solid #f1f5f9' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
-                <div>
-                  <label className="form-label" style={{ fontSize: '0.82rem', fontWeight: 700 }}>Full Name</label>
-                  <input
-                    type="text"
-                    value={formData.fullName}
-                    onChange={(e) => setFormData({ ...formData, fullName: e.target.value })}
-                    className="form-input"
-                    placeholder="e.g. Dr. Ramesh Sharma"
-                  />
+                <div className="vit-eyebrow">
+                  {lang === 'hi' ? 'कुल पूर्णता प्रगति' : 'Total completion progress'}
                 </div>
-                <div>
-                  <label className="form-label" style={{ fontSize: '0.82rem', fontWeight: 700 }}>Gender</label>
-                  <select
-                    value={formData.gender}
-                    onChange={(e) => setFormData({ ...formData, gender: e.target.value })}
-                    className="form-select"
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: tokens.spacing[2], marginTop: '2px' }}>
+                  <span
+                    style={{
+                      fontSize: tokens.fontSize['2xl'],
+                      fontWeight: 700,
+                      color: progressPct >= 80 ? tokens.colors.successText : tokens.colors.primary,
+                    }}
                   >
-                    <option value="MALE">Male</option>
-                    <option value="FEMALE">Female</option>
-                    <option value="UNDISCLOSED">Prefer not to say</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="form-label" style={{ fontSize: '0.82rem', fontWeight: 700 }}>Service City / Location</label>
-                  <input
-                    type="text"
-                    value={formData.city}
-                    onChange={(e) => setFormData({ ...formData, city: e.target.value })}
-                    className="form-input"
-                    placeholder="e.g. Indore"
-                  />
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleSaveStep(1)}
-                disabled={saving}
-                className="btn btn-primary btn-sm"
-                style={{ fontWeight: 800 }}
-              >
-                {saving ? 'Saving...' : 'Save Personal Details'}
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* CARD 2: PROFESSIONAL DETAILS */}
-        <div
-          className="card"
-          style={{
-            padding: '1.25rem 1.5rem',
-            borderRadius: '16px',
-            border: '1px solid #e2e8f0',
-            backgroundColor: '#ffffff',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <div style={{ width: '40px', height: '40px', borderRadius: '10px', backgroundColor: '#ccfbf1', color: '#0d9488', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <GraduationCap size={20} />
-              </div>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800 }}>{t.step2}</h3>
-                <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
-                  {lang === 'hi' ? 'योग्यता, कॉलेज का नाम और कार्य अनुभव' : 'Qualification, College & Experience'}
-                </span>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              {(() => {
-                const b = getStatusBadge(sections.professional?.status);
-                return (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: b.bg, color: b.color, padding: '4px 10px', borderRadius: '8px', fontSize: '0.78rem', fontWeight: 800 }}>
-                    {b.icon} {b.label}
+                    {progressPct}%
                   </span>
-                );
-              })()}
-              <button
-                type="button"
-                onClick={() => setActiveEditingStep(activeEditingStep === 2 ? null : 2)}
-                className="btn btn-outline btn-sm"
-                style={{ fontWeight: 700 }}
-              >
-                {activeEditingStep === 2 ? 'Collapse' : 'Update'}
-              </button>
-            </div>
-          </div>
-
-          {activeEditingStep === 2 && (
-            <div style={{ marginTop: '1.25rem', paddingTop: '1.25rem', borderTop: '1px solid #f1f5f9' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
-                <div>
-                  <label className="form-label" style={{ fontSize: '0.82rem', fontWeight: 700 }}>Qualification Degree</label>
-                  <input
-                    type="text"
-                    value={formData.qualification}
-                    onChange={(e) => setFormData({ ...formData, qualification: e.target.value })}
-                    className="form-input"
-                    placeholder="e.g. BPT / MPT / BSc Nursing"
-                  />
-                </div>
-                <div>
-                  <label className="form-label" style={{ fontSize: '0.82rem', fontWeight: 700 }}>College / Institute Name</label>
-                  <input
-                    type="text"
-                    value={formData.collegeName}
-                    onChange={(e) => setFormData({ ...formData, collegeName: e.target.value })}
-                    className="form-input"
-                    placeholder="e.g. MGM Medical College, Indore"
-                  />
-                </div>
-                <div>
-                  <label className="form-label" style={{ fontSize: '0.82rem', fontWeight: 700 }}>Total Experience (Years)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={50}
-                    value={formData.experienceValue}
-                    onChange={(e) => setFormData({ ...formData, experienceValue: parseInt(e.target.value, 10) || 0 })}
-                    className="form-input"
-                  />
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleSaveStep(2)}
-                disabled={saving}
-                className="btn btn-primary btn-sm"
-                style={{ fontWeight: 800 }}
-              >
-                {saving ? 'Saving...' : 'Save Professional Details'}
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* CARD 3: DOCUMENTS */}
-        <div
-          className="card"
-          style={{
-            padding: '1.25rem 1.5rem',
-            borderRadius: '16px',
-            border: '1px solid #e2e8f0',
-            backgroundColor: '#ffffff',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <div style={{ width: '40px', height: '40px', borderRadius: '10px', backgroundColor: '#fef3c7', color: '#b45309', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <FileText size={20} />
-              </div>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800 }}>{t.step3}</h3>
-                <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
-                  {lang === 'hi' ? 'आधार, पैन, डिग्री और प्रोफाइल फोटो' : 'Aadhaar, PAN, Degree & Profile Photo'}
-                </span>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              {(() => {
-                const b = getStatusBadge(sections.documents?.status);
-                return (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: b.bg, color: b.color, padding: '4px 10px', borderRadius: '8px', fontSize: '0.78rem', fontWeight: 800 }}>
-                    {b.icon} {b.label}
+                  <span style={{ fontSize: tokens.fontSize.sm, color: tokens.colors.textMuted }}>
+                    ({breakdown.completedSections?.length || 0} / 5{' '}
+                    {lang === 'hi' ? 'चरण पूर्ण' : 'sections completed'})
                   </span>
-                );
-              })()}
-              <button
-                type="button"
-                onClick={() => setActiveEditingStep(activeEditingStep === 3 ? null : 3)}
-                className="btn btn-outline btn-sm"
-                style={{ fontWeight: 700 }}
-              >
-                {activeEditingStep === 3 ? 'Collapse' : 'Upload / Replace'}
-              </button>
-            </div>
-          </div>
-
-          {activeEditingStep === 3 && (
-            <div style={{ marginTop: '1.25rem', paddingTop: '1.25rem', borderTop: '1px solid #f1f5f9' }}>
-              <p style={{ fontSize: '0.85rem', color: '#64748b', marginBottom: '1rem' }}>
-                {lang === 'hi'
-                  ? 'स्पष्ट फोटो या पीडीएफ दस्तावेज अपलोड करें। अस्वीकृत दस्तावेजों के लिए कृपया स्पष्ट प्रति दोबारा अपलोड करें।'
-                  : 'Upload clear image or PDF copies. For any rejected documents, please re-upload a clear readable replacement.'}
-              </p>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
-                {/* Aadhaar Upload */}
-                <div style={{ border: `1px ${formData.aadhaarDocId ? 'solid #86efac' : 'dashed #cbd5e1'}`, backgroundColor: formData.aadhaarDocId ? '#f0fdf4' : 'transparent', padding: '1rem', borderRadius: '12px', textAlign: 'center' }}>
-                  <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '0.5rem' }}>
-                    Aadhaar Card {formData.aadhaarDocId && <span style={{ color: '#15803d' }}>✓ Uploaded</span>}
-                  </div>
-                  <label className="btn btn-outline btn-sm" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                    <Upload size={14} />
-                    <span>{uploadingDoc === 'AADHAAR' ? 'Uploading...' : formData.aadhaarDocId ? 'Replace Aadhaar' : 'Upload Aadhaar'}</span>
-                    <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(e) => handleFileUpload(e, 'AADHAAR')} style={{ display: 'none' }} />
-                  </label>
-                </div>
-
-                {/* PAN Upload */}
-                <div style={{ border: `1px ${formData.panDocId ? 'solid #86efac' : 'dashed #cbd5e1'}`, backgroundColor: formData.panDocId ? '#f0fdf4' : 'transparent', padding: '1rem', borderRadius: '12px', textAlign: 'center' }}>
-                  <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '0.5rem' }}>
-                    PAN Card {formData.panDocId && <span style={{ color: '#15803d' }}>✓ Uploaded</span>}
-                  </div>
-                  <label className="btn btn-outline btn-sm" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                    <Upload size={14} />
-                    <span>{uploadingDoc === 'PAN' ? 'Uploading...' : formData.panDocId ? 'Replace PAN' : 'Upload PAN'}</span>
-                    <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(e) => handleFileUpload(e, 'PAN')} style={{ display: 'none' }} />
-                  </label>
-                </div>
-
-                {/* Degree Upload */}
-                <div style={{ border: `1px ${formData.degreeDocId ? 'solid #86efac' : 'dashed #cbd5e1'}`, backgroundColor: formData.degreeDocId ? '#f0fdf4' : 'transparent', padding: '1rem', borderRadius: '12px', textAlign: 'center' }}>
-                  <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '0.5rem' }}>
-                    Degree / Student ID {formData.degreeDocId && <span style={{ color: '#15803d' }}>✓ Uploaded</span>}
-                  </div>
-                  <label className="btn btn-outline btn-sm" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                    <Upload size={14} />
-                    <span>{uploadingDoc === 'DEGREE' ? 'Uploading...' : formData.degreeDocId ? 'Replace Degree' : 'Upload Degree'}</span>
-                    <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(e) => handleFileUpload(e, 'DEGREE')} style={{ display: 'none' }} />
-                  </label>
                 </div>
               </div>
-            </div>
-          )}
-        </div>
 
-        {/* CARD 4: BANK DETAILS */}
-        <div
-          className="card"
-          style={{
-            padding: '1.25rem 1.5rem',
-            borderRadius: '16px',
-            border: '1px solid #e2e8f0',
-            backgroundColor: '#ffffff',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <div style={{ width: '40px', height: '40px', borderRadius: '10px', backgroundColor: '#f1f5f9', color: '#475569', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <CreditCard size={20} />
-              </div>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800 }}>{t.step4}</h3>
-                <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
-                  {lang === 'hi' ? 'प्रत्यक्ष भुगतान और सेटलमेंट के लिए बैंक खाता' : 'Bank Account for Direct Payouts & Settlements'}
-                </span>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              {(() => {
-                const b = getStatusBadge(sections.bank?.status);
-                return (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: b.bg, color: b.color, padding: '4px 10px', borderRadius: '8px', fontSize: '0.78rem', fontWeight: 800 }}>
-                    {b.icon} {b.label}
-                  </span>
-                );
-              })()}
-              <button
-                type="button"
-                onClick={() => setActiveEditingStep(activeEditingStep === 4 ? null : 4)}
-                className="btn btn-outline btn-sm"
-                style={{ fontWeight: 700 }}
-              >
-                {activeEditingStep === 4 ? 'Collapse' : 'Update'}
-              </button>
-            </div>
-          </div>
-
-          {activeEditingStep === 4 && (
-            <div style={{ marginTop: '1.25rem', paddingTop: '1.25rem', borderTop: '1px solid #f1f5f9' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
-                <div>
-                  <label className="form-label" style={{ fontSize: '0.82rem', fontWeight: 700 }}>Account Holder Name</label>
-                  <input
-                    type="text"
-                    value={formData.accountHolderName}
-                    onChange={(e) => setFormData({ ...formData, accountHolderName: e.target.value })}
-                    className="form-input"
-                    placeholder="As printed on bank passbook"
-                  />
-                </div>
-                <div>
-                  <label className="form-label" style={{ fontSize: '0.82rem', fontWeight: 700 }}>
-                    Bank Account Number {sections.bank?.maskedAccountNumber ? `(Current: ${sections.bank.maskedAccountNumber})` : ''}
-                  </label>
-                  <input
-                    type="password"
-                    value={formData.accountNumber}
-                    onChange={(e) => setFormData({ ...formData, accountNumber: e.target.value })}
-                    className="form-input"
-                    placeholder="Enter account number"
-                  />
-                </div>
-                <div>
-                  <label className="form-label" style={{ fontSize: '0.82rem', fontWeight: 700 }}>IFSC Code</label>
-                  <input
-                    type="text"
-                    maxLength={11}
-                    value={formData.ifscCode}
-                    onChange={(e) => setFormData({ ...formData, ifscCode: e.target.value.toUpperCase() })}
-                    className="form-input"
-                    placeholder="e.g. SBIN0001234"
-                  />
-                </div>
-                <div>
-                  <label className="form-label" style={{ fontSize: '0.82rem', fontWeight: 700 }}>Bank Name</label>
-                  <input
-                    type="text"
-                    value={formData.bankName}
-                    onChange={(e) => setFormData({ ...formData, bankName: e.target.value })}
-                    className="form-input"
-                    placeholder="e.g. State Bank of India"
-                  />
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleSaveStep(4)}
-                disabled={saving}
-                className="btn btn-primary btn-sm"
-                style={{ fontWeight: 800 }}
-              >
-                {saving ? 'Saving...' : 'Save Bank Details'}
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* CARD 5: FINAL SUBMISSION */}
-        <div
-          className="card"
-          style={{
-            padding: '1.25rem 1.5rem',
-            borderRadius: '16px',
-            border: '1px solid #e2e8f0',
-            backgroundColor: '#ffffff',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <div style={{ width: '40px', height: '40px', borderRadius: '10px', backgroundColor: '#ecfdf5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <ShieldCheck size={20} />
-              </div>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800 }}>{t.step5}</h3>
-                <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
-                  {lang === 'hi' ? 'सत्यापन के लिए एडमिन को आवेदन जमा करें' : 'Submit Application to Admin for Verification'}
-                </span>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              {(() => {
-                const b = getStatusBadge(sections.submission?.status);
-                return (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: b.bg, color: b.color, padding: '4px 10px', borderRadius: '8px', fontSize: '0.78rem', fontWeight: 800 }}>
-                    {b.icon} {b.label}
-                  </span>
-                );
-              })()}
-
-              {sections.submission?.canSubmit && (
-                <button
+              {!isComplete && (
+                <Button
                   type="button"
-                  onClick={handleSubmitFinal}
-                  disabled={submitting}
-                  className="btn btn-success btn-sm"
-                  style={{ fontWeight: 800 }}
+                  variant="primary"
+                  size="md"
+                  onClick={() => setActiveEditingStep(breakdown.firstIncompleteStep || 1)}
+                  rightIcon={<ArrowRight size={16} aria-hidden="true" />}
                 >
-                  {submitting ? 'Submitting...' : 'Submit Profile Now'}
-                </button>
+                  {t.continueBtn}
+                </Button>
               )}
             </div>
+
+            <div
+              style={{
+                height: '10px',
+                backgroundColor: tokens.colors.surfaceSubtle,
+                borderRadius: tokens.radius.full,
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  height: '100%',
+                  width: `${progressPct}%`,
+                  backgroundColor:
+                    progressPct >= 80
+                      ? tokens.colors.success
+                      : progressPct >= 50
+                      ? tokens.colors.warning
+                      : tokens.colors.primary,
+                  borderRadius: tokens.radius.full,
+                }}
+              />
+            </div>
+
+            {breakdown.missingRequirements?.length > 0 && (
+              <div
+                style={{
+                  marginTop: tokens.spacing[4],
+                  backgroundColor: tokens.colors.warningBg,
+                  padding: tokens.spacing[3],
+                  borderRadius: tokens.radius.md,
+                  border: `1px solid ${tokens.colors.warningBorder}`,
+                }}
+              >
+                <div style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.warningText, marginBottom: tokens.spacing[1] }}>
+                  {lang === 'hi' ? 'बाकी अनिवार्य आवश्यकताएं:' : 'Pending mandatory requirements:'}
+                </div>
+                <ul style={{ margin: 0, paddingLeft: '1.25rem', fontSize: tokens.fontSize.xs, color: tokens.colors.warningText }}>
+                  {breakdown.missingRequirements.map((req: string, idx: number) => (
+                    <li key={idx}>{req}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {breakdown.rejectedDocuments?.length > 0 && (
+              <div
+                style={{
+                  marginTop: tokens.spacing[4],
+                  backgroundColor: tokens.colors.dangerBg,
+                  padding: tokens.spacing[3],
+                  borderRadius: tokens.radius.md,
+                  border: `1px solid ${tokens.colors.dangerBorder}`,
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: tokens.fontSize.xs,
+                    fontWeight: 700,
+                    color: tokens.colors.dangerText,
+                    marginBottom: tokens.spacing[1],
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: tokens.spacing[1],
+                  }}
+                >
+                  <AlertTriangle size={15} aria-hidden="true" />
+                  <span>
+                    {lang === 'hi'
+                      ? 'अस्वीकृत दस्तावेज़ (प्रतिस्थापन आवश्यक):'
+                      : 'Rejected documents (replacement required):'}
+                  </span>
+                </div>
+                <ul style={{ margin: 0, paddingLeft: '1.25rem', fontSize: tokens.fontSize.xs, color: tokens.colors.dangerText }}>
+                  {breakdown.rejectedDocuments.map((doc: any, idx: number) => (
+                    <li key={idx}>
+                      <strong>{doc.documentType}</strong>: {doc.rejectionReason}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </Card>
+
+          {/* 5 Step Cards */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+            {/* Step 1: Personal Details */}
+            <Card padding="lg">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: tokens.spacing[3] }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+                  <div
+                    style={{
+                      width: '40px',
+                      height: '40px',
+                      borderRadius: tokens.radius.md,
+                      backgroundColor: tokens.colors.primaryLight,
+                      color: tokens.colors.primary,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <User size={20} aria-hidden="true" />
+                  </div>
+                  <div>
+                    <h2 className="vit-h2" style={{ fontSize: tokens.fontSize.base }}>{t.step1}</h2>
+                    <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                      {lang === 'hi' ? 'नाम, मोबाइल, ईमेल, लिंग और सेवा शहर' : 'Name, mobile, email, gender, and service city'}
+                    </span>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                  {renderBadge(sections.personal?.status)}
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setStepErrors({});
+                      setActiveEditingStep(activeEditingStep === 1 ? null : 1);
+                    }}
+                  >
+                    {activeEditingStep === 1 ? 'Collapse' : 'Update'}
+                  </Button>
+                </div>
+              </div>
+
+              {activeEditingStep === 1 && (
+                <div
+                  ref={step1Ref}
+                  style={{
+                    marginTop: tokens.spacing[4],
+                    paddingTop: tokens.spacing[4],
+                    borderTop: `1px solid ${tokens.colors.border}`,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                      gap: tokens.spacing[4],
+                      marginBottom: tokens.spacing[4],
+                    }}
+                  >
+                    <Input
+                      id="reg-full-name"
+                      label="Full name"
+                      required
+                      value={formData.fullName}
+                      onChange={(e) => {
+                        setFormData({ ...formData, fullName: e.target.value });
+                        if (stepErrors.fullName) setStepErrors((p) => ({ ...p, fullName: '' }));
+                      }}
+                      placeholder="e.g. Dr. Ramesh Sharma"
+                      error={stepErrors.fullName}
+                    />
+                    <Select
+                      label="Gender"
+                      value={formData.gender}
+                      onChange={(e) => setFormData({ ...formData, gender: e.target.value })}
+                      options={[
+                        { value: 'MALE', label: 'Male' },
+                        { value: 'FEMALE', label: 'Female' },
+                        { value: 'UNDISCLOSED', label: 'Prefer not to say' },
+                      ]}
+                    />
+                    <Input
+                      id="reg-city"
+                      label="Service city"
+                      required
+                      value={formData.city}
+                      onChange={(e) => {
+                        setFormData({ ...formData, city: e.target.value });
+                        if (stepErrors.city) setStepErrors((p) => ({ ...p, city: '' }));
+                      }}
+                      placeholder="e.g. Indore"
+                      error={stepErrors.city}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    loading={saving}
+                    loadingText="Saving..."
+                    onClick={() => handleSaveStep(1)}
+                  >
+                    Save personal details
+                  </Button>
+                </div>
+              )}
+            </Card>
+
+            {/* Step 2: Professional Details */}
+            <Card padding="lg">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: tokens.spacing[3] }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+                  <div
+                    style={{
+                      width: '40px',
+                      height: '40px',
+                      borderRadius: tokens.radius.md,
+                      backgroundColor: tokens.colors.secondaryLight,
+                      color: tokens.colors.secondary,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <GraduationCap size={20} aria-hidden="true" />
+                  </div>
+                  <div>
+                    <h2 className="vit-h2" style={{ fontSize: tokens.fontSize.base }}>{t.step2}</h2>
+                    <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                      {lang === 'hi' ? 'योग्यता, कॉलेज का नाम और कार्य अनुभव' : 'Qualification, college, and experience'}
+                    </span>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                  {renderBadge(sections.professional?.status)}
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setStepErrors({});
+                      setActiveEditingStep(activeEditingStep === 2 ? null : 2);
+                    }}
+                  >
+                    {activeEditingStep === 2 ? 'Collapse' : 'Update'}
+                  </Button>
+                </div>
+              </div>
+
+              {activeEditingStep === 2 && (
+                <div
+                  ref={step2Ref}
+                  style={{
+                    marginTop: tokens.spacing[4],
+                    paddingTop: tokens.spacing[4],
+                    borderTop: `1px solid ${tokens.colors.border}`,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                      gap: tokens.spacing[4],
+                      marginBottom: tokens.spacing[4],
+                    }}
+                  >
+                    <Input
+                      id="reg-qualification"
+                      label="Qualification degree"
+                      required
+                      value={formData.qualification}
+                      onChange={(e) => {
+                        setFormData({ ...formData, qualification: e.target.value });
+                        if (stepErrors.qualification) setStepErrors((p) => ({ ...p, qualification: '' }));
+                      }}
+                      placeholder="e.g. BPT / MPT / BSc Nursing"
+                      error={stepErrors.qualification}
+                    />
+                    <Input
+                      label="College or institute name"
+                      value={formData.collegeName}
+                      onChange={(e) => setFormData({ ...formData, collegeName: e.target.value })}
+                      placeholder="e.g. MGM Medical College, Indore"
+                    />
+                    <Input
+                      label="Total experience (years)"
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={50}
+                      value={formData.experienceValue}
+                      onChange={(e) =>
+                        setFormData({ ...formData, experienceValue: parseInt(e.target.value, 10) || 0 })
+                      }
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    loading={saving}
+                    loadingText="Saving..."
+                    onClick={() => handleSaveStep(2)}
+                  >
+                    Save professional details
+                  </Button>
+                </div>
+              )}
+            </Card>
+
+            {/* Step 3: Documents */}
+            <Card padding="lg">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: tokens.spacing[3] }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+                  <div
+                    style={{
+                      width: '40px',
+                      height: '40px',
+                      borderRadius: tokens.radius.md,
+                      backgroundColor: tokens.colors.warningBg,
+                      color: tokens.colors.warningText,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <FileText size={20} aria-hidden="true" />
+                  </div>
+                  <div>
+                    <h2 className="vit-h2" style={{ fontSize: tokens.fontSize.base }}>{t.step3}</h2>
+                    <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                      {lang === 'hi' ? 'आधार, पैन, डिग्री और प्रोफाइल फोटो' : 'Aadhaar, PAN, degree, and profile photo'}
+                    </span>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                  {renderBadge(sections.documents?.status)}
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setActiveEditingStep(activeEditingStep === 3 ? null : 3)}
+                  >
+                    {activeEditingStep === 3 ? 'Collapse' : 'Upload / Replace'}
+                  </Button>
+                </div>
+              </div>
+
+              {activeEditingStep === 3 && (
+                <div
+                  style={{
+                    marginTop: tokens.spacing[4],
+                    paddingTop: tokens.spacing[4],
+                    borderTop: `1px solid ${tokens.colors.border}`,
+                  }}
+                >
+                  <p style={{ fontSize: tokens.fontSize.sm, color: tokens.colors.textMuted, margin: `0 0 ${tokens.spacing[4]}` }}>
+                    {lang === 'hi'
+                      ? 'स्पष्ट फोटो या पीडीएफ दस्तावेज अपलोड करें। अस्वीकृत दस्तावेजों के लिए स्पष्ट प्रति दोबारा अपलोड करें।'
+                      : 'Upload clear image or PDF copies. For rejected documents, upload a readable replacement.'}
+                  </p>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: tokens.spacing[4] }}>
+                    {[
+                      { type: 'AADHAAR', title: 'Aadhaar Card', id: formData.aadhaarDocId, uploadLabel: 'Upload Aadhaar', replaceLabel: 'Replace Aadhaar' },
+                      { type: 'PAN', title: 'PAN Card', id: formData.panDocId, uploadLabel: 'Upload PAN', replaceLabel: 'Replace PAN' },
+                      { type: 'DEGREE', title: 'Degree / Student ID', id: formData.degreeDocId, uploadLabel: 'Upload Degree', replaceLabel: 'Replace Degree' },
+                    ].map((doc) => (
+                      <div
+                        key={doc.type}
+                        style={{
+                          border: doc.id
+                            ? `1px solid ${tokens.colors.successBorder}`
+                            : `1px dashed ${tokens.colors.borderStrong}`,
+                          backgroundColor: doc.id ? tokens.colors.successBg : tokens.colors.surfaceSubtle,
+                          padding: tokens.spacing[4],
+                          borderRadius: tokens.radius.md,
+                          textAlign: 'center',
+                        }}
+                      >
+                        <div style={{ fontWeight: 700, fontSize: tokens.fontSize.sm, marginBottom: tokens.spacing[2], color: tokens.colors.text }}>
+                          {doc.title}
+                        </div>
+                        {doc.id && (
+                          <div style={{ marginBottom: tokens.spacing[2] }}>
+                            <Badge variant="success">Uploaded</Badge>
+                          </div>
+                        )}
+                        <label
+                          className="ui-btn ui-btn--secondary ui-btn--sm"
+                          style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[1] }}
+                        >
+                          <Upload size={14} aria-hidden="true" />
+                          <span>
+                            {uploadingDoc === doc.type ? 'Uploading...' : doc.id ? doc.replaceLabel : doc.uploadLabel}
+                          </span>
+                          <input
+                            type="file"
+                            accept=".pdf,.jpg,.jpeg,.png,.webp"
+                            onChange={(e) => handleFileUpload(e, doc.type)}
+                            style={{ display: 'none' }}
+                          />
+                        </label>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </Card>
+
+            {/* Step 4: Bank Details */}
+            <Card padding="lg">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: tokens.spacing[3] }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+                  <div
+                    style={{
+                      width: '40px',
+                      height: '40px',
+                      borderRadius: tokens.radius.md,
+                      backgroundColor: tokens.colors.surfaceSubtle,
+                      color: tokens.colors.textSecondary,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <CreditCard size={20} aria-hidden="true" />
+                  </div>
+                  <div>
+                    <h2 className="vit-h2" style={{ fontSize: tokens.fontSize.base }}>{t.step4}</h2>
+                    <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                      {lang === 'hi' ? 'प्रत्यक्ष भुगतान और सेटलमेंट के लिए बैंक खाता' : 'Bank account for direct payouts and settlements'}
+                    </span>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                  {renderBadge(sections.bank?.status)}
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setStepErrors({});
+                      setActiveEditingStep(activeEditingStep === 4 ? null : 4);
+                    }}
+                  >
+                    {activeEditingStep === 4 ? 'Collapse' : 'Update'}
+                  </Button>
+                </div>
+              </div>
+
+              {activeEditingStep === 4 && (
+                <div
+                  ref={step4Ref}
+                  style={{
+                    marginTop: tokens.spacing[4],
+                    paddingTop: tokens.spacing[4],
+                    borderTop: `1px solid ${tokens.colors.border}`,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                      gap: tokens.spacing[4],
+                      marginBottom: tokens.spacing[4],
+                    }}
+                  >
+                    <Input
+                      id="reg-bank-holder"
+                      label="Account holder name"
+                      required
+                      value={formData.accountHolderName}
+                      onChange={(e) => {
+                        setFormData({ ...formData, accountHolderName: e.target.value });
+                        if (stepErrors.accountHolderName) setStepErrors((p) => ({ ...p, accountHolderName: '' }));
+                      }}
+                      placeholder="As printed on bank passbook"
+                      error={stepErrors.accountHolderName}
+                    />
+                    <PasswordInput
+                      id="reg-bank-account"
+                      label="Bank account number"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      value={formData.accountNumber}
+                      onChange={(e) => setFormData({ ...formData, accountNumber: e.target.value })}
+                      placeholder="Enter account number"
+                      helperText={
+                        sections.bank?.maskedAccountNumber
+                          ? `Current on file: ${sections.bank.maskedAccountNumber}`
+                          : undefined
+                      }
+                    />
+                    <Input
+                      id="reg-ifsc"
+                      label="IFSC code"
+                      required
+                      maxLength={11}
+                      value={formData.ifscCode}
+                      onChange={(e) => {
+                        setFormData({ ...formData, ifscCode: e.target.value.toUpperCase() });
+                        if (stepErrors.ifscCode) setStepErrors((p) => ({ ...p, ifscCode: '' }));
+                      }}
+                      placeholder="e.g. SBIN0001234"
+                      error={stepErrors.ifscCode}
+                    />
+                    <Input
+                      id="reg-bank-name"
+                      label="Bank name"
+                      required
+                      value={formData.bankName}
+                      onChange={(e) => {
+                        setFormData({ ...formData, bankName: e.target.value });
+                        if (stepErrors.bankName) setStepErrors((p) => ({ ...p, bankName: '' }));
+                      }}
+                      placeholder="e.g. State Bank of India"
+                      error={stepErrors.bankName}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    loading={saving}
+                    loadingText="Saving..."
+                    onClick={() => handleSaveStep(4)}
+                  >
+                    Save bank details
+                  </Button>
+                </div>
+              )}
+            </Card>
+
+            {/* Step 5: Final Submission */}
+            <Card padding="lg">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: tokens.spacing[3] }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+                  <div
+                    style={{
+                      width: '40px',
+                      height: '40px',
+                      borderRadius: tokens.radius.md,
+                      backgroundColor: tokens.colors.successBg,
+                      color: tokens.colors.successText,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <ShieldCheck size={20} aria-hidden="true" />
+                  </div>
+                  <div>
+                    <h2 className="vit-h2" style={{ fontSize: tokens.fontSize.base }}>{t.step5}</h2>
+                    <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                      {lang === 'hi'
+                        ? 'सत्यापन के लिए एडमिन को आवेदन जमा करें'
+                        : 'Submit application to admin for verification'}
+                    </span>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                  {renderBadge(sections.submission?.status)}
+                  {sections.submission?.canSubmit && (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      style={{ backgroundColor: tokens.colors.success, borderColor: tokens.colors.success }}
+                      onClick={() => setShowSubmitConfirm(true)}
+                    >
+                      Submit profile now
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </Card>
           </div>
-        </div>
-      </div>
+        </>
+      )}
+
+      <ConfirmDialog
+        open={showSubmitConfirm}
+        onClose={() => !submitting && setShowSubmitConfirm(false)}
+        onConfirm={handleConfirmSubmitFinal}
+        title={lang === 'hi' ? 'प्रोफ़ाइल सबमिट करें?' : 'Submit profile for verification?'}
+        message={
+          lang === 'hi'
+            ? 'क्या आप सुनिश्चित हैं कि आप अपनी प्रोफाइल एडमिन सत्यापन के लिए सबमिट करना चाहते हैं?'
+            : 'Are you sure you want to submit your profile and credentials for administrative verification?'
+        }
+        confirmLabel={lang === 'hi' ? 'हाँ, सबमिट करें' : 'Submit profile'}
+        cancelLabel={lang === 'hi' ? 'रद्द करें' : 'Review again'}
+        loading={submitting}
+      />
     </div>
   );
 };
 
+export default RegistrationCompletionDashboard;

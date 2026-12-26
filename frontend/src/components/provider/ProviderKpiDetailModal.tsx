@@ -1,20 +1,22 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
-  X,
-  CalendarCheck,
-  Wallet,
-  Clock,
   AlertCircle,
-  MapPin,
-  CheckCircle,
-  CreditCard,
   ArrowRight,
+  CalendarCheck,
+  CheckCircle,
+  Clock,
+  CreditCard,
+  MapPin,
   User,
+  Wallet,
+  X,
 } from 'lucide-react';
 import { Booking } from '../../types';
 import { StatusBadge } from '../StatusBadge';
 import { buildReadableAddress, calculateHaversineDistance } from '../../utils/location';
 import { ProviderKpiModalType } from './ProviderSummaryCards';
+import { tokens } from '../../theme/tokens';
+import { Badge, Button, Card, EmptyState } from '../ui';
 
 interface ProviderKpiDetailModalProps {
   modalType: ProviderKpiModalType | null;
@@ -35,18 +37,18 @@ interface ProviderKpiDetailModalProps {
   onGoToBookings: () => void;
 }
 
-const getSettlementStatusPill = (status: string) => {
+const getSettlementBadgeVariant = (status: string): 'success' | 'info' | 'danger' | 'warning' => {
   const s = String(status || 'PENDING').toUpperCase();
-  if (s === 'PAID' || s === 'VERIFIED') {
-    return { bg: '#dcfce7', color: '#15803d', label: s };
-  }
-  if (s === 'SUBMITTED') {
-    return { bg: '#e0f2fe', color: '#0369a1', label: 'SUBMITTED' };
-  }
-  if (s === 'OVERDUE') {
-    return { bg: '#fee2e2', color: '#b91c1c', label: 'OVERDUE' };
-  }
-  return { bg: '#fef3c7', color: '#b45309', label: s === 'DUE' ? 'PENDING' : s };
+  if (s === 'PAID' || s === 'VERIFIED') return 'success';
+  if (s === 'SUBMITTED') return 'info';
+  if (s === 'OVERDUE') return 'danger';
+  return 'warning';
+};
+
+const getSettlementStatusLabel = (status: string): string => {
+  const s = String(status || 'PENDING').toUpperCase();
+  if (s === 'DUE') return 'PENDING';
+  return s;
 };
 
 export const ProviderKpiDetailModal: React.FC<ProviderKpiDetailModalProps> = ({
@@ -67,44 +69,53 @@ export const ProviderKpiDetailModal: React.FC<ProviderKpiDetailModalProps> = ({
   onGoToEarnings,
   onGoToBookings,
 }) => {
+  useEffect(() => {
+    if (!modalType) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalType, onClose]);
+
   if (!modalType) return null;
 
   const headerConfig: Record<
     ProviderKpiModalType,
-    { title: string; subtitle: string; color: string; bg: string; icon: React.ReactNode }
+    { title: string; subtitle: string; bg: string; icon: React.ReactNode }
   > = {
     today_bookings: {
       title: "Today's Bookings",
       subtitle: 'All healthcare visits scheduled for today (IST)',
-      color: '#1d4ed8',
-      bg: '#eff6ff',
-      icon: <CalendarCheck size={20} color="#2563eb" />,
+      bg: tokens.colors.primaryLight,
+      icon: <CalendarCheck size={20} color={tokens.colors.primary} aria-hidden="true" />,
     },
     today_earnings: {
       title: "Today's Earnings Breakdown",
-      subtitle: 'Completed visits, provider earnings, platform commission & payment status',
-      color: '#047857',
-      bg: '#ecfdf5',
-      icon: <Wallet size={20} color="#059669" />,
+      subtitle: 'Completed visits, provider earnings, platform fee, and payment status',
+      bg: tokens.colors.successBg,
+      icon: <Wallet size={20} color={tokens.colors.successText} aria-hidden="true" />,
     },
     pending_bookings: {
       title: 'Pending Booking Requests',
-      subtitle: 'Review nearby patient requests and respond quickly',
-      color: '#c2410c',
-      bg: '#fff7ed',
-      icon: <Clock size={20} color="#ea580c" />,
+      subtitle: 'Review nearby patient requests and respond promptly',
+      bg: tokens.colors.warningBg,
+      icon: <Clock size={20} color={tokens.colors.warningText} aria-hidden="true" />,
     },
     due_payment: {
-      title: 'Due Payment & Platform Charges',
-      subtitle: 'Booking-wise platform charges, due dates & settlement history',
-      color: '#b91c1c',
-      bg: '#fef2f2',
-      icon: <AlertCircle size={20} color="#dc2626" />,
+      title: 'Due Payment and Platform Charges',
+      subtitle: 'Booking-wise platform charges, due dates, and settlement history',
+      bg: tokens.colors.dangerBg,
+      icon: <AlertCircle size={20} color={tokens.colors.dangerText} aria-hidden="true" />,
     },
   };
 
   const cfg = headerConfig[modalType];
-  const todayCompletedItems = todayBookingsList.filter((b) => b.isCompleted || b.status === 'COMPLETED' || b.status === 'PAID');
+  const todayCompletedItems = todayBookingsList.filter(
+    (b) => b.isCompleted || b.status === 'COMPLETED' || b.status === 'PAID'
+  );
   const totalDueAmount = cashSummary?.totalPlatformFeeDue ?? 0;
 
   return (
@@ -112,6 +123,7 @@ export const ProviderKpiDetailModal: React.FC<ProviderKpiDetailModalProps> = ({
       className="modal-overlay"
       role="dialog"
       aria-modal="true"
+      aria-labelledby="kpi-modal-heading"
       data-testid={`kpi-modal-${modalType}`}
       onClick={onClose}
       style={{ zIndex: 1500 }}
@@ -127,77 +139,77 @@ export const ProviderKpiDetailModal: React.FC<ProviderKpiDetailModalProps> = ({
           overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
-          borderRadius: '20px',
+          borderRadius: tokens.radius.lg,
+          backgroundColor: tokens.colors.surface,
         }}
       >
-        {/* Modal Header */}
+        {/* Header */}
         <div
           style={{
-            padding: '1.15rem 1.35rem',
+            padding: `${tokens.spacing[4]} ${tokens.spacing[6]}`,
             backgroundColor: cfg.bg,
-            borderBottom: '1px solid #e2e8f0',
+            borderBottom: `1px solid ${tokens.colors.border}`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: '0.75rem',
+            gap: tokens.spacing[3],
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
             <div
               style={{
                 width: '40px',
                 height: '40px',
-                borderRadius: '12px',
-                backgroundColor: '#ffffff',
+                borderRadius: tokens.radius.md,
+                backgroundColor: tokens.colors.surface,
+                border: `1px solid ${tokens.colors.border}`,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                boxShadow: '0 2px 6px rgba(0,0,0,0.06)',
+                flexShrink: 0,
               }}
             >
               {cfg.icon}
             </div>
             <div>
-              <h2 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 900, color: '#0f172a' }}>{cfg.title}</h2>
-              <p style={{ margin: '2px 0 0', fontSize: '0.76rem', color: '#475569' }}>{cfg.subtitle}</p>
+              <h2
+                id="kpi-modal-heading"
+                style={{ margin: 0, fontSize: tokens.fontSize.lg, fontWeight: 700, color: tokens.colors.text }}
+              >
+                {cfg.title}
+              </h2>
+              <p style={{ margin: '2px 0 0', fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                {cfg.subtitle}
+              </p>
             </div>
           </div>
+
           <button
             type="button"
+            className="ui-icon-btn"
             aria-label="Close modal"
             data-testid="kpi-modal-close"
             onClick={onClose}
-            style={{
-              width: '34px',
-              height: '34px',
-              borderRadius: '50%',
-              backgroundColor: '#ffffff',
-              border: '1px solid #e2e8f0',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-            }}
+            style={{ backgroundColor: tokens.colors.surface }}
           >
-            <X size={18} color="#475569" />
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
 
         {/* Scrollable Body */}
-        <div style={{ padding: '1.15rem 1.35rem', overflowY: 'auto', flex: 1 }}>
+        <div style={{ padding: tokens.spacing[4], overflowY: 'auto', flex: 1 }}>
           {/* 1. TODAY'S BOOKINGS */}
           {modalType === 'today_bookings' && (
             <>
               {todayBookingsList.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '2.25rem 1rem', color: '#64748b' }}>
-                  <CalendarCheck size={36} color="#93c5fd" style={{ margin: '0 auto 0.6rem' }} />
-                  <div style={{ fontWeight: 800, color: '#1e293b', fontSize: '0.95rem' }}>No bookings scheduled for today</div>
-                  <p style={{ fontSize: '0.8rem', marginTop: '0.25rem' }}>
-                    Keep your availability ON to receive today&apos;s nearby home healthcare visits.
-                  </p>
-                </div>
+                <EmptyState
+                  variant="empty"
+                  icon={<CalendarCheck size={28} aria-hidden="true" />}
+                  title="No bookings scheduled for today"
+                  description="Turn your availability toggle ON to receive nearby home healthcare visits today."
+                />
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
                   {todayBookingsList.map((b: any) => {
                     const loc =
                       buildReadableAddress(b.serviceAddress || {}).singleLine ||
@@ -205,36 +217,56 @@ export const ProviderKpiDetailModal: React.FC<ProviderKpiDetailModalProps> = ({
                       b.serviceAddress?.city ||
                       'Indore';
                     return (
-                      <div
-                        key={b._id}
-                        style={{
-                          border: '1px solid #e2e8f0',
-                          borderRadius: '14px',
-                          padding: '0.9rem 1rem',
-                          backgroundColor: '#ffffff',
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
-                          <span style={{ fontWeight: 800, color: '#0f172a', fontSize: '0.92rem' }}>
+                      <Card key={b._id} padding="md">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                          <span style={{ fontWeight: 700, color: tokens.colors.text, fontSize: tokens.fontSize.base }}>
                             {b.serviceName || b.serviceId?.name || 'Healthcare Service'}
                           </span>
                           <StatusBadge status={b.status} />
                         </div>
-                        <div style={{ fontSize: '0.8rem', color: '#334155', fontWeight: 700, marginTop: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                          <User size={13} color="#2563eb" />
+                        <div
+                          style={{
+                            fontSize: tokens.fontSize.sm,
+                            color: tokens.colors.textSecondary,
+                            fontWeight: 600,
+                            marginTop: tokens.spacing[2],
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: tokens.spacing[2],
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <User size={14} color={tokens.colors.primary} aria-hidden="true" />
                           <span>{b.customerName || b.customerDetails?.name || 'Patient'}</span>
-                          <span style={{ color: '#94a3b8' }}>•</span>
-                          <span style={{ color: '#64748b', fontWeight: 600 }}>#{b.bookingNumber}</span>
+                          <span style={{ color: tokens.colors.textSubtle }}>#{b.bookingNumber}</span>
                         </div>
-                        <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: '0.3rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                          <Clock size={12} color="#64748b" />
-                          <span>{b.timeSlot?.startTime || 'Scheduled Today'}</span>
+                        <div
+                          style={{
+                            fontSize: tokens.fontSize.xs,
+                            color: tokens.colors.textMuted,
+                            marginTop: tokens.spacing[2],
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: tokens.spacing[2],
+                          }}
+                        >
+                          <Clock size={13} aria-hidden="true" />
+                          <span>{b.timeSlot?.startTime || 'Scheduled today'}</span>
                         </div>
-                        <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: '0.2rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                          <MapPin size={12} color="#0284c7" />
+                        <div
+                          style={{
+                            fontSize: tokens.fontSize.xs,
+                            color: tokens.colors.textMuted,
+                            marginTop: tokens.spacing[1],
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: tokens.spacing[2],
+                          }}
+                        >
+                          <MapPin size={13} color={tokens.colors.primary} aria-hidden="true" />
                           <span>{loc}</span>
                         </div>
-                      </div>
+                      </Card>
                     );
                   })}
                 </div>
@@ -245,55 +277,96 @@ export const ProviderKpiDetailModal: React.FC<ProviderKpiDetailModalProps> = ({
           {/* 2. TODAY'S EARNINGS */}
           {modalType === 'today_earnings' && (
             <>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.65rem', marginBottom: '1rem' }}>
-                <div style={{ backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '12px', padding: '0.75rem', textAlign: 'center' }}>
-                  <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#047857', textTransform: 'uppercase' }}>Provider Earning</div>
-                  <div style={{ fontSize: '1.15rem', fontWeight: 900, color: '#059669', marginTop: '2px' }}>₹{Math.round(todayEarningsTotal)}</div>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                  gap: tokens.spacing[3],
+                  marginBottom: tokens.spacing[4],
+                }}
+              >
+                <div
+                  style={{
+                    backgroundColor: tokens.colors.successBg,
+                    border: `1px solid ${tokens.colors.successBorder}`,
+                    borderRadius: tokens.radius.md,
+                    padding: tokens.spacing[3],
+                    textAlign: 'center',
+                  }}
+                >
+                  <div className="vit-eyebrow" style={{ color: tokens.colors.successText }}>Provider earning</div>
+                  <div style={{ fontSize: tokens.fontSize.lg, fontWeight: 700, color: tokens.colors.successText, marginTop: '2px' }}>
+                    ₹{Math.round(todayEarningsTotal)}
+                  </div>
                 </div>
-                <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '0.75rem', textAlign: 'center' }}>
-                  <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Platform Fee</div>
-                  <div style={{ fontSize: '1.15rem', fontWeight: 900, color: '#475569', marginTop: '2px' }}>₹{Math.round(todayPlatformCommission)}</div>
+                <div
+                  style={{
+                    backgroundColor: tokens.colors.surfaceSubtle,
+                    border: `1px solid ${tokens.colors.border}`,
+                    borderRadius: tokens.radius.md,
+                    padding: tokens.spacing[3],
+                    textAlign: 'center',
+                  }}
+                >
+                  <div className="vit-eyebrow">Platform fee</div>
+                  <div style={{ fontSize: tokens.fontSize.lg, fontWeight: 700, color: tokens.colors.textSecondary, marginTop: '2px' }}>
+                    ₹{Math.round(todayPlatformCommission)}
+                  </div>
                 </div>
-                <div style={{ backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '12px', padding: '0.75rem', textAlign: 'center' }}>
-                  <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#1d4ed8', textTransform: 'uppercase' }}>Completed</div>
-                  <div style={{ fontSize: '1.15rem', fontWeight: 900, color: '#2563eb', marginTop: '2px' }}>{todayCompletedItems.length}</div>
+                <div
+                  style={{
+                    backgroundColor: tokens.colors.primaryLight,
+                    border: `1px solid ${tokens.colors.primaryBorder}`,
+                    borderRadius: tokens.radius.md,
+                    padding: tokens.spacing[3],
+                    textAlign: 'center',
+                  }}
+                >
+                  <div className="vit-eyebrow" style={{ color: tokens.colors.primary }}>Completed</div>
+                  <div style={{ fontSize: tokens.fontSize.lg, fontWeight: 700, color: tokens.colors.primary, marginTop: '2px' }}>
+                    {todayCompletedItems.length}
+                  </div>
                 </div>
               </div>
 
               {todayCompletedItems.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '1.75rem 1rem', color: '#64748b' }}>
-                  <Wallet size={34} color="#6ee7b7" style={{ margin: '0 auto 0.5rem' }} />
-                  <div style={{ fontWeight: 800, color: '#1e293b', fontSize: '0.92rem' }}>No completed earnings yet today</div>
-                  <p style={{ fontSize: '0.78rem', marginTop: '0.2rem' }}>
-                    Earnings appear here automatically once a visit is completed and paid.
-                  </p>
-                </div>
+                <EmptyState
+                  variant="empty"
+                  icon={<Wallet size={28} aria-hidden="true" />}
+                  title="No completed earnings yet today"
+                  description="Earnings appear here automatically once a visit is completed and settled."
+                />
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
                   {todayCompletedItems.map((b: any) => (
-                    <div
-                      key={b._id}
-                      style={{
-                        border: '1px solid #e2e8f0',
-                        borderRadius: '12px',
-                        padding: '0.85rem 1rem',
-                        backgroundColor: '#ffffff',
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontWeight: 800, fontSize: '0.9rem', color: '#0f172a' }}>{b.serviceName}</span>
-                        <span style={{ fontWeight: 900, fontSize: '0.96rem', color: '#059669' }}>+₹{b.netEarning || 0}</span>
-                      </div>
-                      <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: '0.25rem' }}>
-                        Patient: {b.customerName} • #{b.bookingNumber}
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.45rem', fontSize: '0.74rem', color: '#475569' }}>
-                        <span>Gross: ₹{b.grossAmount || 0} • Commission: ₹{b.platformFee || 0}</span>
-                        <span style={{ fontWeight: 800, color: b.paymentStatus === 'PAID' ? '#15803d' : '#b45309' }}>
-                          {b.paymentStatus || 'PENDING'}
+                    <Card key={b._id} padding="md">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: tokens.spacing[2] }}>
+                        <span style={{ fontWeight: 700, fontSize: tokens.fontSize.base, color: tokens.colors.text }}>
+                          {b.serviceName}
+                        </span>
+                        <span style={{ fontWeight: 700, fontSize: tokens.fontSize.base, color: tokens.colors.successText }}>
+                          +₹{b.netEarning || 0}
                         </span>
                       </div>
-                    </div>
+                      <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: tokens.spacing[1] }}>
+                        Patient: {b.customerName} • #{b.bookingNumber}
+                      </div>
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          marginTop: tokens.spacing[2],
+                          fontSize: tokens.fontSize.xs,
+                          color: tokens.colors.textSecondary,
+                        }}
+                      >
+                        <span>Gross: ₹{b.grossAmount || 0} • Commission: ₹{b.platformFee || 0}</span>
+                        <Badge variant={b.paymentStatus === 'PAID' ? 'success' : 'warning'}>
+                          {b.paymentStatus || 'PENDING'}
+                        </Badge>
+                      </div>
+                    </Card>
                   ))}
                 </div>
               )}
@@ -304,15 +377,14 @@ export const ProviderKpiDetailModal: React.FC<ProviderKpiDetailModalProps> = ({
           {modalType === 'pending_bookings' && (
             <>
               {pendingRequests.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '2.25rem 1rem', color: '#64748b' }}>
-                  <Clock size={36} color="#fdba74" style={{ margin: '0 auto 0.6rem' }} />
-                  <div style={{ fontWeight: 800, color: '#1e293b', fontSize: '0.95rem' }}>No pending booking requests</div>
-                  <p style={{ fontSize: '0.8rem', marginTop: '0.25rem' }}>
-                    All incoming patient requests have been responded to.
-                  </p>
-                </div>
+                <EmptyState
+                  variant="empty"
+                  icon={<Clock size={28} aria-hidden="true" />}
+                  title="No pending booking requests"
+                  description="All incoming patient requests have been responded to."
+                />
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
                   {pendingRequests.map((b) => {
                     const addr =
                       buildReadableAddress(b.serviceAddress || {}).singleLine ||
@@ -329,55 +401,80 @@ export const ProviderKpiDetailModal: React.FC<ProviderKpiDetailModalProps> = ({
                           )
                         : (b as any).distanceKm;
                     return (
-                      <div
+                      <Card
                         key={b._id}
+                        padding="md"
                         style={{
-                          border: '1.5px solid #fed7aa',
-                          backgroundColor: '#fffbf5',
-                          borderRadius: '14px',
-                          padding: '0.95rem 1rem',
+                          borderColor: tokens.colors.warningBorder,
+                          backgroundColor: tokens.colors.warningBg,
                         }}
                       >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
-                          <span style={{ fontWeight: 800, color: '#0f172a', fontSize: '0.94rem' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                          <span style={{ fontWeight: 700, color: tokens.colors.text, fontSize: tokens.fontSize.base }}>
                             {b.serviceId?.name || 'Healthcare Service'}
                           </span>
                           <StatusBadge status={b.status} />
                         </div>
-                        <div style={{ fontSize: '0.8rem', color: '#334155', fontWeight: 700, marginTop: '0.35rem' }}>
+                        <div style={{ fontSize: tokens.fontSize.sm, color: tokens.colors.textSecondary, fontWeight: 600, marginTop: tokens.spacing[2] }}>
                           Patient: {b.customerDetails?.name || 'Patient'}
                           {(b.customerDetails as any)?.gender ? ` (${(b.customerDetails as any).gender})` : ''}
                         </div>
-                        <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: '0.25rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-                          <span>📍 {addr}{dist !== undefined ? ` (${dist} km)` : ''}</span>
-                          <span>🕒 {b.bookingDate} • {b.timeSlot?.startTime || 'Scheduled'}</span>
+                        <div
+                          style={{
+                            fontSize: tokens.fontSize.xs,
+                            color: tokens.colors.textMuted,
+                            marginTop: tokens.spacing[2],
+                            display: 'flex',
+                            gap: tokens.spacing[3],
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+                            <MapPin size={12} aria-hidden="true" />
+                            {addr}{dist !== undefined ? ` (${dist} km)` : ''}
+                          </span>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+                            <Clock size={12} aria-hidden="true" />
+                            {b.bookingDate} • {b.timeSlot?.startTime || 'Scheduled'}
+                          </span>
                         </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.7rem', gap: '0.5rem', flexWrap: 'wrap' }}>
-                          <div style={{ fontSize: '0.84rem', fontWeight: 900, color: '#059669' }}>
-                            Est. Earning: ₹{(b.pricing as any)?.providerAmount || (b.pricing as any)?.providerEarning || b.pricing?.totalAmount || 0}
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            marginTop: tokens.spacing[3],
+                            gap: tokens.spacing[2],
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.successText }}>
+                            Est. earning: ₹{(b.pricing as any)?.providerAmount || (b.pricing as any)?.providerEarning || b.pricing?.totalAmount || 0}
                           </div>
-                          <div style={{ display: 'flex', gap: '0.45rem' }}>
-                            <button
+                          <div style={{ display: 'flex', gap: tokens.spacing[2] }}>
+                            <Button
                               type="button"
+                              variant="danger"
+                              size="sm"
                               disabled={processingId === b._id}
                               onClick={() => onRejectRequest(b._id)}
-                              className="btn btn-danger btn-sm"
-                              style={{ minHeight: '34px', padding: '0.3rem 0.7rem', fontSize: '0.76rem', fontWeight: 700 }}
                             >
                               Reject
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                               type="button"
-                              disabled={processingId === b._id || !isVerifiedProvider}
+                              variant="primary"
+                              size="sm"
+                              loading={processingId === b._id}
+                              disabled={!isVerifiedProvider}
+                              leftIcon={<CheckCircle size={14} aria-hidden="true" />}
                               onClick={() => onAcceptRequest(b._id)}
-                              className="btn btn-success btn-sm"
-                              style={{ minHeight: '34px', padding: '0.3rem 0.85rem', fontSize: '0.76rem', fontWeight: 800 }}
                             >
-                              <CheckCircle size={13} /> {isVerifiedProvider ? 'Accept' : 'Verify First'}
-                            </button>
+                              {isVerifiedProvider ? 'Accept' : 'Verify first'}
+                            </Button>
                           </div>
                         </div>
-                      </div>
+                      </Card>
                     );
                   })}
                 </div>
@@ -393,50 +490,56 @@ export const ProviderKpiDetailModal: React.FC<ProviderKpiDetailModalProps> = ({
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  gap: '0.75rem',
-                  backgroundColor: totalDueAmount > 0 ? '#fef2f2' : '#f0fdf4',
-                  border: totalDueAmount > 0 ? '1px solid #fecaca' : '1px solid #bbf7d0',
-                  borderRadius: '14px',
-                  padding: '0.9rem 1rem',
-                  marginBottom: '1rem',
+                  gap: tokens.spacing[3],
+                  backgroundColor: totalDueAmount > 0 ? tokens.colors.dangerBg : tokens.colors.successBg,
+                  border: `1px solid ${totalDueAmount > 0 ? tokens.colors.dangerBorder : tokens.colors.successBorder}`,
+                  borderRadius: tokens.radius.md,
+                  padding: tokens.spacing[4],
+                  marginBottom: tokens.spacing[4],
                   flexWrap: 'wrap',
                 }}
               >
                 <div>
-                  <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>
-                    Outstanding Platform Charges
-                  </div>
-                  <div style={{ fontSize: '1.35rem', fontWeight: 900, color: totalDueAmount > 0 ? '#dc2626' : '#15803d' }}>
+                  <div className="vit-eyebrow">Outstanding platform charges</div>
+                  <div
+                    style={{
+                      fontSize: tokens.fontSize.xl,
+                      fontWeight: 700,
+                      color: totalDueAmount > 0 ? tokens.colors.dangerText : tokens.colors.successText,
+                      marginTop: '2px',
+                    }}
+                  >
                     ₹{Math.round(totalDueAmount)}
                   </div>
                 </div>
                 {totalDueAmount > 0 && (
-                  <button
+                  <Button
                     type="button"
+                    variant="danger"
+                    size="sm"
                     onClick={() => {
                       onClose();
                       onOpenPayDue();
                     }}
-                    className="btn btn-danger btn-sm"
-                    style={{ fontWeight: 800, borderRadius: '10px', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                    leftIcon={<CreditCard size={15} aria-hidden="true" />}
                   >
-                    <CreditCard size={15} /> Pay Due Now
-                  </button>
+                    Pay due now
+                  </Button>
                 )}
               </div>
 
               {cashPayables.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '1.75rem 1rem', color: '#64748b' }}>
-                  <CheckCircle size={34} color="#86efac" style={{ margin: '0 auto 0.5rem' }} />
-                  <div style={{ fontWeight: 800, color: '#1e293b', fontSize: '0.92rem' }}>No pending platform charges</div>
-                  <p style={{ fontSize: '0.78rem', marginTop: '0.2rem' }}>
-                    Your cash settlement account is completely up to date.
-                  </p>
-                </div>
+                <EmptyState
+                  variant="empty"
+                  icon={<CheckCircle size={28} aria-hidden="true" />}
+                  title="No pending platform charges"
+                  description="Your cash settlement account is up to date."
+                />
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
                   {cashPayables.map((item: any) => {
-                    const pill = getSettlementStatusPill(item.platformSettlementStatus);
+                    const variant = getSettlementBadgeVariant(item.platformSettlementStatus);
+                    const label = getSettlementStatusLabel(item.platformSettlementStatus);
                     const dueDateStr = item.paymentDeadline
                       ? new Date(item.paymentDeadline).toLocaleString('en-IN', {
                           day: 'numeric',
@@ -446,42 +549,37 @@ export const ProviderKpiDetailModal: React.FC<ProviderKpiDetailModalProps> = ({
                         })
                       : '—';
                     return (
-                      <div
-                        key={item._id}
-                        style={{
-                          border: '1px solid #e2e8f0',
-                          borderRadius: '12px',
-                          padding: '0.85rem 1rem',
-                          backgroundColor: '#ffffff',
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
-                          <span style={{ fontWeight: 800, fontSize: '0.88rem', color: '#0f172a' }}>
+                      <Card key={item._id} padding="md">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                          <span style={{ fontWeight: 700, fontSize: tokens.fontSize.sm, color: tokens.colors.text }}>
                             {item.bookingId?.serviceId?.name || 'Cash Visit'} • #{item.bookingId?.bookingNumber || item.settlementId}
                           </span>
-                          <span
-                            style={{
-                              fontSize: '0.68rem',
-                              fontWeight: 800,
-                              backgroundColor: pill.bg,
-                              color: pill.color,
-                              padding: '0.15rem 0.5rem',
-                              borderRadius: '999px',
-                            }}
-                          >
-                            {pill.label}
+                          <Badge variant={variant}>{label}</Badge>
+                        </div>
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            fontSize: tokens.fontSize.xs,
+                            color: tokens.colors.textSecondary,
+                            marginTop: tokens.spacing[2],
+                            flexWrap: 'wrap',
+                            gap: tokens.spacing[2],
+                          }}
+                        >
+                          <span>
+                            Platform charge: <strong style={{ color: tokens.colors.dangerText }}>₹{item.platformPayableAmount || item.platformFee || 0}</strong>
+                          </span>
+                          <span>
+                            Due date: <strong>{dueDateStr}</strong>
                           </span>
                         </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', color: '#475569', marginTop: '0.35rem', flexWrap: 'wrap', gap: '0.35rem' }}>
-                          <span>Platform Charge: <strong style={{ color: '#dc2626' }}>₹{item.platformPayableAmount || item.platformFee || 0}</strong></span>
-                          <span>Due Date: <strong>{dueDateStr}</strong></span>
-                        </div>
                         {item.platformPaymentTxnId && (
-                          <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.25rem' }}>
+                          <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: tokens.spacing[1] }}>
                             Ref: {item.platformPaymentTxnId}
                           </div>
                         )}
-                      </div>
+                      </Card>
                     );
                   })}
                 </div>
@@ -493,41 +591,44 @@ export const ProviderKpiDetailModal: React.FC<ProviderKpiDetailModalProps> = ({
         {/* Footer CTA */}
         <div
           style={{
-            padding: '0.85rem 1.35rem',
-            borderTop: '1px solid #f1f5f9',
-            backgroundColor: '#f8fafc',
+            padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`,
+            borderTop: `1px solid ${tokens.colors.border}`,
+            backgroundColor: tokens.colors.surfaceSubtle,
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
+            gap: tokens.spacing[3],
           }}
         >
-          <button type="button" onClick={onClose} className="btn btn-outline btn-sm" style={{ borderRadius: '10px', fontWeight: 700 }}>
+          <Button type="button" variant="secondary" size="sm" onClick={onClose}>
             Close
-          </button>
+          </Button>
           {modalType === 'today_earnings' || modalType === 'due_payment' ? (
-            <button
+            <Button
               type="button"
+              variant="primary"
+              size="sm"
               onClick={() => {
                 onClose();
                 onGoToEarnings();
               }}
-              className="btn btn-primary btn-sm"
-              style={{ borderRadius: '10px', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+              rightIcon={<ArrowRight size={14} aria-hidden="true" />}
             >
-              Full Earnings Ledger <ArrowRight size={14} />
-            </button>
+              Full earnings ledger
+            </Button>
           ) : (
-            <button
+            <Button
               type="button"
+              variant="primary"
+              size="sm"
               onClick={() => {
                 onClose();
                 onGoToBookings();
               }}
-              className="btn btn-primary btn-sm"
-              style={{ borderRadius: '10px', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+              rightIcon={<ArrowRight size={14} aria-hidden="true" />}
             >
-              All Bookings <ArrowRight size={14} />
-            </button>
+              All bookings
+            </Button>
           )}
         </div>
       </div>

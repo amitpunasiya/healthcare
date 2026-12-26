@@ -1,50 +1,54 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Clock,
+  Download,
+  Edit2,
+  Eye,
+  FileText,
+  GraduationCap,
+  Info,
+  MapPin,
+  ShieldAlert,
+  ShieldCheck,
+  Upload,
+  User,
+  XCircle,
+} from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { ProviderDocumentItem, DocumentStatus } from '../types';
+import { DocumentStatus, ProviderDocumentItem } from '../types';
 import { INDIAN_STATES_AND_UTS } from '../utils/location';
 import { DocumentViewerModal } from '../components/DocumentViewerModal';
-import { showValidationAlert } from '../utils/formValidationAlert';
+import { tokens } from '../theme/tokens';
 import {
-  User,
-  ShieldCheck,
-  Award,
-  Clock,
-  MapPin,
-  Calendar,
-  Phone,
-  Mail,
-  FileText,
-  Upload,
-  Download,
-  CheckCircle2,
-  AlertTriangle,
-  XCircle,
-  Eye,
-  Edit2,
-  X,
-  Building2,
-  GraduationCap,
-  Briefcase,
-  Layers,
-  ChevronRight,
-  ExternalLink,
-  ShieldAlert,
-  Save,
-  RotateCw
-} from 'lucide-react';
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  Modal,
+  Select,
+  SkeletonCard,
+  focusFirstInvalidField,
+  useToast,
+} from '../components/ui';
 
 export const ProviderMyProfilePage: React.FC = () => {
   const { user, refreshUser } = useAuth();
   const navigate = useNavigate();
+  const toast = useToast();
+  const editFormRef = useRef<HTMLFormElement>(null);
 
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [profileData, setProfileData] = useState<any>(null);
   const [documents, setDocuments] = useState<ProviderDocumentItem[]>([]);
   const [userData, setUserData] = useState<any>(null);
+  const [photoFailed, setPhotoFailed] = useState(false);
 
-  // Edit Modal State
   const [showEditModal, setShowEditModal] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editBio, setEditBio] = useState('');
@@ -54,8 +58,8 @@ export const ProviderMyProfilePage: React.FC = () => {
   const [editState, setEditState] = useState('');
   const [editPincode, setEditPincode] = useState('');
   const [editGender, setEditGender] = useState<'MALE' | 'FEMALE' | 'UNDISCLOSED'>('UNDISCLOSED');
+  const [editErrors, setEditErrors] = useState<Record<string, string>>({});
 
-  // Re-upload Modal State
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [selectedDocType, setSelectedDocType] = useState<string>('');
   const [selectedDocLabel, setSelectedDocLabel] = useState<string>('');
@@ -63,18 +67,18 @@ export const ProviderMyProfilePage: React.FC = () => {
   const [uploading, setUploading] = useState(false);
   const [uploadFeedback, setUploadFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  // Document Preview Modal State
   const [previewDoc, setPreviewDoc] = useState<ProviderDocumentItem | null>(null);
 
-  const fetchFullProfile = async () => {
+  const fetchFullProfile = useCallback(async () => {
+    setErrorMsg(null);
     try {
       const res = await api.get('/providers/me');
       if (res.data?.success) {
         setProfileData(res.data.profile);
+        setPhotoFailed(false);
         setDocuments(res.data.documents || []);
         setUserData(res.data.user);
 
-        // Prepopulate edit fields
         const p = res.data.profile;
         setEditBio(p.bio || '');
         setEditCharges(p.chargesPerSession || 450);
@@ -84,19 +88,37 @@ export const ProviderMyProfilePage: React.FC = () => {
         setEditPincode(p.pincode || '');
         setEditGender(p.gender || 'UNDISCLOSED');
       }
-    } catch (err) {
-      console.error('Failed to load full provider profile', err);
+    } catch (err: any) {
+      setErrorMsg(err?.response?.data?.message || 'Unable to load provider profile. Please try again.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchFullProfile();
-  }, []);
+  }, [fetchFullProfile]);
+
+  const validateEditForm = () => {
+    const errs: Record<string, string> = {};
+    if (Number.isNaN(Number(editCharges)) || Number(editCharges) < 100 || Number(editCharges) > 5000) {
+      errs.charges = 'Enter a session charge between ₹100 and ₹5,000.';
+    }
+    if (editPincode.trim() && !/^\d{6}$/.test(editPincode.trim())) {
+      errs.pincode = 'Enter a valid 6-digit pincode.';
+    }
+    setEditErrors(errs);
+    return errs;
+  };
 
   const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const errs = validateEditForm();
+    if (Object.keys(errs).length > 0) {
+      focusFirstInvalidField(editFormRef.current, ['edit-charges', 'edit-pincode']);
+      return;
+    }
+
     setSavingEdit(true);
     try {
       const res = await api.put('/providers/me', {
@@ -111,10 +133,11 @@ export const ProviderMyProfilePage: React.FC = () => {
       if (res.data?.success) {
         await fetchFullProfile();
         setShowEditModal(false);
+        toast.success('Profile details updated.');
         if (refreshUser) refreshUser();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to update profile details.');
+      toast.error(err?.response?.data?.message || 'Failed to update profile details.');
     } finally {
       setSavingEdit(false);
     }
@@ -131,26 +154,32 @@ export const ProviderMyProfilePage: React.FC = () => {
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!uploadFile) {
-      const msg = 'Please select a PDF, PNG, JPG, or WEBP document file to upload.';
-      setUploadFeedback({ type: 'error', message: msg });
-      showValidationAlert([msg]);
+      setUploadFeedback({
+        type: 'error',
+        message: 'Please select a PDF, PNG, JPG, or WEBP document file to upload.',
+      });
       return;
     }
 
     if (uploadFile.size > 10 * 1024 * 1024) {
-      const msg = 'File exceeds maximum allowed 10 MB limit.';
-      setUploadFeedback({ type: 'error', message: msg });
-      showValidationAlert([msg]);
+      setUploadFeedback({
+        type: 'error',
+        message: 'File exceeds the maximum allowed 10 MB limit.',
+      });
       return;
     }
 
     const lowerName = (uploadFile.name || '').toLowerCase();
     const declaredMime = String(uploadFile.type || '').trim().toLowerCase();
     const allowedMimes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
-    if (!/\.(pdf|jpe?g|png|webp)$/i.test(lowerName) || (declaredMime && declaredMime !== 'application/octet-stream' && !allowedMimes.includes(declaredMime))) {
-      const msg = 'Invalid file format. Please upload PDF, JPG, JPEG, PNG, or WEBP.';
-      setUploadFeedback({ type: 'error', message: msg });
-      showValidationAlert([msg]);
+    if (
+      !/\.(pdf|jpe?g|png|webp)$/i.test(lowerName) ||
+      (declaredMime && declaredMime !== 'application/octet-stream' && !allowedMimes.includes(declaredMime))
+    ) {
+      setUploadFeedback({
+        type: 'error',
+        message: 'Invalid file format. Upload a PDF, JPG, JPEG, PNG, or WEBP file.',
+      });
       return;
     }
 
@@ -184,28 +213,24 @@ export const ProviderMyProfilePage: React.FC = () => {
           await api.post('/providers/save-registration-progress', updatePayload);
         }
 
-        setUploadFeedback({
-          type: 'success',
-          message: 'Document uploaded successfully! It is now UNDER REVIEW by Vitlojas compliance administrators.',
-        });
+        const msg = 'Document uploaded and queued for Vitlojas administrative review.';
+        setUploadFeedback({ type: 'success', message: msg });
+        toast.success('Document uploaded successfully.');
         await fetchFullProfile();
         setTimeout(() => {
           setShowUploadModal(false);
         }, 1400);
       } else {
-        const msg = res.data?.message || 'Document upload failed without a valid document ID.';
-        setUploadFeedback({ type: 'error', message: msg });
-        showValidationAlert([msg]);
+        setUploadFeedback({
+          type: 'error',
+          message: res.data?.message || 'Document upload failed without a valid document ID.',
+        });
       }
     } catch (err: any) {
       const msg =
-        err.response?.data?.message ||
-        'Failed to upload document. Please ensure format is PDF, PNG, JPG, or WEBP under 10MB.';
-      setUploadFeedback({
-        type: 'error',
-        message: msg,
-      });
-      showValidationAlert([msg]);
+        err?.response?.data?.message ||
+        'Failed to upload document. Ensure format is PDF, PNG, JPG, or WEBP under 10 MB.';
+      setUploadFeedback({ type: 'error', message: msg });
     } finally {
       setUploading(false);
     }
@@ -214,714 +239,900 @@ export const ProviderMyProfilePage: React.FC = () => {
   const getStatusBadge = (status: DocumentStatus | string) => {
     switch (status) {
       case 'VERIFIED':
-        return (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', backgroundColor: '#dcfce7', color: '#15803d', fontSize: '0.72rem', fontWeight: 800, padding: '0.2rem 0.55rem', borderRadius: '999px' }}>
-            <CheckCircle2 size={13} color="#15803d" /> VERIFIED
-          </span>
-        );
+        return <Badge variant="success">Verified</Badge>;
       case 'UNDER_REVIEW':
-        return (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', backgroundColor: '#fef3c7', color: '#b45309', fontSize: '0.72rem', fontWeight: 800, padding: '0.2rem 0.55rem', borderRadius: '999px' }}>
-            <Clock size={13} color="#b45309" /> UNDER REVIEW
-          </span>
-        );
+        return <Badge variant="warning">Under review</Badge>;
       case 'REJECTED':
-        return (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', backgroundColor: '#fee2e2', color: '#b91c1c', fontSize: '0.72rem', fontWeight: 800, padding: '0.2rem 0.55rem', borderRadius: '999px' }}>
-            <XCircle size={13} color="#b91c1c" /> REJECTED
-          </span>
-        );
+        return <Badge variant="danger">Rejected</Badge>;
       case 'UPLOADED':
-        return (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', backgroundColor: '#e0f2fe', color: '#0369a1', fontSize: '0.72rem', fontWeight: 800, padding: '0.2rem 0.55rem', borderRadius: '999px' }}>
-            <FileText size={13} color="#0369a1" /> UPLOADED
-          </span>
-        );
+        return <Badge variant="info">Uploaded</Badge>;
       default:
-        return (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', backgroundColor: '#f1f5f9', color: '#64748b', fontSize: '0.72rem', fontWeight: 700, padding: '0.2rem 0.55rem', borderRadius: '999px' }}>
-            <AlertTriangle size={13} color="#64748b" /> NOT UPLOADED
-          </span>
-        );
+        return <Badge variant="neutral">Not uploaded</Badge>;
     }
   };
-
-  if (loading) {
-    return (
-      <div className="container" style={{ padding: '4rem 1rem', textAlign: 'center' }}>
-        <RotateCw size={36} className="animate-spin" color="#0284c7" style={{ margin: '0 auto 1rem' }} />
-        <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: '#0f172a' }}>Loading Provider Profile...</h3>
-      </div>
-    );
-  }
 
   const categoryName = profileData?.category?.name || 'Physiotherapy';
   const categorySlug = (profileData?.category?.slug || '').toLowerCase();
   const memberSince = userData?.createdAt
-    ? new Date(userData.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })
+    ? new Date(userData.createdAt).toLocaleDateString('en-IN', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      })
     : '2026';
 
-  // Category Document Checklist definitions
-  const isPhysio = categorySlug.includes('physio') || (!categorySlug.includes('occupational') && !categorySlug.includes('elder') && !categorySlug.includes('lab'));
+  const isPhysio =
+    categorySlug.includes('physio') ||
+    (!categorySlug.includes('occupational') && !categorySlug.includes('elder') && !categorySlug.includes('lab'));
   const isOT = categorySlug.includes('occupational');
   const isElder = categorySlug.includes('elder') || categorySlug.includes('nurse');
   const isLab = categorySlug.includes('lab');
 
-  // Determine standard required documents based on category
   const requiredDocTypes: { type: string; label: string; desc: string }[] = [];
   if (isPhysio || isOT) {
-    requiredDocTypes.push({ type: 'DEGREE', label: `${isPhysio ? 'BPT / MPT' : 'BOT / MOT'} Degree Certificate`, desc: 'Recognized physiotherapy degree certificate or diploma' });
-    requiredDocTypes.push({ type: 'STUDENT_ID', label: 'College Student ID / Proof', desc: 'College verification ID where applicable' });
-    requiredDocTypes.push({ type: 'EXPERIENCE_CERT', label: 'Clinical Experience Certificate', desc: 'Hospital, clinic or center experience documentation' });
-    requiredDocTypes.push({ type: 'AADHAAR', label: 'Aadhaar Card (Front & Back)', desc: 'Government verified citizen identity document' });
-    requiredDocTypes.push({ type: 'PAN', label: 'PAN Card', desc: 'Tax identification card' });
-    requiredDocTypes.push({ type: 'PROFILE_PHOTO', label: 'Verified Profile Photograph', desc: 'High-contrast professional profile headshot' });
+    requiredDocTypes.push({
+      type: 'DEGREE',
+      label: `${isPhysio ? 'BPT / MPT' : 'BOT / MOT'} Degree Certificate`,
+      desc: 'Recognized therapy degree certificate or diploma',
+    });
+    requiredDocTypes.push({
+      type: 'STUDENT_ID',
+      label: 'College Student ID / Proof',
+      desc: 'College verification ID where applicable',
+    });
+    requiredDocTypes.push({
+      type: 'EXPERIENCE_CERT',
+      label: 'Clinical Experience Certificate',
+      desc: 'Hospital, clinic, or center experience documentation',
+    });
+    requiredDocTypes.push({
+      type: 'AADHAAR',
+      label: 'Aadhaar Card (Front & Back)',
+      desc: 'Government identity document',
+    });
+    requiredDocTypes.push({
+      type: 'PAN',
+      label: 'PAN Card',
+      desc: 'Tax identification card',
+    });
+    requiredDocTypes.push({
+      type: 'PROFILE_PHOTO',
+      label: 'Verified Profile Photograph',
+      desc: 'Clear professional headshot',
+    });
   } else if (isElder) {
-    requiredDocTypes.push({ type: 'NURSING_DEGREE', label: 'Nursing Degree / GNM Diploma', desc: 'GNM / ANM / B.Sc Nursing certificate' });
-    requiredDocTypes.push({ type: 'NURSING_REG', label: 'State Nursing Council Registration', desc: 'Active state council registration certificate' });
-    requiredDocTypes.push({ type: 'EXPERIENCE_CERT', label: 'Hospital/Clinic Experience Certificate', desc: 'Institutional care experience proof' });
-    requiredDocTypes.push({ type: 'AADHAAR', label: 'Aadhaar Card', desc: 'Identity verification card' });
-    requiredDocTypes.push({ type: 'PAN', label: 'PAN Card', desc: 'Tax identification card' });
+    requiredDocTypes.push({
+      type: 'NURSING_DEGREE',
+      label: 'Nursing Degree / GNM Diploma',
+      desc: 'GNM, ANM, or B.Sc Nursing certificate',
+    });
+    requiredDocTypes.push({
+      type: 'NURSING_REG',
+      label: 'State Nursing Council Registration',
+      desc: 'Active state council registration certificate',
+    });
+    requiredDocTypes.push({
+      type: 'EXPERIENCE_CERT',
+      label: 'Hospital / Clinic Experience Certificate',
+      desc: 'Institutional care experience proof',
+    });
+    requiredDocTypes.push({
+      type: 'AADHAAR',
+      label: 'Aadhaar Card',
+      desc: 'Identity verification card',
+    });
+    requiredDocTypes.push({
+      type: 'PAN',
+      label: 'PAN Card',
+      desc: 'Tax identification card',
+    });
   } else if (isLab) {
-    requiredDocTypes.push({ type: 'LAB_CERT', label: 'Clinical Lab Registration Certificate', desc: 'Government certified laboratory establishment license' });
-    requiredDocTypes.push({ type: 'DMLT_CERT', label: 'DMLT / Pathologist Qualification', desc: 'Certified medical lab technician certificate' });
-    requiredDocTypes.push({ type: 'OWNER_AADHAAR', label: 'Lab Owner Aadhaar Card', desc: 'Owner identity document' });
-    requiredDocTypes.push({ type: 'OWNER_PAN', label: 'Lab Business PAN Card', desc: 'Establishment tax identification' });
+    requiredDocTypes.push({
+      type: 'LAB_CERT',
+      label: 'Clinical Lab Registration Certificate',
+      desc: 'Government laboratory establishment license',
+    });
+    requiredDocTypes.push({
+      type: 'DMLT_CERT',
+      label: 'DMLT / Pathologist Qualification',
+      desc: 'Certified medical lab technician certificate',
+    });
+    requiredDocTypes.push({
+      type: 'OWNER_AADHAAR',
+      label: 'Lab Owner Aadhaar Card',
+      desc: 'Owner identity document',
+    });
+    requiredDocTypes.push({
+      type: 'OWNER_PAN',
+      label: 'Lab Business PAN Card',
+      desc: 'Establishment tax identification',
+    });
   }
 
   return (
-    <div className="container" style={{ maxWidth: '960px', margin: '0 auto', padding: '1.5rem 1rem 5rem' }}>
-      {/* Top Breadcrumb & Edit Action */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem' }}>
-        <div>
-          <span style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 600 }}>Vitlojas Partner Portal • Profile</span>
-          <h1 style={{ fontSize: '1.65rem', fontWeight: 900, color: '#0f172a', margin: '0.2rem 0 0', letterSpacing: '-0.02em' }}>
-            Provider Profile & Documents
-          </h1>
-        </div>
-        <button
-          onClick={() => setShowEditModal(true)}
-          className="btn btn-outline"
-          style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.55rem 1rem', fontSize: '0.85rem', fontWeight: 800, borderRadius: '10px' }}
-        >
-          <Edit2 size={16} color="#0284c7" /> Edit Profile Details
-        </button>
-      </div>
-
-      {/* Verification Status Banner */}
+    <div className="vit-page" style={{ maxWidth: '960px' }}>
+      {/* Header */}
       <div
+        className="vit-page-header"
         style={{
-          backgroundColor: userData?.verificationStatus === 'VERIFIED' ? '#f0fdf4' : userData?.verificationStatus === 'REJECTED' ? '#fef2f2' : '#fefce8',
-          border: `1.5px solid ${userData?.verificationStatus === 'VERIFIED' ? '#bbf7d0' : userData?.verificationStatus === 'REJECTED' ? '#fecaca' : '#fef08a'}`,
-          borderRadius: '16px',
-          padding: '1.15rem 1.4rem',
-          marginBottom: '1.75rem',
           display: 'flex',
-          alignItems: 'center',
           justifyContent: 'space-between',
+          alignItems: 'center',
           flexWrap: 'wrap',
-          gap: '1rem',
+          gap: tokens.spacing[3],
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-          {userData?.verificationStatus === 'VERIFIED' ? (
-            <div style={{ width: '42px', height: '42px', borderRadius: '50%', backgroundColor: '#dcfce7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <ShieldCheck size={26} color="#15803d" />
-            </div>
-          ) : userData?.verificationStatus === 'REJECTED' ? (
-            <div style={{ width: '42px', height: '42px', borderRadius: '50%', backgroundColor: '#fee2e2', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <XCircle size={26} color="#b91c1c" />
-            </div>
-          ) : (
-            <div style={{ width: '42px', height: '42px', borderRadius: '50%', backgroundColor: '#fef3c7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Clock size={26} color="#b45309" />
-            </div>
-          )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+          <button
+            type="button"
+            className="ui-icon-btn"
+            aria-label="Back to provider menu"
+            onClick={() => navigate('/provider/menu')}
+          >
+            <ArrowLeft size={18} aria-hidden="true" />
+          </button>
           <div>
-            <div style={{ fontSize: '1rem', fontWeight: 800, color: '#0f172a' }}>
-              Verification Status:{' '}
-              <span style={{ color: userData?.verificationStatus === 'VERIFIED' ? '#15803d' : userData?.verificationStatus === 'REJECTED' ? '#b91c1c' : '#b45309' }}>
-                {userData?.verificationStatus || 'PENDING VERIFICATION'}
-              </span>
-            </div>
-            <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '0.15rem' }}>
-              {userData?.verificationStatus === 'VERIFIED'
-                ? 'Your professional credentials and documents are verified by CarePulse Compliance Administrators.'
-                : userData?.verificationStatus === 'REJECTED'
-                ? `Verification rejected: ${userData?.rejectionReason || 'Please re-upload required credentials.'}`
-                : 'Your profile and credentials are currently under administrative review.'}
-            </div>
-          </div>
-        </div>
-        <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600 }}>
-          Member Since: <strong>{memberSince}</strong>
-        </div>
-      </div>
-
-      {/* SECTION 1: PERSONAL INFORMATION */}
-      <div className="card" style={{ padding: '1.75rem', borderRadius: '18px', border: '1px solid #e2e8f0', marginBottom: '1.75rem', backgroundColor: '#ffffff' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1.25rem', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.75rem' }}>
-          <User size={20} color="#0284c7" />
-          <h2 style={{ fontSize: '1.2rem', fontWeight: 800, color: '#0f172a', margin: 0 }}>Personal Information</h2>
-        </div>
-
-        <div style={{ display: 'flex', gap: '2rem', flexWrap: 'wrap', alignItems: 'flex-start' }}>
-          {/* Avatar / Photo with Re-upload button */}
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.65rem' }}>
-            <div
-              style={{
-                width: '100px',
-                height: '100px',
-                borderRadius: '50%',
-                backgroundColor: '#e0f2fe',
-                color: '#0284c7',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '2.5rem',
-                fontWeight: 900,
-                overflow: 'hidden',
-                border: '3px solid #0284c7',
-                boxShadow: '0 4px 12px rgba(2, 132, 199, 0.15)',
-              }}
-            >
-              {profileData?.photo ? (
-                <img src={profileData.photo} alt={profileData.fullName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-              ) : (
-                <span>{(profileData?.fullName || user?.fullName || 'P')[0].toUpperCase()}</span>
-              )}
-            </div>
-            <button
-              onClick={() => handleOpenUploadModal('PROFILE_PHOTO', 'Profile Photograph')}
-              style={{
-                fontSize: '0.75rem',
-                fontWeight: 700,
-                color: '#0284c7',
-                background: 'none',
-                border: '1px solid #bae6fd',
-                borderRadius: '999px',
-                padding: '0.25rem 0.65rem',
-                cursor: 'pointer',
-              }}
-            >
-              Change Photo
-            </button>
-          </div>
-
-          {/* Details Grid */}
-          <div style={{ flex: 1, minWidth: '280px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
-            <div>
-              <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>Full Name</div>
-              <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a', marginTop: '0.1rem' }}>
-                {profileData?.fullName || user?.fullName || 'Healthcare Specialist'}
-              </div>
-            </div>
-
-            <div>
-              <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>Registered Mobile</div>
-              <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a', marginTop: '0.1rem' }}>
-                {userData?.phone || user?.phone || 'Not configured'}
-              </div>
-            </div>
-
-            <div>
-              <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>Email Address</div>
-              <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a', marginTop: '0.1rem' }}>
-                {userData?.email || user?.email || 'Not configured'}
-              </div>
-            </div>
-
-            <div>
-              <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>Gender Preference</div>
-              <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a', marginTop: '0.1rem' }}>
-                {profileData?.gender || 'UNDISCLOSED'}
-              </div>
-            </div>
-
-            <div>
-              <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>Provider Category</div>
-              <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0284c7', marginTop: '0.1rem' }}>
-                {categoryName}
-              </div>
-            </div>
-
-            <div>
-              <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>Clinical Experience</div>
-              <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a', marginTop: '0.1rem' }}>
-                {profileData?.experienceYears || 0} Years Experience
-              </div>
-            </div>
-
-            <div>
-              <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>Highest Qualification</div>
-              <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a', marginTop: '0.1rem' }}>
-                {profileData?.qualification || 'Certified Professional'}
-              </div>
-            </div>
-
-            <div>
-              <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>Standard Session Rate</div>
-              <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#16a34a', marginTop: '0.1rem' }}>
-                ₹{profileData?.chargesPerSession || 450} / session
-              </div>
-            </div>
+            <div className="vit-eyebrow">Vitlojas partner credentials</div>
+            <h1 className="vit-h1">Provider Profile and Documents</h1>
           </div>
         </div>
 
-        {/* Address & Bio details */}
-        <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid #f1f5f9', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem' }}>
-          <div>
-            <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-              <MapPin size={14} color="#0284c7" /> Registered Practice Address
-            </div>
-            <div style={{ fontSize: '0.88rem', fontWeight: 600, color: '#1e293b', marginTop: '0.2rem', lineHeight: 1.4 }}>
-              {[profileData?.houseNumber, profileData?.street, profileData?.landmark, profileData?.city, profileData?.state, profileData?.pincode]
-                .filter(Boolean)
-                .join(', ') || profileData?.address || 'Address registered on file'}
-            </div>
-          </div>
-
-          <div>
-            <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>Professional Bio</div>
-            <div style={{ fontSize: '0.85rem', color: '#475569', marginTop: '0.2rem', lineHeight: 1.5 }}>
-              {profileData?.bio || 'Dedicated healthcare specialist committed to restoring patient mobility and independence through quality therapeutic care.'}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* SECTION 2: CATEGORY-SPECIFIC PROFESSIONAL INFORMATION */}
-      <div className="card" style={{ padding: '1.75rem', borderRadius: '18px', border: '1px solid #e2e8f0', marginBottom: '1.75rem', backgroundColor: '#ffffff' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1.25rem', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.75rem' }}>
-          <GraduationCap size={20} color="#0d9488" />
-          <h2 style={{ fontSize: '1.2rem', fontWeight: 800, color: '#0f172a', margin: 0 }}>
-            Professional Information: {categoryName}
-          </h2>
-        </div>
-
-        {isPhysio && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1.25rem' }}>
-            <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0369a1', textTransform: 'uppercase' }}>PHYSIOTHERAPY QUALIFICATION</div>
-              <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f172a', marginTop: '0.2rem' }}>
-                {profileData?.qualification || 'BPT (Bachelor of Physiotherapy)'}
-              </div>
-              <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '0.2rem' }}>
-                Specialized in musculoskeletal, post-operative, and neurological rehabilitation
-              </div>
-            </div>
-
-            <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0369a1', textTransform: 'uppercase' }}>COLLEGE & EDUCATION</div>
-              <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a', marginTop: '0.2rem' }}>
-                {profileData?.education?.collegeName || 'Recognized Medical / Paramedical College'}
-              </div>
-              <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '0.2rem' }}>
-                Course Status: {profileData?.education?.courseStatus || 'COMPLETED'}
-              </div>
-            </div>
-
-            <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0369a1', textTransform: 'uppercase' }}>CLINICAL EXPERIENCE</div>
-              <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a', marginTop: '0.2rem' }}>
-                {profileData?.experienceYears || 0} Years Practical Experience
-              </div>
-              <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '0.2rem' }}>
-                Home visit & outpatient musculoskeletal assessment
-              </div>
-            </div>
-          </div>
-        )}
-
-        {isOT && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1.25rem' }}>
-            <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0369a1', textTransform: 'uppercase' }}>OCCUPATIONAL THERAPY QUALIFICATION</div>
-              <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f172a', marginTop: '0.2rem' }}>
-                {profileData?.qualification || 'BOT (Bachelor of Occupational Therapy)'}
-              </div>
-              <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '0.2rem' }}>
-                Pediatric, neurological, and activities of daily living therapy
-              </div>
-            </div>
-
-            <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0369a1', textTransform: 'uppercase' }}>COLLEGE & INSTITUTION</div>
-              <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a', marginTop: '0.2rem' }}>
-                {profileData?.education?.collegeName || 'Accredited Rehabilitation Institute'}
-              </div>
-              <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '0.2rem' }}>
-                Course: {profileData?.education?.courseName || 'Occupational Therapy'}
-              </div>
-            </div>
-
-            <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0369a1', textTransform: 'uppercase' }}>EXPERIENCE DURATION</div>
-              <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a', marginTop: '0.2rem' }}>
-                {profileData?.experienceYears || 0} Years Experience
-              </div>
-              <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '0.2rem' }}>
-                Sensory integration and developmental support
-              </div>
-            </div>
-          </div>
-        )}
-
-        {isElder && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1.25rem' }}>
-            <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0369a1', textTransform: 'uppercase' }}>NURSING QUALIFICATION</div>
-              <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f172a', marginTop: '0.2rem' }}>
-                {profileData?.nursingDetails?.qualification || profileData?.qualification || 'B.Sc Nursing / GNM'}
-              </div>
-              <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '0.2rem' }}>
-                Registration No: {profileData?.nursingDetails?.registrationNumber || 'Registered Nurse'}
-              </div>
-            </div>
-
-            <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0369a1', textTransform: 'uppercase' }}>HOSPITAL / CLINIC EXPERIENCE</div>
-              <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a', marginTop: '0.2rem' }}>
-                {profileData?.experienceYears || 0} Years Geriatric Care
-              </div>
-              <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '0.2rem' }}>
-                Bedside monitoring, medication, and assisted mobility
-              </div>
-            </div>
-          </div>
-        )}
-
-        {isLab && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1.25rem' }}>
-            <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0369a1', textTransform: 'uppercase' }}>LAB DETAILS & OWNER</div>
-              <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f172a', marginTop: '0.2rem' }}>
-                {profileData?.fullName || 'Vitlojas Diagnostic Center'}
-              </div>
-              <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '0.2rem' }}>
-                Diagnostic pathology, sample collection & reporting
-              </div>
-            </div>
-
-            <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0369a1', textTransform: 'uppercase' }}>DMLT QUALIFICATION</div>
-              <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a', marginTop: '0.2rem' }}>
-                {profileData?.qualification || 'Diploma in Medical Laboratory Technology (DMLT)'}
-              </div>
-              <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '0.2rem' }}>
-                Certified phlebotomy and doorstep blood testing
-              </div>
-            </div>
-          </div>
+        {!loading && !errorMsg && (
+          <Button
+            type="button"
+            variant="secondary"
+            size="md"
+            onClick={() => {
+              setEditErrors({});
+              setShowEditModal(true);
+            }}
+            leftIcon={<Edit2 size={16} aria-hidden="true" />}
+          >
+            Edit profile details
+          </Button>
         )}
       </div>
 
-      {/* SECTION 3: DOCUMENTS & VERIFICATION */}
-      <div className="card" style={{ padding: '1.75rem', borderRadius: '18px', border: '1px solid #e2e8f0', backgroundColor: '#ffffff' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <FileText size={20} color="#0284c7" />
-            <h2 style={{ fontSize: '1.2rem', fontWeight: 800, color: '#0f172a', margin: 0 }}>
-              Submitted Documents & Verification
-            </h2>
-          </div>
-          <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600 }}>
-            {documents.length} Document(s) on file
-          </div>
+      {loading ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={4} />
         </div>
-
-        {/* Security Warning Notice */}
-        <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '0.75rem 1rem', marginBottom: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.65rem', fontSize: '0.78rem', color: '#475569' }}>
-          <ShieldAlert size={18} color="#0284c7" style={{ flexShrink: 0 }} />
-          <span>
-            <strong>Security & Trust:</strong> All sensitive healthcare credentials are encrypted and stored in compliance with Indian healthcare regulations. Only Vitlojas verification administrators can review and approve credentials. Self-verification is strictly prohibited.
-          </span>
-        </div>
-
-        {/* Required Documents List */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-          {requiredDocTypes.map((req) => {
-            const uploadedDoc = documents.find((d) => d.documentType === req.type);
-            const status: DocumentStatus = uploadedDoc ? uploadedDoc.status : 'NOT_UPLOADED';
-
-            return (
+      ) : errorMsg ? (
+        <EmptyState
+          variant="error"
+          title="Could not load provider profile"
+          description={errorMsg}
+          actionLabel="Try again"
+          onAction={fetchFullProfile}
+        />
+      ) : (
+        <>
+          {/* Verification Status Banner */}
+          <Card
+            padding="md"
+            style={{
+              backgroundColor:
+                userData?.verificationStatus === 'VERIFIED'
+                  ? tokens.colors.successBg
+                  : userData?.verificationStatus === 'REJECTED'
+                  ? tokens.colors.dangerBg
+                  : tokens.colors.warningBg,
+              borderColor:
+                userData?.verificationStatus === 'VERIFIED'
+                  ? tokens.colors.successBorder
+                  : userData?.verificationStatus === 'REJECTED'
+                  ? tokens.colors.dangerBorder
+                  : tokens.colors.warningBorder,
+              marginBottom: tokens.spacing[6],
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: tokens.spacing[4],
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3], flex: 1, minWidth: '240px' }}>
               <div
-                key={req.type}
                 style={{
-                  padding: '1rem 1.25rem',
-                  borderRadius: '12px',
-                  border: status === 'REJECTED' ? '1.5px solid #fca5a5' : '1px solid #e2e8f0',
-                  backgroundColor: status === 'REJECTED' ? '#fff5f5' : '#f8fafc',
+                  width: '42px',
+                  height: '42px',
+                  borderRadius: tokens.radius.full,
+                  backgroundColor: tokens.colors.surface,
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: '0.75rem',
+                  justifyContent: 'center',
+                  flexShrink: 0,
                 }}
               >
-                <div style={{ flex: 1, minWidth: '240px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    <span style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a' }}>{req.label}</span>
-                    {getStatusBadge(status)}
-                  </div>
-                  <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '0.2rem' }}>
-                    {uploadedDoc ? `Uploaded on ${new Date(uploadedDoc.uploadedAt).toLocaleDateString('en-IN')}: ${uploadedDoc.originalName}` : req.desc}
-                  </div>
-                  {uploadedDoc?.rejectionReason && (
-                    <div style={{ fontSize: '0.78rem', color: '#b91c1c', fontWeight: 700, marginTop: '0.3rem', backgroundColor: '#fee2e2', padding: '0.3rem 0.6rem', borderRadius: '6px' }}>
-                      Rejection Reason: {uploadedDoc.rejectionReason}
-                    </div>
-                  )}
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  {uploadedDoc && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setPreviewDoc(uploadedDoc)}
-                        className="btn btn-outline btn-sm"
-                        style={{ fontSize: '0.78rem', fontWeight: 700, borderRadius: '8px', padding: '0.35rem 0.75rem', display: 'flex', alignItems: 'center', gap: '0.3rem', backgroundColor: '#ffffff' }}
-                      >
-                        <Eye size={14} /> View File
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            const res = await api.get(`/documents/view/${uploadedDoc._id}?download=true`, { responseType: 'blob' });
-                            const url = URL.createObjectURL(res.data);
-                            const a = document.createElement('a');
-                            a.href = url;
-                            a.download = uploadedDoc.originalName || `${req.type}.pdf`;
-                            document.body.appendChild(a);
-                            a.click();
-                            document.body.removeChild(a);
-                            setTimeout(() => URL.revokeObjectURL(url), 10000);
-                          } catch {
-                            alert('Failed to download document.');
-                          }
-                        }}
-                        className="btn btn-outline btn-sm"
-                        style={{ fontSize: '0.78rem', fontWeight: 700, borderRadius: '8px', padding: '0.35rem 0.65rem', display: 'flex', alignItems: 'center', gap: '0.3rem', backgroundColor: '#ffffff' }}
-                      >
-                        <Download size={14} /> Download
-                      </button>
-                    </>
-                  )}
-
-                  {/* Re-upload / Upload action */}
-                  <button
-                    onClick={() => handleOpenUploadModal(req.type, req.label)}
-                    className="btn btn-primary btn-sm"
-                    style={{ fontSize: '0.78rem', fontWeight: 800, borderRadius: '8px', padding: '0.35rem 0.75rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}
-                  >
-                    <Upload size={14} /> {uploadedDoc ? 'Re-upload' : 'Upload'}
-                  </button>
-                </div>
+                {userData?.verificationStatus === 'VERIFIED' ? (
+                  <ShieldCheck size={24} color={tokens.colors.successText} aria-hidden="true" />
+                ) : userData?.verificationStatus === 'REJECTED' ? (
+                  <XCircle size={24} color={tokens.colors.dangerText} aria-hidden="true" />
+                ) : (
+                  <Clock size={24} color={tokens.colors.warningText} aria-hidden="true" />
+                )}
               </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* MODAL: EDIT PROFILE DETAILS */}
-      {showEditModal && (
-        <div className="modal-overlay" onClick={() => setShowEditModal(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '540px', padding: '1.75rem', borderRadius: '20px', width: '92%' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h3 style={{ fontSize: '1.2rem', fontWeight: 800, color: '#0f172a', margin: 0 }}>Edit Profile Details</h3>
-              <button onClick={() => setShowEditModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}>
-                <X size={20} />
-              </button>
-            </div>
-
-            <form onSubmit={handleEditSubmit}>
-              <div style={{ marginBottom: '1rem' }}>
-                <label style={{ fontSize: '0.78rem', fontWeight: 700, display: 'block', marginBottom: '0.35rem' }}>Gender Preference</label>
-                <select
-                  value={editGender}
-                  onChange={(e: any) => setEditGender(e.target.value)}
-                  className="form-input"
-                  style={{ width: '100%', borderRadius: '8px', padding: '0.5rem', fontSize: '0.85rem' }}
-                >
-                  <option value="MALE">Male</option>
-                  <option value="FEMALE">Female</option>
-                  <option value="UNDISCLOSED">Prefer Not to Disclose</option>
-                </select>
-              </div>
-
-              <div style={{ marginBottom: '1rem' }}>
-                <label style={{ fontSize: '0.78rem', fontWeight: 700, display: 'block', marginBottom: '0.35rem' }}>Standard Charges Per Session (₹)</label>
-                <input
-                  type="number"
-                  min={100}
-                  max={5000}
-                  value={editCharges}
-                  onChange={(e) => setEditCharges(Number(e.target.value))}
-                  className="form-input"
-                  style={{ width: '100%', borderRadius: '8px', padding: '0.5rem', fontSize: '0.85rem' }}
-                />
-              </div>
-
-              <div style={{ marginBottom: '1rem' }}>
-                <label style={{ fontSize: '0.78rem', fontWeight: 700, display: 'block', marginBottom: '0.35rem' }}>Address Line / Street</label>
-                <input
-                  type="text"
-                  value={editAddress}
-                  onChange={(e) => setEditAddress(e.target.value)}
-                  className="form-input"
-                  placeholder="e.g. 104, Malviya Nagar"
-                  style={{ width: '100%', borderRadius: '8px', padding: '0.5rem', fontSize: '0.85rem' }}
-                />
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.65rem', marginBottom: '1rem' }}>
-                <div>
-                  <label style={{ fontSize: '0.75rem', fontWeight: 700, display: 'block', marginBottom: '0.25rem' }}>City</label>
-                  <input
-                    type="text"
-                    value={editCity}
-                    onChange={(e) => setEditCity(e.target.value)}
-                    className="form-input"
-                    placeholder="Indore"
-                    style={{ width: '100%', borderRadius: '8px', padding: '0.5rem', fontSize: '0.85rem' }}
-                  />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.75rem', fontWeight: 700, display: 'block', marginBottom: '0.25rem' }}>State</label>
-                  <select
-                    value={editState}
-                    onChange={(e) => setEditState(e.target.value)}
-                    className="form-input"
-                    style={{ width: '100%', borderRadius: '8px', padding: '0.5rem', fontSize: '0.85rem' }}
-                  >
-                    {INDIAN_STATES_AND_UTS.map((st) => (
-                      <option key={st} value={st}>{st}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.75rem', fontWeight: 700, display: 'block', marginBottom: '0.25rem' }}>Pincode</label>
-                  <input
-                    type="text"
-                    maxLength={6}
-                    value={editPincode}
-                    onChange={(e) => setEditPincode(e.target.value)}
-                    className="form-input"
-                    placeholder="452001"
-                    style={{ width: '100%', borderRadius: '8px', padding: '0.5rem', fontSize: '0.85rem' }}
-                  />
-                </div>
-              </div>
-
-              <div style={{ marginBottom: '1.25rem' }}>
-                <label style={{ fontSize: '0.78rem', fontWeight: 700, display: 'block', marginBottom: '0.35rem' }}>Professional Bio</label>
-                <textarea
-                  rows={3}
-                  value={editBio}
-                  onChange={(e) => setEditBio(e.target.value)}
-                  className="form-input"
-                  style={{ width: '100%', borderRadius: '8px', padding: '0.5rem', fontSize: '0.85rem', resize: 'vertical' }}
-                />
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
-                <button type="button" onClick={() => setShowEditModal(false)} className="btn btn-outline btn-sm">
-                  Cancel
-                </button>
-                <button type="submit" disabled={savingEdit} className="btn btn-primary btn-sm" style={{ fontWeight: 800 }}>
-                  {savingEdit ? 'Saving...' : 'Save Profile'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: DOCUMENT UPLOAD / RE-UPLOAD */}
-      {showUploadModal && (
-        <div className="modal-overlay" onClick={() => setShowUploadModal(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '480px', padding: '1.75rem', borderRadius: '20px', width: '92%' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
               <div>
-                <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0284c7' }}>SECURE DOCUMENT UPLOAD</span>
-                <h3 style={{ fontSize: '1.15rem', fontWeight: 800, color: '#0f172a', margin: '0.1rem 0' }}>{selectedDocLabel}</h3>
+                <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text }}>
+                  Verification status:{' '}
+                  <span
+                    style={{
+                      color:
+                        userData?.verificationStatus === 'VERIFIED'
+                          ? tokens.colors.successText
+                          : userData?.verificationStatus === 'REJECTED'
+                          ? tokens.colors.dangerText
+                          : tokens.colors.warningText,
+                    }}
+                  >
+                    {userData?.verificationStatus || 'PENDING VERIFICATION'}
+                  </span>
+                </div>
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: '2px' }}>
+                  {userData?.verificationStatus === 'VERIFIED'
+                    ? 'Your professional credentials and documents are verified by Vitlojas verification administrators.'
+                    : userData?.verificationStatus === 'REJECTED'
+                    ? `Verification rejected: ${userData?.rejectionReason || 'Please re-upload required credentials.'}`
+                    : 'Your profile and credentials are under administrative review.'}
+                </div>
               </div>
-              <button onClick={() => setShowUploadModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}>
-                <X size={20} />
-              </button>
             </div>
 
-            {uploadFeedback && (
+            <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, fontWeight: 600 }}>
+              Member since: <strong>{memberSince}</strong>
+            </div>
+          </Card>
+
+          {/* Personal Information */}
+          <Card padding="lg" style={{ marginBottom: tokens.spacing[6] }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: tokens.spacing[2],
+                marginBottom: tokens.spacing[4],
+                paddingBottom: tokens.spacing[3],
+                borderBottom: `1px solid ${tokens.colors.border}`,
+              }}
+            >
+              <User size={20} color={tokens.colors.primary} aria-hidden="true" />
+              <h2 className="vit-h2">Personal information</h2>
+            </div>
+
+            <div style={{ display: 'flex', gap: tokens.spacing[6], flexWrap: 'wrap', alignItems: 'flex-start' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: tokens.spacing[2] }}>
+                <div
+                  style={{
+                    width: '96px',
+                    height: '96px',
+                    borderRadius: tokens.radius.full,
+                    backgroundColor: tokens.colors.primaryLight,
+                    color: tokens.colors.primary,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: tokens.fontSize['2xl'],
+                    fontWeight: 700,
+                    overflow: 'hidden',
+                    border: `2px solid ${tokens.colors.primary}`,
+                  }}
+                >
+                  {profileData?.photo && !photoFailed ? (
+                    <img
+                      src={profileData.photo}
+                      alt={profileData.fullName || 'Provider portrait'}
+                      onError={() => setPhotoFailed(true)}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
+                  ) : (
+                    <span>{(profileData?.fullName || user?.fullName || 'P')[0].toUpperCase()}</span>
+                  )}
+                </div>
+
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => handleOpenUploadModal('PROFILE_PHOTO', 'Profile Photograph')}
+                >
+                  Change photo
+                </Button>
+              </div>
+
               <div
                 style={{
-                  padding: '0.75rem 1rem',
-                  borderRadius: '10px',
-                  marginBottom: '1rem',
-                  fontSize: '0.8rem',
-                  fontWeight: 600,
-                  backgroundColor: uploadFeedback.type === 'success' ? '#f0fdf4' : '#fef2f2',
-                  color: uploadFeedback.type === 'success' ? '#15803d' : '#b91c1c',
-                  border: `1px solid ${uploadFeedback.type === 'success' ? '#bbf7d0' : '#fecaca'}`,
+                  flex: 1,
+                  minWidth: '260px',
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                  gap: tokens.spacing[4],
                 }}
               >
-                {uploadFeedback.message}
+                <div>
+                  <div className="vit-eyebrow">Full name</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text, marginTop: '2px' }}>
+                    {profileData?.fullName || user?.fullName || 'Healthcare Specialist'}
+                  </div>
+                </div>
+                <div>
+                  <div className="vit-eyebrow">Registered mobile</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text, marginTop: '2px' }}>
+                    {userData?.phone || user?.phone || 'Not configured'}
+                  </div>
+                </div>
+                <div>
+                  <div className="vit-eyebrow">Email address</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text, marginTop: '2px' }}>
+                    {userData?.email || user?.email || 'Not configured'}
+                  </div>
+                </div>
+                <div>
+                  <div className="vit-eyebrow">Gender</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text, marginTop: '2px' }}>
+                    {profileData?.gender || 'UNDISCLOSED'}
+                  </div>
+                </div>
+                <div>
+                  <div className="vit-eyebrow">Provider category</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.primary, marginTop: '2px' }}>
+                    {categoryName}
+                  </div>
+                </div>
+                <div>
+                  <div className="vit-eyebrow">Clinical experience</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text, marginTop: '2px' }}>
+                    {profileData?.experienceYears || 0} years
+                  </div>
+                </div>
+                <div>
+                  <div className="vit-eyebrow">Highest qualification</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text, marginTop: '2px' }}>
+                    {profileData?.qualification || 'Certified Professional'}
+                  </div>
+                </div>
+                <div>
+                  <div className="vit-eyebrow">Session rate</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.successText, marginTop: '2px' }}>
+                    ₹{profileData?.chargesPerSession || 450} / session
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div
+              style={{
+                marginTop: tokens.spacing[4],
+                paddingTop: tokens.spacing[4],
+                borderTop: `1px solid ${tokens.colors.border}`,
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                gap: tokens.spacing[4],
+              }}
+            >
+              <div>
+                <div className="vit-eyebrow" style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+                  <MapPin size={13} color={tokens.colors.primary} aria-hidden="true" />
+                  <span>Registered practice address</span>
+                </div>
+                <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 600, color: tokens.colors.textSecondary, marginTop: tokens.spacing[1], lineHeight: 1.45 }}>
+                  {[profileData?.houseNumber, profileData?.street, profileData?.landmark, profileData?.city, profileData?.state, profileData?.pincode]
+                    .filter(Boolean)
+                    .join(', ') || profileData?.address || 'Address registered on file'}
+                </div>
+              </div>
+
+              <div>
+                <div className="vit-eyebrow">Professional bio</div>
+                <div style={{ fontSize: tokens.fontSize.sm, color: tokens.colors.textMuted, marginTop: tokens.spacing[1], lineHeight: 1.5 }}>
+                  {profileData?.bio ||
+                    'Dedicated healthcare specialist committed to restoring patient mobility and independence through quality therapeutic care.'}
+                </div>
+              </div>
+            </div>
+          </Card>
+
+          {/* Professional Credentials */}
+          <Card padding="lg" style={{ marginBottom: tokens.spacing[6] }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: tokens.spacing[2],
+                marginBottom: tokens.spacing[4],
+                paddingBottom: tokens.spacing[3],
+                borderBottom: `1px solid ${tokens.colors.border}`,
+              }}
+            >
+              <GraduationCap size={20} color={tokens.colors.secondary} aria-hidden="true" />
+              <h2 className="vit-h2">Professional information: {categoryName}</h2>
+            </div>
+
+            {isPhysio && (
+              <div className="vit-grid vit-grid--2">
+                <Card padding="md" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                  <div className="vit-eyebrow">Physiotherapy qualification</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text, marginTop: tokens.spacing[1] }}>
+                    {profileData?.qualification || 'BPT (Bachelor of Physiotherapy)'}
+                  </div>
+                  <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: tokens.spacing[1] }}>
+                    Musculoskeletal, post-operative, and neurological rehabilitation
+                  </div>
+                </Card>
+
+                <Card padding="md" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                  <div className="vit-eyebrow">College and education</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text, marginTop: tokens.spacing[1] }}>
+                    {profileData?.education?.collegeName || 'Recognized Medical / Paramedical College'}
+                  </div>
+                  <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: tokens.spacing[1] }}>
+                    Course status: {profileData?.education?.courseStatus || 'COMPLETED'}
+                  </div>
+                </Card>
+
+                <Card padding="md" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                  <div className="vit-eyebrow">Clinical experience</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text, marginTop: tokens.spacing[1] }}>
+                    {profileData?.experienceYears || 0} years practical experience
+                  </div>
+                  <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: tokens.spacing[1] }}>
+                    Home visit and outpatient musculoskeletal assessment
+                  </div>
+                </Card>
               </div>
             )}
 
-            <form onSubmit={handleUploadSubmit}>
-              <div
-                style={{
-                  border: '2px dashed #cbd5e1',
-                  borderRadius: '12px',
-                  padding: '2rem 1.5rem',
-                  textAlign: 'center',
-                  backgroundColor: '#f8fafc',
-                  cursor: 'pointer',
-                  marginBottom: '1.25rem',
-                }}
-                onClick={() => document.getElementById('doc-file-input')?.click()}
-              >
-                <Upload size={32} color="#0284c7" style={{ margin: '0 auto 0.5rem' }} />
-                <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>
-                  {uploadFile ? uploadFile.name : 'Click to select document file'}
-                </div>
-                <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.2rem' }}>
-                  Supported Formats: PDF, JPG, PNG, WEBP (Max 10 MB)
-                </div>
-                <input
-                  id="doc-file-input"
-                  type="file"
-                  accept=".pdf,image/png,image/jpeg,image/jpg,image/webp"
-                  style={{ display: 'none' }}
-                  onChange={(e) => {
-                    if (e.target.files && e.target.files[0]) {
-                      setUploadFile(e.target.files[0]);
-                      setUploadFeedback(null);
-                    }
-                  }}
-                />
-              </div>
+            {isOT && (
+              <div className="vit-grid vit-grid--2">
+                <Card padding="md" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                  <div className="vit-eyebrow">Occupational therapy qualification</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text, marginTop: tokens.spacing[1] }}>
+                    {profileData?.qualification || 'BOT (Bachelor of Occupational Therapy)'}
+                  </div>
+                  <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: tokens.spacing[1] }}>
+                    Pediatric, neurological, and daily living functional therapy
+                  </div>
+                </Card>
 
-              <div style={{ fontSize: '0.75rem', color: '#64748b', marginBottom: '1.25rem', lineHeight: 1.4 }}>
-                ℹ️ Note: Re-uploading a document automatically changes its verification status to <strong>UNDER REVIEW</strong> for administrative audit.
-              </div>
+                <Card padding="md" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                  <div className="vit-eyebrow">College and institution</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text, marginTop: tokens.spacing[1] }}>
+                    {profileData?.education?.collegeName || 'Accredited Rehabilitation Institute'}
+                  </div>
+                  <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: tokens.spacing[1] }}>
+                    Course: {profileData?.education?.courseName || 'Occupational Therapy'}
+                  </div>
+                </Card>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
-                <button type="button" onClick={() => setShowUploadModal(false)} className="btn btn-outline btn-sm">
-                  Cancel
-                </button>
-                <button type="submit" disabled={uploading || !uploadFile} className="btn btn-primary btn-sm" style={{ fontWeight: 800 }}>
-                  {uploading ? 'Uploading & Verifying...' : 'Submit Document'}
-                </button>
+                <Card padding="md" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                  <div className="vit-eyebrow">Experience duration</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text, marginTop: tokens.spacing[1] }}>
+                    {profileData?.experienceYears || 0} years experience
+                  </div>
+                  <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: tokens.spacing[1] }}>
+                    Sensory integration and developmental support
+                  </div>
+                </Card>
               </div>
-            </form>
-          </div>
-        </div>
+            )}
+
+            {isElder && (
+              <div className="vit-grid vit-grid--2">
+                <Card padding="md" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                  <div className="vit-eyebrow">Nursing qualification</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text, marginTop: tokens.spacing[1] }}>
+                    {profileData?.nursingDetails?.qualification || profileData?.qualification || 'B.Sc Nursing / GNM'}
+                  </div>
+                  <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: tokens.spacing[1] }}>
+                    Registration: {profileData?.nursingDetails?.registrationNumber || 'Registered Nurse'}
+                  </div>
+                </Card>
+
+                <Card padding="md" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                  <div className="vit-eyebrow">Hospital and clinic experience</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text, marginTop: tokens.spacing[1] }}>
+                    {profileData?.experienceYears || 0} years geriatric care
+                  </div>
+                  <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: tokens.spacing[1] }}>
+                    Bedside monitoring, medication support, and assisted mobility
+                  </div>
+                </Card>
+              </div>
+            )}
+
+            {isLab && (
+              <div className="vit-grid vit-grid--2">
+                <Card padding="md" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                  <div className="vit-eyebrow">Lab details and owner</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text, marginTop: tokens.spacing[1] }}>
+                    {profileData?.fullName || 'Vitlojas Diagnostic Center'}
+                  </div>
+                  <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: tokens.spacing[1] }}>
+                    Diagnostic pathology, sample collection, and reporting
+                  </div>
+                </Card>
+
+                <Card padding="md" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                  <div className="vit-eyebrow">DMLT qualification</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text, marginTop: tokens.spacing[1] }}>
+                    {profileData?.qualification || 'Diploma in Medical Laboratory Technology (DMLT)'}
+                  </div>
+                  <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: tokens.spacing[1] }}>
+                    Certified phlebotomy and doorstep sample collection
+                  </div>
+                </Card>
+              </div>
+            )}
+          </Card>
+
+          {/* Documents & Verification */}
+          <Card padding="lg">
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: tokens.spacing[4],
+                paddingBottom: tokens.spacing[3],
+                borderBottom: `1px solid ${tokens.colors.border}`,
+                flexWrap: 'wrap',
+                gap: tokens.spacing[2],
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                <FileText size={20} color={tokens.colors.primary} aria-hidden="true" />
+                <h2 className="vit-h2">Submitted documents and verification</h2>
+              </div>
+              <Badge variant="neutral">{documents.length} document(s) on file</Badge>
+            </div>
+
+            <div
+              style={{
+                backgroundColor: tokens.colors.surfaceSubtle,
+                border: `1px solid ${tokens.colors.border}`,
+                borderRadius: tokens.radius.md,
+                padding: tokens.spacing[3],
+                marginBottom: tokens.spacing[4],
+                display: 'flex',
+                alignItems: 'center',
+                gap: tokens.spacing[2],
+                fontSize: tokens.fontSize.xs,
+                color: tokens.colors.textSecondary,
+              }}
+            >
+              <ShieldAlert size={18} color={tokens.colors.primary} style={{ flexShrink: 0 }} aria-hidden="true" />
+              <span>
+                <strong>Security:</strong> Healthcare credentials are encrypted in transit and at rest. Only authorized Vitlojas verification administrators approve credentials.
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
+              {requiredDocTypes.map((req) => {
+                const uploadedDoc = documents.find((d) => d.documentType === req.type);
+                const status: DocumentStatus = uploadedDoc ? uploadedDoc.status : 'NOT_UPLOADED';
+
+                return (
+                  <Card
+                    key={req.type}
+                    padding="md"
+                    style={{
+                      backgroundColor: status === 'REJECTED' ? tokens.colors.dangerBg : tokens.colors.surfaceSubtle,
+                      borderColor: status === 'REJECTED' ? tokens.colors.dangerBorder : tokens.colors.border,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: tokens.spacing[3],
+                    }}
+                  >
+                    <div style={{ flex: 1, minWidth: '240px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text }}>
+                          {req.label}
+                        </span>
+                        {getStatusBadge(status)}
+                      </div>
+                      <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: tokens.spacing[1] }}>
+                        {uploadedDoc
+                          ? `Uploaded ${new Date(uploadedDoc.uploadedAt).toLocaleDateString('en-IN')}: ${uploadedDoc.originalName}`
+                          : req.desc}
+                      </div>
+                      {uploadedDoc?.rejectionReason && (
+                        <div
+                          style={{
+                            fontSize: tokens.fontSize.xs,
+                            color: tokens.colors.dangerText,
+                            fontWeight: 600,
+                            marginTop: tokens.spacing[2],
+                            backgroundColor: tokens.colors.surface,
+                            border: `1px solid ${tokens.colors.dangerBorder}`,
+                            padding: `${tokens.spacing[1]} ${tokens.spacing[2]}`,
+                            borderRadius: tokens.radius.xs,
+                          }}
+                        >
+                          Rejection reason: {uploadedDoc.rejectionReason}
+                        </div>
+                      )}
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                      {uploadedDoc && (
+                        <>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setPreviewDoc(uploadedDoc)}
+                            leftIcon={<Eye size={14} aria-hidden="true" />}
+                          >
+                            View file
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={async () => {
+                              try {
+                                const res = await api.get(`/documents/view/${uploadedDoc._id}?download=true`, {
+                                  responseType: 'blob',
+                                });
+                                const url = URL.createObjectURL(res.data);
+                                const a = document.createElement('a');
+                                a.href = url;
+                                a.download = uploadedDoc.originalName || `${req.type}.pdf`;
+                                document.body.appendChild(a);
+                                a.click();
+                                document.body.removeChild(a);
+                                setTimeout(() => URL.revokeObjectURL(url), 10000);
+                              } catch {
+                                toast.error('Failed to download document.');
+                              }
+                            }}
+                            leftIcon={<Download size={14} aria-hidden="true" />}
+                          >
+                            Download
+                          </Button>
+                        </>
+                      )}
+
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        onClick={() => handleOpenUploadModal(req.type, req.label)}
+                        leftIcon={<Upload size={14} aria-hidden="true" />}
+                      >
+                        {uploadedDoc ? 'Re-upload' : 'Upload'}
+                      </Button>
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
+          </Card>
+        </>
       )}
 
-      {/* SECURE AUTHENTICATED DOCUMENT VIEWER MODAL (Fixes Blank/Black Page Issue) */}
+      {/* Edit Profile Modal */}
+      <Modal
+        open={showEditModal}
+        onClose={() => !savingEdit && setShowEditModal(false)}
+        title="Edit profile details"
+        description="Update your practice address, session rate, and biography"
+        size="md"
+      >
+        <form
+          ref={editFormRef}
+          noValidate
+          onSubmit={handleEditSubmit}
+          style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}
+        >
+          <Select
+            label="Gender preference"
+            value={editGender}
+            onChange={(e: any) => setEditGender(e.target.value)}
+            options={[
+              { value: 'MALE', label: 'Male' },
+              { value: 'FEMALE', label: 'Female' },
+              { value: 'UNDISCLOSED', label: 'Prefer not to disclose' },
+            ]}
+          />
+
+          <Input
+            id="edit-charges"
+            label="Standard charges per session (₹)"
+            type="number"
+            inputMode="numeric"
+            min={100}
+            max={5000}
+            required
+            value={editCharges}
+            onChange={(e) => {
+              setEditCharges(Number(e.target.value));
+              if (editErrors.charges) setEditErrors((p) => ({ ...p, charges: '' }));
+            }}
+            onBlur={() => validateEditForm()}
+            error={editErrors.charges}
+          />
+
+          <Input
+            label="Address line / Street"
+            type="text"
+            value={editAddress}
+            onChange={(e) => setEditAddress(e.target.value)}
+            placeholder="e.g. 104, Malviya Nagar"
+          />
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: tokens.spacing[3] }}>
+            <Input
+              label="City"
+              type="text"
+              value={editCity}
+              onChange={(e) => setEditCity(e.target.value)}
+              placeholder="Indore"
+            />
+            <Select
+              label="State"
+              value={editState}
+              onChange={(e) => setEditState(e.target.value)}
+              options={INDIAN_STATES_AND_UTS.map((st) => ({ value: st, label: st }))}
+            />
+            <Input
+              id="edit-pincode"
+              label="Pincode"
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              value={editPincode}
+              onChange={(e) => {
+                setEditPincode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                if (editErrors.pincode) setEditErrors((p) => ({ ...p, pincode: '' }));
+              }}
+              onBlur={() => validateEditForm()}
+              placeholder="452001"
+              error={editErrors.pincode}
+            />
+          </div>
+
+          <div className="ui-field">
+            <label htmlFor="edit-bio" className="ui-label">
+              Professional bio
+            </label>
+            <textarea
+              id="edit-bio"
+              rows={3}
+              value={editBio}
+              onChange={(e) => setEditBio(e.target.value)}
+              className="ui-input"
+              style={{ minHeight: '96px', height: 'auto', padding: tokens.spacing[3], resize: 'vertical' }}
+            />
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[2] }}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowEditModal(false)}
+              disabled={savingEdit}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              loading={savingEdit}
+              loadingText="Saving..."
+            >
+              Save profile
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Document Upload / Re-upload Modal */}
+      <Modal
+        open={showUploadModal}
+        onClose={() => !uploading && setShowUploadModal(false)}
+        title={selectedDocLabel || 'Upload document'}
+        description="Secure document upload (PDF, JPG, PNG, or WEBP under 10 MB)"
+        size="sm"
+      >
+        {uploadFeedback && (
+          <div
+            role="alert"
+            style={{
+              padding: tokens.spacing[3],
+              borderRadius: tokens.radius.md,
+              marginBottom: tokens.spacing[4],
+              fontSize: tokens.fontSize.xs,
+              fontWeight: 600,
+              backgroundColor: uploadFeedback.type === 'success' ? tokens.colors.successBg : tokens.colors.dangerBg,
+              color: uploadFeedback.type === 'success' ? tokens.colors.successText : tokens.colors.dangerText,
+              border: `1px solid ${uploadFeedback.type === 'success' ? tokens.colors.successBorder : tokens.colors.dangerBorder}`,
+            }}
+          >
+            {uploadFeedback.message}
+          </div>
+        )}
+
+        <form onSubmit={handleUploadSubmit} style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+          <button
+            type="button"
+            onClick={() => document.getElementById('doc-file-input')?.click()}
+            style={{
+              border: `2px dashed ${tokens.colors.borderStrong}`,
+              borderRadius: tokens.radius.md,
+              padding: tokens.spacing[6],
+              textAlign: 'center',
+              backgroundColor: tokens.colors.surfaceSubtle,
+              cursor: 'pointer',
+              width: '100%',
+            }}
+          >
+            <Upload size={28} color={tokens.colors.primary} style={{ margin: `0 auto ${tokens.spacing[2]}` }} aria-hidden="true" />
+            <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text }}>
+              {uploadFile ? uploadFile.name : 'Click to select document file'}
+            </div>
+            <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: '2px' }}>
+              PDF, JPG, PNG, WEBP (Max 10 MB)
+            </div>
+          </button>
+
+          <input
+            id="doc-file-input"
+            type="file"
+            accept=".pdf,image/png,image/jpeg,image/jpg,image/webp"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              if (e.target.files && e.target.files[0]) {
+                setUploadFile(e.target.files[0]);
+                setUploadFeedback(null);
+              }
+            }}
+          />
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: tokens.spacing[2],
+              fontSize: tokens.fontSize.xs,
+              color: tokens.colors.textMuted,
+              lineHeight: 1.45,
+            }}
+          >
+            <Info size={14} style={{ flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
+            <span>
+              Re-uploading a document sets its status to <strong>UNDER REVIEW</strong> for administrative audit.
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[2] }}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowUploadModal(false)}
+              disabled={uploading}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              loading={uploading}
+              loadingText="Uploading..."
+              disabled={!uploadFile}
+            >
+              Submit document
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
       {previewDoc && (
         <DocumentViewerModal
           docId={previewDoc._id}
@@ -934,3 +1145,5 @@ export const ProviderMyProfilePage: React.FC = () => {
     </div>
   );
 };
+
+export default ProviderMyProfilePage;

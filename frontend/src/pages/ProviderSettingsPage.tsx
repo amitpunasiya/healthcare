@@ -1,31 +1,44 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  ChevronRight,
+  Clock,
+  FileText,
+  GraduationCap,
+  Headphones,
+  Laptop,
+  LogOut,
+  Mail,
+  MessageSquare,
+  ShieldCheck,
+  Smartphone,
+  User,
+} from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { enableWebPushNotifications, unregisterWebPushToken } from '../services/webPushService';
+import { tokens } from '../theme/tokens';
 import {
-  User,
-  GraduationCap,
-  FileText,
-  Bell,
-  Lock,
-  Headphones,
-  ShieldCheck,
-  AlertTriangle,
-  LogOut,
-  ChevronRight,
-  Smartphone,
-  Mail,
-  MessageSquare,
-  ShieldAlert,
-  CheckCircle2,
-  X,
-  Laptop,
-} from 'lucide-react';
+  Badge,
+  Button,
+  Card,
+  ConfirmDialog,
+  Input,
+  Modal,
+  focusFirstInvalidField,
+  useToast,
+} from '../components/ui';
 
 export const ProviderSettingsPage: React.FC = () => {
   const { user, logout, updateUser } = useAuth();
   const navigate = useNavigate();
+  const toast = useToast();
+  const phoneFormRef = useRef<HTMLFormElement>(null);
+
+  const [photoFailed, setPhotoFailed] = useState(false);
 
   const [emailNotif, setEmailNotif] = useState(user?.preferences?.notifications?.email ?? true);
   const [smsNotif, setSmsNotif] = useState(user?.preferences?.notifications?.sms ?? true);
@@ -33,7 +46,6 @@ export const ProviderSettingsPage: React.FC = () => {
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [prefSuccess, setPrefSuccess] = useState(false);
 
-  // Change Mobile Number Modal State
   const [showPhoneModal, setShowPhoneModal] = useState(false);
   const [newPhone, setNewPhone] = useState('');
   const [phoneOtp, setPhoneOtp] = useState('');
@@ -44,17 +56,14 @@ export const ProviderSettingsPage: React.FC = () => {
   const [phoneSuccess, setPhoneSuccess] = useState('');
   const [resendTimer, setResendTimer] = useState(0);
 
-  // Active Sessions Modal State
   const [showSessionsModal, setShowSessionsModal] = useState(false);
+  const [showLogoutAllConfirm, setShowLogoutAllConfirm] = useState(false);
   const [sessionData, setSessionData] = useState<any>(null);
   const [loadingSessions, setLoadingSessions] = useState(false);
   const [loggingOutAll, setLoggingOutAll] = useState(false);
 
-  // Registration Progress State
   const [regBreakdown, setRegBreakdown] = useState<any>(null);
-  const [loadingReg, setLoadingReg] = useState(true);
 
-  // Timer countdown for OTP resend
   useEffect(() => {
     let interval: any;
     if (resendTimer > 0) {
@@ -89,26 +98,30 @@ export const ProviderSettingsPage: React.FC = () => {
     try {
       await api.post('/auth/logout-all');
       await logout();
+      toast.success('Logged out of all partner sessions.');
       navigate('/');
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to logout from all devices. Please try again.');
+      toast.error(err?.response?.data?.message || 'Failed to log out from all devices. Please try again.');
     } finally {
       setLoggingOutAll(false);
+      setShowLogoutAllConfirm(false);
       setShowSessionsModal(false);
     }
   };
 
-  const handleSendPhoneOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSendPhoneOtp = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     setPhoneError('');
     setPhoneSuccess('');
     const cleaned = newPhone.replace(/\D/g, '').slice(-10);
     if (cleaned.length !== 10) {
-      setPhoneError('Please enter a valid 10-digit Indian mobile number.');
+      setPhoneError('Enter a valid 10-digit Indian mobile number.');
+      focusFirstInvalidField(phoneFormRef.current, ['new-phone-input']);
       return;
     }
     if (cleaned === user?.phone) {
-      setPhoneError('New number cannot be the same as your current registered number.');
+      setPhoneError('New number cannot match your current registered mobile number.');
+      focusFirstInvalidField(phoneFormRef.current, ['new-phone-input']);
       return;
     }
 
@@ -121,7 +134,7 @@ export const ProviderSettingsPage: React.FC = () => {
         setResendTimer(60);
       }
     } catch (err: any) {
-      setPhoneError(err.response?.data?.message || 'Failed to send OTP. Please check the number and try again.');
+      setPhoneError(err?.response?.data?.message || 'Failed to send OTP. Check the number and try again.');
     } finally {
       setSendingPhoneOtp(false);
     }
@@ -133,7 +146,8 @@ export const ProviderSettingsPage: React.FC = () => {
     setPhoneSuccess('');
     const cleaned = newPhone.replace(/\D/g, '').slice(-10);
     if (!phoneOtp || phoneOtp.trim().length < 4) {
-      setPhoneError('Please enter the 6-digit verification OTP received on SMS.');
+      setPhoneError('Enter the 6-digit verification OTP received via SMS.');
+      focusFirstInvalidField(phoneFormRef.current, ['phone-otp-input']);
       return;
     }
 
@@ -144,8 +158,9 @@ export const ProviderSettingsPage: React.FC = () => {
         otp: phoneOtp.trim(),
       });
       if (res.data?.success) {
-        setPhoneSuccess('Registered mobile number updated successfully!');
+        setPhoneSuccess('Registered mobile number updated successfully.');
         updateUser({ phone: res.data.phone });
+        toast.success('Registered mobile number updated.');
         setTimeout(() => {
           setShowPhoneModal(false);
           setPhoneStep('phone');
@@ -155,13 +170,14 @@ export const ProviderSettingsPage: React.FC = () => {
         }, 1500);
       }
     } catch (err: any) {
-      setPhoneError(err.response?.data?.message || 'Invalid or expired OTP. Please try again.');
+      setPhoneError(err?.response?.data?.message || 'Invalid or expired OTP. Please try again.');
     } finally {
       setVerifyingPhoneOtp(false);
     }
   };
 
   const resetPhoneModal = () => {
+    if (sendingPhoneOtp || verifyingPhoneOtp) return;
     setShowPhoneModal(false);
     setPhoneStep('phone');
     setNewPhone('');
@@ -170,7 +186,6 @@ export const ProviderSettingsPage: React.FC = () => {
     setPhoneSuccess('');
   };
 
-  // Fetch current notification preferences from backend
   useEffect(() => {
     const fetchPrefs = async () => {
       try {
@@ -193,8 +208,6 @@ export const ProviderSettingsPage: React.FC = () => {
         }
       } catch {
         // Ignore fallback
-      } finally {
-        setLoadingReg(false);
       }
     };
 
@@ -246,6 +259,7 @@ export const ProviderSettingsPage: React.FC = () => {
       }
     } catch (err) {
       console.warn('Failed to update notification preferences', err);
+      toast.error('Could not save notification preferences.');
     } finally {
       setSavingPrefs(false);
     }
@@ -256,398 +270,394 @@ export const ProviderSettingsPage: React.FC = () => {
     navigate('/auth/login');
   };
 
+  const avatarSrc = user?.photo || user?.profile?.photo;
+
   return (
-    <div className="container" style={{ maxWidth: '820px', margin: '0 auto', padding: '1.5rem 1rem 5rem' }}>
-      {/* Top Header */}
-      <div style={{ marginBottom: '1.5rem' }}>
-        <span style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 600 }}>Vitlojas Partner Portal • Account</span>
-        <h1 style={{ fontSize: '1.65rem', fontWeight: 900, color: '#0f172a', margin: '0.2rem 0 0', letterSpacing: '-0.02em' }}>
-          Provider Settings
-        </h1>
+    <div className="vit-page vit-page--narrow">
+      {/* Header */}
+      <div
+        className="vit-page-header"
+        style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}
+      >
+        <button
+          type="button"
+          className="ui-icon-btn"
+          aria-label="Back to provider menu"
+          onClick={() => navigate('/provider/menu')}
+        >
+          <ArrowLeft size={18} aria-hidden="true" />
+        </button>
+        <div>
+          <div className="vit-eyebrow">Vitlojas partner account</div>
+          <h1 className="vit-h1">Provider Settings</h1>
+        </div>
       </div>
 
-      {/* Profile Overview Card */}
-      <div
-        className="card"
+      {/* Overview Card */}
+      <Card
+        padding="md"
         style={{
-          padding: '1.25rem 1.5rem',
-          borderRadius: '16px',
-          border: '1px solid #e2e8f0',
-          backgroundColor: '#ffffff',
-          marginBottom: '1.5rem',
+          marginBottom: tokens.spacing[6],
           display: 'flex',
           alignItems: 'center',
-          gap: '1rem',
+          gap: tokens.spacing[4],
         }}
       >
         <div
           style={{
-            width: '54px',
-            height: '54px',
-            borderRadius: '50%',
-            backgroundColor: '#e0f2fe',
-            color: '#0284c7',
+            width: '56px',
+            height: '56px',
+            borderRadius: tokens.radius.full,
+            backgroundColor: tokens.colors.primaryLight,
+            color: tokens.colors.primary,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            fontSize: '1.4rem',
-            fontWeight: 900,
+            fontSize: tokens.fontSize.lg,
+            fontWeight: 700,
             overflow: 'hidden',
-            border: '2px solid #ffffff',
-            boxShadow: '0 3px 8px rgba(0,0,0,0.06)',
+            border: `2px solid ${tokens.colors.primaryBorder}`,
             flexShrink: 0,
           }}
         >
-          {user?.photo || user?.profile?.photo ? (
-            <img src={user.photo || user.profile.photo} alt="Profile" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+          {avatarSrc && !photoFailed ? (
+            <img
+              src={avatarSrc}
+              alt={user?.fullName || 'Partner profile'}
+              onError={() => setPhotoFailed(true)}
+              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+            />
           ) : (
             <span>{(user?.fullName || 'P')[0].toUpperCase()}</span>
           )}
         </div>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <span style={{ fontSize: '1.1rem', fontWeight: 800, color: '#0f172a' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+            <span style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text }}>
               {user?.fullName || 'Healthcare Specialist'}
             </span>
-            <CheckCircle2 size={16} color="#16a34a" />
+            <Badge variant={user?.verificationStatus === 'VERIFIED' ? 'success' : 'warning'}>
+              {user?.verificationStatus || 'VERIFIED'}
+            </Badge>
           </div>
-          <div style={{ fontSize: '0.8rem', color: '#0284c7', fontWeight: 700, marginTop: '2px' }}>
-            Vitlojas Partner Specialist • {user?.verificationStatus || 'VERIFIED'}
+          <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.primary, fontWeight: 600, marginTop: '2px' }}>
+            Vitlojas Partner Specialist
           </div>
-          <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '1px' }}>
+          <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: '2px' }}>
             {user?.phone || user?.email}
           </div>
         </div>
-      </div>
+      </Card>
 
-      {/* COMPLETE YOUR REGISTRATION SECTION */}
+      {/* Complete Registration Progress Card */}
       {regBreakdown && (
-        <div
-          className="card"
+        <Card
+          padding="md"
           style={{
-            padding: '1.25rem 1.5rem',
-            borderRadius: '16px',
-            border: regBreakdown.progressPercentage === 100 ? '1px solid #bbf7d0' : '1px solid #fed7aa',
-            backgroundColor: regBreakdown.progressPercentage === 100 ? '#f0fdf4' : '#fffaf5',
-            marginBottom: '1.5rem',
+            marginBottom: tokens.spacing[6],
+            borderColor: regBreakdown.progressPercentage === 100 ? tokens.colors.successBorder : tokens.colors.warningBorder,
+            backgroundColor: regBreakdown.progressPercentage === 100 ? tokens.colors.successBg : tokens.colors.warningBg,
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: tokens.spacing[3],
+              flexWrap: 'wrap',
+              gap: tokens.spacing[3],
+            }}
+          >
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <ShieldCheck size={20} color={regBreakdown.progressPercentage === 100 ? '#16a34a' : '#ea580c'} />
-                <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800, color: '#0f172a' }}>
-                  Complete Your Registration
-                </h3>
+              <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                <ShieldCheck
+                  size={20}
+                  color={regBreakdown.progressPercentage === 100 ? tokens.colors.successText : tokens.colors.warningText}
+                  aria-hidden="true"
+                />
+                <h2 className="vit-h2" style={{ fontSize: tokens.fontSize.base }}>
+                  Complete your registration
+                </h2>
               </div>
-              <span style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '2px', display: 'block' }}>
-                Status:{' '}
-                <strong
-                  style={{
-                    color:
-                      regBreakdown.status === 'VERIFIED'
-                        ? '#16a34a'
-                        : regBreakdown.status === 'ACTION_REQUIRED'
-                        ? '#dc2626'
-                        : '#ea580c',
-                  }}
-                >
-                  {regBreakdown.status}
-                </strong>
+              <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textSecondary, display: 'block', marginTop: '2px' }}>
+                Status: <strong>{regBreakdown.status}</strong> ({regBreakdown.progressPercentage}%)
               </span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <span
-                style={{
-                  fontSize: '1.15rem',
-                  fontWeight: 900,
-                  color: regBreakdown.progressPercentage >= 80 ? '#16a34a' : '#ea580c',
-                }}
-              >
-                {regBreakdown.progressPercentage}%
-              </span>
-              <Link
-                to={`/provider/complete-registration?step=${regBreakdown.firstIncompleteStep || 1}`}
-                className="btn btn-primary btn-sm"
-                style={{
-                  fontWeight: 800,
-                  borderRadius: '10px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                }}
-              >
-                <span>Continue Registration</span>
-                <ChevronRight size={14} />
-              </Link>
-            </div>
+            <Link
+              to={`/provider/complete-registration?step=${regBreakdown.firstIncompleteStep || 1}`}
+              className="ui-btn ui-btn--primary ui-btn--sm"
+              style={{ textDecoration: 'none' }}
+            >
+              <span>Continue registration</span>
+              <ChevronRight size={14} aria-hidden="true" />
+            </Link>
           </div>
 
-          {/* Progress Bar */}
           <div
             style={{
               height: '8px',
-              backgroundColor: '#e2e8f0',
-              borderRadius: '999px',
+              backgroundColor: tokens.colors.surface,
+              borderRadius: tokens.radius.full,
               overflow: 'hidden',
-              marginBottom: '0.75rem',
+              marginBottom: tokens.spacing[3],
             }}
           >
             <div
               style={{
                 height: '100%',
                 width: `${regBreakdown.progressPercentage}%`,
-                backgroundColor: regBreakdown.progressPercentage >= 80 ? '#16a34a' : '#ea580c',
-                transition: 'width 0.3s ease',
+                backgroundColor: regBreakdown.progressPercentage >= 80 ? tokens.colors.success : tokens.colors.warning,
               }}
             />
           </div>
 
-          {/* Completed and Remaining Steps */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', fontSize: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: tokens.spacing[2] }}>
             {['PERSONAL', 'PROFESSIONAL', 'DOCUMENTS', 'BANK', 'SUBMISSION'].map((stepKey) => {
               const isDone = regBreakdown.completedSections?.includes(stepKey);
               return (
-                <span
+                <Badge
                   key={stepKey}
-                  style={{
-                    padding: '3px 8px',
-                    borderRadius: '6px',
-                    fontWeight: 700,
-                    backgroundColor: isDone ? '#dcfce7' : '#ffffff',
-                    color: isDone ? '#166534' : '#94a3b8',
-                    border: `1px solid ${isDone ? '#bbf7d0' : '#e2e8f0'}`,
-                  }}
+                  variant={isDone ? 'success' : 'neutral'}
+                  hideIcon
+                  icon={isDone ? <CheckCircle2 size={12} aria-hidden="true" /> : <Clock size={12} aria-hidden="true" />}
                 >
-                  {isDone ? '✓ ' : '○ '}
                   {stepKey}
-                </span>
+                </Badge>
               );
             })}
           </div>
 
           {regBreakdown.missingRequirements?.length > 0 && (
-            <div style={{ marginTop: '0.6rem', fontSize: '0.78rem', color: '#c2410c' }}>
+            <div style={{ marginTop: tokens.spacing[2], fontSize: tokens.fontSize.xs, color: tokens.colors.warningText }}>
               <strong>Pending:</strong> {regBreakdown.missingRequirements.slice(0, 3).join(', ')}
               {regBreakdown.missingRequirements.length > 3 ? ` +${regBreakdown.missingRequirements.length - 3} more` : ''}
             </div>
           )}
-        </div>
+        </Card>
       )}
 
-      {/* SECTION 1: GENERAL */}
-      <div className="card" style={{ padding: '1.25rem', borderRadius: '16px', border: '1px solid #e2e8f0', backgroundColor: '#ffffff', marginBottom: '1.25rem' }}>
-        <h3 style={{ fontSize: '0.95rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.75rem' }}>
-          General & Professional Profile
-        </h3>
+      {/* General & Professional Profile Links */}
+      <Card padding="md" style={{ marginBottom: tokens.spacing[6] }}>
+        <h2 className="vit-eyebrow" style={{ marginBottom: tokens.spacing[3] }}>
+          General and professional profile
+        </h2>
 
         <div style={{ display: 'flex', flexDirection: 'column' }}>
-          <Link
-            to="/provider/profile"
-            style={{
-              padding: '0.85rem 0.5rem',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              textDecoration: 'none',
-              borderBottom: '1px solid #f1f5f9',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <User size={18} color="#0284c7" />
-              <div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>My Profile Details</div>
-                <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Full name, contact, clinic address, and session charges</div>
+          {[
+            {
+              to: '/provider/profile',
+              icon: <User size={18} color={tokens.colors.primary} aria-hidden="true" />,
+              title: 'My profile details',
+              subtitle: 'Full name, contact, clinic address, and session charges',
+            },
+            {
+              to: '/provider/profile',
+              icon: <GraduationCap size={18} color={tokens.colors.secondary} aria-hidden="true" />,
+              title: 'Professional information',
+              subtitle: 'Category qualifications, degrees, and college credentials',
+            },
+            {
+              to: '/provider/profile',
+              icon: <FileText size={18} color={tokens.colors.primary} aria-hidden="true" />,
+              title: 'Documents and verification',
+              subtitle: 'Upload or re-upload degree certificates and identity documents',
+              isLast: true,
+            },
+          ].map((row) => (
+            <Link
+              key={row.title}
+              to={row.to}
+              style={{
+                minHeight: '52px',
+                padding: `${tokens.spacing[3]} ${tokens.spacing[2]}`,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                textDecoration: 'none',
+                borderBottom: row.isLast ? 'none' : `1px solid ${tokens.colors.border}`,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+                {row.icon}
+                <div>
+                  <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text }}>
+                    {row.title}
+                  </div>
+                  <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                    {row.subtitle}
+                  </div>
+                </div>
               </div>
-            </div>
-            <ChevronRight size={16} color="#94a3b8" />
-          </Link>
-
-          <Link
-            to="/provider/profile"
-            style={{
-              padding: '0.85rem 0.5rem',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              textDecoration: 'none',
-              borderBottom: '1px solid #f1f5f9',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <GraduationCap size={18} color="#0d9488" />
-              <div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>Professional Information</div>
-                <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Category qualifications, degrees, and college credentials</div>
-              </div>
-            </div>
-            <ChevronRight size={16} color="#94a3b8" />
-          </Link>
-
-          <Link
-            to="/provider/profile"
-            style={{
-              padding: '0.85rem 0.5rem',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              textDecoration: 'none',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <FileText size={18} color="#8b5cf6" />
-              <div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>Documents & Verification</div>
-                <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Upload or re-upload degree certificates and identity documents</div>
-              </div>
-            </div>
-            <ChevronRight size={16} color="#94a3b8" />
-          </Link>
+              <ChevronRight size={16} color={tokens.colors.textSubtle} aria-hidden="true" />
+            </Link>
+          ))}
         </div>
-      </div>
+      </Card>
 
-      {/* SECTION 2: NOTIFICATION PREFERENCES */}
-      <div className="card" style={{ padding: '1.25rem', borderRadius: '16px', border: '1px solid #e2e8f0', backgroundColor: '#ffffff', marginBottom: '1.25rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-          <h3 style={{ fontSize: '0.95rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', margin: 0 }}>
-            Notification Preferences
-          </h3>
+      {/* Notification Preferences */}
+      <Card padding="md" style={{ marginBottom: tokens.spacing[6] }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: tokens.spacing[3],
+          }}
+        >
+          <h2 className="vit-eyebrow" style={{ margin: 0 }}>Notification preferences</h2>
           {prefSuccess && (
-            <span style={{ fontSize: '0.72rem', color: '#15803d', fontWeight: 700 }}>
-              ✓ Preferences Saved
-            </span>
+            <Badge variant="success">Preferences saved</Badge>
           )}
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column' }}>
-          {/* Push Notifications */}
-          <div style={{ padding: '0.85rem 0.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #f1f5f9' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <Smartphone size={18} color="#0284c7" />
-              <div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>Push Notifications</div>
-                <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Immediate alert chimes for new booking requests</div>
+          {[
+            {
+              key: 'push' as const,
+              icon: <Smartphone size={18} color={tokens.colors.primary} aria-hidden="true" />,
+              title: 'Push notifications',
+              subtitle: 'Immediate alerts for new booking requests',
+              checked: pushNotif,
+            },
+            {
+              key: 'email' as const,
+              icon: <Mail size={18} color={tokens.colors.secondary} aria-hidden="true" />,
+              title: 'Email notifications',
+              subtitle: 'Weekly financial earnings summaries and statements',
+              checked: emailNotif,
+            },
+            {
+              key: 'sms' as const,
+              icon: <MessageSquare size={18} color={tokens.colors.primary} aria-hidden="true" />,
+              title: 'SMS notifications',
+              subtitle: 'Doorstep OTP delivery alerts and urgent safety updates',
+              checked: smsNotif,
+              isLast: true,
+            },
+          ].map((pref) => (
+            <label
+              key={pref.key}
+              style={{
+                minHeight: '52px',
+                padding: `${tokens.spacing[3]} ${tokens.spacing[2]}`,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: tokens.spacing[3],
+                borderBottom: pref.isLast ? 'none' : `1px solid ${tokens.colors.border}`,
+                cursor: savingPrefs ? 'wait' : 'pointer',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+                {pref.icon}
+                <div>
+                  <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text }}>
+                    {pref.title}
+                  </div>
+                  <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                    {pref.subtitle}
+                  </div>
+                </div>
               </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={pushNotif}
-              disabled={savingPrefs}
-              onChange={() => handleTogglePreference('push')}
-              style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: '#0284c7' }}
-            />
-          </div>
-
-          {/* Email Notifications */}
-          <div style={{ padding: '0.85rem 0.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #f1f5f9' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <Mail size={18} color="#0d9488" />
-              <div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>Email Notifications</div>
-                <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Weekly financial earnings summaries and statements</div>
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={emailNotif}
-              disabled={savingPrefs}
-              onChange={() => handleTogglePreference('email')}
-              style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: '#0284c7' }}
-            />
-          </div>
-
-          {/* SMS Notifications */}
-          <div style={{ padding: '0.85rem 0.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <MessageSquare size={18} color="#8b5cf6" />
-              <div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>SMS Notifications</div>
-                <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Doorstep OTP delivery alerts & urgent safety updates</div>
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={smsNotif}
-              disabled={savingPrefs}
-              onChange={() => handleTogglePreference('sms')}
-              style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: '#0284c7' }}
-            />
-          </div>
+              <input
+                type="checkbox"
+                checked={pref.checked}
+                disabled={savingPrefs}
+                onChange={() => handleTogglePreference(pref.key)}
+                style={{ width: '20px', height: '20px', cursor: 'pointer', accentColor: tokens.colors.primary }}
+              />
+            </label>
+          ))}
         </div>
-      </div>
+      </Card>
 
-      {/* SECTION 3: SUPPORT AND SECURITY */}
-      <div className="card" style={{ padding: '1.25rem', borderRadius: '16px', border: '1px solid #e2e8f0', backgroundColor: '#ffffff', marginBottom: '1.25rem' }}>
-        <h3 style={{ fontSize: '0.95rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.75rem' }}>
-          Support and Security
-        </h3>
+      {/* Support & Security */}
+      <Card padding="md" style={{ marginBottom: tokens.spacing[6] }}>
+        <h2 className="vit-eyebrow" style={{ marginBottom: tokens.spacing[3] }}>
+          Support and security
+        </h2>
 
         <div style={{ display: 'flex', flexDirection: 'column' }}>
           <Link
             to="/provider/help-support"
             style={{
-              padding: '0.85rem 0.5rem',
+              minHeight: '52px',
+              padding: `${tokens.spacing[3]} ${tokens.spacing[2]}`,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
               textDecoration: 'none',
-              borderBottom: '1px solid #f1f5f9',
+              borderBottom: `1px solid ${tokens.colors.border}`,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <Headphones size={18} color="#3b82f6" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+              <Headphones size={18} color={tokens.colors.primary} aria-hidden="true" />
               <div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>Help Center & Chatbot</div>
-                <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Partner FAQs, operations guidance, and phone support</div>
+                <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text }}>
+                  Help center and support
+                </div>
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                  Partner FAQs, operations guidance, and helpline
+                </div>
               </div>
             </div>
-            <ChevronRight size={16} color="#94a3b8" />
+            <ChevronRight size={16} color={tokens.colors.textSubtle} aria-hidden="true" />
           </Link>
 
           <Link
             to="/provider/safety"
             style={{
-              padding: '0.85rem 0.5rem',
+              minHeight: '52px',
+              padding: `${tokens.spacing[3]} ${tokens.spacing[2]}`,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
               textDecoration: 'none',
-              borderBottom: '1px solid #f1f5f9',
+              borderBottom: `1px solid ${tokens.colors.border}`,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <ShieldCheck size={18} color="#16a34a" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+              <ShieldCheck size={18} color={tokens.colors.successText} aria-hidden="true" />
               <div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>Safety Protocols</div>
-                <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Doorstep OTP verification & safety guidelines</div>
+                <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text }}>
+                  Safety protocols
+                </div>
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                  Doorstep OTP verification and safety guidelines
+                </div>
               </div>
             </div>
-            <ChevronRight size={16} color="#94a3b8" />
+            <ChevronRight size={16} color={tokens.colors.textSubtle} aria-hidden="true" />
           </Link>
 
           <Link
             to="/provider/complaints"
             style={{
-              padding: '0.85rem 0.5rem',
+              minHeight: '52px',
+              padding: `${tokens.spacing[3]} ${tokens.spacing[2]}`,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
               textDecoration: 'none',
-              borderBottom: '1px solid #f1f5f9',
+              borderBottom: `1px solid ${tokens.colors.border}`,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <AlertTriangle size={18} color="#f59e0b" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+              <AlertTriangle size={18} color={tokens.colors.warningText} aria-hidden="true" />
               <div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>Complaints & Disputes</div>
-                <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Report customer non-payment or inappropriate conduct</div>
+                <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text }}>
+                  Complaints and disputes
+                </div>
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                  Report customer non-payment or conduct issues
+                </div>
               </div>
             </div>
-            <ChevronRight size={16} color="#94a3b8" />
+            <ChevronRight size={16} color={tokens.colors.textSubtle} aria-hidden="true" />
           </Link>
 
-          {/* Change Registered Mobile Number */}
           <button
             type="button"
             onClick={() => {
@@ -658,70 +668,77 @@ export const ProviderSettingsPage: React.FC = () => {
             }}
             style={{
               width: '100%',
+              minHeight: '52px',
               background: 'none',
               border: 'none',
+              borderBottom: `1px solid ${tokens.colors.border}`,
               textAlign: 'left',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              padding: '0.85rem 0.5rem',
+              padding: `${tokens.spacing[3]} ${tokens.spacing[2]}`,
               cursor: 'pointer',
-              borderBottom: '1px solid #f1f5f9',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <Smartphone size={18} color="#0284c7" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+              <Smartphone size={18} color={tokens.colors.primary} aria-hidden="true" />
               <div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>Change Mobile Number</div>
-                <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text }}>
+                  Change mobile number
+                </div>
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
                   Current: +91 {user?.phone || 'Not registered'} (SMS OTP verified)
                 </div>
               </div>
             </div>
-            <ChevronRight size={16} color="#94a3b8" />
+            <ChevronRight size={16} color={tokens.colors.textSubtle} aria-hidden="true" />
           </button>
 
-          {/* Active Sessions & Security */}
           <button
             type="button"
             onClick={handleOpenSessions}
             style={{
               width: '100%',
+              minHeight: '52px',
               background: 'none',
               border: 'none',
               textAlign: 'left',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              padding: '0.85rem 0.5rem',
+              padding: `${tokens.spacing[3]} ${tokens.spacing[2]}`,
               cursor: 'pointer',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <Laptop size={18} color="#475569" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+              <Laptop size={18} color={tokens.colors.textSecondary} aria-hidden="true" />
               <div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>Active Sessions & Security</div>
-                <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                  View current login & logout from all devices
+                <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text }}>
+                  Active sessions and security
+                </div>
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                  View current login and log out across all devices
                 </div>
               </div>
             </div>
-            <ChevronRight size={16} color="#94a3b8" />
+            <ChevronRight size={16} color={tokens.colors.textSubtle} aria-hidden="true" />
           </button>
         </div>
-      </div>
+      </Card>
 
-      {/* SECTION 4: ACCOUNT ACTIONS */}
-      <div className="card" style={{ padding: '1.25rem', borderRadius: '16px', border: '1px solid #e2e8f0', backgroundColor: '#ffffff' }}>
-        <h3 style={{ fontSize: '0.95rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.75rem' }}>
-          Account Actions
-        </h3>
+      {/* Account Actions */}
+      <Card padding="md">
+        <h2 className="vit-eyebrow" style={{ marginBottom: tokens.spacing[3] }}>
+          Account actions
+        </h2>
 
         <button
+          type="button"
           onClick={handleLogout}
           style={{
             width: '100%',
-            padding: '0.85rem 0.5rem',
+            minHeight: '52px',
+            padding: `${tokens.spacing[3]} ${tokens.spacing[2]}`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -731,292 +748,309 @@ export const ProviderSettingsPage: React.FC = () => {
             textAlign: 'left',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            <LogOut size={18} color="#dc2626" />
+          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+            <LogOut size={18} color={tokens.colors.dangerText} aria-hidden="true" />
             <div>
-              <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#dc2626' }}>Logout of Partner Account</div>
-              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Securely log out of this browser session</div>
+              <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.dangerText }}>
+                Logout of partner account
+              </div>
+              <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                Sign out of this browser session
+              </div>
             </div>
           </div>
-          <ChevronRight size={16} color="#fca5a5" />
+          <ChevronRight size={16} color={tokens.colors.dangerText} aria-hidden="true" />
         </button>
-      </div>
+      </Card>
 
       {/* Change Mobile Number Modal */}
-      {showPhoneModal && (
-        <div className="modal-overlay" onClick={resetPhoneModal}>
+      <Modal
+        open={showPhoneModal}
+        onClose={resetPhoneModal}
+        title="Change mobile number"
+        description="SMS OTP verification"
+        size="sm"
+      >
+        {phoneError && (
           <div
-            className="modal-content"
-            onClick={(e) => e.stopPropagation()}
-            style={{ maxWidth: '440px', borderRadius: '20px', padding: '1.75rem' }}
+            role="alert"
+            style={{
+              backgroundColor: tokens.colors.dangerBg,
+              border: `1px solid ${tokens.colors.dangerBorder}`,
+              color: tokens.colors.dangerText,
+              padding: tokens.spacing[3],
+              borderRadius: tokens.radius.md,
+              fontSize: tokens.fontSize.sm,
+              marginBottom: tokens.spacing[4],
+            }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                <div style={{ width: '38px', height: '38px', borderRadius: '10px', backgroundColor: '#e0f2fe', color: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Smartphone size={20} />
-                </div>
-                <div>
-                  <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: '#0f172a', margin: 0 }}>
-                    Change Mobile Number
-                  </h3>
-                  <p style={{ fontSize: '0.75rem', color: '#64748b', margin: 0 }}>
-                    SMS OTP Verification
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={resetPhoneModal}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            {phoneError && (
-              <div style={{ backgroundColor: '#fef2f2', border: '1px solid #fee2e2', color: '#dc2626', padding: '0.75rem', borderRadius: '10px', fontSize: '0.85rem', marginBottom: '1rem' }}>
-                {phoneError}
-              </div>
-            )}
-
-            {phoneSuccess && (
-              <div style={{ backgroundColor: '#f0fdf4', border: '1px solid #dcfce7', color: '#16a34a', padding: '0.75rem', borderRadius: '10px', fontSize: '0.85rem', marginBottom: '1rem' }}>
-                {phoneSuccess}
-              </div>
-            )}
-
-            {phoneStep === 'phone' ? (
-              <form onSubmit={handleSendPhoneOtp}>
-                <div style={{ marginBottom: '1.25rem' }}>
-                  <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, color: '#334155', marginBottom: '0.4rem' }}>
-                    New 10-Digit Mobile Number
-                  </label>
-                  <div style={{ display: 'flex', alignItems: 'center', border: '1.5px solid #cbd5e1', borderRadius: '12px', overflow: 'hidden' }}>
-                    <span style={{ padding: '0.75rem 0.85rem', backgroundColor: '#f8fafc', color: '#64748b', fontWeight: 700, fontSize: '0.9rem', borderRight: '1px solid #cbd5e1' }}>
-                      +91
-                    </span>
-                    <input
-                      type="tel"
-                      maxLength={10}
-                      placeholder="Enter 10-digit number"
-                      value={newPhone}
-                      onChange={(e) => setNewPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                      style={{ flex: 1, border: 'none', padding: '0.75rem 1rem', fontSize: '0.95rem', fontWeight: 600, outline: 'none' }}
-                      autoFocus
-                    />
-                  </div>
-                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.4rem' }}>
-                    We will send a 6-digit verification OTP to this mobile number via SMS.
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', gap: '0.75rem' }}>
-                  <button
-                    type="button"
-                    onClick={resetPhoneModal}
-                    className="btn btn-outline"
-                    style={{ flex: 1, borderRadius: '12px', fontWeight: 700 }}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={sendingPhoneOtp || newPhone.length !== 10}
-                    className="btn btn-primary"
-                    style={{ flex: 1, borderRadius: '12px', fontWeight: 800 }}
-                  >
-                    {sendingPhoneOtp ? 'Sending OTP...' : 'Send OTP'}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <form onSubmit={handleVerifyPhoneOtp}>
-                <div style={{ marginBottom: '1.25rem' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
-                    <label style={{ fontSize: '0.85rem', fontWeight: 700, color: '#334155' }}>
-                      Enter 6-Digit SMS OTP
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPhoneStep('phone');
-                        setPhoneOtp('');
-                        setPhoneError('');
-                      }}
-                      style={{ background: 'none', border: 'none', color: '#0284c7', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
-                    >
-                      Change Number
-                    </button>
-                  </div>
-
-                  <input
-                    type="text"
-                    maxLength={6}
-                    placeholder="• • • • • •"
-                    value={phoneOtp}
-                    onChange={(e) => setPhoneOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    style={{
-                      width: '100%',
-                      textAlign: 'center',
-                      fontSize: '1.5rem',
-                      fontWeight: 800,
-                      letterSpacing: '0.3em',
-                      padding: '0.75rem',
-                      border: '1.5px solid #cbd5e1',
-                      borderRadius: '12px',
-                      outline: 'none',
-                    }}
-                    autoFocus
-                  />
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.5rem' }}>
-                    <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                      Sent to +91 {newPhone}
-                    </span>
-                    {resendTimer > 0 ? (
-                      <span style={{ fontSize: '0.75rem', color: '#94a3b8', fontWeight: 600 }}>
-                        Resend in {resendTimer}s
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={handleSendPhoneOtp}
-                        disabled={sendingPhoneOtp}
-                        style={{ background: 'none', border: 'none', color: '#0284c7', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
-                      >
-                        Resend OTP
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', gap: '0.75rem' }}>
-                  <button
-                    type="button"
-                    onClick={() => setPhoneStep('phone')}
-                    className="btn btn-outline"
-                    style={{ flex: 1, borderRadius: '12px', fontWeight: 700 }}
-                  >
-                    Back
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={verifyingPhoneOtp || phoneOtp.length < 4}
-                    className="btn btn-primary"
-                    style={{ flex: 1, borderRadius: '12px', fontWeight: 800 }}
-                  >
-                    {verifyingPhoneOtp ? 'Verifying...' : 'Verify & Update'}
-                  </button>
-                </div>
-              </form>
-            )}
+            {phoneError}
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Active Sessions & Security Modal */}
-      {showSessionsModal && (
-        <div className="modal-overlay" onClick={() => setShowSessionsModal(false)}>
+        {phoneSuccess && (
           <div
-            className="modal-content"
-            onClick={(e) => e.stopPropagation()}
-            style={{ maxWidth: '460px', borderRadius: '20px', padding: '1.75rem' }}
+            role="status"
+            style={{
+              backgroundColor: tokens.colors.successBg,
+              border: `1px solid ${tokens.colors.successBorder}`,
+              color: tokens.colors.successText,
+              padding: tokens.spacing[3],
+              borderRadius: tokens.radius.md,
+              fontSize: tokens.fontSize.sm,
+              marginBottom: tokens.spacing[4],
+            }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                <div style={{ width: '38px', height: '38px', borderRadius: '10px', backgroundColor: '#f1f5f9', color: '#475569', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Laptop size={20} />
-                </div>
-                <div>
-                  <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: '#0f172a', margin: 0 }}>
-                    Active Sessions & Devices
-                  </h3>
-                  <p style={{ fontSize: '0.75rem', color: '#64748b', margin: 0 }}>
-                    Manage session tokens & connected devices
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowSessionsModal(false)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}
+            {phoneSuccess}
+          </div>
+        )}
+
+        {phoneStep === 'phone' ? (
+          <form
+            ref={phoneFormRef}
+            noValidate
+            onSubmit={handleSendPhoneOtp}
+            style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}
+          >
+            <Input
+              id="new-phone-input"
+              label="New 10-digit mobile number"
+              type="tel"
+              inputMode="numeric"
+              maxLength={10}
+              required
+              autoFocus
+              leftAdornment={<span>+91</span>}
+              placeholder="Enter 10-digit number"
+              value={newPhone}
+              onChange={(e) => setNewPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+              helperText="We will send a 6-digit verification OTP via SMS."
+            />
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[2] }}>
+              <Button type="button" variant="secondary" size="sm" onClick={resetPhoneModal}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                loading={sendingPhoneOtp}
+                loadingText="Sending OTP..."
               >
-                <X size={20} />
-              </button>
+                Send OTP
+              </Button>
             </div>
-
-            {loadingSessions ? (
-              <div style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
-                Loading active sessions...
+          </form>
+        ) : (
+          <form
+            ref={phoneFormRef}
+            noValidate
+            onSubmit={handleVerifyPhoneOtp}
+            style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}
+          >
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: tokens.spacing[1] }}>
+                <span style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text }}>
+                  SMS verification code
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPhoneStep('phone');
+                    setPhoneOtp('');
+                    setPhoneError('');
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: tokens.colors.primary,
+                    fontSize: tokens.fontSize.xs,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Change number
+                </button>
               </div>
-            ) : (
-              <div>
-                <div style={{ backgroundColor: '#f8fafc', borderRadius: '14px', border: '1px solid #e2e8f0', padding: '1rem', marginBottom: '1.25rem' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                    <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#0f172a' }}>
-                      {sessionData?.currentSession?.deviceType || 'Current Browser'}
-                    </span>
-                    <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#16a34a', backgroundColor: '#dcfce7', padding: '0.2rem 0.5rem', borderRadius: '6px' }}>
-                      Active Now
-                    </span>
-                  </div>
-                  <div style={{ fontSize: '0.75rem', color: '#64748b', lineHeight: 1.4 }}>
-                    IP Address: {sessionData?.currentSession?.ip || '127.0.0.1'}
-                  </div>
-                  <div style={{ fontSize: '0.7rem', color: '#94a3b8', marginTop: '0.25rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {sessionData?.currentSession?.client || navigator.userAgent}
-                  </div>
-                </div>
 
-                {sessionData?.lastLogoutAllAt && (
-                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginBottom: '1rem', padding: '0.5rem 0.75rem', backgroundColor: '#f1f5f9', borderRadius: '8px' }}>
-                    Last logout from all devices: {new Date(sessionData.lastLogoutAllAt).toLocaleString('en-IN')}
-                  </div>
+              <Input
+                id="phone-otp-input"
+                label="Enter 6-digit SMS OTP"
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                required
+                autoFocus
+                placeholder="000000"
+                value={phoneOtp}
+                onChange={(e) => setPhoneOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                style={{
+                  textAlign: 'center',
+                  fontSize: tokens.fontSize.lg,
+                  fontWeight: 700,
+                  letterSpacing: '0.25em',
+                }}
+              />
+
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  marginTop: tokens.spacing[2],
+                }}
+              >
+                <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                  Sent to +91 {newPhone}
+                </span>
+                {resendTimer > 0 ? (
+                  <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textSubtle, fontWeight: 600 }}>
+                    Resend in {resendTimer}s
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleSendPhoneOtp()}
+                    disabled={sendingPhoneOtp}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: tokens.colors.primary,
+                      fontSize: tokens.fontSize.xs,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Resend OTP
+                  </button>
                 )}
+              </div>
+            </div>
 
-                <div style={{ padding: '0.75rem', backgroundColor: '#fef2f2', border: '1px solid #fee2e2', borderRadius: '12px', marginBottom: '1.25rem' }}>
-                  <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#991b1b', marginBottom: '0.25rem' }}>
-                    Logout from all devices?
-                  </div>
-                  <div style={{ fontSize: '0.75rem', color: '#7f1d1d', lineHeight: 1.4 }}>
-                    This will invalidate active partner sessions across all browsers and apps. You will need to log in again using your registered mobile number and OTP.
-                  </div>
-                </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[2] }}>
+              <Button type="button" variant="secondary" size="sm" onClick={() => setPhoneStep('phone')}>
+                Back
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                loading={verifyingPhoneOtp}
+                loadingText="Verifying..."
+              >
+                Verify and update
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
 
-                <div style={{ display: 'flex', gap: '0.75rem' }}>
-                  <button
-                    type="button"
-                    onClick={() => setShowSessionsModal(false)}
-                    className="btn btn-outline"
-                    style={{ flex: 1, borderRadius: '12px', fontWeight: 700 }}
-                    disabled={loggingOutAll}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleLogoutAllDevices}
-                    disabled={loggingOutAll}
-                    className="btn"
-                    style={{
-                      flex: 1,
-                      backgroundColor: '#dc2626',
-                      color: 'white',
-                      borderRadius: '12px',
-                      fontWeight: 800,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '0.4rem',
-                    }}
-                  >
-                    <LogOut size={16} />
-                    {loggingOutAll ? 'Logging Out...' : 'Logout All Devices'}
-                  </button>
-                </div>
+      {/* Active Sessions Modal */}
+      <Modal
+        open={showSessionsModal}
+        onClose={() => !loggingOutAll && setShowSessionsModal(false)}
+        title="Active sessions and devices"
+        description="Manage connected sessions for your partner account"
+        size="sm"
+      >
+        {loadingSessions ? (
+          <div style={{ textAlign: 'center', padding: tokens.spacing[6], color: tokens.colors.textMuted }}>
+            Loading active sessions...
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+            <Card padding="md" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: tokens.spacing[2] }}>
+                <span style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text }}>
+                  {sessionData?.currentSession?.deviceType || 'Current Browser'}
+                </span>
+                <Badge variant="success">Active now</Badge>
+              </div>
+              <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                IP Address: {sessionData?.currentSession?.ip || '127.0.0.1'}
+              </div>
+              <div
+                style={{
+                  fontSize: tokens.fontSize.xs,
+                  color: tokens.colors.textSubtle,
+                  marginTop: tokens.spacing[1],
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {sessionData?.currentSession?.client || navigator.userAgent}
+              </div>
+            </Card>
+
+            {sessionData?.lastLogoutAllAt && (
+              <div
+                style={{
+                  fontSize: tokens.fontSize.xs,
+                  color: tokens.colors.textMuted,
+                  padding: tokens.spacing[2],
+                  backgroundColor: tokens.colors.surfaceSubtle,
+                  borderRadius: tokens.radius.sm,
+                }}
+              >
+                Last global logout: {new Date(sessionData.lastLogoutAllAt).toLocaleString('en-IN')}
               </div>
             )}
+
+            <div
+              style={{
+                padding: tokens.spacing[3],
+                backgroundColor: tokens.colors.dangerBg,
+                border: `1px solid ${tokens.colors.dangerBorder}`,
+                borderRadius: tokens.radius.md,
+              }}
+            >
+              <div style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.dangerText, marginBottom: '2px' }}>
+                Logout from all devices
+              </div>
+              <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.dangerText, lineHeight: 1.45 }}>
+                This invalidates active partner sessions across all browsers and mobile apps.
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[2] }}>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setShowSessionsModal(false)}
+                disabled={loggingOutAll}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                size="sm"
+                onClick={() => setShowLogoutAllConfirm(true)}
+                leftIcon={<LogOut size={15} aria-hidden="true" />}
+              >
+                Logout all devices
+              </Button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
+
+      <ConfirmDialog
+        open={showLogoutAllConfirm}
+        onClose={() => !loggingOutAll && setShowLogoutAllConfirm(false)}
+        onConfirm={handleLogoutAllDevices}
+        title="Logout from all devices?"
+        message="You will be signed out immediately across all browsers and mobile sessions."
+        confirmLabel="Logout all devices"
+        cancelLabel="Stay signed in"
+        confirmVariant="danger"
+        loading={loggingOutAll}
+      />
     </div>
   );
 };
+
+export default ProviderSettingsPage;

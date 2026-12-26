@@ -1,27 +1,28 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Booking } from '../../types';
 import {
+  AlertTriangle,
   Bell,
-  MapPin,
+  CheckCircle,
   Clock,
   Compass,
-  CheckCircle,
-  XCircle,
   Eye,
+  FileText,
+  Layers,
+  MapPin,
+  User,
   Volume2,
   VolumeX,
   X,
-  AlertTriangle,
-  User,
-  Shield,
-  Layers,
-  FileText,
+  XCircle,
 } from 'lucide-react';
 import { isSoundMuted, toggleSoundMuted } from '../../utils/soundAlert';
 import {
   getBrowserNotificationPermission,
   requestBrowserNotificationPermission,
 } from '../../utils/browserNotification';
+import { tokens } from '../../theme/tokens';
+import { Badge, Button, Card, ConfirmDialog } from '../ui';
 
 interface NewBookingRequestPopupProps {
   request: Booking | null;
@@ -42,9 +43,23 @@ export const NewBookingRequestPopup: React.FC<NewBookingRequestPopupProps> = ({
 }) => {
   const [accepting, setAccepting] = useState(false);
   const [rejecting, setRejecting] = useState(false);
+  const [showRejectConfirm, setShowRejectConfirm] = useState(false);
   const [soundMuted, setSoundMutedState] = useState(isSoundMuted());
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [notifPermission, setNotifPermission] = useState(getBrowserNotificationPermission());
+
+  const isProcessing = accepting || rejecting;
+
+  useEffect(() => {
+    if (!request) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isProcessing && !showRejectConfirm) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [request, isProcessing, showRejectConfirm, onClose]);
 
   if (!request) return null;
 
@@ -68,30 +83,28 @@ export const NewBookingRequestPopup: React.FC<NewBookingRequestPopupProps> = ({
     } catch (err: any) {
       setErrorBanner(
         err?.response?.data?.message ||
-        err?.message ||
-        'This request is no longer available or was accepted by another provider.'
+          err?.message ||
+          'This request is no longer available or was accepted by another provider.'
       );
     } finally {
       setAccepting(false);
     }
   };
 
-  const handleRejectClick = async () => {
-    if (!window.confirm('Are you sure you want to decline this booking request?')) {
-      return;
-    }
+  const handleConfirmReject = async () => {
     setErrorBanner(null);
     setRejecting(true);
     try {
       await onReject(request._id);
+      setShowRejectConfirm(false);
     } catch (err: any) {
       setErrorBanner(err?.response?.data?.message || 'Could not decline request.');
+      setShowRejectConfirm(false);
     } finally {
       setRejecting(false);
     }
   };
 
-  // Helper formatting values
   const serviceName =
     (request as any).service?.name ||
     request.serviceId?.name ||
@@ -122,7 +135,6 @@ export const NewBookingRequestPopup: React.FC<NewBookingRequestPopupProps> = ({
     (request as any).patientNotes ||
     '';
 
-  // Address parsing
   const addr = request.serviceAddress || (request as any).address || {};
   const houseBuilding = addr.houseNumber || addr.addressLine1 || '';
   const streetArea = addr.street || addr.addressLine2 || addr.area || '';
@@ -161,576 +173,413 @@ export const NewBookingRequestPopup: React.FC<NewBookingRequestPopupProps> = ({
       ? `${(request as any).bookingDate || request.bookingDate}${
           request.timeSlot?.startTime ? ` (${request.timeSlot.startTime} - ${request.timeSlot.endTime})` : ''
         }`
-      : 'Immediate / As Scheduled';
-
-  const isProcessing = accepting || rejecting;
+      : 'Immediate / As scheduled';
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 9999,
-        backgroundColor: 'rgba(15, 23, 42, 0.75)',
-        backdropFilter: 'blur(6px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '16px',
-        animation: 'fadeIn 0.2s ease-out',
-      }}
-    >
+    <>
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="new-booking-request-title"
+        className="modal-overlay"
         style={{
-          width: '100%',
-          maxWidth: '460px',
-          backgroundColor: '#ffffff',
-          borderRadius: '24px',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.05)',
-          overflow: 'hidden',
-          display: 'flex',
-          flexDirection: 'column',
-          maxHeight: '92vh',
-          animation: 'slideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
+          zIndex: 9999,
+          backgroundColor: 'rgba(15, 23, 42, 0.65)',
+          padding: tokens.spacing[4],
         }}
       >
-        {/* TOP STATUS HEADER */}
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="new-booking-request-title"
           style={{
-            background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
-            padding: '14px 18px',
-            color: '#ffffff',
+            width: '100%',
+            maxWidth: '480px',
+            backgroundColor: tokens.colors.surface,
+            borderRadius: tokens.radius.lg,
+            border: `1px solid ${tokens.colors.borderStrong}`,
+            boxShadow: tokens.shadow.md,
+            overflow: 'hidden',
             display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
+            flexDirection: 'column',
+            maxHeight: '92vh',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div
-              style={{
-                width: '36px',
-                height: '36px',
-                borderRadius: '12px',
-                backgroundColor: 'rgba(255, 255, 255, 0.2)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                boxShadow: 'inset 0 0 0 1px rgba(255, 255, 255, 0.3)',
-              }}
-            >
-              <Bell size={20} className="animate-pulse" />
-            </div>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span
-                  style={{
-                    fontSize: '0.65rem',
-                    fontWeight: 900,
-                    letterSpacing: '0.08em',
-                    textTransform: 'uppercase',
-                    backgroundColor: '#fef08a',
-                    color: '#854d0e',
-                    padding: '2px 8px',
-                    borderRadius: '999px',
-                  }}
-                >
-                  NEW ASSIGNMENT
-                </span>
-                {queueCount > 0 && (
-                  <span
-                    style={{
-                      fontSize: '0.65rem',
-                      fontWeight: 800,
-                      backgroundColor: 'rgba(255, 255, 255, 0.25)',
-                      padding: '2px 8px',
-                      borderRadius: '999px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                    }}
-                  >
-                    <Layers size={11} /> +{queueCount} more waiting
-                  </span>
-                )}
-              </div>
-              <h2
-                id="new-booking-request-title"
-                style={{
-                  fontSize: '1.05rem',
-                  fontWeight: 900,
-                  margin: '2px 0 0',
-                  letterSpacing: '-0.02em',
-                }}
-              >
-                New Booking Request
-              </h2>
-            </div>
-          </div>
-
-          {/* Sound & Close Buttons */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <button
-              type="button"
-              onClick={handleToggleMute}
-              title={soundMuted ? 'Unmute notification chime' : 'Mute notification chime'}
-              style={{
-                width: '32px',
-                height: '32px',
-                borderRadius: '50%',
-                backgroundColor: soundMuted ? 'rgba(0, 0, 0, 0.25)' : 'rgba(255, 255, 255, 0.2)',
-                border: 'none',
-                color: '#ffffff',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              {soundMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
-            </button>
-
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isProcessing}
-              title="Close notification (keep request pending)"
-              style={{
-                width: '32px',
-                height: '32px',
-                borderRadius: '50%',
-                backgroundColor: 'rgba(255, 255, 255, 0.2)',
-                border: 'none',
-                color: '#ffffff',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              <X size={18} />
-            </button>
-          </div>
-        </div>
-
-        {/* BROWSER NOTIFICATION TIP (if not granted) */}
-        {notifPermission === 'default' && (
+          {/* Header */}
           <div
             style={{
-              backgroundColor: '#eff6ff',
-              borderBottom: '1px solid #bfdbfe',
-              padding: '6px 16px',
+              backgroundColor: tokens.colors.primary,
+              padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`,
+              color: tokens.colors.textInverse,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              fontSize: '0.72rem',
-              color: '#1e40af',
+              gap: tokens.spacing[3],
             }}
           >
-            <span>Get background alerts when on another tab:</span>
-            <button
-              type="button"
-              onClick={handleEnableDesktopNotifications}
-              style={{
-                background: '#0284c7',
-                color: 'white',
-                border: 'none',
-                borderRadius: '6px',
-                padding: '2px 8px',
-                fontSize: '0.68rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
-            >
-              Enable Alerts
-            </button>
-          </div>
-        )}
-
-        {/* ERROR / FEEDBACK BANNER */}
-        {errorBanner && (
-          <div
-            style={{
-              backgroundColor: '#fef2f2',
-              borderBottom: '1px solid #fecdd3',
-              padding: '8px 16px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontSize: '0.75rem',
-              color: '#991b1b',
-              fontWeight: 700,
-            }}
-          >
-            <AlertTriangle size={16} color="#dc2626" style={{ flexShrink: 0 }} />
-            <span>{errorBanner}</span>
-          </div>
-        )}
-
-        {/* SCROLLABLE BODY CONTENT */}
-        <div style={{ padding: '16px 18px', overflowY: 'auto', flex: 1 }}>
-          {/* SERVICE & CATEGORY BADGE */}
-          <div style={{ marginBottom: '12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-              <span
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+              <div
                 style={{
-                  fontSize: '0.68rem',
-                  fontWeight: 800,
-                  backgroundColor: '#f0fdf4',
-                  color: '#166534',
-                  border: '1px solid #bbf7d0',
-                  padding: '2px 8px',
-                  borderRadius: '6px',
-                  textTransform: 'uppercase',
+                  width: '40px',
+                  height: '40px',
+                  borderRadius: tokens.radius.md,
+                  backgroundColor: 'rgba(255, 255, 255, 0.16)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
                 }}
               >
-                {categoryName}
-              </span>
-              <span style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600 }}>
-                #{request.bookingNumber}
-              </span>
-            </div>
-            <h3
-              style={{
-                fontSize: '1.25rem',
-                fontWeight: 900,
-                color: '#0f172a',
-                lineHeight: 1.25,
-                margin: 0,
-              }}
-            >
-              {serviceName}
-            </h3>
-          </div>
-
-          {/* PATIENT DETAILS & PATIENT TYPE ROW */}
-          <div
-            style={{
-              backgroundColor: '#f8fafc',
-              border: '1px solid #e2e8f0',
-              borderRadius: '12px',
-              padding: '10px 12px',
-              marginBottom: '12px',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <div
-                  style={{
-                    width: '30px',
-                    height: '30px',
-                    borderRadius: '50%',
-                    backgroundColor: '#e0f2fe',
-                    color: '#0284c7',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontWeight: 800,
-                    fontSize: '0.8rem',
-                  }}
-                >
-                  <User size={16} />
-                </div>
-                <div>
-                  <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a' }}>
-                    {patientName}
-                  </div>
-                  {patientPhone && (
-                    <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                      {patientPhone}
-                    </div>
+                <Bell size={20} aria-hidden="true" />
+              </div>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                  <Badge variant="warning">New assignment</Badge>
+                  {queueCount > 0 && (
+                    <span
+                      style={{
+                        fontSize: tokens.fontSize.xs,
+                        fontWeight: 700,
+                        backgroundColor: 'rgba(255, 255, 255, 0.2)',
+                        padding: '2px 8px',
+                        borderRadius: tokens.radius.full,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                      }}
+                    >
+                      <Layers size={11} aria-hidden="true" /> +{queueCount} waiting
+                    </span>
                   )}
                 </div>
-              </div>
-
-              {patientType && (
-                <div
+                <h2
+                  id="new-booking-request-title"
                   style={{
-                    fontSize: '0.68rem',
-                    fontWeight: 800,
-                    backgroundColor: '#fef3c7',
-                    color: '#92400e',
-                    border: '1px solid #fde68a',
-                    padding: '3px 8px',
-                    borderRadius: '999px',
-                    textTransform: 'capitalize',
+                    fontSize: tokens.fontSize.lg,
+                    fontWeight: 700,
+                    margin: '2px 0 0',
                   }}
                 >
-                  {String(patientType).toLowerCase().replace('_', ' ')}
-                </div>
-              )}
+                  New Booking Request
+                </h2>
+              </div>
             </div>
 
-            {/* Patient notes if present */}
-            {notes ? (
-              <div
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+              <button
+                type="button"
+                className="ui-icon-btn"
+                onClick={handleToggleMute}
+                aria-label={soundMuted ? 'Unmute notification chime' : 'Mute notification chime'}
+                title={soundMuted ? 'Unmute notification chime' : 'Mute notification chime'}
                 style={{
-                  marginTop: '8px',
-                  paddingTop: '8px',
-                  borderTop: '1px dashed #cbd5e1',
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: '6px',
-                  fontSize: '0.72rem',
-                  color: '#0369a1',
+                  backgroundColor: soundMuted ? 'rgba(0, 0, 0, 0.25)' : 'rgba(255, 255, 255, 0.16)',
+                  borderColor: 'rgba(255, 255, 255, 0.28)',
+                  color: tokens.colors.textInverse,
                 }}
               >
-                <FileText size={13} style={{ flexShrink: 0, marginTop: '2px' }} />
-                <span>
-                  <strong>Note:</strong> {notes}
-                </span>
-              </div>
-            ) : null}
+                {soundMuted ? <VolumeX size={16} aria-hidden="true" /> : <Volume2 size={16} aria-hidden="true" />}
+              </button>
+
+              <button
+                type="button"
+                className="ui-icon-btn"
+                onClick={onClose}
+                disabled={isProcessing}
+                aria-label="Close popup and keep request pending"
+                title="Close popup (keep request pending)"
+                style={{
+                  backgroundColor: 'rgba(255, 255, 255, 0.16)',
+                  borderColor: 'rgba(255, 255, 255, 0.28)',
+                  color: tokens.colors.textInverse,
+                }}
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
           </div>
 
-          {/* STRUCTURED ADDRESS SECTION */}
-          <div
-            style={{
-              backgroundColor: '#f8fafc',
-              border: '1px solid #e2e8f0',
-              borderRadius: '12px',
-              padding: '10px 12px',
-              marginBottom: '12px',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
-              <MapPin size={18} color="#0284c7" style={{ flexShrink: 0, marginTop: '2px' }} />
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: '0.85rem', fontWeight: 800, color: '#0f172a', lineHeight: 1.3 }}>
-                  {displayAddressLine1}
-                </div>
-                {displayAddressLine2 ? (
-                  <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: '2px' }}>
-                    {displayAddressLine2}
-                  </div>
-                ) : null}
-                {landmark ? (
-                  <div style={{ fontSize: '0.72rem', color: '#64748b', fontStyle: 'italic', marginTop: '2px' }}>
-                    {landmark}
-                  </div>
-                ) : null}
-                <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#0284c7', marginTop: '3px' }}>
-                  {cityStatePin}
-                </div>
-              </div>
-            </div>
-
-            {/* Google Maps Shortcut */}
-            <button
-              type="button"
-              onClick={openGoogleMaps}
+          {/* Browser notification opt-in */}
+          {notifPermission === 'default' && (
+            <div
               style={{
-                width: '100%',
-                marginTop: '8px',
-                padding: '6px 10px',
-                backgroundColor: '#0284c7',
-                color: '#ffffff',
-                border: 'none',
-                borderRadius: '8px',
-                fontSize: '0.72rem',
-                fontWeight: 700,
+                backgroundColor: tokens.colors.primaryLight,
+                borderBottom: `1px solid ${tokens.colors.primaryBorder}`,
+                padding: `${tokens.spacing[2]} ${tokens.spacing[4]}`,
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'center',
-                gap: '6px',
-                cursor: 'pointer',
+                justifyContent: 'space-between',
+                gap: tokens.spacing[2],
+                fontSize: tokens.fontSize.xs,
+                color: tokens.colors.infoText,
               }}
             >
-              <Compass size={13} /> 📍 View on Google Maps
-            </button>
-          </div>
+              <span>Enable browser alerts for background updates:</span>
+              <Button type="button" variant="primary" size="sm" onClick={handleEnableDesktopNotifications}>
+                Enable alerts
+              </Button>
+            </div>
+          )}
 
-          {/* DISTANCE & ARRIVAL TIME ROW */}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr',
-              gap: '8px',
-              marginBottom: '12px',
-            }}
-          >
+          {/* Error banner */}
+          {errorBanner && (
             <div
+              role="alert"
               style={{
-                backgroundColor: '#f8fafc',
-                border: '1px solid #e2e8f0',
-                borderRadius: '10px',
-                padding: '8px 10px',
+                backgroundColor: tokens.colors.dangerBg,
+                borderBottom: `1px solid ${tokens.colors.dangerBorder}`,
+                padding: `${tokens.spacing[2]} ${tokens.spacing[4]}`,
+                display: 'flex',
+                alignItems: 'center',
+                gap: tokens.spacing[2],
+                fontSize: tokens.fontSize.xs,
+                color: tokens.colors.dangerText,
+                fontWeight: 600,
               }}
             >
-              <div style={{ fontSize: '0.65rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
-                Distance
+              <AlertTriangle size={16} style={{ flexShrink: 0 }} aria-hidden="true" />
+              <span>{errorBanner}</span>
+            </div>
+          )}
+
+          {/* Body */}
+          <div style={{ padding: tokens.spacing[4], overflowY: 'auto', flex: 1 }}>
+            <div style={{ marginBottom: tokens.spacing[3] }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], marginBottom: tokens.spacing[1] }}>
+                <Badge variant="success">{categoryName}</Badge>
+                <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, fontWeight: 600 }}>
+                  #{request.bookingNumber}
+                </span>
               </div>
-              <div style={{ fontSize: '0.85rem', fontWeight: 800, color: '#0f172a', marginTop: '2px' }}>
-                {distanceKm !== null ? `📍 ${distanceKm} km away` : '📍 Within 5 km'}
-              </div>
+              <h3 style={{ fontSize: tokens.fontSize.lg, fontWeight: 700, color: tokens.colors.text, margin: 0 }}>
+                {serviceName}
+              </h3>
             </div>
 
-            <div
-              style={{
-                backgroundColor: '#f8fafc',
-                border: '1px solid #e2e8f0',
-                borderRadius: '10px',
-                padding: '8px 10px',
-              }}
-            >
-              <div style={{ fontSize: '0.65rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
-                Timing
+            {/* Patient Card */}
+            <Card padding="sm" style={{ backgroundColor: tokens.colors.surfaceSubtle, marginBottom: tokens.spacing[3] }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: tokens.spacing[2] }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                  <div
+                    style={{
+                      width: '32px',
+                      height: '32px',
+                      borderRadius: tokens.radius.full,
+                      backgroundColor: tokens.colors.primaryLight,
+                      color: tokens.colors.primary,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <User size={16} aria-hidden="true" />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text }}>
+                      {patientName}
+                    </div>
+                    {patientPhone && (
+                      <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                        {patientPhone}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {patientType && (
+                  <Badge variant="warning">
+                    {String(patientType).toLowerCase().replace('_', ' ')}
+                  </Badge>
+                )}
               </div>
-              <div
-                style={{
-                  fontSize: '0.82rem',
-                  fontWeight: 800,
-                  color: '#0f172a',
-                  marginTop: '2px',
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
+
+              {notes && (
+                <div
+                  style={{
+                    marginTop: tokens.spacing[2],
+                    paddingTop: tokens.spacing[2],
+                    borderTop: `1px dashed ${tokens.colors.borderStrong}`,
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: tokens.spacing[2],
+                    fontSize: tokens.fontSize.xs,
+                    color: tokens.colors.infoText,
+                  }}
+                >
+                  <FileText size={14} style={{ flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
+                  <span>
+                    <strong>Note:</strong> {notes}
+                  </span>
+                </div>
+              )}
+            </Card>
+
+            {/* Address Section */}
+            <Card padding="sm" style={{ backgroundColor: tokens.colors.surfaceSubtle, marginBottom: tokens.spacing[3] }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: tokens.spacing[2], marginBottom: tokens.spacing[2] }}>
+                <MapPin size={18} color={tokens.colors.primary} style={{ flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text }}>
+                    {displayAddressLine1}
+                  </div>
+                  {displayAddressLine2 && (
+                    <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textSecondary, marginTop: '2px' }}>
+                      {displayAddressLine2}
+                    </div>
+                  )}
+                  {landmark && (
+                    <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: '2px' }}>
+                      {landmark}
+                    </div>
+                  )}
+                  <div style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.primary, marginTop: '3px' }}>
+                    {cityStatePin}
+                  </div>
+                </div>
+              </div>
+
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                fullWidth
+                onClick={openGoogleMaps}
+                leftIcon={<Compass size={14} aria-hidden="true" />}
               >
-                {arrivalTiming}
+                Open address in Google Maps
+              </Button>
+            </Card>
+
+            {/* Distance & Schedule */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: tokens.spacing[2], marginBottom: tokens.spacing[3] }}>
+              <Card padding="sm" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                <div className="vit-eyebrow">Distance</div>
+                <div
+                  style={{
+                    fontSize: tokens.fontSize.sm,
+                    fontWeight: 700,
+                    color: tokens.colors.text,
+                    marginTop: '2px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: tokens.spacing[1],
+                  }}
+                >
+                  <MapPin size={14} color={tokens.colors.primary} aria-hidden="true" />
+                  <span>{distanceKm !== null ? `${distanceKm} km away` : 'Within 5 km'}</span>
+                </div>
+              </Card>
+
+              <Card padding="sm" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                <div className="vit-eyebrow">Timing</div>
+                <div
+                  style={{
+                    fontSize: tokens.fontSize.xs,
+                    fontWeight: 700,
+                    color: tokens.colors.text,
+                    marginTop: '2px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: tokens.spacing[1],
+                  }}
+                >
+                  <Clock size={14} color={tokens.colors.primary} aria-hidden="true" />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {arrivalTiming}
+                  </span>
+                </div>
+              </Card>
+            </div>
+
+            {/* Total Fare */}
+            <div
+              style={{
+                backgroundColor: tokens.colors.successBg,
+                border: `1px solid ${tokens.colors.successBorder}`,
+                borderRadius: tokens.radius.md,
+                padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: tokens.spacing[3],
+              }}
+            >
+              <div>
+                <div style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.successText }}>
+                  Total service fare
+                </div>
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                  Payment upon service completion
+                </div>
+              </div>
+              <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.successText }}>
+                ₹{totalFare}
               </div>
             </div>
+
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              fullWidth
+              disabled={isProcessing}
+              onClick={() => (onViewDetails ? onViewDetails(request) : onClose())}
+              leftIcon={<Eye size={14} aria-hidden="true" />}
+            >
+              View full details and patient info
+            </Button>
           </div>
 
-          {/* TOTAL FARE BOX */}
+          {/* Actions */}
           <div
             style={{
-              backgroundColor: '#f0fdf4',
-              border: '1px solid #bbf7d0',
-              borderRadius: '12px',
-              padding: '10px 14px',
+              padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`,
+              borderTop: `1px solid ${tokens.colors.border}`,
+              backgroundColor: tokens.colors.surfaceSubtle,
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: '14px',
+              gap: tokens.spacing[3],
             }}
           >
-            <div>
-              <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#166534' }}>
-                Total Service Fare
-              </div>
-              <div style={{ fontSize: '0.65rem', color: '#64748b' }}>
-                Payment on service completion
-              </div>
-            </div>
-            <div style={{ fontSize: '1.45rem', fontWeight: 900, color: '#15803d' }}>
-              ₹{totalFare}
-            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
+              style={{ flex: 1 }}
+              disabled={isProcessing}
+              loading={rejecting}
+              loadingText="Declining..."
+              leftIcon={<XCircle size={16} aria-hidden="true" />}
+              onClick={() => setShowRejectConfirm(true)}
+            >
+              Reject
+            </Button>
+
+            <Button
+              type="button"
+              variant="primary"
+              size="md"
+              style={{ flex: 2, backgroundColor: tokens.colors.success, borderColor: tokens.colors.success }}
+              disabled={isProcessing}
+              loading={accepting}
+              loadingText="Accepting..."
+              leftIcon={<CheckCircle size={16} aria-hidden="true" />}
+              onClick={handleAcceptClick}
+            >
+              Accept request
+            </Button>
           </div>
-
-          {/* VIEW DETAILS ACTION BUTTON */}
-          <button
-            type="button"
-            onClick={() => {
-              if (onViewDetails) {
-                onViewDetails(request);
-              } else {
-                onClose();
-              }
-            }}
-            disabled={isProcessing}
-            style={{
-              width: '100%',
-              padding: '8px 12px',
-              backgroundColor: '#eff6ff',
-              border: '1px solid #bfdbfe',
-              borderRadius: '10px',
-              color: '#0284c7',
-              fontSize: '0.78rem',
-              fontWeight: 800,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '6px',
-              cursor: 'pointer',
-              marginBottom: '12px',
-            }}
-          >
-            <Eye size={14} /> View Full Details & Patient Info
-          </button>
-        </div>
-
-        {/* BOTTOM ACTION BUTTONS: REJECT & ACCEPT */}
-        <div
-          style={{
-            padding: '12px 18px',
-            borderTop: '1px solid #e2e8f0',
-            backgroundColor: '#f8fafc',
-            display: 'flex',
-            gap: '10px',
-          }}
-        >
-          {/* REJECT BUTTON */}
-          <button
-            type="button"
-            onClick={handleRejectClick}
-            disabled={isProcessing}
-            style={{
-              flex: 1,
-              padding: '12px 14px',
-              backgroundColor: '#ffffff',
-              border: '1.5px solid #e2e8f0',
-              borderRadius: '12px',
-              color: '#64748b',
-              fontSize: '0.88rem',
-              fontWeight: 800,
-              cursor: isProcessing ? 'not-allowed' : 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '6px',
-              transition: 'all 0.15s ease',
-              opacity: rejecting ? 0.6 : 1,
-            }}
-          >
-            {rejecting ? (
-              <span>Declining...</span>
-            ) : (
-              <>
-                <XCircle size={16} /> Reject
-              </>
-            )}
-          </button>
-
-          {/* ACCEPT BUTTON */}
-          <button
-            type="button"
-            onClick={handleAcceptClick}
-            disabled={isProcessing}
-            style={{
-              flex: 2,
-              padding: '12px 16px',
-              backgroundColor: '#16a34a',
-              border: 'none',
-              borderRadius: '12px',
-              color: '#ffffff',
-              fontSize: '0.92rem',
-              fontWeight: 900,
-              cursor: isProcessing ? 'not-allowed' : 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '6px',
-              boxShadow: '0 4px 12px rgba(22, 163, 74, 0.35)',
-              transition: 'all 0.15s ease',
-              opacity: accepting ? 0.75 : 1,
-            }}
-          >
-            {accepting ? (
-              <span>Accepting...</span>
-            ) : (
-              <>
-                <CheckCircle size={18} /> Accept Request
-              </>
-            )}
-          </button>
         </div>
       </div>
-    </div>
+
+      <ConfirmDialog
+        open={showRejectConfirm}
+        onClose={() => !rejecting && setShowRejectConfirm(false)}
+        onConfirm={handleConfirmReject}
+        title="Decline booking request?"
+        message="Are you sure you want to decline this booking request? It will be offered to other available specialists nearby."
+        confirmLabel="Decline request"
+        cancelLabel="Keep reviewing"
+        confirmVariant="danger"
+        loading={rejecting}
+      />
+    </>
   );
 };

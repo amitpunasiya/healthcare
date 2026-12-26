@@ -1,56 +1,66 @@
-import React, { useState, useEffect } from 'react';
-import api from '../api/client';
-import { useAuth } from '../context/AuthContext';
-import { showValidationAlert } from '../utils/formValidationAlert';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
-  FileText,
-  Send,
-  CheckCircle2,
-  Clock,
-  XCircle,
-  HelpCircle,
-  ShieldAlert,
-  ArrowRight,
-  User,
-  Calendar,
-  CreditCard,
+  ArrowLeft,
+  Info,
+  Paperclip,
   Plus,
   RefreshCw,
-  Search,
-  ChevronDown
+  ShieldAlert,
+  Upload,
+  X,
 } from 'lucide-react';
+import api from '../api/client';
+import { tokens } from '../theme/tokens';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  Modal,
+  Select,
+  SkeletonCard,
+  focusFirstInvalidField,
+  useToast,
+} from '../components/ui';
+
+const COMPLAINT_CATEGORIES = [
+  'Customer refusing to pay',
+  'Customer collected service but payment is pending',
+  'Customer behaving inappropriately',
+  'Customer providing incorrect information',
+  'Customer cancellation or booking misuse',
+  'Safety-related issue',
+  'Booking dispute',
+  'Payment or settlement dispute',
+  'Other',
+];
 
 export const ProviderComplaintsPage: React.FC = () => {
-  const { user } = useAuth();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const formRef = useRef<HTMLFormElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [complaints, setComplaints] = useState<any[]>([]);
   const [reportableTargets, setReportableTargets] = useState<any[]>([]);
 
-  // Form State
   const [showNewComplaintModal, setShowNewComplaintModal] = useState(false);
-  const [category, setCategory] = useState('Customer refusing to pay');
+  const [category, setCategory] = useState(COMPLAINT_CATEGORIES[0]);
   const [selectedBookingId, setSelectedBookingId] = useState('');
   const [description, setDescription] = useState('');
   const [claimedAmount, setClaimedAmount] = useState<string>('');
   const [attachments, setAttachments] = useState<Array<{ name: string; url: string }>>([]);
   const [uploadingProof, setUploadingProof] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string; refId?: string } | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ description?: string; claimedAmount?: string }>({});
 
-  const COMPLAINT_CATEGORIES = [
-    'Customer refusing to pay',
-    'Customer collected service but payment is pending',
-    'Customer behaving inappropriately',
-    'Customer providing incorrect information',
-    'Customer cancellation or booking misuse',
-    'Safety-related issue',
-    'Booking dispute',
-    'Payment or settlement dispute',
-    'Other',
-  ];
-
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
+    setErrorMsg(null);
     try {
       const [compRes, targetRes] = await Promise.all([
         api.get('/support/complaints'),
@@ -63,16 +73,16 @@ export const ProviderComplaintsPage: React.FC = () => {
       if (targetRes.data?.success) {
         setReportableTargets(targetRes.data.targets || []);
       }
-    } catch (err) {
-      console.error('Failed to load complaints or targets', err);
+    } catch (err: any) {
+      setErrorMsg(err?.response?.data?.message || 'Failed to load complaints. Please try again.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchData();
-  }, []);
+  }, [fetchData]);
 
   const selectedTarget = reportableTargets.find((t) => t.bookingId === selectedBookingId);
 
@@ -80,7 +90,7 @@ export const ProviderComplaintsPage: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (attachments.length >= 3) {
-      setFeedback({ type: 'error', message: 'You can attach up to 3 supporting images or documents.' });
+      toast.error('You can attach up to 3 supporting images or documents.');
       return;
     }
     setUploadingProof(true);
@@ -99,27 +109,42 @@ export const ProviderComplaintsPage: React.FC = () => {
         res.data?.url ||
         file.name;
       setAttachments((prev) => [...prev, { name: file.name, url: docUrl }]);
+      toast.success(`Attached ${file.name}.`);
     } catch (err: any) {
-      const msg = err?.response?.data?.message || 'Failed to upload complaint attachment (PDF, JPG, PNG, WEBP under 10MB).';
-      setFeedback({ type: 'error', message: msg });
-      showValidationAlert([msg]);
+      toast.error(err?.response?.data?.message || 'Failed to upload attachment (PDF, JPG, PNG, WEBP under 10MB).');
     } finally {
       setUploadingProof(false);
       e.target.value = '';
     }
   };
 
+  const validateForm = () => {
+    const errs: { description?: string; claimedAmount?: string } = {};
+    if (!description.trim()) {
+      errs.description = 'Please describe the issue before submitting.';
+    } else if (description.trim().length < 10) {
+      errs.description = 'Please enter at least 10 characters explaining the issue.';
+    }
+    if (category.toLowerCase().includes('pay') && claimedAmount.trim()) {
+      const amt = Number(claimedAmount);
+      if (Number.isNaN(amt) || amt < 1) {
+        errs.claimedAmount = 'Enter a valid unpaid amount (at least ₹1).';
+      }
+    }
+    setFieldErrors(errs);
+    return errs;
+  };
+
   const handleSubmitComplaint = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!category || !description.trim()) {
-      setFeedback({ type: 'error', message: 'Please select a category and provide description details.' });
+    const errs = validateForm();
+    if (Object.keys(errs).length > 0) {
+      focusFirstInvalidField(formRef.current, ['claimed-amount', 'complaint-description']);
       return;
     }
 
     setSubmitting(true);
-    setFeedback(null);
 
-    // Build description including payment claim details if applicable
     let finalDescription = description.trim();
     if (category.toLowerCase().includes('pay') && claimedAmount) {
       finalDescription += `\n[Provider Payment Dispute Claim: ₹${claimedAmount}]`;
@@ -145,349 +170,439 @@ export const ProviderComplaintsPage: React.FC = () => {
       const res = await api.post('/support/complaints', payload);
       if (res.data?.success) {
         const refId = res.data.complaint?.complaintNumber || 'VT-REF';
-        setFeedback({
-          type: 'success',
-          message: `Your complaint has been submitted successfully (Ref: ${refId}). Vitlojas Administrative Compliance team will review and investigate this case promptly.`,
-          refId,
-        });
+        toast.success(`Complaint submitted (Ref: ${refId}). Vitlojas Operations will review this case.`);
         await fetchData();
-        // Reset form
         setDescription('');
         setSelectedBookingId('');
         setClaimedAmount('');
         setAttachments([]);
-        setTimeout(() => {
-          setShowNewComplaintModal(false);
-          setFeedback(null);
-        }, 2500);
+        setFieldErrors({});
+        setShowNewComplaintModal(false);
       }
     } catch (err: any) {
-      setFeedback({
-        type: 'error',
-        message: err.response?.data?.message || 'Failed to submit complaint. Please try again.',
-      });
+      toast.error(err?.response?.data?.message || 'Failed to submit complaint. Please try again.');
     } finally {
       setSubmitting(false);
     }
   };
 
   const getStatusBadge = (status: string) => {
-    const s = status.toUpperCase();
+    const s = String(status || '').toUpperCase();
     if (s === 'RESOLVED' || s === 'CLOSED') {
-      return (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', backgroundColor: '#dcfce7', color: '#15803d', fontSize: '0.72rem', fontWeight: 800, padding: '0.2rem 0.55rem', borderRadius: '999px' }}>
-          <CheckCircle2 size={13} /> RESOLVED
-        </span>
-      );
+      return <Badge variant="success">Resolved</Badge>;
     }
     if (s === 'REJECTED') {
-      return (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', backgroundColor: '#fee2e2', color: '#b91c1c', fontSize: '0.72rem', fontWeight: 800, padding: '0.2rem 0.55rem', borderRadius: '999px' }}>
-          <XCircle size={13} /> REJECTED
-        </span>
-      );
+      return <Badge variant="danger">Rejected</Badge>;
     }
     if (s === 'UNDER_REVIEW' || s === 'INVESTIGATING') {
-      return (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', backgroundColor: '#fef3c7', color: '#b45309', fontSize: '0.72rem', fontWeight: 800, padding: '0.2rem 0.55rem', borderRadius: '999px' }}>
-          <Clock size={13} /> UNDER REVIEW
-        </span>
-      );
+      return <Badge variant="warning">Under review</Badge>;
     }
-    return (
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', backgroundColor: '#e0f2fe', color: '#0369a1', fontSize: '0.72rem', fontWeight: 800, padding: '0.2rem 0.55rem', borderRadius: '999px' }}>
-        <Clock size={13} /> SUBMITTED
-      </span>
-    );
+    return <Badge variant="info">Submitted</Badge>;
   };
 
   return (
-    <div className="container" style={{ maxWidth: '960px', margin: '0 auto', padding: '1.5rem 1rem 5rem' }}>
-      {/* Top Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem' }}>
-        <div>
-          <span style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 600 }}>Vitlojas Partner Portal • Grievance Redressal</span>
-          <h1 style={{ fontSize: '1.65rem', fontWeight: 900, color: '#0f172a', margin: '0.2rem 0 0', letterSpacing: '-0.02em' }}>
-            Provider Complaints & Disputes
-          </h1>
+    <div className="vit-page" style={{ maxWidth: '960px' }}>
+      {/* Header */}
+      <div
+        className="vit-page-header"
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: tokens.spacing[3],
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+          <button
+            type="button"
+            className="ui-icon-btn"
+            aria-label="Back to provider menu"
+            onClick={() => navigate('/provider/menu')}
+          >
+            <ArrowLeft size={18} aria-hidden="true" />
+          </button>
+          <div>
+            <div className="vit-eyebrow">Vitlojas partner grievance redressal</div>
+            <h1 className="vit-h1">Provider Complaints and Disputes</h1>
+          </div>
         </div>
-        <button
+
+        <Button
+          type="button"
+          variant="primary"
+          size="md"
           onClick={() => {
+            setFieldErrors({});
             setShowNewComplaintModal(true);
-            setFeedback(null);
           }}
-          className="btn btn-primary"
-          style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.55rem 1.15rem', fontSize: '0.85rem', fontWeight: 800, borderRadius: '10px' }}
+          leftIcon={<Plus size={16} aria-hidden="true" />}
         >
-          <Plus size={16} /> File New Complaint
-        </button>
+          File new complaint
+        </Button>
       </div>
 
       {/* Advisory Notice */}
-      <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '0.9rem 1.25rem', marginBottom: '1.75rem', display: 'flex', alignItems: 'flex-start', gap: '0.75rem', fontSize: '0.8rem', color: '#475569', lineHeight: 1.5 }}>
-        <ShieldAlert size={20} color="#0284c7" style={{ flexShrink: 0, marginTop: '2px' }} />
-        <div>
-          <strong>Vitlojas Partner Protection Policy:</strong> If a customer refuses to pay, behaves inappropriately, or breaches safety standards, submit a grievance here. Every dispute is reviewed by Vitlojas Operations without automated penalties. Payment claims are cross-checked with booking snapshots and gateway logs.
-        </div>
-      </div>
+      <Card
+        padding="md"
+        style={{
+          backgroundColor: tokens.colors.surfaceSubtle,
+          marginBottom: tokens.spacing[6],
+          display: 'flex',
+          alignItems: 'flex-start',
+          gap: tokens.spacing[3],
+        }}
+      >
+        <ShieldAlert size={20} color={tokens.colors.primary} style={{ flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
+        <p style={{ margin: 0, fontSize: tokens.fontSize.sm, color: tokens.colors.textSecondary, lineHeight: 1.55 }}>
+          <strong>Vitlojas Partner Protection Policy:</strong> If a customer refuses to pay, behaves inappropriately, or breaches safety standards, submit a dispute here. Every claim is verified with booking snapshots and gateway logs without automated penalties.
+        </p>
+      </Card>
 
-      {/* COMPLAINTS LIST */}
-      <div className="card" style={{ padding: '1.5rem', borderRadius: '16px', border: '1px solid #e2e8f0', backgroundColor: '#ffffff' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.75rem' }}>
-          <h2 style={{ fontSize: '1.15rem', fontWeight: 800, color: '#0f172a', margin: 0 }}>
-            My Submitted Complaints ({complaints.length})
-          </h2>
-          <button onClick={fetchData} className="btn btn-outline btn-sm" style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', borderRadius: '8px' }}>
-            <RefreshCw size={13} /> Refresh
-          </button>
+      {/* Complaints Section */}
+      <Card padding="lg">
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: tokens.spacing[3],
+            marginBottom: tokens.spacing[4],
+            paddingBottom: tokens.spacing[3],
+            borderBottom: `1px solid ${tokens.colors.border}`,
+            flexWrap: 'wrap',
+          }}
+        >
+          <h2 className="vit-h2">My submitted complaints ({complaints.length})</h2>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={fetchData}
+            leftIcon={<RefreshCw size={14} aria-hidden="true" />}
+          >
+            Refresh
+          </Button>
         </div>
 
         {loading ? (
-          <div style={{ padding: '3rem 1rem', textAlign: 'center', color: '#64748b' }}>
-            <RefreshCw size={32} className="animate-spin" color="#0284c7" style={{ margin: '0 auto 0.75rem' }} />
-            <div>Loading complaints...</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
+            <SkeletonCard lines={2} />
+            <SkeletonCard lines={2} />
           </div>
+        ) : errorMsg ? (
+          <EmptyState
+            variant="error"
+            title="Could not load complaints"
+            description={errorMsg}
+            actionLabel="Try again"
+            onAction={fetchData}
+          />
         ) : complaints.length === 0 ? (
-          <div style={{ padding: '3rem 1rem', textAlign: 'center', color: '#94a3b8' }}>
-            <AlertTriangle size={38} color="#cbd5e1" style={{ margin: '0 auto 0.75rem' }} />
-            <h3 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#475569' }}>No complaints filed</h3>
-            <p style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: '0.2rem' }}>
-              Your record is clean! Click "File New Complaint" if you ever experience payment refusal or customer misconduct.
-            </p>
-          </div>
+          <EmptyState
+            variant="empty"
+            icon={<AlertTriangle size={28} aria-hidden="true" />}
+            title="No complaints filed"
+            description='Your record is clear. Click "File new complaint" if you experience payment refusal or misconduct.'
+          />
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
             {complaints.map((c) => {
               const refId = c.complaintNumber || `CP-${c._id.slice(-6).toUpperCase()}`;
-              const createdDate = new Date(c.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+              const createdDate = new Date(c.createdAt).toLocaleDateString('en-IN', {
+                day: 'numeric',
+                month: 'short',
+                year: 'numeric',
+              });
 
               return (
-                <div
-                  key={c._id}
-                  style={{
-                    padding: '1.15rem 1.25rem',
-                    borderRadius: '12px',
-                    border: '1px solid #e2e8f0',
-                    backgroundColor: '#f8fafc',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem' }}>
+                <Card key={c._id} padding="md" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'flex-start',
+                      flexWrap: 'wrap',
+                      gap: tokens.spacing[2],
+                      marginBottom: tokens.spacing[2],
+                    }}
+                  >
                     <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        <span style={{ fontSize: '0.9rem', fontWeight: 900, color: '#0284c7' }}>#{refId}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.primary }}>
+                          #{refId}
+                        </span>
                         {getStatusBadge(c.status)}
                       </div>
-                      <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a', marginTop: '0.2rem' }}>
+                      <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text, marginTop: tokens.spacing[1] }}>
                         {c.category}
                       </div>
                     </div>
-                    <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                    <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textSubtle }}>
                       Filed on {createdDate}
                     </div>
                   </div>
 
                   {c.bookingId && (
-                    <div style={{ fontSize: '0.78rem', color: '#0369a1', fontWeight: 700, marginBottom: '0.4rem', backgroundColor: '#e0f2fe', padding: '0.2rem 0.55rem', borderRadius: '6px', display: 'inline-block' }}>
-                      Booking Ref: #{c.bookingId?.bookingNumber || (typeof c.bookingId === 'string' ? c.bookingId : 'Linked')}
+                    <div style={{ marginBottom: tokens.spacing[2] }}>
+                      <Badge variant="info">
+                        Booking #{c.bookingId?.bookingNumber || (typeof c.bookingId === 'string' ? c.bookingId : 'Linked')}
+                      </Badge>
                     </div>
                   )}
 
-                  <div style={{ fontSize: '0.82rem', color: '#475569', lineHeight: 1.5, margin: '0.4rem 0' }}>
+                  <p style={{ fontSize: tokens.fontSize.sm, color: tokens.colors.textSecondary, lineHeight: 1.55, margin: 0 }}>
                     {c.description}
-                  </div>
+                  </p>
 
                   {c.resolutionNotes && (
-                    <div style={{ marginTop: '0.65rem', paddingTop: '0.65rem', borderTop: '1px dashed #cbd5e1', fontSize: '0.8rem', color: '#166534', backgroundColor: '#f0fdf4', padding: '0.5rem 0.75rem', borderRadius: '8px' }}>
-                      <strong>Vitlojas Admin Response:</strong> {c.resolutionNotes}
+                    <div
+                      style={{
+                        marginTop: tokens.spacing[3],
+                        fontSize: tokens.fontSize.xs,
+                        color: tokens.colors.successText,
+                        backgroundColor: tokens.colors.successBg,
+                        border: `1px solid ${tokens.colors.successBorder}`,
+                        padding: `${tokens.spacing[2]} ${tokens.spacing[3]}`,
+                        borderRadius: tokens.radius.sm,
+                      }}
+                    >
+                      <strong>Vitlojas admin response:</strong> {c.resolutionNotes}
                     </div>
                   )}
-                </div>
+                </Card>
               );
             })}
           </div>
         )}
-      </div>
+      </Card>
 
-      {/* MODAL: FILE NEW COMPLAINT FORM */}
-      {showNewComplaintModal && (
-        <div className="modal-overlay" onClick={() => setShowNewComplaintModal(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '520px', padding: '1.75rem', borderRadius: '20px', width: '92%' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <div>
-                <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0284c7' }}>PROVIDER DISPUTE FORM</span>
-                <h3 style={{ fontSize: '1.2rem', fontWeight: 800, color: '#0f172a', margin: '0.1rem 0' }}>
-                  Report Customer or Booking Issue
-                </h3>
+      {/* File New Complaint Modal */}
+      <Modal
+        open={showNewComplaintModal}
+        onClose={() => !submitting && setShowNewComplaintModal(false)}
+        title="Report customer or booking issue"
+        description="Submit a dispute with supporting details or proof for administrative review"
+        size="md"
+      >
+        <form
+          ref={formRef}
+          noValidate
+          onSubmit={handleSubmitComplaint}
+          style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}
+        >
+          <Select
+            label="Complaint category"
+            required
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            options={COMPLAINT_CATEGORIES.map((cat) => ({ value: cat, label: cat }))}
+          />
+
+          <Select
+            label="Related booking (optional)"
+            value={selectedBookingId}
+            onChange={(e) => setSelectedBookingId(e.target.value)}
+            options={[
+              { value: '', label: 'General issue / no specific booking' },
+              ...reportableTargets.map((t) => ({
+                value: t.bookingId,
+                label: `#${t.bookingNumber} • ${t.targetUser?.name || 'Customer'} • ${t.serviceName} (${t.bookingDate})`,
+              })),
+            ]}
+          />
+
+          {selectedTarget && (
+            <div
+              style={{
+                backgroundColor: tokens.colors.surfaceSubtle,
+                padding: tokens.spacing[3],
+                borderRadius: tokens.radius.md,
+                border: `1px solid ${tokens.colors.border}`,
+                fontSize: tokens.fontSize.xs,
+              }}
+            >
+              <div style={{ color: tokens.colors.text }}>
+                <strong>Customer:</strong> {selectedTarget.targetUser?.name} ({selectedTarget.targetUser?.phone})
               </div>
-              <button onClick={() => setShowNewComplaintModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}>
-                ✕
-              </button>
+              <div style={{ color: tokens.colors.textMuted, marginTop: '2px' }}>
+                Service: {selectedTarget.serviceName} • Status: {selectedTarget.status}
+              </div>
             </div>
+          )}
 
-            {feedback && (
+          {category.toLowerCase().includes('pay') && (
+            <div
+              style={{
+                backgroundColor: tokens.colors.warningBg,
+                padding: tokens.spacing[3],
+                borderRadius: tokens.radius.md,
+                border: `1px solid ${tokens.colors.warningBorder}`,
+              }}
+            >
+              <Input
+                id="claimed-amount"
+                label="Amount claimed unpaid (₹)"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                placeholder="e.g. 450"
+                value={claimedAmount}
+                onChange={(e) => {
+                  setClaimedAmount(e.target.value);
+                  if (fieldErrors.claimedAmount) {
+                    setFieldErrors((prev) => ({ ...prev, claimedAmount: undefined }));
+                  }
+                }}
+                error={fieldErrors.claimedAmount}
+              />
               <div
                 style={{
-                  padding: '0.75rem 1rem',
-                  borderRadius: '10px',
-                  marginBottom: '1rem',
-                  fontSize: '0.82rem',
-                  fontWeight: 600,
-                  backgroundColor: feedback.type === 'success' ? '#f0fdf4' : '#fef2f2',
-                  color: feedback.type === 'success' ? '#15803d' : '#b91c1c',
-                  border: `1px solid ${feedback.type === 'success' ? '#bbf7d0' : '#fecaca'}`,
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: tokens.spacing[1],
+                  fontSize: tokens.fontSize.xs,
+                  color: tokens.colors.warningText,
+                  marginTop: tokens.spacing[2],
                 }}
               >
-                {feedback.message}
+                <Info size={14} style={{ flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
+                <span>
+                  Submitting a claim does not automatically adjust balances. Admin verifies with payment records.
+                </span>
+              </div>
+            </div>
+          )}
+
+          <div className="ui-field">
+            <label htmlFor="complaint-description" className="ui-label">
+              Description of the issue
+              <span className="ui-label__req" aria-hidden="true"> *</span>
+            </label>
+            <textarea
+              id="complaint-description"
+              name="complaint-description"
+              rows={4}
+              placeholder="Describe what happened, patient communication, or payment details..."
+              value={description}
+              onChange={(e) => {
+                setDescription(e.target.value);
+                if (fieldErrors.description) {
+                  setFieldErrors((prev) => ({ ...prev, description: undefined }));
+                }
+              }}
+              onBlur={() => {
+                if (!description.trim()) {
+                  setFieldErrors((prev) => ({ ...prev, description: 'Please describe the issue before submitting.' }));
+                } else if (description.trim().length < 10) {
+                  setFieldErrors((prev) => ({ ...prev, description: 'Please enter at least 10 characters explaining the issue.' }));
+                }
+              }}
+              aria-invalid={fieldErrors.description ? 'true' : undefined}
+              aria-describedby={fieldErrors.description ? 'complaint-desc-err' : undefined}
+              className={`ui-input${fieldErrors.description ? ' ui-input--error' : ''}`}
+              style={{ minHeight: '110px', height: 'auto', padding: tokens.spacing[3], resize: 'vertical' }}
+            />
+            {fieldErrors.description && (
+              <div id="complaint-desc-err" role="alert" className="ui-field-error">
+                {fieldErrors.description}
               </div>
             )}
-
-            <form onSubmit={handleSubmitComplaint}>
-              {/* Category Selection */}
-              <div style={{ marginBottom: '1rem' }}>
-                <label style={{ fontSize: '0.78rem', fontWeight: 700, display: 'block', marginBottom: '0.35rem' }}>
-                  1. Complaint Category *
-                </label>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="form-input"
-                  style={{ width: '100%', borderRadius: '10px', padding: '0.55rem', fontSize: '0.85rem' }}
-                >
-                  {COMPLAINT_CATEGORIES.map((cat, idx) => (
-                    <option key={cat} value={cat}>
-                      {idx + 1}. {cat}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Related Booking Dropdown */}
-              <div style={{ marginBottom: '1rem' }}>
-                <label style={{ fontSize: '0.78rem', fontWeight: 700, display: 'block', marginBottom: '0.35rem' }}>
-                  2. Select Related Booking (Authorized Only)
-                </label>
-                <select
-                  value={selectedBookingId}
-                  onChange={(e) => setSelectedBookingId(e.target.value)}
-                  className="form-input"
-                  style={{ width: '100%', borderRadius: '10px', padding: '0.55rem', fontSize: '0.85rem' }}
-                >
-                  <option value="">-- General Issue / No Specific Booking --</option>
-                  {reportableTargets.map((t) => (
-                    <option key={t.bookingId} value={t.bookingId}>
-                      #{t.bookingNumber} • {t.targetUser?.name || 'Customer'} • {t.serviceName} ({t.bookingDate})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Auto-populated Customer Details Preview */}
-              {selectedTarget && (
-                <div style={{ backgroundColor: '#f8fafc', padding: '0.75rem 1rem', borderRadius: '10px', border: '1px solid #e2e8f0', marginBottom: '1rem', fontSize: '0.78rem' }}>
-                  <div><strong>Customer:</strong> {selectedTarget.targetUser?.name} ({selectedTarget.targetUser?.phone})</div>
-                  <div style={{ color: '#64748b', marginTop: '0.15rem' }}>
-                    Service: {selectedTarget.serviceName} • Status: {selectedTarget.status}
-                  </div>
-                </div>
-              )}
-
-              {/* Payment Dispute Claim Amount Field */}
-              {category.toLowerCase().includes('pay') && (
-                <div style={{ marginBottom: '1rem', backgroundColor: '#fef3c7', padding: '0.85rem', borderRadius: '10px', border: '1px solid #fde68a' }}>
-                  <label style={{ fontSize: '0.75rem', fontWeight: 800, color: '#92400e', display: 'block', marginBottom: '0.35rem' }}>
-                    Amount Claimed Unpaid (₹):
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    placeholder="e.g. 450"
-                    value={claimedAmount}
-                    onChange={(e) => setClaimedAmount(e.target.value)}
-                    className="form-input"
-                    style={{ width: '100%', borderRadius: '8px', padding: '0.45rem', fontSize: '0.85rem', backgroundColor: '#ffffff' }}
-                  />
-                  <div style={{ fontSize: '0.7rem', color: '#b45309', marginTop: '0.3rem' }}>
-                    ℹ️ Note: Submitting does not automatically deduct or credit money. Vitlojas admin will verify with payment logs.
-                  </div>
-                </div>
-              )}
-
-              {/* Description */}
-              <div style={{ marginBottom: '1rem' }}>
-                <label style={{ fontSize: '0.78rem', fontWeight: 700, display: 'block', marginBottom: '0.35rem' }}>
-                  3. Description of the Issue *
-                </label>
-                <textarea
-                  rows={4}
-                  required
-                  placeholder="Describe clearly what happened, patient communication, or payment issues..."
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  className="form-input"
-                  style={{ width: '100%', borderRadius: '10px', padding: '0.55rem', fontSize: '0.85rem', resize: 'vertical' }}
-                />
-              </div>
-
-              {/* Supporting Images / Documents Upload */}
-              <div style={{ marginBottom: '1.25rem' }}>
-                <label style={{ fontSize: '0.78rem', fontWeight: 700, display: 'block', marginBottom: '0.35rem' }}>
-                  4. Upload Supporting Images / Documents (Optional, max 3)
-                </label>
-                <input
-                  type="file"
-                  accept="image/*,.pdf"
-                  disabled={uploadingProof || attachments.length >= 3}
-                  onChange={handleUploadAttachment}
-                  style={{ fontSize: '0.8rem', width: '100%' }}
-                />
-                {uploadingProof && (
-                  <div style={{ fontSize: '0.75rem', color: '#0284c7', marginTop: '0.3rem', fontWeight: 700 }}>
-                    Uploading supporting proof...
-                  </div>
-                )}
-                {attachments.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginTop: '0.45rem' }}>
-                    {attachments.map((att, idx) => (
-                      <span
-                        key={idx}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.35rem',
-                          fontSize: '0.74rem',
-                          fontWeight: 700,
-                          backgroundColor: '#e0f2fe',
-                          color: '#0369a1',
-                          padding: '0.2rem 0.55rem',
-                          borderRadius: '999px',
-                        }}
-                      >
-                        📎 {att.name}
-                        <button
-                          type="button"
-                          onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
-                          style={{ border: 'none', background: 'none', color: '#dc2626', fontWeight: 900, cursor: 'pointer', padding: 0 }}
-                        >
-                          ×
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
-                <button type="button" onClick={() => setShowNewComplaintModal(false)} className="btn btn-outline btn-sm">
-                  Cancel
-                </button>
-                <button type="submit" disabled={submitting} className="btn btn-primary btn-sm" style={{ fontWeight: 800 }}>
-                  {submitting ? 'Submitting Report...' : 'Submit Complaint'}
-                </button>
-              </div>
-            </form>
           </div>
-        </div>
-      )}
+
+          <div className="ui-field">
+            <label htmlFor="complaint-attachment" className="ui-label">
+              Supporting images or documents (optional, max 3)
+            </label>
+            <input
+              ref={fileInputRef}
+              id="complaint-attachment"
+              type="file"
+              accept="image/*,.pdf"
+              disabled={uploadingProof || attachments.length >= 3}
+              onChange={handleUploadAttachment}
+              style={{ display: 'none' }}
+            />
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={uploadingProof}
+                loadingText="Uploading..."
+                disabled={attachments.length >= 3}
+                onClick={() => fileInputRef.current?.click()}
+                leftIcon={<Upload size={15} aria-hidden="true" />}
+              >
+                {attachments.length >= 3 ? 'Maximum 3 files attached' : 'Attach image or PDF'}
+              </Button>
+            </div>
+
+            {attachments.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: tokens.spacing[2], marginTop: tokens.spacing[2] }}>
+                {attachments.map((att, idx) => (
+                  <span
+                    key={idx}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: tokens.spacing[1],
+                      fontSize: tokens.fontSize.xs,
+                      fontWeight: 600,
+                      backgroundColor: tokens.colors.primaryLight,
+                      color: tokens.colors.primary,
+                      padding: `${tokens.spacing[1]} ${tokens.spacing[3]}`,
+                      borderRadius: tokens.radius.full,
+                    }}
+                  >
+                    <Paperclip size={12} aria-hidden="true" />
+                    <span>{att.name}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${att.name}`}
+                      onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                      style={{
+                        border: 'none',
+                        background: 'none',
+                        color: tokens.colors.dangerText,
+                        cursor: 'pointer',
+                        padding: '2px',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <X size={13} aria-hidden="true" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[2], marginTop: tokens.spacing[2] }}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowNewComplaintModal(false)}
+              disabled={submitting}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              loading={submitting}
+              loadingText="Submitting..."
+            >
+              Submit complaint
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };
+
+export default ProviderComplaintsPage;

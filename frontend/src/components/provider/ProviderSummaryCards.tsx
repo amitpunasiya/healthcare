@@ -1,5 +1,7 @@
 import React from 'react';
-import { CalendarCheck, Wallet, Clock, AlertCircle, ChevronRight } from 'lucide-react';
+import { AlertCircle, CalendarCheck, ChevronRight, Clock, Wallet } from 'lucide-react';
+import { tokens } from '../../theme/tokens';
+import { Skeleton } from '../ui';
 
 export type ProviderKpiModalType = 'today_bookings' | 'today_earnings' | 'pending_bookings' | 'due_payment';
 
@@ -31,7 +33,6 @@ export const ProviderSummaryCards: React.FC<ProviderSummaryCardsProps> = ({
     value: string;
     description: string;
     cta: string;
-    bg: string;
     border: string;
     iconBg: string;
     accentColor: string;
@@ -43,42 +44,39 @@ export const ProviderSummaryCards: React.FC<ProviderSummaryCardsProps> = ({
       testId: 'kpi-card-today-bookings',
       title: "Today's Bookings",
       value: String(todayBookingsCount),
-      description: 'Bookings scheduled for today.',
+      description: 'Visits scheduled for today',
       cta: 'View schedule',
-      bg: 'linear-gradient(180deg, #eff6ff 0%, #f8fbff 100%)',
-      border: '#bfdbfe',
-      iconBg: '#dbeafe',
-      accentColor: '#2563eb',
-      valueColor: '#1d4ed8',
-      icon: <CalendarCheck size={20} color="#2563eb" />,
+      border: tokens.colors.primaryBorder,
+      iconBg: tokens.colors.primaryLight,
+      accentColor: tokens.colors.primary,
+      valueColor: tokens.colors.text,
+      icon: <CalendarCheck size={20} color={tokens.colors.primary} aria-hidden="true" />,
     },
     {
       type: 'today_earnings',
       testId: 'kpi-card-today-earnings',
       title: "Today's Earnings",
       value: `₹${Math.round(todayEarningsAmount || 0).toLocaleString('en-IN')}`,
-      description: 'Your earnings today.',
+      description: 'Net earnings credited today',
       cta: 'View breakdown',
-      bg: 'linear-gradient(180deg, #ecfdf5 0%, #f6fef9 100%)',
-      border: '#a7f3d0',
-      iconBg: '#d1fae5',
-      accentColor: '#059669',
-      valueColor: '#047857',
-      icon: <Wallet size={20} color="#059669" />,
+      border: tokens.colors.successBorder,
+      iconBg: tokens.colors.successBg,
+      accentColor: tokens.colors.successText,
+      valueColor: tokens.colors.successText,
+      icon: <Wallet size={20} color={tokens.colors.successText} aria-hidden="true" />,
     },
     {
       type: 'pending_bookings',
       testId: 'kpi-card-pending-bookings',
       title: 'Pending Bookings',
       value: String(pendingRequestsCount),
-      description: 'Requests waiting for your response.',
+      description: 'Requests awaiting response',
       cta: pendingRequestsCount > 0 ? 'Respond now' : 'View requests',
-      bg: 'linear-gradient(180deg, #fff7ed 0%, #fffbf5 100%)',
-      border: '#fed7aa',
-      iconBg: '#ffedd5',
-      accentColor: '#ea580c',
-      valueColor: '#c2410c',
-      icon: <Clock size={20} color="#ea580c" />,
+      border: tokens.colors.warningBorder,
+      iconBg: tokens.colors.warningBg,
+      accentColor: tokens.colors.warningText,
+      valueColor: tokens.colors.warningText,
+      icon: <Clock size={20} color={tokens.colors.warningText} aria-hidden="true" />,
     },
     {
       type: 'due_payment',
@@ -86,44 +84,50 @@ export const ProviderSummaryCards: React.FC<ProviderSummaryCardsProps> = ({
       title: 'Due Payment',
       value: `₹${Math.round(duePaymentAmount || 0).toLocaleString('en-IN')}`,
       description: isRestricted
-        ? 'Overdue platform charges.'
+        ? 'Overdue platform charges'
         : countdownStr && duePaymentAmount > 0
-        ? `Due in ${countdownStr}.`
-        : 'Platform charges pending.',
-      cta: duePaymentAmount > 0 ? 'Pay & history' : 'Payment history',
-      bg: 'linear-gradient(180deg, #fef2f2 0%, #fff8f8 100%)',
-      border: '#fecaca',
-      iconBg: '#fee2e2',
-      accentColor: '#dc2626',
-      valueColor: '#b91c1c',
-      icon: <AlertCircle size={20} color="#dc2626" />,
+        ? `Due in ${countdownStr}`
+        : 'Platform charges pending',
+      cta: duePaymentAmount > 0 ? 'Pay and history' : 'Payment history',
+      border: duePaymentAmount > 0 ? tokens.colors.dangerBorder : tokens.colors.border,
+      iconBg: duePaymentAmount > 0 ? tokens.colors.dangerBg : tokens.colors.surfaceSubtle,
+      accentColor: duePaymentAmount > 0 ? tokens.colors.dangerText : tokens.colors.primary,
+      valueColor: duePaymentAmount > 0 ? tokens.colors.dangerText : tokens.colors.text,
+      icon: (
+        <AlertCircle
+          size={20}
+          color={duePaymentAmount > 0 ? tokens.colors.dangerText : tokens.colors.textMuted}
+          aria-hidden="true"
+        />
+      ),
     },
   ];
 
   if (loading) {
     return (
-      <section aria-label="Provider Summary Metrics" style={{ marginBottom: '1.35rem' }}>
+      <section aria-label="Provider Summary Metrics" style={{ marginBottom: tokens.spacing[6] }}>
         <div className="provider-kpi-grid-4">
           {cards.map((c) => (
             <div
               key={c.type}
               style={{
-                borderRadius: '16px',
-                padding: '1rem 1.05rem',
-                background: c.bg,
-                border: `1px solid ${c.border}`,
+                borderRadius: tokens.radius.lg,
+                padding: tokens.spacing[4],
+                backgroundColor: tokens.colors.surface,
+                border: `1px solid ${tokens.colors.border}`,
                 minHeight: '132px',
                 display: 'flex',
                 flexDirection: 'column',
                 justifyContent: 'space-between',
+                gap: tokens.spacing[2],
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div className="vitlojas-skeleton" style={{ width: '38px', height: '38px', borderRadius: '12px', backgroundColor: c.iconBg }} />
-                <div className="vitlojas-skeleton" style={{ width: '56px', height: '14px', backgroundColor: c.iconBg }} />
+                <Skeleton width="38px" height="38px" />
+                <Skeleton width="64px" height="14px" />
               </div>
-              <div className="vitlojas-skeleton" style={{ width: '74px', height: '28px', backgroundColor: c.iconBg, margin: '6px 0' }} />
-              <div className="vitlojas-skeleton" style={{ width: '85%', height: '12px', backgroundColor: c.iconBg }} />
+              <Skeleton width="84px" height="28px" />
+              <Skeleton width="80%" height="14px" />
             </div>
           ))}
         </div>
@@ -132,7 +136,7 @@ export const ProviderSummaryCards: React.FC<ProviderSummaryCardsProps> = ({
   }
 
   return (
-    <section aria-label="Provider Summary Metrics" style={{ marginBottom: '1.35rem' }}>
+    <section aria-label="Provider Summary Metrics" style={{ marginBottom: tokens.spacing[6] }}>
       <div className="provider-kpi-grid-4">
         {cards.map((card) => (
           <button
@@ -142,17 +146,16 @@ export const ProviderSummaryCards: React.FC<ProviderSummaryCardsProps> = ({
             className="provider-kpi-card"
             onClick={() => onSelectCard(card.type)}
             style={{
-              background: card.bg,
+              backgroundColor: tokens.colors.surface,
               border: `1.5px solid ${card.border}`,
             }}
           >
-            {/* Top Row: Icon Badge & Chevron */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
               <div
                 style={{
                   width: '40px',
                   height: '40px',
-                  borderRadius: '12px',
+                  borderRadius: tokens.radius.md,
                   backgroundColor: card.iconBg,
                   display: 'flex',
                   alignItems: 'center',
@@ -167,49 +170,47 @@ export const ProviderSummaryCards: React.FC<ProviderSummaryCardsProps> = ({
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '2px',
-                  fontSize: '0.72rem',
-                  fontWeight: 800,
+                  fontSize: tokens.fontSize.xs,
+                  fontWeight: 700,
                   color: card.accentColor,
                 }}
               >
                 {card.cta}
-                <ChevronRight size={14} />
+                <ChevronRight size={14} aria-hidden="true" />
               </span>
             </div>
 
-            {/* Middle: Large Bold Value & Heading */}
             <div>
               <div
                 style={{
-                  fontSize: '1.65rem',
-                  fontWeight: 900,
+                  fontSize: tokens.fontSize.xl,
+                  fontWeight: 700,
                   color: card.valueColor,
-                  lineHeight: 1.12,
-                  letterSpacing: '-0.03em',
+                  lineHeight: 1.15,
+                  letterSpacing: '-0.02em',
                 }}
               >
                 {card.value}
               </div>
               <div
                 style={{
-                  fontSize: '0.88rem',
-                  fontWeight: 800,
-                  color: '#0f172a',
-                  marginTop: '4px',
-                  lineHeight: 1.25,
+                  fontSize: tokens.fontSize.sm,
+                  fontWeight: 700,
+                  color: tokens.colors.text,
+                  marginTop: tokens.spacing[1],
+                  lineHeight: 1.3,
                 }}
               >
                 {card.title}
               </div>
             </div>
 
-            {/* Bottom: Short Description */}
             <div
               style={{
-                fontSize: '0.74rem',
+                fontSize: tokens.fontSize.xs,
                 fontWeight: 500,
-                color: '#475569',
-                lineHeight: 1.35,
+                color: tokens.colors.textMuted,
+                lineHeight: 1.4,
               }}
             >
               {card.description}

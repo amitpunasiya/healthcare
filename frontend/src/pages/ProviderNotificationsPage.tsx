@@ -1,49 +1,57 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import api from '../api/client';
-import { useAuth } from '../context/AuthContext';
-import { NotificationItem } from '../types';
 import {
-  Bell,
-  CheckCheck,
-  Calendar,
-  CreditCard,
-  ShieldCheck,
   AlertTriangle,
-  RotateCw,
-  ExternalLink,
+  ArrowLeft,
+  Bell,
+  Calendar,
+  CheckCheck,
   ChevronRight,
+  CreditCard,
   Info,
-  Clock
+  ShieldCheck,
 } from 'lucide-react';
+import api from '../api/client';
+import { NotificationItem } from '../types';
+import { tokens } from '../theme/tokens';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  SkeletonCard,
+  useToast,
+} from '../components/ui';
 
 export const ProviderNotificationsPage: React.FC = () => {
-  const { user } = useAuth();
   const navigate = useNavigate();
+  const toast = useToast();
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [filterType, setFilterType] = useState<'ALL' | 'UNREAD' | 'BOOKINGS' | 'PAYMENTS' | 'ANNOUNCEMENTS'>('ALL');
   const [markingAll, setMarkingAll] = useState(false);
 
-  const fetchNotifications = async () => {
+  const fetchNotifications = useCallback(async () => {
+    setErrorMsg(null);
     try {
       const res = await api.get('/notifications');
       if (res.data?.success) {
         setNotifications(res.data.notifications || []);
       }
-    } catch (err) {
-      console.error('Failed to load notifications', err);
+    } catch (err: any) {
+      setErrorMsg(err?.response?.data?.message || 'Unable to load notifications. Please try again.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchNotifications();
     const interval = setInterval(fetchNotifications, 15000);
     return () => clearInterval(interval);
-  }, []);
+  }, [fetchNotifications]);
 
   const handleMarkAsRead = async (id: string, bookingId?: string) => {
     try {
@@ -54,8 +62,8 @@ export const ProviderNotificationsPage: React.FC = () => {
       if (bookingId) {
         navigate('/provider/bookings');
       }
-    } catch (err) {
-      console.error('Failed to mark notification read', err);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to mark notification as read.');
     }
   };
 
@@ -65,9 +73,10 @@ export const ProviderNotificationsPage: React.FC = () => {
       const res = await api.patch('/notifications/read-all');
       if (res.data?.success) {
         setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true, read: true })));
+        toast.success('All notifications marked as read.');
       }
-    } catch (err) {
-      console.error('Failed to mark all notifications read', err);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to mark all notifications as read.');
     } finally {
       setMarkingAll(false);
     }
@@ -76,21 +85,28 @@ export const ProviderNotificationsPage: React.FC = () => {
   const getNotificationIcon = (type: string) => {
     const t = (type || '').toUpperCase();
     if (t.includes('BOOKING') || t.includes('REQUEST')) {
-      return <Calendar size={18} color="#0284c7" />;
+      return <Calendar size={18} color={tokens.colors.primary} aria-hidden="true" />;
     }
     if (t.includes('PAYMENT') || t.includes('SETTLEMENT') || t.includes('EARNING')) {
-      return <CreditCard size={18} color="#16a34a" />;
+      return <CreditCard size={18} color={tokens.colors.successText} aria-hidden="true" />;
     }
     if (t.includes('VERIFICATION') || t.includes('DOCUMENT')) {
-      return <ShieldCheck size={18} color="#0d9488" />;
+      return <ShieldCheck size={18} color={tokens.colors.secondary} aria-hidden="true" />;
     }
     if (t.includes('COMPLAINT') || t.includes('SAFETY') || t.includes('DISPUTE')) {
-      return <AlertTriangle size={18} color="#f59e0b" />;
+      return <AlertTriangle size={18} color={tokens.colors.warningText} aria-hidden="true" />;
     }
-    return <Info size={18} color="#64748b" />;
+    return <Info size={18} color={tokens.colors.textMuted} aria-hidden="true" />;
   };
 
-  // Filtered Notifications
+  const getNotificationIconBg = (type: string, unread: boolean) => {
+    if (!unread) return tokens.colors.surfaceSubtle;
+    const t = (type || '').toUpperCase();
+    if (t.includes('PAYMENT') || t.includes('SETTLEMENT') || t.includes('EARNING')) return tokens.colors.successBg;
+    if (t.includes('COMPLAINT') || t.includes('SAFETY') || t.includes('DISPUTE')) return tokens.colors.warningBg;
+    return tokens.colors.primaryLight;
+  };
+
   const filteredNotifications = notifications.filter((n) => {
     const isUnread = !(n.isRead || n.read);
     const t = (n.type || '').toUpperCase();
@@ -105,112 +121,142 @@ export const ProviderNotificationsPage: React.FC = () => {
   const unreadCount = notifications.filter((n) => !(n.isRead || n.read)).length;
 
   return (
-    <div className="container" style={{ maxWidth: '820px', margin: '0 auto', padding: '1.5rem 1rem 5rem' }}>
-      {/* Top Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem' }}>
-        <div>
-          <span style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 600 }}>Vitlojas Partner Portal • Alerts</span>
-          <h1 style={{ fontSize: '1.65rem', fontWeight: 900, color: '#0f172a', margin: '0.2rem 0 0', letterSpacing: '-0.02em' }}>
-            Provider Notifications
-          </h1>
-        </div>
-        {unreadCount > 0 && (
+    <div className="vit-page vit-page--narrow">
+      <div
+        className="vit-page-header"
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'flex-start',
+          flexWrap: 'wrap',
+          gap: tokens.spacing[3],
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: tokens.spacing[3] }}>
           <button
-            onClick={handleMarkAllRead}
-            disabled={markingAll}
-            className="btn btn-outline btn-sm"
-            style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', borderRadius: '8px', fontSize: '0.8rem', fontWeight: 700 }}
+            type="button"
+            className="ui-icon-btn"
+            aria-label="Back to provider menu"
+            onClick={() => navigate('/provider/menu')}
           >
-            <CheckCheck size={14} color="#0284c7" /> {markingAll ? 'Marking...' : 'Mark All as Read'}
+            <ArrowLeft size={18} aria-hidden="true" />
           </button>
+          <div>
+            <div className="vit-eyebrow">Vitlojas partner alerts</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+              <h1 className="vit-h1">Provider Notifications</h1>
+              {unreadCount > 0 && <Badge variant="danger">{unreadCount} unread</Badge>}
+            </div>
+          </div>
+        </div>
+
+        {unreadCount > 0 && (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            loading={markingAll}
+            loadingText="Marking..."
+            onClick={handleMarkAllRead}
+            leftIcon={<CheckCheck size={15} aria-hidden="true" />}
+          >
+            Mark all as read
+          </Button>
         )}
       </div>
 
       {/* Filter Tabs */}
-      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '1.25rem' }}>
+      <div
+        role="tablist"
+        aria-label="Filter provider notifications"
+        className="vit-pill-row"
+        style={{ marginBottom: tokens.spacing[4] }}
+      >
         {[
           { id: 'ALL', label: `All (${notifications.length})` },
           { id: 'UNREAD', label: `Unread (${unreadCount})` },
           { id: 'BOOKINGS', label: 'Bookings & Visits' },
           { id: 'PAYMENTS', label: 'Payments & Dues' },
           { id: 'ANNOUNCEMENTS', label: 'System & Admin' },
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setFilterType(tab.id as any)}
-            style={{
-              fontSize: '0.75rem',
-              fontWeight: filterType === tab.id ? 800 : 600,
-              backgroundColor: filterType === tab.id ? '#0284c7' : '#f1f5f9',
-              color: filterType === tab.id ? '#ffffff' : '#475569',
-              border: 'none',
-              borderRadius: '999px',
-              padding: '0.4rem 0.95rem',
-              cursor: 'pointer',
-              transition: 'all 0.15s ease',
-            }}
-          >
-            {tab.label}
-          </button>
-        ))}
+        ].map((tab) => {
+          const active = filterType === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setFilterType(tab.id as any)}
+              style={{
+                minHeight: '44px',
+                fontSize: tokens.fontSize.xs,
+                fontWeight: active ? 700 : 600,
+                backgroundColor: active ? tokens.colors.primary : tokens.colors.surfaceSubtle,
+                color: active ? tokens.colors.textInverse : tokens.colors.textSecondary,
+                border: `1px solid ${active ? tokens.colors.primary : tokens.colors.border}`,
+                borderRadius: tokens.radius.full,
+                padding: `${tokens.spacing[2]} ${tokens.spacing[4]}`,
+                cursor: 'pointer',
+              }}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Notifications List */}
-      <div className="card" style={{ padding: '1rem', borderRadius: '16px', border: '1px solid #e2e8f0', backgroundColor: '#ffffff' }}>
-        {loading ? (
-          <div style={{ padding: '3rem 1rem', textAlign: 'center', color: '#64748b' }}>
-            <RotateCw size={32} className="animate-spin" color="#0284c7" style={{ margin: '0 auto 0.75rem' }} />
-            <div>Loading your alerts...</div>
-          </div>
-        ) : filteredNotifications.length === 0 ? (
-          <div style={{ padding: '3.5rem 1rem', textAlign: 'center', color: '#94a3b8' }}>
-            <Bell size={42} color="#cbd5e1" style={{ margin: '0 auto 0.75rem' }} />
-            <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: '#475569' }}>No notifications found</h3>
-            <p style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: '0.2rem' }}>
-              You're all caught up! New booking requests, settlement alerts, and compliance updates will appear here.
-            </p>
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-            {filteredNotifications.map((n) => {
-              const isUnread = !(n.isRead || n.read);
-              const dateStr = n.createdAt
-                ? new Date(n.createdAt).toLocaleDateString('en-IN', {
-                    day: 'numeric',
-                    month: 'short',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })
-                : 'Recent';
+      {loading ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
+          <SkeletonCard lines={2} />
+          <SkeletonCard lines={2} />
+          <SkeletonCard lines={2} />
+        </div>
+      ) : errorMsg ? (
+        <EmptyState
+          variant="error"
+          title="Could not load notifications"
+          description={errorMsg}
+          actionLabel="Try again"
+          onAction={fetchNotifications}
+        />
+      ) : filteredNotifications.length === 0 ? (
+        <EmptyState
+          variant="empty"
+          icon={<Bell size={28} aria-hidden="true" />}
+          title="No notifications found"
+          description="You are caught up. New booking requests, settlement alerts, and compliance updates appear here."
+        />
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
+          {filteredNotifications.map((n) => {
+            const isUnread = !(n.isRead || n.read);
+            const dateStr = n.createdAt
+              ? new Date(n.createdAt).toLocaleDateString('en-IN', {
+                  day: 'numeric',
+                  month: 'short',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })
+              : 'Recent';
 
-              return (
-                <div
-                  key={n._id}
-                  onClick={() => handleMarkAsRead(n._id, n.bookingId)}
-                  style={{
-                    padding: '1rem 1.15rem',
-                    borderRadius: '12px',
-                    border: isUnread ? '1.5px solid #bae6fd' : '1px solid #f1f5f9',
-                    backgroundColor: isUnread ? '#f0f9ff' : '#ffffff',
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    gap: '0.85rem',
-                    cursor: 'pointer',
-                    transition: 'background 0.15s ease',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (!isUnread) e.currentTarget.style.backgroundColor = '#f8fafc';
-                  }}
-                  onMouseLeave={(e) => {
-                    if (!isUnread) e.currentTarget.style.backgroundColor = '#ffffff';
-                  }}
-                >
+            return (
+              <Card
+                key={n._id}
+                padding="md"
+                variant="interactive"
+                onClick={() => handleMarkAsRead(n._id, n.bookingId)}
+                style={{
+                  borderColor: isUnread ? tokens.colors.primaryBorder : tokens.colors.border,
+                  backgroundColor: isUnread ? tokens.colors.primaryLight : tokens.colors.surface,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: tokens.spacing[3] }}>
                   <div
                     style={{
-                      width: '36px',
-                      height: '36px',
-                      borderRadius: '10px',
-                      backgroundColor: isUnread ? '#e0f2fe' : '#f8fafc',
+                      width: '38px',
+                      height: '38px',
+                      borderRadius: tokens.radius.md,
+                      backgroundColor: getNotificationIconBg(n.type, isUnread),
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -221,42 +267,69 @@ export const ProviderNotificationsPage: React.FC = () => {
                   </div>
 
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.2rem' }}>
-                      <div style={{ fontSize: '0.92rem', fontWeight: isUnread ? 800 : 700, color: '#0f172a' }}>
-                        {n.title}
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: tokens.spacing[2],
+                        flexWrap: 'wrap',
+                        marginBottom: tokens.spacing[1],
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                        <h2
+                          style={{
+                            fontSize: tokens.fontSize.base,
+                            fontWeight: isUnread ? 700 : 600,
+                            color: tokens.colors.text,
+                            margin: 0,
+                          }}
+                        >
+                          {n.title}
+                        </h2>
+                        {isUnread && <Badge variant="info">Unread</Badge>}
                       </div>
-                      <div style={{ fontSize: '0.72rem', color: '#94a3b8', whiteSpace: 'nowrap', marginLeft: '0.5rem' }}>
+                      <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textSubtle, whiteSpace: 'nowrap' }}>
                         {dateStr}
-                      </div>
+                      </span>
                     </div>
-                    <div style={{ fontSize: '0.82rem', color: isUnread ? '#1e293b' : '#64748b', lineHeight: 1.4 }}>
+
+                    <p
+                      style={{
+                        fontSize: tokens.fontSize.sm,
+                        color: isUnread ? tokens.colors.textSecondary : tokens.colors.textMuted,
+                        lineHeight: 1.5,
+                        margin: 0,
+                      }}
+                    >
                       {n.message}
-                    </div>
+                    </p>
+
                     {n.bookingId && (
-                      <div style={{ fontSize: '0.72rem', color: '#0284c7', fontWeight: 700, marginTop: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.2rem' }}>
-                        Open Assigned Booking <ChevronRight size={12} />
+                      <div
+                        style={{
+                          fontSize: tokens.fontSize.xs,
+                          color: tokens.colors.primary,
+                          fontWeight: 700,
+                          marginTop: tokens.spacing[2],
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: tokens.spacing[1],
+                        }}
+                      >
+                        Open assigned booking <ChevronRight size={13} aria-hidden="true" />
                       </div>
                     )}
                   </div>
-
-                  {isUnread && (
-                    <span
-                      style={{
-                        width: '8px',
-                        height: '8px',
-                        borderRadius: '50%',
-                        backgroundColor: '#0284c7',
-                        marginTop: '6px',
-                        flexShrink: 0,
-                      }}
-                    />
-                  )}
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+              </Card>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };
+
+export default ProviderNotificationsPage;

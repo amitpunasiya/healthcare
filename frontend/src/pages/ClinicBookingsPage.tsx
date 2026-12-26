@@ -1,47 +1,78 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Building2,
+  Calendar,
+  CheckCheck,
+  CheckCircle,
+  Clock,
+  MapPin,
+  Play,
+  Repeat,
+  XCircle,
+} from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { Booking } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
-import { CheckCircle, XCircle, Play, CheckCheck, AlertTriangle, Building2, Calendar, Clock, MapPin, Repeat } from 'lucide-react';
+import { tokens } from '../theme/tokens';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Modal,
+  SkeletonCard,
+  focusFirstInvalidField,
+  useToast,
+} from '../components/ui';
 
 export const ClinicBookingsPage: React.FC = () => {
   const { user } = useAuth();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const rejectFormRef = useRef<HTMLFormElement>(null);
+
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [selectedFilter, setSelectedFilter] = useState<string>('ALL');
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Reject Modal State
   const [rejectingBookingId, setRejectingBookingId] = useState<string | null>(null);
   const [rejectionReason, setRejectionReason] = useState<string>('Clinic schedule fully booked');
+  const [rejectionError, setRejectionError] = useState<string>('');
   const [processing, setProcessing] = useState(false);
 
-  const fetchClinicBookings = async () => {
+  const fetchClinicBookings = useCallback(async () => {
+    setErrorMsg(null);
     try {
       const res = await api.get('/bookings/clinic');
       if (res.data.success) {
-        setBookings(res.data.bookings);
+        setBookings(res.data.bookings || []);
       }
-    } catch (err) {
-      console.error('Failed to load clinic bookings', err);
+    } catch (err: any) {
+      setErrorMsg(err?.response?.data?.message || 'Unable to load clinic bookings. Please try again.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchClinicBookings();
-  }, []);
+  }, [fetchClinicBookings]);
 
   const handleAccept = async (id: string) => {
     setProcessing(true);
     try {
       const res = await api.patch(`/bookings/${id}/accept`);
       if (res.data.success) {
+        toast.success('Appointment accepted.');
         fetchClinicBookings();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Accept booking failed');
+      toast.error(err?.response?.data?.message || 'Accept booking failed.');
     } finally {
       setProcessing(false);
     }
@@ -51,20 +82,23 @@ export const ClinicBookingsPage: React.FC = () => {
     e.preventDefault();
     if (!rejectingBookingId) return;
     if (!rejectionReason.trim()) {
-      alert('Please enter a reason for rejecting this booking.');
+      setRejectionError('Enter a reason for declining this clinic appointment.');
+      focusFirstInvalidField(rejectFormRef.current, ['clinic-reject-reason']);
       return;
     }
+    setRejectionError('');
     setProcessing(true);
     try {
       const res = await api.patch(`/bookings/${rejectingBookingId}/reject`, {
-        rejectionReason,
+        rejectionReason: rejectionReason.trim(),
       });
       if (res.data.success) {
+        toast.info('Appointment declined.');
         setRejectingBookingId(null);
         fetchClinicBookings();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Rejection failed');
+      toast.error(err?.response?.data?.message || 'Rejection failed.');
     } finally {
       setProcessing(false);
     }
@@ -75,10 +109,11 @@ export const ClinicBookingsPage: React.FC = () => {
     try {
       const res = await api.patch(`/bookings/${id}/start`);
       if (res.data.success) {
+        toast.success('Appointment marked in progress.');
         fetchClinicBookings();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to start appointment');
+      toast.error(err?.response?.data?.message || 'Failed to start appointment.');
     } finally {
       setProcessing(false);
     }
@@ -89,10 +124,11 @@ export const ClinicBookingsPage: React.FC = () => {
     try {
       const res = await api.patch(`/bookings/${id}/complete`);
       if (res.data.success) {
+        toast.success('Appointment marked completed.');
         fetchClinicBookings();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to complete appointment');
+      toast.error(err?.response?.data?.message || 'Failed to complete appointment.');
     } finally {
       setProcessing(false);
     }
@@ -108,202 +144,279 @@ export const ClinicBookingsPage: React.FC = () => {
   const acceptedCount = bookings.filter((b) => b.status === 'ACCEPTED').length;
   const inProgressCount = bookings.filter((b) => b.status === 'IN_PROGRESS').length;
 
+  const filterTabs = [
+    { id: 'ALL', label: `All (${bookings.length})` },
+    { id: 'NEW_PENDING', label: pendingCount > 0 ? `Requests needed (${pendingCount})` : 'Requests needed' },
+    { id: 'ACCEPTED', label: `Confirmed (${acceptedCount})` },
+    { id: 'IN_PROGRESS', label: `In progress (${inProgressCount})` },
+    { id: 'COMPLETED', label: 'Completed' },
+    { id: 'REJECTED', label: 'Rejected' },
+    { id: 'CANCELLED', label: 'Cancelled' },
+  ];
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <div className="vit-page">
       {/* Header */}
-      <div className="md:flex md:items-center md:justify-between mb-8">
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400 rounded-xl">
-              <Building2 className="w-8 h-8" />
-            </div>
-            <div>
-              <h2 className="text-2xl font-bold text-slate-900 dark:text-white sm:text-3xl sm:truncate">
-                Clinic Appointments & Bookings
-              </h2>
-              <p className="text-sm text-slate-500 dark:text-slate-400">
-                Manage appointment requests, patient check-ins, and session completions for your clinic.
-              </p>
-            </div>
-          </div>
+      <div className="vit-page-header" style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+        <button
+          type="button"
+          className="ui-icon-btn"
+          aria-label="Back to clinic dashboard"
+          onClick={() => navigate('/clinic/dashboard')}
+        >
+          <ArrowLeft size={18} aria-hidden="true" />
+        </button>
+        <div
+          style={{
+            width: '44px',
+            height: '44px',
+            borderRadius: tokens.radius.md,
+            backgroundColor: tokens.colors.secondaryLight,
+            color: tokens.colors.secondary,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0,
+          }}
+        >
+          <Building2 size={22} aria-hidden="true" />
+        </div>
+        <div>
+          <h1 className="vit-h1">Clinic Appointments and Bookings</h1>
+          <p className="vit-subtitle">
+            Manage appointment requests, patient check-ins, and session completions for your clinic.
+          </p>
         </div>
       </div>
 
-      {/* Unverified Warning Banner if applicable */}
+      {/* Unverified Warning Banner */}
       {user?.verificationStatus !== 'VERIFIED' && (
-        <div className="mb-6 bg-amber-50 dark:bg-amber-950/40 border-l-4 border-amber-500 p-4 rounded-r-lg flex items-start gap-3">
-          <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+        <Card
+          padding="md"
+          style={{
+            backgroundColor: tokens.colors.warningBg,
+            borderColor: tokens.colors.warningBorder,
+            marginBottom: tokens.spacing[6],
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: tokens.spacing[3],
+          }}
+        >
+          <AlertTriangle size={20} color={tokens.colors.warningText} style={{ flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
           <div>
-            <h4 className="font-semibold text-amber-800 dark:text-amber-300">
-              Account Verification Pending
-            </h4>
-            <p className="text-sm text-amber-700 dark:text-amber-400">
-              Your clinic profile is currently under review. You can view booking requests, but accepting new appointments requires administrative verification.
+            <h2 style={{ margin: 0, fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.warningText }}>
+              Account verification pending
+            </h2>
+            <p style={{ margin: '2px 0 0', fontSize: tokens.fontSize.xs, color: tokens.colors.warningText, lineHeight: 1.5 }}>
+              Your clinic profile is currently under review. Viewing requests is enabled; accepting appointments requires administrative verification.
             </p>
           </div>
-        </div>
+        </Card>
       )}
 
       {/* Filter Tabs */}
-      <div className="flex flex-wrap gap-2 mb-6 border-b border-slate-200 dark:border-slate-800 pb-4">
-        <button
-          onClick={() => setSelectedFilter('ALL')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-            selectedFilter === 'ALL'
-              ? 'bg-emerald-600 text-white shadow-sm'
-              : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-          }`}
-        >
-          All ({bookings.length})
-        </button>
-        <button
-          onClick={() => setSelectedFilter('NEW_PENDING')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5 ${
-            selectedFilter === 'NEW_PENDING'
-              ? 'bg-emerald-600 text-white shadow-sm'
-              : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-          }`}
-        >
-          Requests Needed
-          {pendingCount > 0 && (
-            <span className="ml-1 px-2 py-0.5 text-xs bg-amber-500 text-white rounded-full">
-              {pendingCount}
-            </span>
-          )}
-        </button>
-        <button
-          onClick={() => setSelectedFilter('ACCEPTED')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-            selectedFilter === 'ACCEPTED'
-              ? 'bg-emerald-600 text-white shadow-sm'
-              : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-          }`}
-        >
-          Confirmed ({acceptedCount})
-        </button>
-        <button
-          onClick={() => setSelectedFilter('IN_PROGRESS')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-            selectedFilter === 'IN_PROGRESS'
-              ? 'bg-emerald-600 text-white shadow-sm'
-              : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-          }`}
-        >
-          In Progress ({inProgressCount})
-        </button>
-        <button
-          onClick={() => setSelectedFilter('COMPLETED')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-            selectedFilter === 'COMPLETED'
-              ? 'bg-emerald-600 text-white shadow-sm'
-              : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-          }`}
-        >
-          Completed
-        </button>
-        <button
-          onClick={() => setSelectedFilter('REJECTED')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-            selectedFilter === 'REJECTED'
-              ? 'bg-emerald-600 text-white shadow-sm'
-              : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-          }`}
-        >
-          Rejected
-        </button>
-        <button
-          onClick={() => setSelectedFilter('CANCELLED')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-            selectedFilter === 'CANCELLED'
-              ? 'bg-emerald-600 text-white shadow-sm'
-              : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-          }`}
-        >
-          Cancelled
-        </button>
+      <div
+        role="tablist"
+        aria-label="Filter clinic bookings"
+        className="vit-pill-row"
+        style={{
+          marginBottom: tokens.spacing[6],
+          paddingBottom: tokens.spacing[4],
+          borderBottom: `1px solid ${tokens.colors.border}`,
+        }}
+      >
+        {filterTabs.map((tab) => {
+          const active = selectedFilter === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSelectedFilter(tab.id)}
+              style={{
+                minHeight: '44px',
+                padding: `${tokens.spacing[2]} ${tokens.spacing[4]}`,
+                borderRadius: tokens.radius.full,
+                fontSize: tokens.fontSize.sm,
+                fontWeight: active ? 700 : 600,
+                backgroundColor: active ? tokens.colors.secondary : tokens.colors.surfaceSubtle,
+                color: active ? tokens.colors.textInverse : tokens.colors.textSecondary,
+                border: `1px solid ${active ? tokens.colors.secondary : tokens.colors.border}`,
+                cursor: 'pointer',
+              }}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
       {/* Bookings List */}
       {loading ? (
-        <div className="py-12 text-center text-slate-500">Loading clinic bookings...</div>
-      ) : filteredBookings.length === 0 ? (
-        <div className="py-12 text-center bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
-          <p className="text-slate-500 dark:text-slate-400">No bookings match the selected tab filter.</p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={3} />
         </div>
+      ) : errorMsg ? (
+        <EmptyState
+          variant="error"
+          title="Could not load clinic bookings"
+          description={errorMsg}
+          actionLabel="Try again"
+          onAction={fetchClinicBookings}
+        />
+      ) : filteredBookings.length === 0 ? (
+        <EmptyState
+          variant="empty"
+          icon={<Calendar size={28} aria-hidden="true" />}
+          title="No matching clinic bookings"
+          description="No bookings match the selected status filter."
+        />
       ) : (
-        <div className="grid grid-cols-1 gap-6">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
           {filteredBookings.map((b) => (
-            <div
-              key={b._id}
-              className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm hover:shadow-md transition-shadow"
-            >
-              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4 mb-4">
+            <Card key={b._id} padding="lg">
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
+                  flexWrap: 'wrap',
+                  gap: tokens.spacing[3],
+                  borderBottom: `1px solid ${tokens.colors.border}`,
+                  paddingBottom: tokens.spacing[4],
+                  marginBottom: tokens.spacing[4],
+                }}
+              >
                 <div>
-                  <div className="flex items-center gap-3 mb-1">
-                    <span className="text-xs font-mono font-bold text-slate-400 uppercase">
-                      REF: #{b._id.substring(b._id.length - 8)}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap', marginBottom: tokens.spacing[1] }}>
+                    <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>
+                      REF #{b._id.substring(b._id.length - 8)}
                     </span>
                     <StatusBadge status={b.status} />
                     {(b.isRecurringParent || b.engagementType === 'REGULAR_RECURRING') && (
-                      <span className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300">
-                        <Repeat className="w-3 h-3" /> Recurring Plan
-                      </span>
+                      <Badge variant="info" hideIcon icon={<Repeat size={12} aria-hidden="true" />}>
+                        Recurring plan
+                      </Badge>
                     )}
                   </div>
-                  <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                  <h2 className="vit-h2" style={{ margin: 0 }}>
                     {typeof b.serviceId === 'object' ? (b.serviceId as any).name : 'Healthcare Service'}
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Visit Type: <span className="font-semibold">{(b.serviceMode || b.visitType || 'CLINIC_VISIT').replace('_', ' ')}</span>
+                  </h2>
+                  <p style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, margin: '2px 0 0' }}>
+                    Visit type:{' '}
+                    <strong>{(b.serviceMode || b.visitType || 'CLINIC_VISIT').replace('_', ' ')}</strong>
                   </p>
                 </div>
 
-                <div className="text-left lg:text-right">
-                  <div className="text-xl font-extrabold text-emerald-600 dark:text-emerald-400">
+                <div style={{ textAlign: 'right' }}>
+                  <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.secondary }}>
                     ₹{b.pricing?.totalAmount ?? b.totalPrice ?? 0}
                   </div>
-                  <div className="text-xs text-slate-500">
-                    Payment Status: <span className="font-medium text-slate-700 dark:text-slate-300">{b.paymentStatus || 'PENDING'}</span>
+                  <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                    Payment: <strong>{b.paymentStatus || 'PENDING'}</strong>
                   </div>
                 </div>
               </div>
 
-              {/* Patient & Details Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-                <div className="bg-slate-50 dark:bg-slate-850 p-3.5 rounded-lg border border-slate-100 dark:border-slate-800">
-                  <div className="text-xs text-slate-400 font-medium mb-1">PATIENT DETAILS</div>
-                  <div className="font-bold text-slate-900 dark:text-white">
-                    {b.customerDetails?.name || (typeof b.customerId === 'object' ? (b.customerId as any).name : 'Patient')}
+              {/* Details Grid */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                  gap: tokens.spacing[4],
+                  marginBottom: tokens.spacing[4],
+                }}
+              >
+                <div
+                  style={{
+                    backgroundColor: tokens.colors.surfaceSubtle,
+                    padding: tokens.spacing[3],
+                    borderRadius: tokens.radius.md,
+                    border: `1px solid ${tokens.colors.border}`,
+                  }}
+                >
+                  <div className="vit-eyebrow" style={{ marginBottom: tokens.spacing[1] }}>
+                    Patient details
                   </div>
-                  <div className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                    Phone: {b.customerDetails?.phone || (typeof b.customerId === 'object' ? (b.customerId as any).phone || 'N/A' : 'N/A')}
+                  <div style={{ fontWeight: 700, color: tokens.colors.text, fontSize: tokens.fontSize.sm }}>
+                    {b.customerDetails?.name ||
+                      (typeof b.customerId === 'object' ? (b.customerId as any).name : 'Patient')}
                   </div>
-                  <div className="text-xs text-slate-600 dark:text-slate-400">
-                    Email: {b.customerDetails?.email || (typeof b.customerId === 'object' ? (b.customerId as any).email : 'N/A')}
+                  <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: '2px' }}>
+                    Phone:{' '}
+                    {b.customerDetails?.phone ||
+                      (typeof b.customerId === 'object' ? (b.customerId as any).phone || 'N/A' : 'N/A')}
+                  </div>
+                  <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                    Email:{' '}
+                    {b.customerDetails?.email ||
+                      (typeof b.customerId === 'object' ? (b.customerId as any).email : 'N/A')}
                   </div>
                 </div>
 
-                <div className="bg-slate-50 dark:bg-slate-850 p-3.5 rounded-lg border border-slate-100 dark:border-slate-800">
-                  <div className="text-xs text-slate-400 font-medium mb-1">SCHEDULE & SLOT</div>
-                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-800 dark:text-slate-200">
-                    <Calendar className="w-4 h-4 text-emerald-500" />
-                    {new Date(b.bookingDate || b.scheduledDate || Date.now()).toLocaleDateString(undefined, {
-                      weekday: 'short',
-                      year: 'numeric',
-                      month: 'short',
-                      day: 'numeric',
-                    })}
+                <div
+                  style={{
+                    backgroundColor: tokens.colors.surfaceSubtle,
+                    padding: tokens.spacing[3],
+                    borderRadius: tokens.radius.md,
+                    border: `1px solid ${tokens.colors.border}`,
+                  }}
+                >
+                  <div className="vit-eyebrow" style={{ marginBottom: tokens.spacing[1] }}>
+                    Schedule and slot
                   </div>
-                  <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 mt-1.5">
-                    <Clock className="w-4 h-4 text-emerald-500" />
-                    {b.timeSlot ? `${b.timeSlot.startTime} - ${b.timeSlot.endTime}` : (b.scheduledTime || 'Slot Scheduled')}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: tokens.spacing[2],
+                      fontSize: tokens.fontSize.sm,
+                      fontWeight: 600,
+                      color: tokens.colors.text,
+                    }}
+                  >
+                    <Calendar size={15} color={tokens.colors.secondary} aria-hidden="true" />
+                    <span>
+                      {new Date(b.bookingDate || b.scheduledDate || Date.now()).toLocaleDateString('en-IN', {
+                        weekday: 'short',
+                        year: 'numeric',
+                        month: 'short',
+                        day: 'numeric',
+                      })}
+                    </span>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: tokens.spacing[2],
+                      fontSize: tokens.fontSize.xs,
+                      color: tokens.colors.textMuted,
+                      marginTop: tokens.spacing[1],
+                    }}
+                  >
+                    <Clock size={14} color={tokens.colors.secondary} aria-hidden="true" />
+                    <span>
+                      {b.timeSlot ? `${b.timeSlot.startTime} - ${b.timeSlot.endTime}` : b.scheduledTime || 'Scheduled'}
+                    </span>
                   </div>
                 </div>
 
-                <div className="bg-slate-50 dark:bg-slate-850 p-3.5 rounded-lg border border-slate-100 dark:border-slate-800">
-                  <div className="text-xs text-slate-400 font-medium mb-1">LOCATION & ADDRESS</div>
-                  <div className="flex items-start gap-1.5 text-xs text-slate-700 dark:text-slate-300">
-                    <MapPin className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                <div
+                  style={{
+                    backgroundColor: tokens.colors.surfaceSubtle,
+                    padding: tokens.spacing[3],
+                    borderRadius: tokens.radius.md,
+                    border: `1px solid ${tokens.colors.border}`,
+                  }}
+                >
+                  <div className="vit-eyebrow" style={{ marginBottom: tokens.spacing[1] }}>
+                    Location and address
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: tokens.spacing[1], fontSize: tokens.fontSize.xs, color: tokens.colors.textSecondary }}>
+                    <MapPin size={14} color={tokens.colors.dangerText} style={{ flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
                     <span>
                       {b.serviceAddress?.addressLine1
                         ? `${b.serviceAddress.addressLine1}, ${b.serviceAddress.city}`
@@ -313,110 +426,169 @@ export const ClinicBookingsPage: React.FC = () => {
                     </span>
                   </div>
                   {b.notes && (
-                    <div className="mt-2 text-xs italic text-slate-500 bg-amber-50/50 dark:bg-amber-950/20 p-1.5 rounded">
-                      "{b.notes}"
+                    <div
+                      style={{
+                        marginTop: tokens.spacing[2],
+                        fontSize: tokens.fontSize.xs,
+                        color: tokens.colors.warningText,
+                        backgroundColor: tokens.colors.warningBg,
+                        padding: tokens.spacing[2],
+                        borderRadius: tokens.radius.xs,
+                      }}
+                    >
+                      Note: &ldquo;{b.notes}&rdquo;
                     </div>
                   )}
                 </div>
               </div>
 
-              {/* Rejection Reason display if status === REJECTED */}
               {b.status === 'REJECTED' && b.rejectionReason && (
-                <div className="mb-4 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 p-3 rounded-lg text-xs text-red-700 dark:text-red-300">
-                  <strong>Rejection Reason:</strong> {b.rejectionReason}
+                <div
+                  style={{
+                    marginBottom: tokens.spacing[4],
+                    backgroundColor: tokens.colors.dangerBg,
+                    border: `1px solid ${tokens.colors.dangerBorder}`,
+                    padding: tokens.spacing[3],
+                    borderRadius: tokens.radius.sm,
+                    fontSize: tokens.fontSize.xs,
+                    color: tokens.colors.dangerText,
+                  }}
+                >
+                  <strong>Rejection reason:</strong> {b.rejectionReason}
                 </div>
               )}
 
-              {/* Action Buttons based on status */}
-              <div className="flex items-center justify-end gap-3 pt-2">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
                 {b.status === 'PENDING' && (
                   <>
-                    <button
-                      onClick={() => setRejectingBookingId(b._id)}
+                    <Button
+                      type="button"
+                      variant="danger"
+                      size="sm"
                       disabled={processing}
-                      className="px-4 py-2 bg-slate-100 hover:bg-red-50 text-red-600 border border-slate-200 hover:border-red-200 rounded-lg text-sm font-semibold transition-colors flex items-center gap-1.5"
+                      onClick={() => {
+                        setRejectionError('');
+                        setRejectingBookingId(b._id);
+                      }}
+                      leftIcon={<XCircle size={15} aria-hidden="true" />}
                     >
-                      <XCircle className="w-4 h-4" /> Reject Request
-                    </button>
-                    <button
-                      onClick={() => handleAccept(b._id)}
-                      disabled={processing || user?.verificationStatus !== 'VERIFIED'}
+                      Reject request
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      style={{ backgroundColor: tokens.colors.success, borderColor: tokens.colors.success }}
+                      loading={processing}
+                      disabled={user?.verificationStatus !== 'VERIFIED'}
                       title={
                         user?.verificationStatus !== 'VERIFIED'
-                          ? 'Account must be verified by Admin to accept appointments'
+                          ? 'Account must be verified by admin to accept appointments'
                           : ''
                       }
-                      className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-semibold transition-colors flex items-center gap-1.5 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                      onClick={() => handleAccept(b._id)}
+                      leftIcon={<CheckCircle size={15} aria-hidden="true" />}
                     >
-                      <CheckCircle className="w-4 h-4" /> Accept Appointment
-                    </button>
+                      Accept appointment
+                    </Button>
                   </>
                 )}
 
                 {b.status === 'ACCEPTED' && (
-                  <button
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    loading={processing}
                     onClick={() => handleStartService(b._id)}
-                    disabled={processing}
-                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold transition-colors flex items-center gap-1.5 shadow-sm"
+                    leftIcon={<Play size={15} aria-hidden="true" />}
                   >
-                    <Play className="w-4 h-4" /> Mark In-Progress / Checked-In
-                  </button>
+                    Mark in-progress / checked-in
+                  </Button>
                 )}
 
                 {b.status === 'IN_PROGRESS' && (
-                  <button
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    style={{ backgroundColor: tokens.colors.success, borderColor: tokens.colors.success }}
+                    loading={processing}
                     onClick={() => handleCompleteService(b._id)}
-                    disabled={processing}
-                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-semibold transition-colors flex items-center gap-1.5 shadow-sm"
+                    leftIcon={<CheckCheck size={15} aria-hidden="true" />}
                   >
-                    <CheckCheck className="w-4 h-4" /> Mark Completed
-                  </button>
+                    Mark completed
+                  </Button>
                 )}
               </div>
-            </div>
+            </Card>
           ))}
         </div>
       )}
 
       {/* Reject Modal */}
-      {rejectingBookingId && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl p-6 max-w-md w-full border border-slate-200 dark:border-slate-800 shadow-xl">
-            <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-2">
-              Reject Appointment Request
-            </h3>
-            <p className="text-sm text-slate-500 mb-4">
-              Please state a reason for declining this clinic appointment request. This will be shared with the patient.
-            </p>
-            <form onSubmit={handleRejectSubmit}>
-              <textarea
-                value={rejectionReason}
-                onChange={(e) => setRejectionReason(e.target.value)}
-                required
-                rows={3}
-                placeholder="e.g. Doctor unavailable at requested slot, Clinic emergency..."
-                className="w-full p-3 rounded-lg border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white text-sm focus:ring-2 focus:ring-red-500 focus:outline-none mb-4"
-              />
-              <div className="flex justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setRejectingBookingId(null)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-lg text-sm font-medium"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={processing}
-                  className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm font-semibold"
-                >
-                  Confirm Rejection
-                </button>
+      <Modal
+        open={Boolean(rejectingBookingId)}
+        onClose={() => !processing && setRejectingBookingId(null)}
+        title="Reject appointment request"
+        description="State a reason for declining this clinic appointment. This will be shared with the patient."
+        size="sm"
+      >
+        <form
+          ref={rejectFormRef}
+          noValidate
+          onSubmit={handleRejectSubmit}
+          style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}
+        >
+          <div className="ui-field">
+            <label htmlFor="clinic-reject-reason" className="ui-label">
+              Reason
+              <span className="ui-label__req" aria-hidden="true"> *</span>
+            </label>
+            <textarea
+              id="clinic-reject-reason"
+              value={rejectionReason}
+              onChange={(e) => {
+                setRejectionReason(e.target.value);
+                if (rejectionError) setRejectionError('');
+              }}
+              rows={3}
+              placeholder="e.g. Doctor unavailable at requested slot, clinic emergency..."
+              aria-invalid={rejectionError ? 'true' : undefined}
+              className={`ui-input${rejectionError ? ' ui-input--error' : ''}`}
+              style={{ minHeight: '96px', height: 'auto', padding: tokens.spacing[3], resize: 'vertical' }}
+            />
+            {rejectionError && (
+              <div role="alert" className="ui-field-error">
+                {rejectionError}
               </div>
-            </form>
+            )}
           </div>
-        </div>
-      )}
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[2] }}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setRejectingBookingId(null)}
+              disabled={processing}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="danger"
+              size="sm"
+              loading={processing}
+              loadingText="Declining..."
+            >
+              Confirm rejection
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };
+
+export default ClinicBookingsPage;

@@ -1,30 +1,42 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import {
+  ArrowLeft,
+  Briefcase,
+  Building2,
+  Calendar,
+  Eye,
+  FileCheck2,
+  Mail,
+  Phone,
+  Save,
+  ShieldCheck,
+  User,
+} from 'lucide-react';
 import api from '../api/client';
 import { getProviderPhotoUrl } from '../utils/photoUtils';
 import { DocumentViewerModal } from '../components/DocumentViewerModal';
+import { tokens } from '../theme/tokens';
 import {
-  User,
-  Briefcase,
-  FileCheck2,
-  Building2,
-  ArrowLeft,
-  ShieldCheck,
-  Clock,
-  XCircle,
-  CheckCircle2,
-  Eye,
-  Save,
-  Phone,
-  Mail,
-  Calendar,
-} from 'lucide-react';
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  SkeletonCard,
+  focusFirstInvalidField,
+  useToast,
+} from '../components/ui';
 
 export const EmployeeProfilePage: React.FC = () => {
   const navigate = useNavigate();
+  const toast = useToast();
+  const formRef = useRef<HTMLFormElement>(null);
+
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [photoFailed, setPhotoFailed] = useState(false);
 
   const [personalInfo, setPersonalInfo] = useState<any>(null);
   const [professionalInfo, setProfessionalInfo] = useState<any>(null);
@@ -35,14 +47,22 @@ export const EmployeeProfilePage: React.FC = () => {
   const [editEmail, setEditEmail] = useState('');
   const [editDob, setEditDob] = useState('');
   const [editAvailable, setEditAvailable] = useState(true);
-  const [viewerDoc, setViewerDoc] = useState<{ docId: string; docType: string; originalName: string; mimeType?: string } | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [viewerDoc, setViewerDoc] = useState<{
+    docId: string;
+    docType: string;
+    originalName: string;
+    mimeType?: string;
+  } | null>(null);
 
-  const loadProfile = async () => {
+  const loadProfile = useCallback(async () => {
     setLoading(true);
+    setErrorMsg(null);
     try {
       const res = await api.get('/employee/profile');
       if (res.data?.success) {
         setPersonalInfo(res.data.personalInfo);
+        setPhotoFailed(false);
         setProfessionalInfo(res.data.professionalInfo);
         setDocuments(res.data.documents || []);
         setEmploymentInfo(res.data.employmentInfo);
@@ -52,19 +72,31 @@ export const EmployeeProfilePage: React.FC = () => {
         setEditDob(res.data.personalInfo?.dob || '');
         setEditAvailable(res.data.employee?.isAvailable !== false);
       }
-    } catch (err) {
-      console.error('Failed to load employee profile', err);
+    } catch (err: any) {
+      setErrorMsg(err?.response?.data?.message || 'Unable to load employee profile.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadProfile();
-  }, []);
+  }, [loadProfile]);
 
   const handleSavePersonal = async (e: React.FormEvent) => {
     e.preventDefault();
+    const errs: Record<string, string> = {};
+    if (!editName.trim()) errs.fullName = 'Full name is required.';
+    if (editEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(editEmail.trim())) {
+      errs.email = 'Enter a valid email address.';
+    }
+    if (Object.keys(errs).length > 0) {
+      setFieldErrors(errs);
+      focusFirstInvalidField(formRef.current, ['emp-full-name', 'emp-email']);
+      return;
+    }
+
+    setFieldErrors({});
     setSaving(true);
     try {
       const res = await api.put('/employee/profile', {
@@ -74,191 +106,324 @@ export const EmployeeProfilePage: React.FC = () => {
         isAvailable: editAvailable,
       });
       if (res.data?.success) {
-        setBanner({ type: 'success', text: 'Personal details updated successfully.' });
+        toast.success('Personal details updated.');
         await loadProfile();
       }
     } catch (err: any) {
-      setBanner({ type: 'error', text: err?.response?.data?.message || 'Failed to update profile.' });
+      toast.error(err?.response?.data?.message || 'Failed to update profile.');
     } finally {
       setSaving(false);
     }
   };
 
   const renderBadge = (status: string) => {
-    if (status === 'VERIFIED') {
-      return (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: '#dcfce7', color: '#15803d', fontSize: '0.74rem', fontWeight: 800, padding: '0.2rem 0.6rem', borderRadius: '999px' }}>
-          <CheckCircle2 size={13} /> VERIFIED
-        </span>
-      );
-    }
-    if (status === 'REJECTED') {
-      return (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: '#fee2e2', color: '#b91c1c', fontSize: '0.74rem', fontWeight: 800, padding: '0.2rem 0.6rem', borderRadius: '999px' }}>
-          <XCircle size={13} /> REJECTED
-        </span>
-      );
-    }
-    return (
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: '#fef3c7', color: '#b45309', fontSize: '0.74rem', fontWeight: 800, padding: '0.2rem 0.6rem', borderRadius: '999px' }}>
-        <Clock size={13} /> {status || 'PENDING VERIFICATION'}
-      </span>
-    );
+    if (status === 'VERIFIED') return <Badge variant="success">Verified</Badge>;
+    if (status === 'REJECTED') return <Badge variant="danger">Rejected</Badge>;
+    return <Badge variant="warning">{status || 'Pending verification'}</Badge>;
   };
-
-  if (loading) {
-    return <div className="container" style={{ padding: '4rem 1.5rem', textAlign: 'center', color: '#64748b' }}>Loading employee profile...</div>;
-  }
 
   const photoUrl = getProviderPhotoUrl(personalInfo?.photo);
 
   return (
-    <div style={{ backgroundColor: '#f8fafc', minHeight: 'calc(100vh - 64px)', padding: '1.5rem 1rem 4rem' }}>
-      <div className="container" style={{ maxWidth: '940px', padding: 0 }}>
-        <button
+    <div className="vit-page" style={{ maxWidth: '940px' }}>
+      <div style={{ marginBottom: tokens.spacing[4] }}>
+        <Button
           type="button"
+          variant="secondary"
+          size="sm"
           onClick={() => navigate('/employee/portal')}
-          className="btn btn-outline btn-sm"
-          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', borderRadius: '10px', marginBottom: '1rem', backgroundColor: '#ffffff' }}
+          leftIcon={<ArrowLeft size={15} aria-hidden="true" />}
         >
-          <ArrowLeft size={15} /> Back to Employee Dashboard
-        </button>
+          Back to employee dashboard
+        </Button>
+      </div>
 
-        {banner && (
-          <div
+      {loading ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={3} />
+        </div>
+      ) : errorMsg ? (
+        <EmptyState
+          variant="error"
+          title="Could not load employee profile"
+          description={errorMsg}
+          actionLabel="Try again"
+          onAction={loadProfile}
+        />
+      ) : (
+        <>
+          {/* Header */}
+          <Card
+            padding="lg"
             style={{
-              padding: '0.85rem 1.15rem',
-              borderRadius: '12px',
-              marginBottom: '1rem',
-              fontWeight: 700,
-              fontSize: '0.85rem',
-              backgroundColor: banner.type === 'success' ? '#dcfce7' : '#fee2e2',
-              color: banner.type === 'success' ? '#166534' : '#b91c1c',
+              marginBottom: tokens.spacing[4],
+              display: 'flex',
+              alignItems: 'center',
+              gap: tokens.spacing[4],
+              flexWrap: 'wrap',
             }}
           >
-            {banner.text}
-          </div>
-        )}
+            <div
+              style={{
+                width: '76px',
+                height: '76px',
+                borderRadius: tokens.radius.full,
+                overflow: 'hidden',
+                border: `2px solid ${tokens.colors.primary}`,
+                backgroundColor: tokens.colors.primaryLight,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              {photoUrl && !photoFailed ? (
+                <img
+                  src={photoUrl}
+                  alt={personalInfo?.fullName}
+                  onError={() => setPhotoFailed(true)}
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                />
+              ) : (
+                <strong style={{ fontSize: tokens.fontSize.xl, color: tokens.colors.primary }}>
+                  {(personalInfo?.fullName || 'E').charAt(0)}
+                </strong>
+              )}
+            </div>
 
-        {/* Header */}
-        <div style={{ backgroundColor: '#ffffff', borderRadius: '18px', border: '1px solid #e2e8f0', padding: '1.5rem', marginBottom: '1.25rem', display: 'flex', alignItems: 'center', gap: '1.1rem', flexWrap: 'wrap' }}>
-          <div style={{ width: '78px', height: '78px', borderRadius: '50%', overflow: 'hidden', border: '3px solid #0284c7', backgroundColor: '#e0f2fe', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            {photoUrl ? (
-              <img src={photoUrl} alt={personalInfo?.fullName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            <div style={{ flex: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                <h1 className="vit-h1" style={{ fontSize: tokens.fontSize.xl }}>
+                  {personalInfo?.fullName}
+                </h1>
+                {renderBadge(employmentInfo?.verificationStatus)}
+              </div>
+              <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.primary, marginTop: '2px' }}>
+                Employee ID: {personalInfo?.employeeId} • {professionalInfo?.professionalCategory}
+              </div>
+              <div
+                style={{
+                  fontSize: tokens.fontSize.xs,
+                  color: tokens.colors.textMuted,
+                  marginTop: tokens.spacing[1],
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: tokens.spacing[3],
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                  <Phone size={12} aria-hidden="true" /> +91 {personalInfo?.phone}
+                </span>
+                {personalInfo?.email && (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                    <Mail size={12} aria-hidden="true" /> {personalInfo.email}
+                  </span>
+                )}
+              </div>
+            </div>
+          </Card>
+
+          {/* 1. Personal Information */}
+          <Card padding="lg" style={{ marginBottom: tokens.spacing[4] }}>
+            <h2 className="vit-h2" style={{ marginBottom: tokens.spacing[4], display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+              <User size={18} color={tokens.colors.primary} aria-hidden="true" />
+              <span>Personal information</span>
+            </h2>
+
+            <form ref={formRef} noValidate onSubmit={handleSavePersonal}>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                  gap: tokens.spacing[4],
+                  marginBottom: tokens.spacing[4],
+                }}
+              >
+                <Input
+                  id="emp-full-name"
+                  label="Full name"
+                  required
+                  value={editName}
+                  onChange={(e) => {
+                    setEditName(e.target.value);
+                    if (fieldErrors.fullName) setFieldErrors((p) => ({ ...p, fullName: '' }));
+                  }}
+                  error={fieldErrors.fullName}
+                />
+                <Input
+                  id="emp-email"
+                  label="Email (optional)"
+                  type="email"
+                  value={editEmail}
+                  onChange={(e) => {
+                    setEditEmail(e.target.value);
+                    if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: '' }));
+                  }}
+                  error={fieldErrors.email}
+                />
+                <Input
+                  label="Date of birth"
+                  type="date"
+                  value={editDob}
+                  onChange={(e) => setEditDob(e.target.value)}
+                />
+                <label
+                  htmlFor="emp-avail"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: tokens.spacing[2],
+                    minHeight: '44px',
+                    cursor: 'pointer',
+                    fontSize: tokens.fontSize.sm,
+                    fontWeight: 600,
+                    color: tokens.colors.text,
+                  }}
+                >
+                  <input
+                    id="emp-avail"
+                    type="checkbox"
+                    checked={editAvailable}
+                    onChange={(e) => setEditAvailable(e.target.checked)}
+                    style={{ width: '18px', height: '18px', accentColor: tokens.colors.primary }}
+                  />
+                  <span>Available for home sample assignments</span>
+                </label>
+              </div>
+
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                loading={saving}
+                loadingText="Saving..."
+                leftIcon={<Save size={14} aria-hidden="true" />}
+              >
+                Save personal details
+              </Button>
+            </form>
+          </Card>
+
+          {/* 2. Professional Information */}
+          <Card padding="lg" style={{ marginBottom: tokens.spacing[4] }}>
+            <h2 className="vit-h2" style={{ marginBottom: tokens.spacing[4], display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+              <Briefcase size={18} color={tokens.colors.primary} aria-hidden="true" />
+              <span>Professional information</span>
+            </h2>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: tokens.spacing[3], fontSize: tokens.fontSize.sm }}>
+              <Card padding="sm" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                <strong>Category:</strong> {professionalInfo?.professionalCategory}
+              </Card>
+              <Card padding="sm" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                <strong>Qualification:</strong> {professionalInfo?.qualification}
+              </Card>
+              <Card padding="sm" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                <strong>Experience:</strong> {professionalInfo?.experienceYears} Years
+              </Card>
+              <Card padding="sm" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                <strong>Specialization:</strong> {professionalInfo?.specialization}
+              </Card>
+            </div>
+          </Card>
+
+          {/* 3. Documents & Verification */}
+          <Card padding="lg" style={{ marginBottom: tokens.spacing[4] }}>
+            <h2 className="vit-h2" style={{ marginBottom: tokens.spacing[4], display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+              <FileCheck2 size={18} color={tokens.colors.primary} aria-hidden="true" />
+              <span>Documents and verification</span>
+            </h2>
+            {documents.length === 0 ? (
+              <p style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.sm, margin: 0 }}>
+                No verification documents on file yet. Contact your lab owner to upload certificates.
+              </p>
             ) : (
-              <strong style={{ fontSize: '1.8rem', color: '#0369a1' }}>{(personalInfo?.fullName || 'E').charAt(0)}</strong>
-            )}
-          </div>
-          <div style={{ flex: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-              <h1 style={{ margin: 0, fontSize: '1.4rem', fontWeight: 900, color: '#0f172a' }}>{personalInfo?.fullName}</h1>
-              {renderBadge(employmentInfo?.verificationStatus)}
-            </div>
-            <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0284c7', marginTop: '0.2rem' }}>
-              Employee ID: {personalInfo?.employeeId} • {professionalInfo?.professionalCategory}
-            </div>
-            <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '0.25rem' }}>
-              <Phone size={12} style={{ verticalAlign: 'middle' }} /> +91 {personalInfo?.phone}
-              {personalInfo?.email ? <> • <Mail size={12} style={{ verticalAlign: 'middle' }} /> {personalInfo.email}</> : null}
-            </div>
-          </div>
-        </div>
-
-        {/* 1. Personal Information */}
-        <section style={{ backgroundColor: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '1.35rem', marginBottom: '1rem' }}>
-          <h2 style={{ fontSize: '1.08rem', fontWeight: 900, margin: '0 0 1rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-            <User size={18} color="#0284c7" /> Personal Information
-          </h2>
-          <form onSubmit={handleSavePersonal}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.9rem', marginBottom: '1rem' }}>
-              <div>
-                <label style={{ fontSize: '0.78rem', fontWeight: 700, display: 'block', marginBottom: '0.25rem' }}>Full Name</label>
-                <input className="form-input" value={editName} onChange={(e) => setEditName(e.target.value)} required />
-              </div>
-              <div>
-                <label style={{ fontSize: '0.78rem', fontWeight: 700, display: 'block', marginBottom: '0.25rem' }}>Email (Optional)</label>
-                <input className="form-input" type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} />
-              </div>
-              <div>
-                <label style={{ fontSize: '0.78rem', fontWeight: 700, display: 'block', marginBottom: '0.25rem' }}>Date of Birth</label>
-                <input className="form-input" type="date" value={editDob} onChange={(e) => setEditDob(e.target.value)} />
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', paddingTop: '1.2rem' }}>
-                <input id="emp-avail" type="checkbox" checked={editAvailable} onChange={(e) => setEditAvailable(e.target.checked)} />
-                <label htmlFor="emp-avail" style={{ fontSize: '0.84rem', fontWeight: 700, color: '#0f172a' }}>Available for Home Sample Assignments</label>
-              </div>
-            </div>
-            <button type="submit" disabled={saving} className="btn btn-primary btn-sm" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontWeight: 800 }}>
-              <Save size={14} /> {saving ? 'Saving...' : 'Save Personal Details'}
-            </button>
-          </form>
-        </section>
-
-        {/* 2. Professional Information */}
-        <section style={{ backgroundColor: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '1.35rem', marginBottom: '1rem' }}>
-          <h2 style={{ fontSize: '1.08rem', fontWeight: 900, margin: '0 0 0.85rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-            <Briefcase size={18} color="#0284c7" /> Professional Information
-          </h2>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.8rem', fontSize: '0.86rem' }}>
-            <div style={{ backgroundColor: '#f8fafc', padding: '0.75rem', borderRadius: '10px' }}><strong>Category:</strong> {professionalInfo?.professionalCategory}</div>
-            <div style={{ backgroundColor: '#f8fafc', padding: '0.75rem', borderRadius: '10px' }}><strong>Qualification:</strong> {professionalInfo?.qualification}</div>
-            <div style={{ backgroundColor: '#f8fafc', padding: '0.75rem', borderRadius: '10px' }}><strong>Experience:</strong> {professionalInfo?.experienceYears} Years</div>
-            <div style={{ backgroundColor: '#f8fafc', padding: '0.75rem', borderRadius: '10px' }}><strong>Specialization:</strong> {professionalInfo?.specialization}</div>
-          </div>
-        </section>
-
-        {/* 3. Documents & Verification */}
-        <section style={{ backgroundColor: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '1.35rem', marginBottom: '1rem' }}>
-          <h2 style={{ fontSize: '1.08rem', fontWeight: 900, margin: '0 0 0.85rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-            <FileCheck2 size={18} color="#0284c7" /> Documents &amp; Verification
-          </h2>
-          {documents.length === 0 ? (
-            <p style={{ color: '#64748b', fontSize: '0.85rem', margin: 0 }}>No verification documents on file yet. Contact your Lab Owner to upload certificates.</p>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-              {documents.map((d) => (
-                <div key={d.docId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.75rem 1rem', borderRadius: '10px', border: '1px solid #e2e8f0', backgroundColor: '#f8fafc', flexWrap: 'wrap', gap: '0.5rem' }}>
-                  <div>
-                    <div style={{ fontWeight: 800, fontSize: '0.88rem' }}>{d.documentType.replace(/_/g, ' ')} — {d.originalName}</div>
-                    <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Status: {d.status}</div>
-                    {d.rejectionReason && <div style={{ fontSize: '0.75rem', color: '#b91c1c', fontWeight: 700 }}>Reason: {d.rejectionReason}</div>}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setViewerDoc({ docId: d.docId, docType: d.documentType, originalName: d.originalName, mimeType: d.mimeType })}
-                    className="btn btn-outline btn-sm"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: '#ffffff' }}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
+                {documents.map((d) => (
+                  <Card
+                    key={d.docId}
+                    padding="md"
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      backgroundColor: tokens.colors.surfaceSubtle,
+                      flexWrap: 'wrap',
+                      gap: tokens.spacing[2],
+                    }}
                   >
-                    <Eye size={14} /> View
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: tokens.fontSize.sm, color: tokens.colors.text }}>
+                        {d.documentType.replace(/_/g, ' ')} — {d.originalName}
+                      </div>
+                      <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                        Status: {d.status}
+                      </div>
+                      {d.rejectionReason && (
+                        <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.dangerText, fontWeight: 600 }}>
+                          Reason: {d.rejectionReason}
+                        </div>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() =>
+                        setViewerDoc({
+                          docId: d.docId,
+                          docType: d.documentType,
+                          originalName: d.originalName,
+                          mimeType: d.mimeType,
+                        })
+                      }
+                      leftIcon={<Eye size={14} aria-hidden="true" />}
+                    >
+                      View
+                    </Button>
+                  </Card>
+                ))}
+              </div>
+            )}
+          </Card>
 
-        {/* 4. Employment Information (Read-only Lab Association) */}
-        <section style={{ backgroundColor: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '1.35rem' }}>
-          <h2 style={{ fontSize: '1.08rem', fontWeight: 900, margin: '0 0 0.85rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-            <Building2 size={18} color="#0284c7" /> Employment Information
-          </h2>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.8rem', fontSize: '0.86rem' }}>
-            <div style={{ backgroundColor: '#f8fafc', padding: '0.75rem', borderRadius: '10px' }}><strong>Laboratory:</strong> {employmentInfo?.labName}</div>
-            <div style={{ backgroundColor: '#f8fafc', padding: '0.75rem', borderRadius: '10px' }}><strong>Lab Owner:</strong> {employmentInfo?.labOwnerName}</div>
-            <div style={{ backgroundColor: '#f8fafc', padding: '0.75rem', borderRadius: '10px' }}>
-              <Calendar size={12} style={{ verticalAlign: 'middle' }} /> <strong>Joining Date:</strong>{' '}
-              {employmentInfo?.joiningDate ? new Date(employmentInfo.joiningDate).toLocaleDateString('en-IN') : '—'}
+          {/* 4. Employment Information */}
+          <Card padding="lg">
+            <h2 className="vit-h2" style={{ marginBottom: tokens.spacing[4], display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+              <Building2 size={18} color={tokens.colors.primary} aria-hidden="true" />
+              <span>Employment information</span>
+            </h2>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: tokens.spacing[3], fontSize: tokens.fontSize.sm }}>
+              <Card padding="sm" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                <strong>Laboratory:</strong> {employmentInfo?.labName}
+              </Card>
+              <Card padding="sm" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                <strong>Lab owner:</strong> {employmentInfo?.labOwnerName}
+              </Card>
+              <Card padding="sm" style={{ backgroundColor: tokens.colors.surfaceSubtle, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <Calendar size={13} aria-hidden="true" />
+                <span>
+                  <strong>Joining date:</strong>{' '}
+                  {employmentInfo?.joiningDate
+                    ? new Date(employmentInfo.joiningDate).toLocaleDateString('en-IN')
+                    : '—'}
+                </span>
+              </Card>
+              <Card padding="sm" style={{ backgroundColor: tokens.colors.surfaceSubtle, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <ShieldCheck size={13} aria-hidden="true" />
+                <span>
+                  <strong>Status:</strong>{' '}
+                  {employmentInfo?.isActive && !employmentInfo?.isSuspended ? 'Active' : 'Inactive / Suspended'}
+                </span>
+              </Card>
             </div>
-            <div style={{ backgroundColor: '#f8fafc', padding: '0.75rem', borderRadius: '10px' }}>
-              <ShieldCheck size={12} style={{ verticalAlign: 'middle' }} /> <strong>Status:</strong>{' '}
-              {employmentInfo?.isActive && !employmentInfo?.isSuspended ? 'Active' : 'Inactive / Suspended'}
-            </div>
-          </div>
-          <p style={{ fontSize: '0.74rem', color: '#64748b', marginTop: '0.75rem', marginBottom: 0 }}>
-            Laboratory association is managed exclusively by your Lab Owner and Vitlojas Admin.
-          </p>
-        </section>
-      </div>
+            <p style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: tokens.spacing[3], marginBottom: 0 }}>
+              Laboratory association is managed exclusively by your lab owner and Vitlojas administration.
+            </p>
+          </Card>
+        </>
+      )}
 
       {viewerDoc && (
         <DocumentViewerModal
@@ -272,3 +437,5 @@ export const EmployeeProfilePage: React.FC = () => {
     </div>
   );
 };
+
+export default EmployeeProfilePage;

@@ -1,18 +1,43 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Building2,
+  Calendar,
+  Clock,
+  PlusCircle,
+} from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { Booking, BookingStatus, Service } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
-import { PlusCircle, ShieldCheck, AlertTriangle, Calendar, Clock, CheckCircle } from 'lucide-react';
+import { tokens } from '../theme/tokens';
+import {
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  Modal,
+  Select,
+  SkeletonCard,
+  focusFirstInvalidField,
+  useToast,
+} from '../components/ui';
 
 export const ClinicDashboard: React.FC = () => {
   const { user } = useAuth();
+  const toast = useToast();
+  const formRef = useRef<HTMLFormElement>(null);
+
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [processingId, setProcessingId] = useState<string | null>(null);
 
-  // Manual Booking Modal state
   const [showManualModal, setShowManualModal] = useState(false);
+  const [savingManual, setSavingManual] = useState(false);
   const [patientName, setPatientName] = useState('');
   const [patientPhone, setPatientPhone] = useState('');
   const [selectedServiceId, setSelectedServiceId] = useState('');
@@ -20,42 +45,77 @@ export const ClinicDashboard: React.FC = () => {
   const [startTime, setStartTime] = useState('10:00');
   const [endTime, setEndTime] = useState('11:00');
   const [customPrice, setCustomPrice] = useState(800);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  const fetchBookings = async () => {
+  const fetchBookings = useCallback(async () => {
+    setErrorMsg(null);
     try {
       const res = await api.get('/bookings');
       if (res.data.success) {
-        setBookings(res.data.bookings);
+        setBookings(res.data.bookings || []);
       }
-    } catch (err) {
-      console.error('Failed to load clinic bookings', err);
+    } catch (err: any) {
+      setErrorMsg(err?.response?.data?.message || 'Unable to load clinic bookings. Please try again.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (!user || (user.role !== 'CLINIC' && user.role !== 'ADMIN')) return;
     fetchBookings();
     const fetchServices = async () => {
-      const res = await api.get('/services');
-      if (res.data.success) {
-        setServices(res.data.services);
-        if (res.data.services.length > 0) setSelectedServiceId(res.data.services[0]._id);
+      try {
+        const res = await api.get('/services');
+        if (res.data.success) {
+          setServices(res.data.services || []);
+          if (res.data.services?.length > 0) setSelectedServiceId(res.data.services[0]._id);
+        }
+      } catch (err) {
+        console.error('Failed to load clinic services', err);
       }
     };
     fetchServices();
-  }, [user]);
+  }, [user, fetchBookings]);
+
+  const validateManualForm = () => {
+    const errs: Record<string, string> = {};
+    if (!patientName.trim()) errs.patientName = 'Patient name is required.';
+    if (!patientPhone.trim() || patientPhone.replace(/\D/g, '').length < 10) {
+      errs.patientPhone = 'Enter a valid 10-digit patient phone number.';
+    }
+    if (!selectedServiceId) errs.selectedServiceId = 'Select a service.';
+    if (!bookingDate) errs.bookingDate = 'Select an appointment date.';
+    if (Number.isNaN(Number(customPrice)) || Number(customPrice) < 0) {
+      errs.customPrice = 'Enter a valid fee amount.';
+    }
+    setFieldErrors(errs);
+    return errs;
+  };
 
   const handleCreateManualBooking = async (e: React.FormEvent) => {
     e.preventDefault();
+    const errs = validateManualForm();
+    if (Object.keys(errs).length > 0) {
+      focusFirstInvalidField(formRef.current, [
+        'manual-patient-name',
+        'manual-patient-phone',
+        'manual-service-select',
+        'manual-booking-date',
+        'manual-custom-price',
+      ]);
+      return;
+    }
+
+    setSavingManual(true);
     try {
       const selectedSrv = services.find((s) => s._id === selectedServiceId);
       const res = await api.post('/bookings/manual', {
-        customerName: patientName,
-        customerPhone: patientPhone,
+        customerName: patientName.trim(),
+        customerPhone: patientPhone.trim(),
         clinicId: user?.id,
-        serviceCategoryId: typeof selectedSrv?.categoryId === 'object' ? selectedSrv?.categoryId._id : selectedSrv?.categoryId,
+        serviceCategoryId:
+          typeof selectedSrv?.categoryId === 'object' ? selectedSrv?.categoryId._id : selectedSrv?.categoryId,
         serviceId: selectedServiceId,
         serviceMode: 'CLINIC_VISIT',
         bookingDate,
@@ -65,133 +125,336 @@ export const ClinicDashboard: React.FC = () => {
       });
 
       if (res.data.success) {
+        toast.success('Manual clinic booking created.');
         setShowManualModal(false);
         setPatientName('');
         setPatientPhone('');
+        setFieldErrors({});
         fetchBookings();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Manual booking failed');
+      toast.error(err?.response?.data?.message || 'Manual booking failed.');
+    } finally {
+      setSavingManual(false);
     }
   };
 
   const handleStatusChange = async (id: string, status: BookingStatus) => {
+    setProcessingId(id);
     try {
       const res = await api.patch(`/bookings/${id}/status`, { status });
-      if (res.data.success) fetchBookings();
+      if (res.data.success) {
+        toast.success(`Booking status updated to ${status}.`);
+        fetchBookings();
+      }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to update status');
+      toast.error(err?.response?.data?.message || 'Failed to update booking status.');
+    } finally {
+      setProcessingId(null);
     }
   };
 
   return (
-    <div className="container" style={{ padding: '3rem 1.5rem' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
+    <div className="vit-page">
+      <div
+        className="vit-page-header"
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: tokens.spacing[4],
+        }}
+      >
         <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 800 }}>Clinic & Center Portal</h1>
-          <p style={{ color: 'var(--text-muted)' }}>Manage appointments & manual walk-in / phone call bookings</p>
+          <div className="vit-eyebrow" style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+            <Building2 size={14} aria-hidden="true" />
+            <span>Clinic partner portal</span>
+          </div>
+          <h1 className="vit-h1">Clinic and Center Portal</h1>
+          <p className="vit-subtitle">
+            Manage appointments and manual walk-in or phone bookings
+          </p>
         </div>
-        <div style={{ display: 'flex', gap: '0.75rem' }}>
-          <a href="/clinic/bookings" className="btn btn-outline" style={{ textDecoration: 'none' }}>
-            Open Booking Manager &rarr;
-          </a>
-          <button onClick={() => setShowManualModal(true)} className="btn btn-primary" style={{ display: 'flex', gap: '0.5rem' }}>
-            <PlusCircle size={18} /> Create Manual Booking
-          </button>
+
+        <div style={{ display: 'flex', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+          <Link
+            to="/clinic/bookings"
+            className="ui-btn ui-btn--secondary ui-btn--md"
+            style={{ textDecoration: 'none' }}
+          >
+            <span>Open booking manager</span>
+            <ArrowRight size={16} aria-hidden="true" />
+          </Link>
+          <Button
+            type="button"
+            variant="primary"
+            size="md"
+            onClick={() => {
+              setFieldErrors({});
+              setShowManualModal(true);
+            }}
+            leftIcon={<PlusCircle size={17} aria-hidden="true" />}
+          >
+            Create manual booking
+          </Button>
         </div>
       </div>
 
       {user?.verificationStatus === 'PENDING_VERIFICATION' && (
-        <div style={{ backgroundColor: '#fffbeb', border: '1px solid #fde68a', padding: '1rem', borderRadius: 'var(--radius-md)', marginBottom: '2rem', color: '#92400e' }}>
-          <AlertTriangle size={20} style={{ display: 'inline', marginRight: '0.5rem' }} />
-          Clinic account is pending Admin Verification.
-        </div>
+        <Card
+          padding="md"
+          style={{
+            backgroundColor: tokens.colors.warningBg,
+            borderColor: tokens.colors.warningBorder,
+            marginBottom: tokens.spacing[6],
+            color: tokens.colors.warningText,
+            display: 'flex',
+            alignItems: 'center',
+            gap: tokens.spacing[2],
+            fontSize: tokens.fontSize.sm,
+            fontWeight: 600,
+          }}
+        >
+          <AlertTriangle size={18} style={{ flexShrink: 0 }} aria-hidden="true" />
+          <span>Clinic account is pending administrative verification.</span>
+        </Card>
       )}
 
-      <h2 style={{ fontSize: '1.5rem', fontWeight: 700, marginBottom: '1.5rem' }}>Appointments Ledger</h2>
+      <h2 className="vit-h2" style={{ marginBottom: tokens.spacing[4] }}>
+        Appointments ledger
+      </h2>
 
       {loading ? (
-        <div style={{ padding: '3rem', textAlign: 'center' }}>Loading ledger...</div>
+        <div className="vit-grid vit-grid--2">
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={3} />
+        </div>
+      ) : errorMsg ? (
+        <EmptyState
+          variant="error"
+          title="Could not load clinic bookings"
+          description={errorMsg}
+          actionLabel="Try again"
+          onAction={fetchBookings}
+        />
+      ) : bookings.length === 0 ? (
+        <EmptyState
+          variant="empty"
+          icon={<Calendar size={28} aria-hidden="true" />}
+          title="No clinic bookings yet"
+          description="Incoming online appointments and walk-in bookings appear here."
+          actionLabel="Create manual booking"
+          onAction={() => setShowManualModal(true)}
+        />
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.5rem' }}>
+        <div className="vit-grid vit-grid--2">
           {bookings.map((b) => (
-            <div key={b._id} className="card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-                <span style={{ fontSize: '0.8rem', fontWeight: 700 }}>#{b.bookingNumber}</span>
-                <div style={{ display: 'flex', gap: '0.4rem' }}>
+            <Card key={b._id} padding="md">
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: tokens.spacing[2],
+                  marginBottom: tokens.spacing[3],
+                }}
+              >
+                <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>
+                  #{b.bookingNumber}
+                </span>
+                <div style={{ display: 'flex', gap: tokens.spacing[1], flexWrap: 'wrap' }}>
                   <StatusBadge status={b.bookingSource} />
                   <StatusBadge status={b.status} />
                 </div>
               </div>
 
-              <h3 style={{ fontSize: '1.1rem', fontWeight: 700 }}>{b.serviceId?.name}</h3>
-              <p style={{ fontSize: '0.875rem', color: 'var(--primary)', fontWeight: 600, marginBottom: '0.5rem' }}>
+              <h3 style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text, margin: `0 0 ${tokens.spacing[1]}` }}>
+                {b.serviceId?.name}
+              </h3>
+              <p style={{ fontSize: tokens.fontSize.sm, color: tokens.colors.primary, fontWeight: 600, margin: `0 0 ${tokens.spacing[3]}` }}>
                 Patient: {b.customerDetails?.name} ({b.customerDetails?.phone})
               </p>
 
-              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
-                <div>Date: {b.bookingDate} ({b.timeSlot?.startTime} - {b.timeSlot?.endTime})</div>
-                <div>Total Fee: ₹{b.pricing?.totalAmount}</div>
+              <div
+                style={{
+                  fontSize: tokens.fontSize.xs,
+                  color: tokens.colors.textMuted,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: tokens.spacing[1],
+                  marginBottom: tokens.spacing[4],
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+                  <Clock size={13} aria-hidden="true" />
+                  <span>
+                    {b.bookingDate} ({b.timeSlot?.startTime} - {b.timeSlot?.endTime})
+                  </span>
+                </div>
+                <div>
+                  Total fee: <strong style={{ color: tokens.colors.text }}>₹{b.pricing?.totalAmount}</strong>
+                </div>
               </div>
 
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <div style={{ display: 'flex', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
                 {b.status === 'PENDING' && (
-                  <button onClick={() => handleStatusChange(b._id, 'ACCEPTED')} className="btn btn-success btn-sm">Accept</button>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    style={{ backgroundColor: tokens.colors.success, borderColor: tokens.colors.success }}
+                    loading={processingId === b._id}
+                    onClick={() => handleStatusChange(b._id, 'ACCEPTED')}
+                  >
+                    Accept
+                  </Button>
                 )}
                 {b.status === 'ACCEPTED' && (
-                  <button onClick={() => handleStatusChange(b._id, 'COMPLETED')} className="btn btn-primary btn-sm">Complete Session</button>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    loading={processingId === b._id}
+                    onClick={() => handleStatusChange(b._id, 'COMPLETED')}
+                  >
+                    Complete session
+                  </Button>
                 )}
               </div>
-            </div>
+            </Card>
           ))}
         </div>
       )}
 
       {/* Manual Booking Modal */}
-      {showManualModal && (
-        <div className="modal-overlay" onClick={() => setShowManualModal(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '1.5rem' }}>Create Manual Clinic Booking</h3>
-            
-            <form onSubmit={handleCreateManualBooking}>
-              <div className="form-group">
-                <label className="form-label">Patient Name</label>
-                <input type="text" required value={patientName} onChange={(e) => setPatientName(e.target.value)} className="form-input" placeholder="Walk-in Patient Name" />
-              </div>
+      <Modal
+        open={showManualModal}
+        onClose={() => !savingManual && setShowManualModal(false)}
+        title="Create manual clinic booking"
+        description="Log a walk-in or telephone appointment for your clinic"
+        size="sm"
+      >
+        <form
+          ref={formRef}
+          noValidate
+          onSubmit={handleCreateManualBooking}
+          style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}
+        >
+          <Input
+            id="manual-patient-name"
+            label="Patient name"
+            type="text"
+            required
+            value={patientName}
+            onChange={(e) => {
+              setPatientName(e.target.value);
+              if (fieldErrors.patientName) setFieldErrors((p) => ({ ...p, patientName: '' }));
+            }}
+            placeholder="Walk-in patient full name"
+            error={fieldErrors.patientName}
+          />
 
-              <div className="form-group">
-                <label className="form-label">Patient Phone Number</label>
-                <input type="tel" required value={patientPhone} onChange={(e) => setPatientPhone(e.target.value)} className="form-input" placeholder="+1 555-0199" />
-              </div>
+          <Input
+            id="manual-patient-phone"
+            label="Patient phone number"
+            type="tel"
+            inputMode="tel"
+            required
+            value={patientPhone}
+            onChange={(e) => {
+              setPatientPhone(e.target.value);
+              if (fieldErrors.patientPhone) setFieldErrors((p) => ({ ...p, patientPhone: '' }));
+            }}
+            placeholder="10-digit mobile number"
+            error={fieldErrors.patientPhone}
+          />
 
-              <div className="form-group">
-                <label className="form-label">Select Service</label>
-                <select value={selectedServiceId} onChange={(e) => setSelectedServiceId(e.target.value)} className="form-select">
-                  {services.map((s) => (
-                    <option key={s._id} value={s._id}>{s.name} (Base ₹{s.basePrice})</option>
-                  ))}
-                </select>
-              </div>
+          <Select
+            id="manual-service-select"
+            label="Service"
+            required
+            value={selectedServiceId}
+            onChange={(e) => {
+              setSelectedServiceId(e.target.value);
+              if (fieldErrors.selectedServiceId) setFieldErrors((p) => ({ ...p, selectedServiceId: '' }));
+            }}
+            error={fieldErrors.selectedServiceId}
+            options={services.map((s) => ({
+              value: s._id,
+              label: `${s.name} (Base ₹${s.basePrice})`,
+            }))}
+          />
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                <div className="form-group">
-                  <label className="form-label">Date</label>
-                  <input type="date" required value={bookingDate} onChange={(e) => setBookingDate(e.target.value)} className="form-input" />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Price (₹)</label>
-                  <input type="number" required value={customPrice} onChange={(e) => setCustomPrice(Number(e.target.value))} className="form-input" />
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', marginTop: '1.5rem' }}>
-                <button type="button" onClick={() => setShowManualModal(false)} className="btn btn-outline">Cancel</button>
-                <button type="submit" className="btn btn-primary">Save Manual Booking</button>
-              </div>
-            </form>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: tokens.spacing[3] }}>
+            <Input
+              id="manual-booking-date"
+              label="Date"
+              type="date"
+              required
+              value={bookingDate}
+              onChange={(e) => {
+                setBookingDate(e.target.value);
+                if (fieldErrors.bookingDate) setFieldErrors((p) => ({ ...p, bookingDate: '' }));
+              }}
+              error={fieldErrors.bookingDate}
+            />
+            <Input
+              id="manual-custom-price"
+              label="Fee (₹)"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              required
+              value={customPrice}
+              onChange={(e) => {
+                setCustomPrice(Number(e.target.value));
+                if (fieldErrors.customPrice) setFieldErrors((p) => ({ ...p, customPrice: '' }));
+              }}
+              error={fieldErrors.customPrice}
+            />
           </div>
-        </div>
-      )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: tokens.spacing[3] }}>
+            <Input
+              label="Start time"
+              type="time"
+              value={startTime}
+              onChange={(e) => setStartTime(e.target.value)}
+            />
+            <Input
+              label="End time"
+              type="time"
+              value={endTime}
+              onChange={(e) => setEndTime(e.target.value)}
+            />
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[2], marginTop: tokens.spacing[2] }}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowManualModal(false)}
+              disabled={savingManual}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              loading={savingManual}
+              loadingText="Saving..."
+            >
+              Save manual booking
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };
+
+export default ClinicDashboard;

@@ -1,47 +1,80 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Building,
+  Calendar,
+  CheckCheck,
+  CheckCircle,
+  Clock,
+  FlaskConical,
+  Home,
+  MapPin,
+  Play,
+  TestTube,
+  XCircle,
+} from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { Booking } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
-import { CheckCircle, XCircle, Play, CheckCheck, AlertTriangle, TestTube, Calendar, Clock, MapPin, Home, Building } from 'lucide-react';
+import { tokens } from '../theme/tokens';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Modal,
+  SkeletonCard,
+  focusFirstInvalidField,
+  useToast,
+} from '../components/ui';
 
 export const LabBookingsPage: React.FC = () => {
   const { user } = useAuth();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const rejectFormRef = useRef<HTMLFormElement>(null);
+
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [selectedFilter, setSelectedFilter] = useState<string>('ALL');
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Reject Modal State
   const [rejectingBookingId, setRejectingBookingId] = useState<string | null>(null);
   const [rejectionReason, setRejectionReason] = useState<string>('Lab kit/capacity unavailable');
+  const [rejectionError, setRejectionError] = useState<string>('');
   const [processing, setProcessing] = useState(false);
 
-  const fetchLabBookings = async () => {
+  const fetchLabBookings = useCallback(async () => {
+    setErrorMsg(null);
     try {
       const res = await api.get('/bookings/lab');
       if (res.data.success) {
-        setBookings(res.data.bookings);
+        setBookings(res.data.bookings || []);
       }
-    } catch (err) {
-      console.error('Failed to load lab bookings', err);
+    } catch (err: any) {
+      setErrorMsg(err?.response?.data?.message || 'Unable to load lab orders. Please try again.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchLabBookings();
-  }, []);
+  }, [fetchLabBookings]);
 
   const handleAccept = async (id: string) => {
     setProcessing(true);
     try {
       const res = await api.patch(`/bookings/${id}/accept`);
       if (res.data.success) {
+        toast.success('Lab order accepted.');
         fetchLabBookings();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Accept booking failed');
+      toast.error(err?.response?.data?.message || 'Accept booking failed.');
     } finally {
       setProcessing(false);
     }
@@ -51,20 +84,23 @@ export const LabBookingsPage: React.FC = () => {
     e.preventDefault();
     if (!rejectingBookingId) return;
     if (!rejectionReason.trim()) {
-      alert('Please enter a reason for rejecting this booking.');
+      setRejectionError('Enter a reason for declining this lab order.');
+      focusFirstInvalidField(rejectFormRef.current, ['lab-reject-reason']);
       return;
     }
+    setRejectionError('');
     setProcessing(true);
     try {
       const res = await api.patch(`/bookings/${rejectingBookingId}/reject`, {
-        rejectionReason,
+        rejectionReason: rejectionReason.trim(),
       });
       if (res.data.success) {
+        toast.info('Lab order declined.');
         setRejectingBookingId(null);
         fetchLabBookings();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Rejection failed');
+      toast.error(err?.response?.data?.message || 'Rejection failed.');
     } finally {
       setProcessing(false);
     }
@@ -75,10 +111,11 @@ export const LabBookingsPage: React.FC = () => {
     try {
       const res = await api.patch(`/bookings/${id}/start`);
       if (res.data.success) {
+        toast.success('Sample collection or processing started.');
         fetchLabBookings();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to start sample collection / lab processing');
+      toast.error(err?.response?.data?.message || 'Failed to start sample collection / lab processing.');
     } finally {
       setProcessing(false);
     }
@@ -89,10 +126,11 @@ export const LabBookingsPage: React.FC = () => {
     try {
       const res = await api.patch(`/bookings/${id}/complete`);
       if (res.data.success) {
+        toast.success('Lab test marked completed.');
         fetchLabBookings();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to complete lab test');
+      toast.error(err?.response?.data?.message || 'Failed to complete lab test.');
     } finally {
       setProcessing(false);
     }
@@ -108,227 +146,317 @@ export const LabBookingsPage: React.FC = () => {
   const acceptedCount = bookings.filter((b) => b.status === 'ACCEPTED').length;
   const inProgressCount = bookings.filter((b) => b.status === 'IN_PROGRESS').length;
 
+  const filterTabs = [
+    { id: 'ALL', label: `All orders (${bookings.length})` },
+    { id: 'NEW_PENDING', label: pendingCount > 0 ? `Requests needed (${pendingCount})` : 'Requests needed' },
+    { id: 'ACCEPTED', label: `Accepted (${acceptedCount})` },
+    { id: 'IN_PROGRESS', label: `In progress (${inProgressCount})` },
+    { id: 'COMPLETED', label: 'Completed / Results sent' },
+    { id: 'REJECTED', label: 'Rejected' },
+    { id: 'CANCELLED', label: 'Cancelled' },
+  ];
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <div className="vit-page">
       {/* Header */}
-      <div className="md:flex md:items-center md:justify-between mb-8">
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 rounded-xl">
-              <TestTube className="w-8 h-8" />
-            </div>
-            <div>
-              <h2 className="text-2xl font-bold text-slate-900 dark:text-white sm:text-3xl sm:truncate">
-                Diagnostic Lab Orders & Sample Collection
-              </h2>
-              <p className="text-sm text-slate-500 dark:text-slate-400">
-                Manage lab test bookings, home sample collection requests, and test completions.
-              </p>
-            </div>
-          </div>
+      <div className="vit-page-header" style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
+        <button
+          type="button"
+          className="ui-icon-btn"
+          aria-label="Back to lab dashboard"
+          onClick={() => navigate('/lab/dashboard')}
+        >
+          <ArrowLeft size={18} aria-hidden="true" />
+        </button>
+        <div
+          style={{
+            width: '44px',
+            height: '44px',
+            borderRadius: tokens.radius.md,
+            backgroundColor: tokens.colors.primaryLight,
+            color: tokens.colors.primary,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0,
+          }}
+        >
+          <TestTube size={22} aria-hidden="true" />
+        </div>
+        <div>
+          <h1 className="vit-h1">Diagnostic Lab Orders and Sample Collection</h1>
+          <p className="vit-subtitle">
+            Manage lab test bookings, home sample collection requests, and test completions.
+          </p>
         </div>
       </div>
 
-      {/* Unverified Warning Banner if applicable */}
+      {/* Unverified Warning Banner */}
       {user?.verificationStatus !== 'VERIFIED' && (
-        <div className="mb-6 bg-amber-50 dark:bg-amber-950/40 border-l-4 border-amber-500 p-4 rounded-r-lg flex items-start gap-3">
-          <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+        <Card
+          padding="md"
+          style={{
+            backgroundColor: tokens.colors.warningBg,
+            borderColor: tokens.colors.warningBorder,
+            marginBottom: tokens.spacing[6],
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: tokens.spacing[3],
+          }}
+        >
+          <AlertTriangle size={20} color={tokens.colors.warningText} style={{ flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
           <div>
-            <h4 className="font-semibold text-amber-800 dark:text-amber-300">
-              Lab Verification Pending
-            </h4>
-            <p className="text-sm text-amber-700 dark:text-amber-400">
-              Your lab profile is currently under review. You can view lab test orders, but accepting new test requests requires administrative verification.
+            <h2 style={{ margin: 0, fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.warningText }}>
+              Lab verification pending
+            </h2>
+            <p style={{ margin: '2px 0 0', fontSize: tokens.fontSize.xs, color: tokens.colors.warningText, lineHeight: 1.5 }}>
+              Your lab profile is currently under review. Viewing lab orders is enabled; accepting new requests requires administrative verification.
             </p>
           </div>
-        </div>
+        </Card>
       )}
 
       {/* Filter Tabs */}
-      <div className="flex flex-wrap gap-2 mb-6 border-b border-slate-200 dark:border-slate-800 pb-4">
-        <button
-          onClick={() => setSelectedFilter('ALL')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-            selectedFilter === 'ALL'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-          }`}
-        >
-          All Orders ({bookings.length})
-        </button>
-        <button
-          onClick={() => setSelectedFilter('NEW_PENDING')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5 ${
-            selectedFilter === 'NEW_PENDING'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-          }`}
-        >
-          Requests Needed
-          {pendingCount > 0 && (
-            <span className="ml-1 px-2 py-0.5 text-xs bg-amber-500 text-white rounded-full">
-              {pendingCount}
-            </span>
-          )}
-        </button>
-        <button
-          onClick={() => setSelectedFilter('ACCEPTED')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-            selectedFilter === 'ACCEPTED'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-          }`}
-        >
-          Accepted ({acceptedCount})
-        </button>
-        <button
-          onClick={() => setSelectedFilter('IN_PROGRESS')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-            selectedFilter === 'IN_PROGRESS'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-          }`}
-        >
-          In Progress ({inProgressCount})
-        </button>
-        <button
-          onClick={() => setSelectedFilter('COMPLETED')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-            selectedFilter === 'COMPLETED'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-          }`}
-        >
-          Completed / Results Sent
-        </button>
-        <button
-          onClick={() => setSelectedFilter('REJECTED')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-            selectedFilter === 'REJECTED'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-          }`}
-        >
-          Rejected
-        </button>
-        <button
-          onClick={() => setSelectedFilter('CANCELLED')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-            selectedFilter === 'CANCELLED'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-          }`}
-        >
-          Cancelled
-        </button>
+      <div
+        role="tablist"
+        aria-label="Filter diagnostic lab orders"
+        className="vit-pill-row"
+        style={{
+          marginBottom: tokens.spacing[6],
+          paddingBottom: tokens.spacing[4],
+          borderBottom: `1px solid ${tokens.colors.border}`,
+        }}
+      >
+        {filterTabs.map((tab) => {
+          const active = selectedFilter === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSelectedFilter(tab.id)}
+              style={{
+                minHeight: '44px',
+                padding: `${tokens.spacing[2]} ${tokens.spacing[4]}`,
+                borderRadius: tokens.radius.full,
+                fontSize: tokens.fontSize.sm,
+                fontWeight: active ? 700 : 600,
+                backgroundColor: active ? tokens.colors.primary : tokens.colors.surfaceSubtle,
+                color: active ? tokens.colors.textInverse : tokens.colors.textSecondary,
+                border: `1px solid ${active ? tokens.colors.primary : tokens.colors.border}`,
+                cursor: 'pointer',
+              }}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Bookings List */}
+      {/* Orders List */}
       {loading ? (
-        <div className="py-12 text-center text-slate-500">Loading lab orders...</div>
-      ) : filteredBookings.length === 0 ? (
-        <div className="py-12 text-center bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
-          <p className="text-slate-500 dark:text-slate-400">No lab orders match the selected tab filter.</p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={3} />
         </div>
+      ) : errorMsg ? (
+        <EmptyState
+          variant="error"
+          title="Could not load lab orders"
+          description={errorMsg}
+          actionLabel="Try again"
+          onAction={fetchLabBookings}
+        />
+      ) : filteredBookings.length === 0 ? (
+        <EmptyState
+          variant="empty"
+          icon={<FlaskConical size={28} aria-hidden="true" />}
+          title="No matching lab orders"
+          description="No lab orders match the selected filter tab."
+        />
       ) : (
-        <div className="grid grid-cols-1 gap-6">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
           {filteredBookings.map((b) => (
-            <div
-              key={b._id}
-              className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm hover:shadow-md transition-shadow"
-            >
-              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4 mb-4">
-                <div>
-                  <div className="flex items-center gap-3 mb-1">
-                    <span className="text-xs font-mono font-bold text-slate-400 uppercase">
-                      ORDER #: {b._id.substring(b._id.length - 8)}
+            <Card key={b._id} padding="lg">
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
+                  flexWrap: 'wrap',
+                  gap: tokens.spacing[3],
+                  borderBottom: `1px solid ${tokens.colors.border}`,
+                  paddingBottom: tokens.spacing[4],
+                  marginBottom: tokens.spacing[4],
+                }}
+              >
+                <div style={{ flex: 1, minWidth: '240px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap', marginBottom: tokens.spacing[2] }}>
+                    <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>
+                      ORDER #{b._id.substring(b._id.length - 8)}
                     </span>
                     <StatusBadge status={b.status} />
-                    <span className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300">
-                      {b.visitType === 'LAB_VISIT' ? (
-                        <>
-                          <Building className="w-3 h-3" /> Visit Lab Center
-                        </>
-                      ) : (
-                        <>
-                          <Home className="w-3 h-3" /> Home Sample Collection
-                        </>
-                      )}
-                    </span>
+                    <Badge
+                      variant="info"
+                      hideIcon
+                      icon={
+                        b.visitType === 'LAB_VISIT' ? (
+                          <Building size={12} aria-hidden="true" />
+                        ) : (
+                          <Home size={12} aria-hidden="true" />
+                        )
+                      }
+                    >
+                      {b.visitType === 'LAB_VISIT' ? 'Visit lab center' : 'Home sample collection'}
+                    </Badge>
                   </div>
+
                   {b.items && b.items.length > 0 ? (
                     <div>
-                      <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-2">
-                        {typeof b.serviceId === 'object' ? (b.serviceId as any).name : (b.items[0]?.name || b.items[0]?.serviceName || 'Diagnostic Panel')}
+                      <h2 className="vit-h2" style={{ marginBottom: tokens.spacing[2] }}>
+                        {typeof b.serviceId === 'object'
+                          ? (b.serviceId as any).name
+                          : b.items[0]?.name || b.items[0]?.serviceName || 'Diagnostic Panel'}
                         {b.items.length > 1 && (
-                          <span className="ml-2 text-xs font-semibold px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">
-                            +{b.items.length - 1} more tests ({b.items.length} Total)
+                          <span style={{ marginLeft: tokens.spacing[2] }}>
+                            <Badge variant="info">
+                              +{b.items.length - 1} more ({b.items.length} total)
+                            </Badge>
                           </span>
                         )}
-                      </h3>
-                      <div className="flex flex-wrap gap-1.5 mt-1">
+                      </h2>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: tokens.spacing[2] }}>
                         {b.items.map((it: any, idx: number) => (
-                          <span key={idx} className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700">
-                            🩸 {it.name || it.serviceName || 'Test'} <span className="text-indigo-600 dark:text-indigo-400 font-bold">₹{it.price}</span>
+                          <span
+                            key={idx}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: tokens.spacing[1],
+                              fontSize: tokens.fontSize.xs,
+                              fontWeight: 600,
+                              padding: `${tokens.spacing[1]} ${tokens.spacing[3]}`,
+                              borderRadius: tokens.radius.sm,
+                              backgroundColor: tokens.colors.surfaceSubtle,
+                              color: tokens.colors.text,
+                              border: `1px solid ${tokens.colors.border}`,
+                            }}
+                          >
+                            <FlaskConical size={12} color={tokens.colors.primary} aria-hidden="true" />
+                            <span>{it.name || it.serviceName || 'Test'}</span>
+                            <strong style={{ color: tokens.colors.primary }}>₹{it.price}</strong>
                           </span>
                         ))}
                       </div>
                     </div>
                   ) : (
-                    <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                    <h2 className="vit-h2" style={{ margin: 0 }}>
                       {typeof b.serviceId === 'object' ? (b.serviceId as any).name : 'Diagnostic Laboratory Test'}
-                    </h3>
+                    </h2>
                   )}
                 </div>
 
-                <div className="text-left lg:text-right">
-                  <div className="text-xl font-extrabold text-indigo-600 dark:text-indigo-400">
+                <div style={{ textAlign: 'right' }}>
+                  <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.primary }}>
                     ₹{b.totalPrice}
                   </div>
-                  <div className="text-xs text-slate-500">
-                    Payment Status: <span className="font-medium text-slate-700 dark:text-slate-300">{b.paymentStatus}</span>
+                  <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                    Payment: <strong>{b.paymentStatus}</strong>
                   </div>
                 </div>
               </div>
 
-              {/* Customer & Slot Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-                <div className="bg-slate-50 dark:bg-slate-850 p-3.5 rounded-lg border border-slate-100 dark:border-slate-800">
-                  <div className="text-xs text-slate-400 font-medium mb-1">PATIENT / CUSTOMER</div>
-                  <div className="font-bold text-slate-900 dark:text-white">
+              {/* Customer, Slot & Address Grid */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                  gap: tokens.spacing[4],
+                  marginBottom: tokens.spacing[4],
+                }}
+              >
+                <div
+                  style={{
+                    backgroundColor: tokens.colors.surfaceSubtle,
+                    padding: tokens.spacing[3],
+                    borderRadius: tokens.radius.md,
+                    border: `1px solid ${tokens.colors.border}`,
+                  }}
+                >
+                  <div className="vit-eyebrow" style={{ marginBottom: tokens.spacing[1] }}>
+                    Patient / customer
+                  </div>
+                  <div style={{ fontWeight: 700, color: tokens.colors.text, fontSize: tokens.fontSize.sm }}>
                     {typeof b.customerId === 'object' ? (b.customerId as any).name : 'Customer'}
                   </div>
-                  <div className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                  <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: '2px' }}>
                     Phone: {typeof b.customerId === 'object' ? (b.customerId as any).phone || 'N/A' : 'N/A'}
                   </div>
-                  <div className="text-xs text-slate-600 dark:text-slate-400">
+                  <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
                     Email: {typeof b.customerId === 'object' ? (b.customerId as any).email : 'N/A'}
                   </div>
                 </div>
 
-                <div className="bg-slate-50 dark:bg-slate-850 p-3.5 rounded-lg border border-slate-100 dark:border-slate-800">
-                  <div className="text-xs text-slate-400 font-medium mb-1">COLLECTION SLOT</div>
-                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-800 dark:text-slate-200">
-                    <Calendar className="w-4 h-4 text-indigo-500" />
-                    {new Date(b.bookingDate || b.scheduledDate || Date.now()).toLocaleDateString(undefined, {
-                      weekday: 'short',
-                      year: 'numeric',
-                      month: 'short',
-                      day: 'numeric',
-                    })}
+                <div
+                  style={{
+                    backgroundColor: tokens.colors.surfaceSubtle,
+                    padding: tokens.spacing[3],
+                    borderRadius: tokens.radius.md,
+                    border: `1px solid ${tokens.colors.border}`,
+                  }}
+                >
+                  <div className="vit-eyebrow" style={{ marginBottom: tokens.spacing[1] }}>
+                    Collection slot
                   </div>
-                  <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 mt-1.5">
-                    <Clock className="w-4 h-4 text-indigo-500" />
-                    {b.scheduledTime}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: tokens.spacing[2],
+                      fontSize: tokens.fontSize.sm,
+                      fontWeight: 600,
+                      color: tokens.colors.text,
+                    }}
+                  >
+                    <Calendar size={15} color={tokens.colors.primary} aria-hidden="true" />
+                    <span>
+                      {new Date(b.bookingDate || b.scheduledDate || Date.now()).toLocaleDateString('en-IN', {
+                        weekday: 'short',
+                        year: 'numeric',
+                        month: 'short',
+                        day: 'numeric',
+                      })}
+                    </span>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: tokens.spacing[2],
+                      fontSize: tokens.fontSize.xs,
+                      color: tokens.colors.textMuted,
+                      marginTop: tokens.spacing[1],
+                    }}
+                  >
+                    <Clock size={14} color={tokens.colors.primary} aria-hidden="true" />
+                    <span>{b.scheduledTime}</span>
                   </div>
                 </div>
 
-                <div className="bg-slate-50 dark:bg-slate-850 p-3.5 rounded-lg border border-slate-100 dark:border-slate-800">
-                  <div className="text-xs text-slate-400 font-medium mb-1">
-                    {b.visitType === 'LAB_VISIT' ? 'CENTER ADDRESS' : 'SAMPLE PICKUP ADDRESS'}
+                <div
+                  style={{
+                    backgroundColor: tokens.colors.surfaceSubtle,
+                    padding: tokens.spacing[3],
+                    borderRadius: tokens.radius.md,
+                    border: `1px solid ${tokens.colors.border}`,
+                  }}
+                >
+                  <div className="vit-eyebrow" style={{ marginBottom: tokens.spacing[1] }}>
+                    {b.visitType === 'LAB_VISIT' ? 'Center address' : 'Sample pickup address'}
                   </div>
-                  <div className="flex items-start gap-1.5 text-xs text-slate-700 dark:text-slate-300">
-                    <MapPin className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: tokens.spacing[1], fontSize: tokens.fontSize.xs, color: tokens.colors.textSecondary }}>
+                    <MapPin size={14} color={tokens.colors.dangerText} style={{ flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
                     <span>
                       {b.address?.street
                         ? `${b.address.street}, ${b.address.city}, ${b.address.state} - ${b.address.zipCode}`
@@ -336,110 +464,168 @@ export const LabBookingsPage: React.FC = () => {
                     </span>
                   </div>
                   {b.notes && (
-                    <div className="mt-2 text-xs italic text-slate-500 bg-amber-50/50 dark:bg-amber-950/20 p-1.5 rounded">
-                      "{b.notes}"
+                    <div
+                      style={{
+                        marginTop: tokens.spacing[2],
+                        fontSize: tokens.fontSize.xs,
+                        color: tokens.colors.warningText,
+                        backgroundColor: tokens.colors.warningBg,
+                        padding: tokens.spacing[2],
+                        borderRadius: tokens.radius.xs,
+                      }}
+                    >
+                      Note: &ldquo;{b.notes}&rdquo;
                     </div>
                   )}
                 </div>
               </div>
 
-              {/* Rejection Reason display if status === REJECTED */}
               {b.status === 'REJECTED' && b.rejectionReason && (
-                <div className="mb-4 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 p-3 rounded-lg text-xs text-red-700 dark:text-red-300">
-                  <strong>Rejection Reason:</strong> {b.rejectionReason}
+                <div
+                  style={{
+                    marginBottom: tokens.spacing[4],
+                    backgroundColor: tokens.colors.dangerBg,
+                    border: `1px solid ${tokens.colors.dangerBorder}`,
+                    padding: tokens.spacing[3],
+                    borderRadius: tokens.radius.sm,
+                    fontSize: tokens.fontSize.xs,
+                    color: tokens.colors.dangerText,
+                  }}
+                >
+                  <strong>Rejection reason:</strong> {b.rejectionReason}
                 </div>
               )}
 
-              {/* Action Buttons based on status */}
-              <div className="flex items-center justify-end gap-3 pt-2">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
                 {b.status === 'PENDING' && (
                   <>
-                    <button
-                      onClick={() => setRejectingBookingId(b._id)}
+                    <Button
+                      type="button"
+                      variant="danger"
+                      size="sm"
                       disabled={processing}
-                      className="px-4 py-2 bg-slate-100 hover:bg-red-50 text-red-600 border border-slate-200 hover:border-red-200 rounded-lg text-sm font-semibold transition-colors flex items-center gap-1.5"
+                      onClick={() => {
+                        setRejectionError('');
+                        setRejectingBookingId(b._id);
+                      }}
+                      leftIcon={<XCircle size={15} aria-hidden="true" />}
                     >
-                      <XCircle className="w-4 h-4" /> Decline Order
-                    </button>
-                    <button
-                      onClick={() => handleAccept(b._id)}
-                      disabled={processing || user?.verificationStatus !== 'VERIFIED'}
+                      Decline order
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      loading={processing}
+                      disabled={user?.verificationStatus !== 'VERIFIED'}
                       title={
                         user?.verificationStatus !== 'VERIFIED'
-                          ? 'Account must be verified by Admin to accept lab orders'
+                          ? 'Account must be verified by admin to accept lab orders'
                           : ''
                       }
-                      className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-semibold transition-colors flex items-center gap-1.5 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                      onClick={() => handleAccept(b._id)}
+                      leftIcon={<CheckCircle size={15} aria-hidden="true" />}
                     >
-                      <CheckCircle className="w-4 h-4" /> Accept Order
-                    </button>
+                      Accept order
+                    </Button>
                   </>
                 )}
 
                 {b.status === 'ACCEPTED' && (
-                  <button
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    loading={processing}
                     onClick={() => handleStartService(b._id)}
-                    disabled={processing}
-                    className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold transition-colors flex items-center gap-1.5 shadow-sm"
+                    leftIcon={<Play size={15} aria-hidden="true" />}
                   >
-                    <Play className="w-4 h-4" /> Start Sample Collection / Processing
-                  </button>
+                    Start sample collection / processing
+                  </Button>
                 )}
 
                 {b.status === 'IN_PROGRESS' && (
-                  <button
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    style={{ backgroundColor: tokens.colors.success, borderColor: tokens.colors.success }}
+                    loading={processing}
                     onClick={() => handleCompleteService(b._id)}
-                    disabled={processing}
-                    className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-semibold transition-colors flex items-center gap-1.5 shadow-sm"
+                    leftIcon={<CheckCheck size={15} aria-hidden="true" />}
                   >
-                    <CheckCheck className="w-4 h-4" /> Mark Test Completed
-                  </button>
+                    Mark test completed
+                  </Button>
                 )}
               </div>
-            </div>
+            </Card>
           ))}
         </div>
       )}
 
-      {/* Reject Modal */}
-      {rejectingBookingId && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl p-6 max-w-md w-full border border-slate-200 dark:border-slate-800 shadow-xl">
-            <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-2">
-              Decline Laboratory Test Order
-            </h3>
-            <p className="text-sm text-slate-500 mb-4">
-              Please state a reason for declining this lab order. This will be visible to the customer.
-            </p>
-            <form onSubmit={handleRejectSubmit}>
-              <textarea
-                value={rejectionReason}
-                onChange={(e) => setRejectionReason(e.target.value)}
-                required
-                rows={3}
-                placeholder="e.g. Lab equipment under maintenance, Home sample collection slot unavailable..."
-                className="w-full p-3 rounded-lg border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white text-sm focus:ring-2 focus:ring-red-500 focus:outline-none mb-4"
-              />
-              <div className="flex justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setRejectingBookingId(null)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-lg text-sm font-medium"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={processing}
-                  className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm font-semibold"
-                >
-                  Confirm Rejection
-                </button>
+      {/* Reject Order Modal */}
+      <Modal
+        open={Boolean(rejectingBookingId)}
+        onClose={() => !processing && setRejectingBookingId(null)}
+        title="Decline laboratory test order"
+        description="State a reason for declining this lab order. This will be visible to the customer."
+        size="sm"
+      >
+        <form
+          ref={rejectFormRef}
+          noValidate
+          onSubmit={handleRejectSubmit}
+          style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}
+        >
+          <div className="ui-field">
+            <label htmlFor="lab-reject-reason" className="ui-label">
+              Reason
+              <span className="ui-label__req" aria-hidden="true"> *</span>
+            </label>
+            <textarea
+              id="lab-reject-reason"
+              value={rejectionReason}
+              onChange={(e) => {
+                setRejectionReason(e.target.value);
+                if (rejectionError) setRejectionError('');
+              }}
+              rows={3}
+              placeholder="e.g. Lab equipment under maintenance, home collection slot unavailable..."
+              aria-invalid={rejectionError ? 'true' : undefined}
+              className={`ui-input${rejectionError ? ' ui-input--error' : ''}`}
+              style={{ minHeight: '96px', height: 'auto', padding: tokens.spacing[3], resize: 'vertical' }}
+            />
+            {rejectionError && (
+              <div role="alert" className="ui-field-error">
+                {rejectionError}
               </div>
-            </form>
+            )}
           </div>
-        </div>
-      )}
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[2] }}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setRejectingBookingId(null)}
+              disabled={processing}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="danger"
+              size="sm"
+              loading={processing}
+              loadingText="Declining..."
+            >
+              Confirm rejection
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };
+
+export default LabBookingsPage;

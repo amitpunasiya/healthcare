@@ -1,17 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  FlaskConical,
-  HelpCircle,
-  ShieldCheck,
   Bell,
+  FlaskConical,
   HeartPulse,
+  HelpCircle,
   Lock,
+  ShieldCheck,
   User,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
 import { ProfileMenuLayout, ProfileMenuItem } from '../components/profile/ProfileMenuLayout';
+import { tokens } from '../theme/tokens';
 
 export const EmployeeProfileMenuPage: React.FC = () => {
   const { user, logout } = useAuth();
@@ -34,68 +35,67 @@ export const EmployeeProfileMenuPage: React.FC = () => {
     navigate('/auth/login', { replace: true });
   };
 
-  // Strictly isolated Lab Employee Menu (no Centre Financials, Fleet, or Provider items)
   const employeeItems: ProfileMenuItem[] = [
     {
       id: 'emp-profile',
       label: 'My Employee Profile',
       subtitle: 'Personal info, Employee ID, qualifications, documents & lab info',
-      icon: <User size={19} color="#0284c7" />,
-      iconBg: '#e0f2fe',
+      icon: <User size={19} color={tokens.colors.primary} aria-hidden="true" />,
+      iconBg: tokens.colors.primaryLight,
       onClick: () => navigate('/employee/profile'),
     },
     {
       id: 'emp-tasks',
       label: 'My Assigned Sample Collections',
       subtitle: 'Active home blood sample collection tasks & OTP verification',
-      icon: <FlaskConical size={19} color="#0284c7" />,
-      iconBg: '#e0f2fe',
+      icon: <FlaskConical size={19} color={tokens.colors.primary} aria-hidden="true" />,
+      iconBg: tokens.colors.primaryLight,
       onClick: () => navigate('/employee/portal'),
     },
     {
       id: 'emp-notifications',
       label: 'Notifications',
       subtitle: 'New collection assignments & centre updates',
-      icon: <Bell size={19} color="#7c3aed" />,
-      iconBg: '#ede9fe',
+      icon: <Bell size={19} color={tokens.colors.primary} aria-hidden="true" />,
+      iconBg: tokens.colors.primaryLight,
       badge: unreadNotifs > 0 ? `${unreadNotifs} New` : undefined,
-      badgeColor: '#6d28d9',
-      badgeBg: '#ede9fe',
+      badgeColor: tokens.colors.primary,
+      badgeBg: tokens.colors.primaryLight,
       onClick: () => navigate('/employee/notifications'),
     },
     {
       id: 'emp-help',
       label: 'Help & Support',
-      subtitle: 'Vitlojas AI Assistant & field phlebotomist helpline',
-      icon: <HelpCircle size={19} color="#2563eb" />,
-      iconBg: '#dbeafe',
-      badge: 'AI Chat',
-      badgeColor: '#1d4ed8',
-      badgeBg: '#dbeafe',
+      subtitle: 'Support assistant & field phlebotomist helpline',
+      icon: <HelpCircle size={19} color={tokens.colors.primary} aria-hidden="true" />,
+      iconBg: tokens.colors.primaryLight,
+      badge: 'Support',
+      badgeColor: tokens.colors.primary,
+      badgeBg: tokens.colors.primaryLight,
       onClick: () => navigate('/employee/help-support'),
     },
     {
       id: 'emp-safety',
       label: 'Safety & Emergency 112',
-      subtitle: 'Field visit safety protocols & emergency SOS support',
-      icon: <ShieldCheck size={19} color="#16a34a" />,
-      iconBg: '#dcfce7',
+      subtitle: 'Field visit safety protocols & emergency support',
+      icon: <ShieldCheck size={19} color={tokens.colors.successText} aria-hidden="true" />,
+      iconBg: tokens.colors.successBg,
       onClick: () => navigate('/employee/safety'),
     },
     {
       id: 'emp-password',
       label: 'Account Security',
       subtitle: 'Update your account password',
-      icon: <Lock size={19} color="#475569" />,
-      iconBg: '#f1f5f9',
+      icon: <Lock size={19} color={tokens.colors.textSecondary} aria-hidden="true" />,
+      iconBg: tokens.colors.surfaceSubtle,
       onClick: () => navigate('/auth/change-password'),
     },
     {
       id: 'emp-book-service',
       label: 'Book Healthcare Services',
       subtitle: 'Book personal home healthcare visits or tests',
-      icon: <HeartPulse size={19} color="#e11d48" />,
-      iconBg: '#ffe4e6',
+      icon: <HeartPulse size={19} color={tokens.colors.dangerText} aria-hidden="true" />,
+      iconBg: tokens.colors.dangerBg,
       onClick: () => navigate('/book?mode=HOME_VISIT'),
     },
   ];
@@ -109,9 +109,9 @@ export const EmployeeProfileMenuPage: React.FC = () => {
       photo={user?.profile?.photo || user?.photo}
       statusBadge={{
         label: 'Field Phlebotomist',
-        color: '#0369a1',
-        bg: '#e0f2fe',
-        border: '1px solid #bae6fd',
+        color: tokens.colors.infoText,
+        bg: tokens.colors.infoBg,
+        border: `1px solid ${tokens.colors.infoBorder}`,
       }}
       subtitleText={`Employee ID: ${(user as any)?.employeeId || user?.carePulseId || 'VIT-LAB'}`}
       onHeaderClick={() => navigate('/employee/profile')}
@@ -120,3 +120,5 @@ export const EmployeeProfileMenuPage: React.FC = () => {
     />
   );
 };
+
+export default EmployeeProfileMenuPage;

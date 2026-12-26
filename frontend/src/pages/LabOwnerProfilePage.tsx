@@ -1,39 +1,50 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Award,
+  Building2,
+  Calendar,
+  Camera,
+  CheckCircle2,
+  ClipboardCheck,
+  Download,
+  Eye,
+  FileCheck2,
+  HelpCircle,
+  Mail,
+  MapPin,
+  Navigation,
+  Phone,
+  PlusCircle,
+  Save,
+  Settings,
+  ShieldCheck,
+  Upload,
+  User,
+  Users,
+  Wallet,
+} from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { getProviderPhotoUrl } from '../utils/photoUtils';
 import { DocumentViewerModal } from '../components/DocumentViewerModal';
-import { showValidationAlert } from '../utils/formValidationAlert';
+import { tokens } from '../theme/tokens';
 import {
-  User,
-  Building2,
-  FileCheck2,
-  Users,
-  Wallet,
-  MapPin,
-  ClipboardCheck,
-  Settings,
-  HelpCircle,
-  Camera,
-  ShieldCheck,
-  Clock,
-  XCircle,
-  CheckCircle2,
-  Eye,
-  Download,
-  Upload,
-  PlusCircle,
-  Save,
-  ArrowLeft,
-  Navigation,
-  AlertTriangle,
-  Phone,
-  Mail,
-  Calendar,
-  Award,
-  X,
-} from 'lucide-react';
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  Modal,
+  Select,
+  SkeletonCard,
+  Table,
+  TableColumn,
+  focusFirstInvalidField,
+  useToast,
+} from '../components/ui';
 
 type ProfileTab = 'personal' | 'business' | 'documents' | 'fleet' | 'financials' | 'registration';
 
@@ -41,6 +52,11 @@ export const LabOwnerProfilePage: React.FC = () => {
   const { refreshUser } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const toast = useToast();
+
+  const personalFormRef = useRef<HTMLFormElement>(null);
+  const businessFormRef = useRef<HTMLFormElement>(null);
+  const staffFormRef = useRef<HTMLFormElement>(null);
 
   const initialTab = (searchParams.get('tab') as ProfileTab) || 'personal';
   const [activeTab, setActiveTab] = useState<ProfileTab>(
@@ -50,6 +66,7 @@ export const LabOwnerProfilePage: React.FC = () => {
   );
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [personalInfo, setPersonalInfo] = useState<any>(null);
   const [businessInfo, setBusinessInfo] = useState<any>(null);
   const [documents, setDocuments] = useState<any[]>([]);
@@ -66,15 +83,14 @@ export const LabOwnerProfilePage: React.FC = () => {
   });
   const [financials, setFinancials] = useState<any>(null);
 
-  const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [photoUploading, setPhotoUploading] = useState(false);
+  const [ownerPhotoFailed, setOwnerPhotoFailed] = useState(false);
 
-  // Editable Personal Form
   const [editOwnerName, setEditOwnerName] = useState('');
   const [editOwnerDob, setEditOwnerDob] = useState('');
+  const [personalErrors, setPersonalErrors] = useState<Record<string, string>>({});
 
-  // Editable Business & GPS Form
   const [editLabName, setEditLabName] = useState('');
   const [editBusinessType, setEditBusinessType] = useState('');
   const [editAddress1, setEditAddress1] = useState('');
@@ -89,14 +105,19 @@ export const LabOwnerProfilePage: React.FC = () => {
   const [editBizEmail, setEditBizEmail] = useState('');
   const [editGst, setEditGst] = useState('');
   const [editLicenseNum, setEditLicenseNum] = useState('');
+  const [businessErrors, setBusinessErrors] = useState<Record<string, string>>({});
 
-  // Document Viewer & Upload Modal State
-  const [viewerDoc, setViewerDoc] = useState<{ docId: string; docType: string; originalName: string; mimeType?: string | null } | null>(null);
+  const [viewerDoc, setViewerDoc] = useState<{
+    docId: string;
+    docType: string;
+    originalName: string;
+    mimeType?: string | null;
+  } | null>(null);
   const [uploadTarget, setUploadTarget] = useState<{ type: string; label: string } | null>(null);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadError, setUploadError] = useState('');
   const [uploadingDoc, setUploadingDoc] = useState(false);
 
-  // Add Phlebotomist / Lab Employee Modal State
   const [showAddStaff, setShowAddStaff] = useState(false);
   const [staffName, setStaffName] = useState('');
   const [staffPhone, setStaffPhone] = useState('');
@@ -115,6 +136,7 @@ export const LabOwnerProfilePage: React.FC = () => {
   const [staffIdDocId, setStaffIdDocId] = useState('');
   const [uploadingStaffAsset, setUploadingStaffAsset] = useState<string | null>(null);
   const [savingStaff, setSavingStaff] = useState(false);
+  const [staffErrors, setStaffErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     const t = searchParams.get('tab') as ProfileTab;
@@ -128,8 +150,9 @@ export const LabOwnerProfilePage: React.FC = () => {
     setSearchParams({ tab });
   };
 
-  const loadAllData = async () => {
+  const loadAllData = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const [profRes, empRes, finRes] = await Promise.all([
         api.get('/owner/profile'),
@@ -141,6 +164,7 @@ export const LabOwnerProfilePage: React.FC = () => {
         const pi = profRes.data.personalInfo;
         const bi = profRes.data.businessInfo;
         setPersonalInfo(pi);
+        setOwnerPhotoFailed(false);
         setBusinessInfo(bi);
         setDocuments(profRes.data.documents || []);
         setRegProgress(profRes.data.registrationProgress || null);
@@ -180,23 +204,17 @@ export const LabOwnerProfilePage: React.FC = () => {
       if (finRes?.data?.success) {
         setFinancials(finRes.data);
       }
-    } catch (err) {
-      console.error('Failed to load Lab Owner profile', err);
+    } catch (err: any) {
+      setLoadError(err?.response?.data?.message || 'Unable to load Lab Owner profile.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadAllData();
-  }, []);
+  }, [loadAllData]);
 
-  const flashMessage = (type: 'success' | 'error', text: string) => {
-    setStatusBanner({ type, text });
-    setTimeout(() => setStatusBanner(null), 5000);
-  };
-
-  // Upload or Update Lab Owner Profile Photo
   const handleOwnerPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -214,16 +232,12 @@ export const LabOwnerProfilePage: React.FC = () => {
         await api.put('/owner/profile', { ownerPhotoDocId: docId });
         await loadAllData();
         if (refreshUser) await refreshUser();
-        flashMessage('success', 'Owner profile photo updated and synced across Vitlojas.');
+        toast.success('Owner profile photo updated.');
       } else {
-        const msg = 'Profile photo upload did not return a valid document ID.';
-        flashMessage('error', msg);
-        showValidationAlert([msg]);
+        toast.error('Profile photo upload did not return a valid document ID.');
       }
     } catch (err: any) {
-      const msg = err?.response?.data?.message || 'Failed to upload profile photo. Use JPG, PNG or WEBP.';
-      flashMessage('error', msg);
-      showValidationAlert([msg]);
+      toast.error(err?.response?.data?.message || 'Failed to upload profile photo. Use JPG, PNG, or WEBP.');
     } finally {
       setPhotoUploading(false);
       e.target.value = '';
@@ -232,18 +246,24 @@ export const LabOwnerProfilePage: React.FC = () => {
 
   const handleSavePersonal = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editOwnerName.trim()) {
+      setPersonalErrors({ ownerName: 'Owner full name is required.' });
+      focusFirstInvalidField(personalFormRef.current, ['owner-full-name']);
+      return;
+    }
+    setPersonalErrors({});
     setSaving(true);
     try {
       await api.put('/owner/profile', {
-        ownerFullName: editOwnerName,
-        contactPerson: editOwnerName,
+        ownerFullName: editOwnerName.trim(),
+        contactPerson: editOwnerName.trim(),
         ownerDob: editOwnerDob,
       });
       await loadAllData();
       if (refreshUser) await refreshUser();
-      flashMessage('success', 'Personal information saved successfully.');
+      toast.success('Personal information saved.');
     } catch (err: any) {
-      flashMessage('error', err?.response?.data?.message || 'Could not update personal details.');
+      toast.error(err?.response?.data?.message || 'Could not update personal details.');
     } finally {
       setSaving(false);
     }
@@ -251,43 +271,65 @@ export const LabOwnerProfilePage: React.FC = () => {
 
   const handleCaptureGps = () => {
     if (!navigator.geolocation) {
-      flashMessage('error', 'Geolocation is not supported by your browser.');
+      toast.error('Geolocation is not supported by your browser.');
       return;
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setEditLat(pos.coords.latitude.toFixed(6));
         setEditLng(pos.coords.longitude.toFixed(6));
-        flashMessage('success', 'GPS coordinates captured. Click Save Business Info to persist.');
+        toast.success('GPS coordinates captured. Click Save Business Info to persist.');
       },
-      () => flashMessage('error', 'Location access denied. Please enter GPS coordinates manually.')
+      () => toast.error('Location access denied. Enter GPS coordinates manually.')
     );
   };
 
   const handleSaveBusiness = async (e: React.FormEvent) => {
     e.preventDefault();
+    const errs: Record<string, string> = {};
+    if (!editLabName.trim()) errs.labName = 'Diagnostic centre name is required.';
+    if (!editBizPhone.trim()) errs.bizPhone = 'Registered contact number is required.';
+    if (!editBizEmail.trim()) errs.bizEmail = 'Business email is required.';
+    if (!editAddress1.trim()) errs.address1 = 'Complete business address is required.';
+    if (!editCity.trim()) errs.city = 'City is required.';
+    if (!editState.trim()) errs.state = 'State is required.';
+    if (!editPincode.trim()) errs.pincode = 'Pincode is required.';
+    if (Object.keys(errs).length > 0) {
+      setBusinessErrors(errs);
+      focusFirstInvalidField(businessFormRef.current, [
+        'biz-lab-name',
+        'biz-phone',
+        'biz-email',
+        'biz-address1',
+        'biz-city',
+        'biz-state',
+        'biz-pincode',
+      ]);
+      return;
+    }
+    setBusinessErrors({});
     setSaving(true);
     try {
       await api.put('/owner/profile', {
-        labName: editLabName,
+        labName: editLabName.trim(),
         businessType: editBusinessType,
-        addressLine1: editAddress1,
+        addressLine1: editAddress1.trim(),
         addressLine2: editAddress2,
         landmark: editLandmark,
-        city: editCity,
-        state: editState,
-        pincode: editPincode,
+        city: editCity.trim(),
+        state: editState.trim(),
+        pincode: editPincode.trim(),
         latitude: editLat ? Number(editLat) : undefined,
         longitude: editLng ? Number(editLng) : undefined,
-        phone: editBizPhone,
-        email: editBizEmail,
+        phone: editBizPhone.trim(),
+        email: editBizEmail.trim(),
         gstNumber: editGst,
         labLicenseNumber: editLicenseNum,
       });
       await loadAllData();
-      flashMessage('success', 'Business information, registered address & GPS coordinates updated.');
+      toast.success('Business information, address, and GPS updated.');
     } catch (err: any) {
-      flashMessage('error', err?.response?.data?.message || 'Failed to update business information.');
+      toast.error(err?.response?.data?.message || 'Failed to update business information.');
     } finally {
       setSaving(false);
     }
@@ -305,7 +347,7 @@ export const LabOwnerProfilePage: React.FC = () => {
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 10000);
     } catch {
-      flashMessage('error', 'Failed to download document.');
+      toast.error('Failed to download document.');
     }
   };
 
@@ -313,10 +355,10 @@ export const LabOwnerProfilePage: React.FC = () => {
     e.preventDefault();
     if (!uploadTarget) return;
     if (!uploadFile) {
-      flashMessage('error', 'Please select a document file (PDF, JPG, or PNG) before uploading.');
-      alert('Please select a document file (PDF, JPG, or PNG) before uploading.');
+      setUploadError('Select a PDF, JPG, PNG, or WEBP document file before uploading.');
       return;
     }
+    setUploadError('');
     setUploadingDoc(true);
     try {
       const fd = new FormData();
@@ -326,19 +368,22 @@ export const LabOwnerProfilePage: React.FC = () => {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       if (res.data?.success) {
+        toast.success(`${uploadTarget.label} uploaded and sent for admin verification.`);
         setUploadTarget(null);
         setUploadFile(null);
         await loadAllData();
-        flashMessage('success', `${uploadTarget.label} uploaded successfully and sent for Admin Verification.`);
       }
     } catch (err: any) {
-      flashMessage('error', err?.response?.data?.message || 'Document upload failed.');
+      toast.error(err?.response?.data?.message || 'Document upload failed.');
     } finally {
       setUploadingDoc(false);
     }
   };
 
-  const handleStaffAssetUpload = async (file: File, docType: 'TEAM_PHOTO' | 'DMLT_CERT' | 'TEAM_QUALIFICATION' | 'TEAM_ID_PROOF') => {
+  const handleStaffAssetUpload = async (
+    file: File,
+    docType: 'TEAM_PHOTO' | 'DMLT_CERT' | 'TEAM_QUALIFICATION' | 'TEAM_ID_PROOF'
+  ) => {
     setUploadingStaffAsset(docType);
     try {
       const fd = new FormData();
@@ -353,6 +398,7 @@ export const LabOwnerProfilePage: React.FC = () => {
         if (docType === 'TEAM_PHOTO') {
           setStaffPhotoDocId(docId);
           setStaffPhotoPreview(doc.photoUrl || `/api/v1/documents/profile-photo/${docId}`);
+          setStaffErrors((p) => ({ ...p, staffPhoto: '' }));
         } else if (docType === 'DMLT_CERT') {
           setStaffDmltDocId(docId);
         } else if (docType === 'TEAM_QUALIFICATION') {
@@ -360,15 +406,12 @@ export const LabOwnerProfilePage: React.FC = () => {
         } else {
           setStaffIdDocId(docId);
         }
+        toast.success('Staff document attached.');
       } else {
-        const msg = 'Staff document upload failed without a valid document ID.';
-        flashMessage('error', msg);
-        showValidationAlert([msg]);
+        toast.error('Staff document upload failed without a valid document ID.');
       }
     } catch (err: any) {
-      const msg = err?.response?.data?.message || 'Failed to upload staff document.';
-      flashMessage('error', msg);
-      showValidationAlert([msg]);
+      toast.error(err?.response?.data?.message || 'Failed to upload staff document.');
     } finally {
       setUploadingStaffAsset(null);
     }
@@ -376,20 +419,30 @@ export const LabOwnerProfilePage: React.FC = () => {
 
   const handleAddPhlebotomist = async (e: React.FormEvent) => {
     e.preventDefault();
-    const issues: string[] = [];
+    const errs: Record<string, string> = {};
     const cleanPhone = staffPhone.replace(/\D/g, '').slice(-10);
-    if (!staffName.trim()) issues.push('Staff Full Name is required.');
-    if (!/^[6-9]\d{9}$/.test(cleanPhone)) issues.push('Mobile Number must be a valid 10-digit Indian phone number.');
-    if (staffEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(staffEmail.trim())) {
-      issues.push('Email address format is invalid.');
+    if (!staffName.trim()) errs.staffName = 'Staff full name is required.';
+    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+      errs.staffPhone = 'Enter a valid 10-digit Indian mobile number.';
     }
-    if (!staffPhotoDocId) issues.push('Individual real photograph is mandatory.');
-    if (issues.length > 0) {
-      const msg = `Please fill in the mandatory staff fields:\n\n• ${issues.join('\n• ')}`;
-      flashMessage('error', issues.join(' '));
-      alert(msg);
+    if (staffEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(staffEmail.trim())) {
+      errs.staffEmail = 'Enter a valid email address.';
+    }
+    if (!staffQual.trim()) errs.staffQual = 'Qualification is required.';
+    if (!staffPhotoDocId) errs.staffPhoto = 'Individual profile photograph is required.';
+    if (Object.keys(errs).length > 0) {
+      setStaffErrors(errs);
+      focusFirstInvalidField(staffFormRef.current, [
+        'staff-photo-input',
+        'staff-name',
+        'staff-phone',
+        'staff-qual',
+        'staff-email',
+      ]);
       return;
     }
+
+    setStaffErrors({});
     setSavingStaff(true);
     try {
       const res = await api.post('/owner/employees', {
@@ -421,10 +474,10 @@ export const LabOwnerProfilePage: React.FC = () => {
         setStaffQualDocId('');
         setStaffIdDocId('');
         await loadAllData();
-        flashMessage('success', res.data.message || 'Employee added and submitted for verification.');
+        toast.success(res.data.message || 'Employee added and submitted for verification.');
       }
     } catch (err: any) {
-      flashMessage('error', err?.response?.data?.message || 'Failed to add employee.');
+      toast.error(err?.response?.data?.message || 'Failed to add employee.');
     } finally {
       setSavingStaff(false);
     }
@@ -435,786 +488,953 @@ export const LabOwnerProfilePage: React.FC = () => {
       const res = await api.put(`/owner/employees/${empId}/status`, { isActive: nextActive });
       if (res.data?.success) {
         await loadAllData();
-        flashMessage('success', res.data.message);
+        toast.success(res.data.message || 'Staff status updated.');
       }
     } catch (err: any) {
-      flashMessage('error', err?.response?.data?.message || 'Failed to update staff status.');
+      toast.error(err?.response?.data?.message || 'Failed to update staff status.');
     }
   };
 
   const renderDocStatusBadge = (status: string) => {
     switch (status) {
       case 'VERIFIED':
-        return (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: '#dcfce7', color: '#15803d', fontSize: '0.72rem', fontWeight: 800, padding: '0.2rem 0.6rem', borderRadius: '999px' }}>
-            <CheckCircle2 size={12} /> VERIFIED
-          </span>
-        );
+        return <Badge variant="success">Verified</Badge>;
       case 'UNDER_REVIEW':
+        return <Badge variant="warning">Under review</Badge>;
       case 'UPLOADED':
-        return (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: '#fef3c7', color: '#b45309', fontSize: '0.72rem', fontWeight: 800, padding: '0.2rem 0.6rem', borderRadius: '999px' }}>
-            <Clock size={12} /> {status === 'UPLOADED' ? 'UPLOADED' : 'UNDER REVIEW'}
-          </span>
-        );
+        return <Badge variant="info">Uploaded</Badge>;
       case 'REJECTED':
-        return (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: '#fee2e2', color: '#b91c1c', fontSize: '0.72rem', fontWeight: 800, padding: '0.2rem 0.6rem', borderRadius: '999px' }}>
-            <XCircle size={12} /> REJECTED
-          </span>
-        );
+        return <Badge variant="danger">Rejected</Badge>;
       default:
-        return (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: '#f1f5f9', color: '#64748b', fontSize: '0.72rem', fontWeight: 800, padding: '0.2rem 0.6rem', borderRadius: '999px' }}>
-            NOT UPLOADED
-          </span>
-        );
+        return <Badge variant="neutral">Not uploaded</Badge>;
     }
   };
 
-  if (loading) {
-    return (
-      <div className="container" style={{ padding: '4rem 1.5rem', textAlign: 'center', color: '#64748b' }}>
-        Loading Lab Owner Profile...
-      </div>
-    );
-  }
-
   const ownerPhotoUrl = getProviderPhotoUrl(personalInfo?.ownerPhoto);
-  const ownerInitial = (personalInfo?.ownerFullName || businessInfo?.labName || 'L').charAt(0).toUpperCase();
+  const ownerInitial = (personalInfo?.ownerFullName || businessInfo?.labName || 'L')
+    .charAt(0)
+    .toUpperCase();
   const isVerified = personalInfo?.verificationStatus === 'VERIFIED';
 
   const navTabs: Array<{ id: ProfileTab; label: string; icon: React.ReactNode }> = [
-    { id: 'personal', label: 'Personal Information', icon: <User size={15} /> },
-    { id: 'business', label: 'Business Info & GPS', icon: <Building2 size={15} /> },
-    { id: 'documents', label: 'Documents & Verification', icon: <FileCheck2 size={15} /> },
-    { id: 'fleet', label: `Phlebotomist Fleet (${fleetSummary.totalStaff})`, icon: <Users size={15} /> },
-    { id: 'financials', label: 'Centre Financials', icon: <Wallet size={15} /> },
-    { id: 'registration', label: `Registration (${regProgress?.progressPercentage ?? 100}%)`, icon: <ClipboardCheck size={15} /> },
+    { id: 'personal', label: 'Personal Information', icon: <User size={15} aria-hidden="true" /> },
+    { id: 'business', label: 'Business Info & GPS', icon: <Building2 size={15} aria-hidden="true" /> },
+    { id: 'documents', label: 'Documents & Verification', icon: <FileCheck2 size={15} aria-hidden="true" /> },
+    { id: 'fleet', label: `Phlebotomist Fleet (${fleetSummary.totalStaff})`, icon: <Users size={15} aria-hidden="true" /> },
+    { id: 'financials', label: 'Centre Financials', icon: <Wallet size={15} aria-hidden="true" /> },
+    {
+      id: 'registration',
+      label: `Registration (${regProgress?.progressPercentage ?? 100}%)`,
+      icon: <ClipboardCheck size={15} aria-hidden="true" />,
+    },
+  ];
+
+  const finColumns: TableColumn<any>[] = [
+    {
+      key: 'booking',
+      header: 'Booking',
+      render: (tx) => <strong>#{tx.bookingNumber}</strong>,
+    },
+    {
+      key: 'patient',
+      header: 'Patient',
+      render: (tx) => tx.patientName,
+    },
+    {
+      key: 'date',
+      header: 'Date',
+      render: (tx) => tx.bookingDate,
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      hideOnMobile: true,
+      render: (tx) => tx.status,
+    },
+    {
+      key: 'gross',
+      header: 'Gross',
+      align: 'right',
+      hideOnMobile: true,
+      render: (tx) => `₹${tx.totalAmount}`,
+    },
+    {
+      key: 'fee',
+      header: 'Platform fee',
+      align: 'right',
+      hideOnMobile: true,
+      render: (tx) => <span style={{ color: tokens.colors.dangerText }}>-₹{tx.platformCharge}</span>,
+    },
+    {
+      key: 'net',
+      header: 'Net earning',
+      align: 'right',
+      render: (tx) => <strong style={{ color: tokens.colors.successText }}>₹{tx.netEarning}</strong>,
+    },
   ];
 
   return (
-    <div style={{ backgroundColor: '#f8fafc', minHeight: 'calc(100vh - 64px)', padding: '1.5rem 1rem 4rem' }}>
-      <div className="container" style={{ maxWidth: '1080px', padding: 0 }}>
-        {/* Top Back Navigation */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.6rem' }}>
-          <button
-            type="button"
-            onClick={() => navigate('/lab/menu')}
-            className="btn btn-outline btn-sm"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', borderRadius: '10px', fontWeight: 700, backgroundColor: '#ffffff' }}
-          >
-            <ArrowLeft size={15} /> Back to Lab Owner Menu
-          </button>
-
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <button
-              type="button"
-              onClick={() => navigate('/lab/settings')}
-              className="btn btn-outline btn-sm"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', borderRadius: '10px', backgroundColor: '#ffffff' }}
-            >
-              <Settings size={14} /> Settings
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/lab/help-support')}
-              className="btn btn-outline btn-sm"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', borderRadius: '10px', backgroundColor: '#ffffff' }}
-            >
-              <HelpCircle size={14} /> Help &amp; Support
-            </button>
-          </div>
-        </div>
-
-        {/* Status Toast Banner */}
-        {statusBanner && (
-          <div
-            style={{
-              padding: '0.85rem 1.15rem',
-              borderRadius: '12px',
-              marginBottom: '1rem',
-              fontWeight: 700,
-              fontSize: '0.86rem',
-              backgroundColor: statusBanner.type === 'success' ? '#dcfce7' : '#fee2e2',
-              color: statusBanner.type === 'success' ? '#166534' : '#b91c1c',
-              border: `1px solid ${statusBanner.type === 'success' ? '#86efac' : '#fca5a5'}`,
-            }}
-          >
-            {statusBanner.text}
-          </div>
-        )}
-
-        {/* LAB OWNER PROFILE HEADER CARD (Auto-loaded Registration Photo + Update Photo) */}
-        <div
-          data-testid="lab-owner-profile-header"
-          style={{
-            backgroundColor: '#ffffff',
-            borderRadius: '18px',
-            border: '1px solid #e2e8f0',
-            padding: '1.5rem',
-            marginBottom: '1.25rem',
-            boxShadow: '0 4px 14px rgba(15, 23, 42, 0.04)',
-          }}
+    <div className="vit-page" style={{ maxWidth: '1080px' }}>
+      {/* Top Bar */}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          marginBottom: tokens.spacing[4],
+          flexWrap: 'wrap',
+          gap: tokens.spacing[2],
+        }}
+      >
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() => navigate('/lab/menu')}
+          leftIcon={<ArrowLeft size={15} aria-hidden="true" />}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1.25rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1.1rem', flexWrap: 'wrap' }}>
-              {/* Owner Real Photo Avatar */}
-              <div style={{ position: 'relative' }}>
-                <div
-                  style={{
-                    width: '84px',
-                    height: '84px',
-                    borderRadius: '50%',
-                    border: '3px solid #0284c7',
-                    backgroundColor: '#e0f2fe',
-                    overflow: 'hidden',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  {ownerPhotoUrl ? (
-                    <img
-                      data-testid="lab-owner-avatar-img"
-                      src={ownerPhotoUrl}
-                      alt={personalInfo?.ownerFullName || 'Lab Owner'}
-                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                    />
-                  ) : (
-                    <span style={{ fontSize: '2rem', fontWeight: 900, color: '#0369a1' }}>{ownerInitial}</span>
-                  )}
-                </div>
+          Back to lab owner menu
+        </Button>
 
-                <label
-                  title="Update Profile Photo"
-                  style={{
-                    position: 'absolute',
-                    right: '-2px',
-                    bottom: '-2px',
-                    width: '30px',
-                    height: '30px',
-                    borderRadius: '50%',
-                    backgroundColor: '#0284c7',
-                    color: '#ffffff',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    cursor: photoUploading ? 'wait' : 'pointer',
-                    border: '2px solid #ffffff',
-                    boxShadow: '0 2px 6px rgba(2, 132, 199, 0.35)',
-                  }}
-                >
-                  <Camera size={14} />
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/jpg,image/png,image/webp"
-                    style={{ display: 'none' }}
-                    disabled={photoUploading}
-                    onChange={handleOwnerPhotoChange}
-                  />
-                </label>
-              </div>
+        <div style={{ display: 'flex', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => navigate('/lab/settings')}
+            leftIcon={<Settings size={14} aria-hidden="true" />}
+          >
+            Settings
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => navigate('/lab/help-support')}
+            leftIcon={<HelpCircle size={14} aria-hidden="true" />}
+          >
+            Help and support
+          </Button>
+        </div>
+      </div>
 
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <h1 style={{ margin: 0, fontSize: '1.45rem', fontWeight: 900, color: '#0f172a' }}>
-                    {personalInfo?.ownerFullName || 'Lab Owner'}
-                  </h1>
-                  <span
+      {loading ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={4} />
+        </div>
+      ) : loadError ? (
+        <EmptyState
+          variant="error"
+          title="Could not load Lab Owner profile"
+          description={loadError}
+          actionLabel="Try again"
+          onAction={loadAllData}
+        />
+      ) : (
+        <>
+          {/* Profile Header Card */}
+          <Card
+            padding="lg"
+            data-testid="lab-owner-profile-header"
+            style={{ marginBottom: tokens.spacing[4] }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: tokens.spacing[4] }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[4], flexWrap: 'wrap' }}>
+                <div style={{ position: 'relative' }}>
+                  <div
                     style={{
-                      display: 'inline-flex',
+                      width: '84px',
+                      height: '84px',
+                      borderRadius: tokens.radius.full,
+                      border: `2px solid ${tokens.colors.primary}`,
+                      backgroundColor: tokens.colors.primaryLight,
+                      overflow: 'hidden',
+                      display: 'flex',
                       alignItems: 'center',
-                      gap: '4px',
-                      fontSize: '0.72rem',
-                      fontWeight: 800,
-                      padding: '0.2rem 0.65rem',
-                      borderRadius: '999px',
-                      backgroundColor: isVerified ? '#dcfce7' : '#fef3c7',
-                      color: isVerified ? '#15803d' : '#b45309',
+                      justifyContent: 'center',
                     }}
                   >
-                    <ShieldCheck size={13} /> {isVerified ? 'Verified Partner' : personalInfo?.verificationStatus || 'Pending Verification'}
-                  </span>
+                    {ownerPhotoUrl && !ownerPhotoFailed ? (
+                      <img
+                        data-testid="lab-owner-avatar-img"
+                        src={ownerPhotoUrl}
+                        alt={personalInfo?.ownerFullName || 'Lab Owner'}
+                        onError={() => setOwnerPhotoFailed(true)}
+                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                      />
+                    ) : (
+                      <span style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.primary }}>
+                        {ownerInitial}
+                      </span>
+                    )}
+                  </div>
+
+                  <label
+                    title="Update profile photo"
+                    aria-label="Update profile photo"
+                    style={{
+                      position: 'absolute',
+                      right: '-4px',
+                      bottom: '-4px',
+                      width: '32px',
+                      height: '32px',
+                      borderRadius: tokens.radius.full,
+                      backgroundColor: tokens.colors.primary,
+                      color: tokens.colors.textInverse,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: photoUploading ? 'wait' : 'pointer',
+                      border: `2px solid ${tokens.colors.surface}`,
+                    }}
+                  >
+                    <Camera size={14} aria-hidden="true" />
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/jpg,image/png,image/webp"
+                      style={{ display: 'none' }}
+                      disabled={photoUploading}
+                      onChange={handleOwnerPhotoChange}
+                    />
+                  </label>
                 </div>
-                <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#0284c7', marginTop: '0.2rem' }}>
-                  {businessInfo?.labName}
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.9rem', marginTop: '0.35rem', fontSize: '0.8rem', color: '#64748b', fontWeight: 600 }}>
-                  <span>Partner ID: <strong style={{ color: '#0f172a' }}>{personalInfo?.partnerId}</strong></span>
-                  <span><Phone size={12} style={{ verticalAlign: 'middle' }} /> +91 {personalInfo?.phone}</span>
-                  <span><Mail size={12} style={{ verticalAlign: 'middle' }} /> {personalInfo?.email}</span>
+
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                    <h1 className="vit-h1" style={{ fontSize: tokens.fontSize.xl }}>
+                      {personalInfo?.ownerFullName || 'Lab Owner'}
+                    </h1>
+                    <Badge variant={isVerified ? 'success' : 'warning'} hideIcon icon={<ShieldCheck size={13} aria-hidden="true" />}>
+                      {isVerified ? 'Verified Partner' : personalInfo?.verificationStatus || 'Pending Verification'}
+                    </Badge>
+                  </div>
+                  <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.primary, marginTop: '2px' }}>
+                    {businessInfo?.labName}
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: tokens.spacing[4], marginTop: tokens.spacing[1], fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                    <span>Partner ID: <strong style={{ color: tokens.colors.text }}>{personalInfo?.partnerId}</strong></span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                      <Phone size={12} aria-hidden="true" /> +91 {personalInfo?.phone}
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                      <Mail size={12} aria-hidden="true" /> {personalInfo?.email}
+                    </span>
+                  </div>
                 </div>
               </div>
+
+              {regProgress && !regProgress.isComplete && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={() => switchTab('registration')}
+                >
+                  Registration incomplete ({regProgress.progressPercentage}%) — Resume
+                </Button>
+              )}
             </div>
+          </Card>
 
-            {regProgress && !regProgress.isComplete && (
-              <button
-                type="button"
-                onClick={() => switchTab('registration')}
-                className="btn btn-sm"
-                style={{ backgroundColor: '#ea580c', color: '#ffffff', border: 'none', borderRadius: '10px', fontWeight: 800 }}
-              >
-                Registration Incomplete ({regProgress.progressPercentage}%) — Resume →
-              </button>
-            )}
+          {/* Navigation Tabs */}
+          <div
+            role="tablist"
+            aria-label="Lab owner profile sections"
+            className="vit-pill-row"
+            style={{ marginBottom: tokens.spacing[4] }}
+          >
+            {navTabs.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`lab-profile-tab-${tab.id}`}
+                  onClick={() => switchTab(tab.id)}
+                  style={{
+                    minHeight: '44px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: tokens.spacing[2],
+                    padding: `${tokens.spacing[2]} ${tokens.spacing[4]}`,
+                    borderRadius: tokens.radius.md,
+                    border: active ? `1.5px solid ${tokens.colors.primary}` : `1px solid ${tokens.colors.border}`,
+                    backgroundColor: active ? tokens.colors.primary : tokens.colors.surface,
+                    color: active ? tokens.colors.textInverse : tokens.colors.textSecondary,
+                    fontWeight: 700,
+                    fontSize: tokens.fontSize.xs,
+                    whiteSpace: 'nowrap',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {tab.icon}
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
           </div>
-        </div>
 
-        {/* Section Tabs */}
-        <div
-          style={{
-            display: 'flex',
-            gap: '0.45rem',
-            overflowX: 'auto',
-            paddingBottom: '0.5rem',
-            marginBottom: '1.25rem',
-          }}
-        >
-          {navTabs.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                data-testid={`lab-profile-tab-${tab.id}`}
-                onClick={() => switchTab(tab.id)}
+          {/* SECTION A: PERSONAL INFORMATION */}
+          {activeTab === 'personal' && (
+            <Card padding="lg" data-testid="lab-section-personal">
+              <h2 className="vit-h2" style={{ marginBottom: tokens.spacing[4], display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                <User size={19} color={tokens.colors.primary} aria-hidden="true" />
+                <span>Personal information</span>
+              </h2>
+
+              <div
                 style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                  padding: '0.6rem 1rem',
-                  borderRadius: '11px',
-                  border: active ? '1.5px solid #0284c7' : '1px solid #e2e8f0',
-                  backgroundColor: active ? '#0284c7' : '#ffffff',
-                  color: active ? '#ffffff' : '#334155',
-                  fontWeight: 800,
-                  fontSize: '0.82rem',
-                  whiteSpace: 'nowrap',
-                  cursor: 'pointer',
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                  gap: tokens.spacing[3],
+                  marginBottom: tokens.spacing[6],
                 }}
               >
-                {tab.icon}
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
+                <Card padding="md" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                  <div className="vit-eyebrow">Vitlojas partner ID</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.primary, marginTop: '2px' }}>
+                    {personalInfo?.partnerId}
+                  </div>
+                </Card>
+                <Card padding="md" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                  <div className="vit-eyebrow">Registered mobile</div>
+                  <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text, marginTop: '2px' }}>
+                    +91 {personalInfo?.phone}
+                  </div>
+                </Card>
+                <Card padding="md" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                  <div className="vit-eyebrow">Email address</div>
+                  <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text, marginTop: '2px', wordBreak: 'break-all' }}>
+                    {personalInfo?.email}
+                  </div>
+                </Card>
+                <Card padding="md" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                  <div className="vit-eyebrow">Registration date</div>
+                  <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text, marginTop: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <Calendar size={13} aria-hidden="true" />
+                    <span>
+                      {personalInfo?.registrationDate
+                        ? new Date(personalInfo.registrationDate).toLocaleDateString('en-IN')
+                        : '—'}
+                    </span>
+                  </div>
+                </Card>
+                <Card padding="md" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
+                  <div className="vit-eyebrow">Account status</div>
+                  <div style={{ marginTop: tokens.spacing[1] }}>
+                    {renderDocStatusBadge(personalInfo?.verificationStatus || 'PENDING_VERIFICATION')}
+                  </div>
+                </Card>
+              </div>
 
-        {/* SECTION A: PERSONAL INFORMATION */}
-        {activeTab === 'personal' && (
-          <section
-            data-testid="lab-section-personal"
-            style={{ backgroundColor: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '1.5rem' }}
-          >
-            <h2 style={{ fontSize: '1.15rem', fontWeight: 900, color: '#0f172a', margin: '0 0 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <User size={19} color="#0284c7" /> Personal Information
-            </h2>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem', marginBottom: '1.5rem' }}>
-              <div style={{ backgroundColor: '#f8fafc', padding: '0.85rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Vitlojas Partner ID</div>
-                <div style={{ fontSize: '0.96rem', fontWeight: 800, color: '#0284c7', marginTop: '3px' }}>{personalInfo?.partnerId}</div>
-              </div>
-              <div style={{ backgroundColor: '#f8fafc', padding: '0.85rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Registered Mobile Number</div>
-                <div style={{ fontSize: '0.96rem', fontWeight: 800, color: '#0f172a', marginTop: '3px' }}>+91 {personalInfo?.phone}</div>
-              </div>
-              <div style={{ backgroundColor: '#f8fafc', padding: '0.85rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Email Address</div>
-                <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#0f172a', marginTop: '3px', wordBreak: 'break-all' }}>{personalInfo?.email}</div>
-              </div>
-              <div style={{ backgroundColor: '#f8fafc', padding: '0.85rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Registration Date</div>
-                <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#0f172a', marginTop: '3px' }}>
-                  <Calendar size={13} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
-                  {personalInfo?.registrationDate ? new Date(personalInfo.registrationDate).toLocaleDateString('en-IN') : '—'}
-                </div>
-              </div>
-              <div style={{ backgroundColor: '#f8fafc', padding: '0.85rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Account Verification Status</div>
-                <div style={{ marginTop: '4px' }}>{renderDocStatusBadge(personalInfo?.verificationStatus || 'PENDING_VERIFICATION')}</div>
-              </div>
-            </div>
-
-            <form onSubmit={handleSavePersonal} style={{ borderTop: '1px solid #f1f5f9', paddingTop: '1.25rem' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
-                <div>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '0.35rem' }}>
-                    Owner Full Name
-                  </label>
-                  <input
+              <form
+                ref={personalFormRef}
+                noValidate
+                onSubmit={handleSavePersonal}
+                style={{ borderTop: `1px solid ${tokens.colors.border}`, paddingTop: tokens.spacing[4] }}
+              >
+                <div className="vit-grid vit-grid--2" style={{ marginBottom: tokens.spacing[4] }}>
+                  <Input
+                    id="owner-full-name"
+                    label="Owner full name"
                     type="text"
-                    className="form-input"
-                    value={editOwnerName}
-                    onChange={(e) => setEditOwnerName(e.target.value)}
                     required
+                    value={editOwnerName}
+                    onChange={(e) => {
+                      setEditOwnerName(e.target.value);
+                      if (personalErrors.ownerName) setPersonalErrors({});
+                    }}
+                    error={personalErrors.ownerName}
                   />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 700, color: '#334155', display: 'block', marginBottom: '0.35rem' }}>
-                    Date of Birth (Optional)
-                  </label>
-                  <input
+                  <Input
+                    label="Date of birth (optional)"
                     type="date"
-                    className="form-input"
                     value={editOwnerDob}
                     onChange={(e) => setEditOwnerDob(e.target.value)}
                   />
                 </div>
+
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  loading={saving}
+                  loadingText="Saving..."
+                  leftIcon={<Save size={15} aria-hidden="true" />}
+                >
+                  Save personal information
+                </Button>
+              </form>
+            </Card>
+          )}
+
+          {/* SECTION B: BUSINESS INFO & GPS */}
+          {activeTab === 'business' && (
+            <Card padding="lg" data-testid="lab-section-business">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: tokens.spacing[3], marginBottom: tokens.spacing[4] }}>
+                <h2 className="vit-h2" style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                  <Building2 size={19} color={tokens.colors.primary} aria-hidden="true" />
+                  <span>Business information and registered address</span>
+                </h2>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleCaptureGps}
+                  leftIcon={<Navigation size={14} aria-hidden="true" />}
+                >
+                  Detect current GPS
+                </Button>
               </div>
 
-              <button type="submit" disabled={saving} className="btn btn-primary btn-sm" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontWeight: 800 }}>
-                <Save size={15} /> {saving ? 'Saving...' : 'Save Personal Information'}
-              </button>
-            </form>
-          </section>
-        )}
-
-        {/* SECTION B: BUSINESS INFORMATION + REGISTERED ADDRESS & GPS */}
-        {activeTab === 'business' && (
-          <section
-            data-testid="lab-section-business"
-            style={{ backgroundColor: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '1.5rem' }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
-              <h2 style={{ fontSize: '1.15rem', fontWeight: 900, color: '#0f172a', margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Building2 size={19} color="#0284c7" /> Business Information &amp; Registered Address
-              </h2>
-              <button
-                type="button"
-                onClick={handleCaptureGps}
-                className="btn btn-outline btn-sm"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontWeight: 700 }}
-              >
-                <Navigation size={14} color="#0284c7" /> Detect Current GPS
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveBusiness}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
-                <div>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 700, display: 'block', marginBottom: '0.3rem' }}>Diagnostic Centre Name</label>
-                  <input className="form-input" value={editLabName} onChange={(e) => setEditLabName(e.target.value)} required />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 700, display: 'block', marginBottom: '0.3rem' }}>Business Type</label>
-                  <input className="form-input" value={editBusinessType} onChange={(e) => setEditBusinessType(e.target.value)} placeholder="Diagnostic Pathology Laboratory" />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 700, display: 'block', marginBottom: '0.3rem' }}>Registered Contact Number</label>
-                  <input className="form-input" value={editBizPhone} onChange={(e) => setEditBizPhone(e.target.value)} required />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 700, display: 'block', marginBottom: '0.3rem' }}>Business Email</label>
-                  <input className="form-input" type="email" value={editBizEmail} onChange={(e) => setEditBizEmail(e.target.value)} required />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 700, display: 'block', marginBottom: '0.3rem' }}>Complete Business Address (Line 1)</label>
-                  <input className="form-input" value={editAddress1} onChange={(e) => setEditAddress1(e.target.value)} required />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 700, display: 'block', marginBottom: '0.3rem' }}>Street / Locality (Line 2)</label>
-                  <input className="form-input" value={editAddress2} onChange={(e) => setEditAddress2(e.target.value)} />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 700, display: 'block', marginBottom: '0.3rem' }}>Landmark</label>
-                  <input className="form-input" value={editLandmark} onChange={(e) => setEditLandmark(e.target.value)} placeholder="Near Hospital / Main Road" />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 700, display: 'block', marginBottom: '0.3rem' }}>City</label>
-                  <input className="form-input" value={editCity} onChange={(e) => setEditCity(e.target.value)} required />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 700, display: 'block', marginBottom: '0.3rem' }}>State</label>
-                  <input className="form-input" value={editState} onChange={(e) => setEditState(e.target.value)} required />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 700, display: 'block', marginBottom: '0.3rem' }}>Pincode</label>
-                  <input className="form-input" value={editPincode} onChange={(e) => setEditPincode(e.target.value)} required />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 700, display: 'block', marginBottom: '0.3rem' }}>GPS Latitude</label>
-                  <input className="form-input" value={editLat} onChange={(e) => setEditLat(e.target.value)} placeholder="e.g. 22.719568" />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 700, display: 'block', marginBottom: '0.3rem' }}>GPS Longitude</label>
-                  <input className="form-input" value={editLng} onChange={(e) => setEditLng(e.target.value)} placeholder="e.g. 75.857727" />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 700, display: 'block', marginBottom: '0.3rem' }}>Lab License Number</label>
-                  <input className="form-input" value={editLicenseNum} onChange={(e) => setEditLicenseNum(e.target.value)} />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.8rem', fontWeight: 700, display: 'block', marginBottom: '0.3rem' }}>GST Number (Optional)</label>
-                  <input className="form-input" value={editGst} onChange={(e) => setEditGst(e.target.value)} />
-                </div>
-              </div>
-
-              <button type="submit" disabled={saving} className="btn btn-primary btn-sm" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontWeight: 800 }}>
-                <MapPin size={15} /> {saving ? 'Saving...' : 'Save Business Info & GPS Address'}
-              </button>
-            </form>
-          </section>
-        )}
-
-        {/* SECTION C: DOCUMENTS & VERIFICATION */}
-        {activeTab === 'documents' && (
-          <section
-            data-testid="lab-section-documents"
-            style={{ backgroundColor: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '1.5rem' }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-              <h2 style={{ fontSize: '1.15rem', fontWeight: 900, color: '#0f172a', margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <FileCheck2 size={19} color="#0284c7" /> Documents &amp; Verification
-              </h2>
-              <span style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 700 }}>
-                {documents.filter((d) => d.status !== 'NOT_UPLOADED').length} of {documents.length} Document Slots Uploaded
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
-              {documents.map((doc, idx) => (
+              <form ref={businessFormRef} noValidate onSubmit={handleSaveBusiness}>
                 <div
-                  key={`${doc.documentType}-${doc.docId || idx}`}
                   style={{
-                    padding: '1rem 1.15rem',
-                    borderRadius: '12px',
-                    border: doc.status === 'REJECTED' ? '1.5px solid #fca5a5' : '1px solid #e2e8f0',
-                    backgroundColor: doc.status === 'REJECTED' ? '#fff5f5' : '#f8fafc',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    flexWrap: 'wrap',
-                    gap: '0.75rem',
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
+                    gap: tokens.spacing[4],
+                    marginBottom: tokens.spacing[4],
                   }}
                 >
-                  <div style={{ flex: 1, minWidth: '240px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                      <strong style={{ fontSize: '0.94rem', color: '#0f172a' }}>{doc.label}</strong>
-                      {doc.required && (
-                        <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#0284c7', backgroundColor: '#e0f2fe', padding: '0.1rem 0.45rem', borderRadius: '6px' }}>
-                          Required
-                        </span>
-                      )}
-                      {renderDocStatusBadge(doc.status)}
-                    </div>
-                    <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '0.25rem' }}>
-                      {doc.docId
-                        ? `${doc.originalName || 'Uploaded File'} • Uploaded ${doc.uploadedAt ? new Date(doc.uploadedAt).toLocaleDateString('en-IN') : ''}`
-                        : 'Not uploaded yet — upload PDF, JPG, PNG or WEBP (Max 10MB)'}
-                    </div>
-                    {doc.rejectionReason && (
-                      <div style={{ marginTop: '0.35rem', fontSize: '0.78rem', color: '#b91c1c', fontWeight: 700, backgroundColor: '#fee2e2', padding: '0.3rem 0.6rem', borderRadius: '6px', display: 'inline-block' }}>
-                        Admin Rejection Reason: {doc.rejectionReason}
-                      </div>
-                    )}
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                    {doc.docId && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setViewerDoc({
-                              docId: doc.docId,
-                              docType: doc.label,
-                              originalName: doc.originalName || doc.label,
-                              mimeType: doc.mimeType,
-                            })
-                          }
-                          className="btn btn-outline btn-sm"
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', backgroundColor: '#ffffff' }}
-                        >
-                          <Eye size={14} /> View
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDocumentDownload(doc.docId, doc.originalName || `${doc.documentType}.pdf`)}
-                          className="btn btn-outline btn-sm"
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', backgroundColor: '#ffffff' }}
-                        >
-                          <Download size={14} /> Download
-                        </button>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUploadTarget({ type: doc.documentType, label: doc.label });
-                        setUploadFile(null);
-                      }}
-                      className="btn btn-primary btn-sm"
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontWeight: 800 }}
-                    >
-                      <Upload size={14} /> {doc.status === 'REJECTED' ? 'Re-upload' : doc.docId ? 'Replace' : 'Upload'}
-                    </button>
-                  </div>
+                  <Input
+                    id="biz-lab-name"
+                    label="Diagnostic centre name"
+                    required
+                    value={editLabName}
+                    onChange={(e) => {
+                      setEditLabName(e.target.value);
+                      if (businessErrors.labName) setBusinessErrors((p) => ({ ...p, labName: '' }));
+                    }}
+                    error={businessErrors.labName}
+                  />
+                  <Input
+                    label="Business type"
+                    value={editBusinessType}
+                    onChange={(e) => setEditBusinessType(e.target.value)}
+                    placeholder="Diagnostic Pathology Laboratory"
+                  />
+                  <Input
+                    id="biz-phone"
+                    label="Registered contact number"
+                    type="tel"
+                    inputMode="tel"
+                    required
+                    value={editBizPhone}
+                    onChange={(e) => {
+                      setEditBizPhone(e.target.value);
+                      if (businessErrors.bizPhone) setBusinessErrors((p) => ({ ...p, bizPhone: '' }));
+                    }}
+                    error={businessErrors.bizPhone}
+                  />
+                  <Input
+                    id="biz-email"
+                    label="Business email"
+                    type="email"
+                    required
+                    value={editBizEmail}
+                    onChange={(e) => {
+                      setEditBizEmail(e.target.value);
+                      if (businessErrors.bizEmail) setBusinessErrors((p) => ({ ...p, bizEmail: '' }));
+                    }}
+                    error={businessErrors.bizEmail}
+                  />
+                  <Input
+                    id="biz-address1"
+                    label="Complete business address (Line 1)"
+                    required
+                    value={editAddress1}
+                    onChange={(e) => {
+                      setEditAddress1(e.target.value);
+                      if (businessErrors.address1) setBusinessErrors((p) => ({ ...p, address1: '' }));
+                    }}
+                    error={businessErrors.address1}
+                  />
+                  <Input
+                    label="Street / locality (Line 2)"
+                    value={editAddress2}
+                    onChange={(e) => setEditAddress2(e.target.value)}
+                  />
+                  <Input
+                    label="Landmark"
+                    value={editLandmark}
+                    onChange={(e) => setEditLandmark(e.target.value)}
+                    placeholder="Near Hospital / Main Road"
+                  />
+                  <Input
+                    id="biz-city"
+                    label="City"
+                    required
+                    value={editCity}
+                    onChange={(e) => {
+                      setEditCity(e.target.value);
+                      if (businessErrors.city) setBusinessErrors((p) => ({ ...p, city: '' }));
+                    }}
+                    error={businessErrors.city}
+                  />
+                  <Input
+                    id="biz-state"
+                    label="State"
+                    required
+                    value={editState}
+                    onChange={(e) => {
+                      setEditState(e.target.value);
+                      if (businessErrors.state) setBusinessErrors((p) => ({ ...p, state: '' }));
+                    }}
+                    error={businessErrors.state}
+                  />
+                  <Input
+                    id="biz-pincode"
+                    label="Pincode"
+                    inputMode="numeric"
+                    required
+                    value={editPincode}
+                    onChange={(e) => {
+                      setEditPincode(e.target.value);
+                      if (businessErrors.pincode) setBusinessErrors((p) => ({ ...p, pincode: '' }));
+                    }}
+                    error={businessErrors.pincode}
+                  />
+                  <Input
+                    label="GPS latitude"
+                    value={editLat}
+                    onChange={(e) => setEditLat(e.target.value)}
+                    placeholder="e.g. 22.719568"
+                  />
+                  <Input
+                    label="GPS longitude"
+                    value={editLng}
+                    onChange={(e) => setEditLng(e.target.value)}
+                    placeholder="e.g. 75.857727"
+                  />
+                  <Input
+                    label="Lab license number"
+                    value={editLicenseNum}
+                    onChange={(e) => setEditLicenseNum(e.target.value)}
+                  />
+                  <Input
+                    label="GST number (optional)"
+                    value={editGst}
+                    onChange={(e) => setEditGst(e.target.value)}
+                  />
                 </div>
-              ))}
-            </div>
-          </section>
-        )}
 
-        {/* SECTION D: PHLEBOTOMIST FLEET (Max 10, Real Individual Photos & Verification Status) */}
-        {activeTab === 'fleet' && (
-          <section
-            data-testid="lab-section-fleet"
-            style={{ backgroundColor: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '1.5rem' }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.15rem' }}>
-              <div>
-                <h2 style={{ fontSize: '1.15rem', fontWeight: 900, color: '#0f172a', margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <Users size={19} color="#0284c7" /> Phlebotomist Fleet (Max {fleetSummary.maxLimit})
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  loading={saving}
+                  loadingText="Saving..."
+                  leftIcon={<MapPin size={15} aria-hidden="true" />}
+                >
+                  Save business info and GPS address
+                </Button>
+              </form>
+            </Card>
+          )}
+
+          {/* SECTION C: DOCUMENTS & VERIFICATION */}
+          {activeTab === 'documents' && (
+            <Card padding="lg" data-testid="lab-section-documents">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: tokens.spacing[4], flexWrap: 'wrap', gap: tokens.spacing[2] }}>
+                <h2 className="vit-h2" style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                  <FileCheck2 size={19} color={tokens.colors.primary} aria-hidden="true" />
+                  <span>Documents and verification</span>
                 </h2>
-                <p style={{ margin: '0.2rem 0 0', fontSize: '0.82rem', color: '#64748b' }}>
-                  Every phlebotomist must have their own real photograph and Admin verification before home collection assignment.
-                </p>
+                <Badge variant="neutral">
+                  {documents.filter((d) => d.status !== 'NOT_UPLOADED').length} of {documents.length} slots uploaded
+                </Badge>
               </div>
-              <button
-                type="button"
-                data-testid="add-new-employee-btn"
-                onClick={() => setShowAddStaff(true)}
-                disabled={fleetSummary.activeStaff >= fleetSummary.maxLimit}
-                className="btn btn-primary btn-sm"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontWeight: 800 }}
-              >
-                <PlusCircle size={15} /> + Add New Employee
-              </button>
-            </div>
 
-            {/* Fleet KPI Strip (5 Metrics) */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.7rem', marginBottom: '1.25rem' }}>
-              <div style={{ backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '12px', padding: '0.8rem' }}>
-                <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#1d4ed8' }}>TOTAL EMPLOYEES</div>
-                <div style={{ fontSize: '1.4rem', fontWeight: 900, color: '#1e3a8a' }}>{fleetSummary.totalStaff}</div>
-              </div>
-              <div style={{ backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '12px', padding: '0.8rem' }}>
-                <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#15803d' }}>ACTIVE EMPLOYEES</div>
-                <div style={{ fontSize: '1.4rem', fontWeight: 900, color: '#14532d' }}>{fleetSummary.activeStaff} / {fleetSummary.maxLimit}</div>
-              </div>
-              <div style={{ backgroundColor: '#fffbeb', border: '1px solid #fde68a', borderRadius: '12px', padding: '0.8rem' }}>
-                <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#b45309' }}>PENDING VERIFICATION</div>
-                <div style={{ fontSize: '1.4rem', fontWeight: 900, color: '#78350f' }}>{fleetSummary.pendingStaff}</div>
-              </div>
-              <div style={{ backgroundColor: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: '12px', padding: '0.8rem' }}>
-                <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#0369a1' }}>AVAILABLE EMPLOYEES</div>
-                <div style={{ fontSize: '1.4rem', fontWeight: 900, color: '#0c4a6e' }}>{fleetSummary.availableEmployees}</div>
-              </div>
-              <div style={{ backgroundColor: '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: '12px', padding: '0.8rem' }}>
-                <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#6d28d9' }}>ASSIGNED EMPLOYEES</div>
-                <div style={{ fontSize: '1.4rem', fontWeight: 900, color: '#4c1d95' }}>{fleetSummary.assignedEmployees}</div>
-              </div>
-            </div>
-
-            {employees.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '2.5rem 1rem', color: '#64748b', backgroundColor: '#f8fafc', borderRadius: '12px', border: '1px dashed #cbd5e1' }}>
-                No phlebotomists added yet. Click <strong>Add Phlebotomist</strong> to onboard your sample collection team.
-              </div>
-            ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '0.95rem' }}>
-                {employees.map((emp) => {
-                  const empPhoto = getProviderPhotoUrl(emp.photo);
-                  return (
-                    <div
-                      key={emp._id}
-                      style={{
-                        border: '1px solid #e2e8f0',
-                        borderRadius: '14px',
-                        padding: '1rem',
-                        backgroundColor: emp.isActive ? '#ffffff' : '#f8fafc',
-                        opacity: emp.isActive ? 1 : 0.78,
-                      }}
-                    >
-                      <div style={{ display: 'flex', gap: '0.85rem', alignItems: 'center' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
+                {documents.map((doc, idx) => (
+                  <Card
+                    key={`${doc.documentType}-${doc.docId || idx}`}
+                    padding="md"
+                    style={{
+                      borderColor: doc.status === 'REJECTED' ? tokens.colors.dangerBorder : tokens.colors.border,
+                      backgroundColor: doc.status === 'REJECTED' ? tokens.colors.dangerBg : tokens.colors.surfaceSubtle,
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: tokens.spacing[3],
+                    }}
+                  >
+                    <div style={{ flex: 1, minWidth: '240px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: tokens.fontSize.sm, color: tokens.colors.text }}>
+                          {doc.label}
+                        </strong>
+                        {doc.required && <Badge variant="info">Required</Badge>}
+                        {renderDocStatusBadge(doc.status)}
+                      </div>
+                      <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: tokens.spacing[1] }}>
+                        {doc.docId
+                          ? `${doc.originalName || 'Uploaded File'} • Uploaded ${
+                              doc.uploadedAt ? new Date(doc.uploadedAt).toLocaleDateString('en-IN') : ''
+                            }`
+                          : 'Not uploaded yet — PDF, JPG, PNG, or WEBP (Max 10 MB)'}
+                      </div>
+                      {doc.rejectionReason && (
                         <div
                           style={{
-                            width: '58px',
-                            height: '58px',
-                            borderRadius: '50%',
-                            overflow: 'hidden',
-                            backgroundColor: '#e0f2fe',
-                            border: '2px solid #0284c7',
-                            flexShrink: 0,
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
+                            marginTop: tokens.spacing[2],
+                            fontSize: tokens.fontSize.xs,
+                            color: tokens.colors.dangerText,
+                            fontWeight: 600,
+                            backgroundColor: tokens.colors.surface,
+                            border: `1px solid ${tokens.colors.dangerBorder}`,
+                            padding: `${tokens.spacing[1]} ${tokens.spacing[2]}`,
+                            borderRadius: tokens.radius.xs,
+                            display: 'inline-block',
                           }}
                         >
-                          {empPhoto ? (
-                            <img src={empPhoto} alt={emp.fullName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                          ) : (
-                            <strong style={{ color: '#0369a1' }}>{emp.fullName?.charAt(0)}</strong>
-                          )}
+                          Admin rejection reason: {doc.rejectionReason}
                         </div>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontWeight: 800, color: '#0f172a', fontSize: '0.96rem' }}>{emp.fullName}</div>
-                          <div style={{ fontSize: '0.76rem', color: '#64748b' }}>
-                            ID: {emp.employeeId} • +91 {emp.phone}
-                          </div>
-                          <div style={{ fontSize: '0.76rem', color: '#0284c7', fontWeight: 700, marginTop: '2px' }}>
-                            <Award size={12} style={{ verticalAlign: 'middle' }} /> {emp.qualification || 'DMLT / Phlebotomist'}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.8rem', paddingTop: '0.7rem', borderTop: '1px solid #f1f5f9', flexWrap: 'wrap', gap: '0.4rem' }}>
-                        <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
-                          {renderDocStatusBadge(emp.verificationStatus || 'PENDING_VERIFICATION')}
-                          <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '0.18rem 0.5rem', borderRadius: '999px', backgroundColor: emp.assignedStatus === 'ON_DUTY' ? '#e0f2fe' : '#f1f5f9', color: emp.assignedStatus === 'ON_DUTY' ? '#0369a1' : '#475569' }}>
-                            {emp.assignedStatus === 'ON_DUTY' ? `On Duty (${emp.activeAssignmentsCount})` : 'Available'}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleStaffStatus(emp._id, !emp.isActive)}
-                          className="btn btn-outline btn-sm"
-                          style={{ fontSize: '0.74rem', padding: '0.25rem 0.6rem' }}
-                        >
-                          {emp.isActive ? 'Deactivate' : 'Activate'}
-                        </button>
-                      </div>
+                      )}
                     </div>
-                  );
-                })}
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                      {doc.docId && (
+                        <>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() =>
+                              setViewerDoc({
+                                docId: doc.docId,
+                                docType: doc.label,
+                                originalName: doc.originalName || doc.label,
+                                mimeType: doc.mimeType,
+                              })
+                            }
+                            leftIcon={<Eye size={14} aria-hidden="true" />}
+                          >
+                            View
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() =>
+                              handleDocumentDownload(doc.docId, doc.originalName || `${doc.documentType}.pdf`)
+                            }
+                            leftIcon={<Download size={14} aria-hidden="true" />}
+                          >
+                            Download
+                          </Button>
+                        </>
+                      )}
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        onClick={() => {
+                          setUploadTarget({ type: doc.documentType, label: doc.label });
+                          setUploadFile(null);
+                          setUploadError('');
+                        }}
+                        leftIcon={<Upload size={14} aria-hidden="true" />}
+                      >
+                        {doc.status === 'REJECTED' ? 'Re-upload' : doc.docId ? 'Replace' : 'Upload'}
+                      </Button>
+                    </div>
+                  </Card>
+                ))}
               </div>
-            )}
-          </section>
-        )}
+            </Card>
+          )}
 
-        {/* SECTION E: CENTRE FINANCIALS */}
-        {activeTab === 'financials' && (
-          <section
-            data-testid="lab-section-financials"
-            style={{ backgroundColor: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '1.5rem' }}
-          >
-            <h2 style={{ fontSize: '1.15rem', fontWeight: 900, color: '#0f172a', margin: '0 0 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Wallet size={19} color="#059669" /> Centre Financials
-            </h2>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '0.85rem', marginBottom: '1.5rem' }}>
-              {[
-                { label: 'Total Bookings', val: String(financials?.totalBookings ?? 0), bg: '#eff6ff', col: '#1d4ed8' },
-                { label: 'Total Revenue', val: `₹${Math.round(financials?.totalRevenue ?? 0)}`, bg: '#f8fafc', col: '#0f172a' },
-                { label: 'Platform Charges', val: `₹${Math.round(financials?.totalPlatformCommission ?? 0)}`, bg: '#fef2f2', col: '#dc2626' },
-                { label: 'Net Earnings', val: `₹${Math.round(financials?.netEarnings ?? 0)}`, bg: '#ecfdf5', col: '#059669' },
-                { label: 'Pending Payments', val: `₹${Math.round(financials?.pendingPayments ?? 0)}`, bg: '#fffbeb', col: '#d97706' },
-                { label: 'Weekly Earnings (7d)', val: `₹${Math.round(financials?.weeklyEarnings ?? 0)}`, bg: '#f0f9ff', col: '#0284c7' },
-                { label: 'Monthly Earnings (30d)', val: `₹${Math.round(financials?.monthlyEarnings ?? 0)}`, bg: '#f0fdf4', col: '#15803d' },
-              ].map((stat) => (
-                <div key={stat.label} style={{ backgroundColor: stat.bg, borderRadius: '12px', padding: '0.9rem', border: '1px solid #e2e8f0' }}>
-                  <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>{stat.label}</div>
-                  <div style={{ fontSize: '1.35rem', fontWeight: 900, color: stat.col, marginTop: '4px' }}>{stat.val}</div>
+          {/* SECTION D: PHLEBOTOMIST FLEET */}
+          {activeTab === 'fleet' && (
+            <Card padding="lg" data-testid="lab-section-fleet">
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: tokens.spacing[3],
+                  marginBottom: tokens.spacing[4],
+                }}
+              >
+                <div>
+                  <h2 className="vit-h2" style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                    <Users size={19} color={tokens.colors.primary} aria-hidden="true" />
+                    <span>Phlebotomist fleet (Max {fleetSummary.maxLimit})</span>
+                  </h2>
+                  <p className="vit-subtitle" style={{ marginTop: '2px' }}>
+                    Each phlebotomist requires an individual photograph and admin verification before assignment.
+                  </p>
                 </div>
-              ))}
-            </div>
 
-            <h3 style={{ fontSize: '0.98rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.75rem' }}>
-              Completed &amp; Pending Transactions
-            </h3>
-            {!financials?.transactions?.length ? (
-              <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b', backgroundColor: '#f8fafc', borderRadius: '12px' }}>
-                No diagnostic transactions recorded yet.
-              </div>
-            ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
-                  <thead>
-                    <tr style={{ backgroundColor: '#f8fafc', textAlign: 'left', borderBottom: '1px solid #e2e8f0' }}>
-                      <th style={{ padding: '0.65rem' }}>Booking</th>
-                      <th style={{ padding: '0.65rem' }}>Patient</th>
-                      <th style={{ padding: '0.65rem' }}>Date</th>
-                      <th style={{ padding: '0.65rem' }}>Status</th>
-                      <th style={{ padding: '0.65rem' }}>Gross</th>
-                      <th style={{ padding: '0.65rem' }}>Platform Fee</th>
-                      <th style={{ padding: '0.65rem' }}>Net Earning</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {financials.transactions.map((tx: any) => (
-                      <tr key={tx.bookingId} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                        <td style={{ padding: '0.65rem', fontWeight: 700 }}>#{tx.bookingNumber}</td>
-                        <td style={{ padding: '0.65rem' }}>{tx.patientName}</td>
-                        <td style={{ padding: '0.65rem' }}>{tx.bookingDate}</td>
-                        <td style={{ padding: '0.65rem' }}>{tx.status}</td>
-                        <td style={{ padding: '0.65rem' }}>₹{tx.totalAmount}</td>
-                        <td style={{ padding: '0.65rem', color: '#dc2626' }}>-₹{tx.platformCharge}</td>
-                        <td style={{ padding: '0.65rem', fontWeight: 800, color: '#059669' }}>₹{tx.netEarning}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* SECTION F: REGISTRATION PROGRESS & RESUME */}
-        {activeTab === 'registration' && (
-          <section
-            data-testid="lab-section-registration"
-            style={{ backgroundColor: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '1.5rem' }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
-              <div>
-                <h2 style={{ fontSize: '1.15rem', fontWeight: 900, color: '#0f172a', margin: 0 }}>
-                  Registration Completion &amp; Resume
-                </h2>
-                <p style={{ margin: '0.2rem 0 0', fontSize: '0.82rem', color: '#64748b' }}>
-                  All saved personal details, photographs, and uploaded documents are preserved automatically.
-                </p>
-              </div>
-              <span style={{ fontSize: '1.1rem', fontWeight: 900, color: regProgress?.isComplete ? '#15803d' : '#ea580c' }}>
-                {regProgress?.progressPercentage ?? 100}% Complete
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
-              {(regProgress?.steps || []).map((st: any) => (
-                <div
-                  key={st.key}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    padding: '0.9rem 1rem',
-                    borderRadius: '12px',
-                    border: '1px solid #e2e8f0',
-                    backgroundColor: st.completed ? '#f0fdf4' : '#fffaf5',
-                    gap: '0.75rem',
-                    flexWrap: 'wrap',
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  data-testid="add-new-employee-btn"
+                  onClick={() => {
+                    setStaffErrors({});
+                    setShowAddStaff(true);
                   }}
+                  disabled={fleetSummary.activeStaff >= fleetSummary.maxLimit}
+                  leftIcon={<PlusCircle size={15} aria-hidden="true" />}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                    {st.completed ? <CheckCircle2 size={18} color="#16a34a" /> : <AlertTriangle size={18} color="#ea580c" />}
-                    <div>
-                      <div style={{ fontWeight: 800, color: '#0f172a', fontSize: '0.92rem' }}>
-                        Step {st.stepNumber}: {st.label}
-                      </div>
-                      <div style={{ fontSize: '0.76rem', color: st.completed ? '#15803d' : '#c2410c', fontWeight: 700 }}>
-                        {st.completed ? 'Completed' : 'Pending — Resume directly'}
+                  Add new employee
+                </Button>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+                  gap: tokens.spacing[3],
+                  marginBottom: tokens.spacing[4],
+                }}
+              >
+                <div style={{ backgroundColor: tokens.colors.primaryLight, border: `1px solid ${tokens.colors.primaryBorder}`, borderRadius: tokens.radius.md, padding: tokens.spacing[3] }}>
+                  <div className="vit-eyebrow">Total employees</div>
+                  <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.text }}>{fleetSummary.totalStaff}</div>
+                </div>
+                <div style={{ backgroundColor: tokens.colors.successBg, border: `1px solid ${tokens.colors.successBorder}`, borderRadius: tokens.radius.md, padding: tokens.spacing[3] }}>
+                  <div className="vit-eyebrow">Active employees</div>
+                  <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.successText }}>
+                    {fleetSummary.activeStaff} / {fleetSummary.maxLimit}
+                  </div>
+                </div>
+                <div style={{ backgroundColor: tokens.colors.warningBg, border: `1px solid ${tokens.colors.warningBorder}`, borderRadius: tokens.radius.md, padding: tokens.spacing[3] }}>
+                  <div className="vit-eyebrow">Pending verification</div>
+                  <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.warningText }}>{fleetSummary.pendingStaff}</div>
+                </div>
+                <div style={{ backgroundColor: tokens.colors.infoBg, border: `1px solid ${tokens.colors.infoBorder}`, borderRadius: tokens.radius.md, padding: tokens.spacing[3] }}>
+                  <div className="vit-eyebrow">Available</div>
+                  <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.infoText }}>{fleetSummary.availableEmployees}</div>
+                </div>
+                <div style={{ backgroundColor: tokens.colors.surfaceSubtle, border: `1px solid ${tokens.colors.border}`, borderRadius: tokens.radius.md, padding: tokens.spacing[3] }}>
+                  <div className="vit-eyebrow">Assigned</div>
+                  <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.text }}>{fleetSummary.assignedEmployees}</div>
+                </div>
+              </div>
+
+              {employees.length === 0 ? (
+                <EmptyState
+                  variant="empty"
+                  icon={<Users size={28} aria-hidden="true" />}
+                  title="No phlebotomists added yet"
+                  description="Onboard your field sample collection team."
+                  actionLabel="Add new employee"
+                  onAction={() => setShowAddStaff(true)}
+                />
+              ) : (
+                <div className="vit-grid vit-grid--2">
+                  {employees.map((emp) => {
+                    const empPhoto = getProviderPhotoUrl(emp.photo);
+                    return (
+                      <Card
+                        key={emp._id}
+                        padding="md"
+                        style={{ opacity: emp.isActive ? 1 : 0.78 }}
+                      >
+                        <div style={{ display: 'flex', gap: tokens.spacing[3], alignItems: 'center' }}>
+                          <div
+                            style={{
+                              width: '56px',
+                              height: '56px',
+                              borderRadius: tokens.radius.full,
+                              overflow: 'hidden',
+                              backgroundColor: tokens.colors.primaryLight,
+                              border: `2px solid ${tokens.colors.primary}`,
+                              flexShrink: 0,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            {empPhoto ? (
+                              <img src={empPhoto} alt={emp.fullName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                            ) : (
+                              <strong style={{ color: tokens.colors.primary }}>{emp.fullName?.charAt(0)}</strong>
+                            )}
+                          </div>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontWeight: 700, color: tokens.colors.text, fontSize: tokens.fontSize.base }}>
+                              {emp.fullName}
+                            </div>
+                            <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                              ID: {emp.employeeId} • +91 {emp.phone}
+                            </div>
+                            <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.primary, fontWeight: 600, marginTop: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                              <Award size={12} aria-hidden="true" />
+                              <span>{emp.qualification || 'DMLT / Phlebotomist'}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            marginTop: tokens.spacing[3],
+                            paddingTop: tokens.spacing[3],
+                            borderTop: `1px solid ${tokens.colors.border}`,
+                            flexWrap: 'wrap',
+                            gap: tokens.spacing[2],
+                          }}
+                        >
+                          <div style={{ display: 'flex', gap: tokens.spacing[1], alignItems: 'center', flexWrap: 'wrap' }}>
+                            {renderDocStatusBadge(emp.verificationStatus || 'PENDING_VERIFICATION')}
+                            <Badge variant={emp.assignedStatus === 'ON_DUTY' ? 'info' : 'neutral'}>
+                              {emp.assignedStatus === 'ON_DUTY' ? `On Duty (${emp.activeAssignmentsCount})` : 'Available'}
+                            </Badge>
+                          </div>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => handleToggleStaffStatus(emp._id, !emp.isActive)}
+                          >
+                            {emp.isActive ? 'Deactivate' : 'Activate'}
+                          </Button>
+                        </div>
+                      </Card>
+                    );
+                  })}
+                </div>
+              )}
+            </Card>
+          )}
+
+          {/* SECTION E: CENTRE FINANCIALS */}
+          {activeTab === 'financials' && (
+            <Card padding="lg" data-testid="lab-section-financials">
+              <h2 className="vit-h2" style={{ marginBottom: tokens.spacing[4], display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                <Wallet size={19} color={tokens.colors.successText} aria-hidden="true" />
+                <span>Centre financials</span>
+              </h2>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
+                  gap: tokens.spacing[3],
+                  marginBottom: tokens.spacing[6],
+                }}
+              >
+                {[
+                  { label: 'Total bookings', val: String(financials?.totalBookings ?? 0), bg: tokens.colors.primaryLight, col: tokens.colors.primary },
+                  { label: 'Total revenue', val: `₹${Math.round(financials?.totalRevenue ?? 0)}`, bg: tokens.colors.surfaceSubtle, col: tokens.colors.text },
+                  { label: 'Platform charges', val: `₹${Math.round(financials?.totalPlatformCommission ?? 0)}`, bg: tokens.colors.dangerBg, col: tokens.colors.dangerText },
+                  { label: 'Net earnings', val: `₹${Math.round(financials?.netEarnings ?? 0)}`, bg: tokens.colors.successBg, col: tokens.colors.successText },
+                  { label: 'Pending payments', val: `₹${Math.round(financials?.pendingPayments ?? 0)}`, bg: tokens.colors.warningBg, col: tokens.colors.warningText },
+                  { label: 'Weekly earnings (7d)', val: `₹${Math.round(financials?.weeklyEarnings ?? 0)}`, bg: tokens.colors.infoBg, col: tokens.colors.infoText },
+                  { label: 'Monthly earnings (30d)', val: `₹${Math.round(financials?.monthlyEarnings ?? 0)}`, bg: tokens.colors.successBg, col: tokens.colors.successText },
+                ].map((stat) => (
+                  <Card key={stat.label} padding="md" style={{ backgroundColor: stat.bg }}>
+                    <div className="vit-eyebrow">{stat.label}</div>
+                    <div style={{ fontSize: tokens.fontSize.lg, fontWeight: 700, color: stat.col, marginTop: tokens.spacing[1] }}>
+                      {stat.val}
+                    </div>
+                  </Card>
+                ))}
+              </div>
+
+              <h3 className="vit-h2" style={{ fontSize: tokens.fontSize.base, marginBottom: tokens.spacing[3] }}>
+                Completed and pending transactions
+              </h3>
+              <Table
+                columns={finColumns}
+                data={financials?.transactions || []}
+                rowKey={(tx) => tx.bookingId}
+                caption="Centre diagnostic transactions"
+                emptyState={
+                  <EmptyState
+                    variant="empty"
+                    title="No diagnostic transactions recorded yet"
+                    description="Completed and pending lab test orders will list here."
+                  />
+                }
+              />
+            </Card>
+          )}
+
+          {/* SECTION F: REGISTRATION PROGRESS */}
+          {activeTab === 'registration' && (
+            <Card padding="lg" data-testid="lab-section-registration">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: tokens.spacing[3], marginBottom: tokens.spacing[4] }}>
+                <div>
+                  <h2 className="vit-h2">Registration completion and resume</h2>
+                  <p className="vit-subtitle" style={{ marginTop: '2px' }}>
+                    Saved personal details, photographs, and documents are preserved automatically.
+                  </p>
+                </div>
+                <Badge variant={regProgress?.isComplete ? 'success' : 'warning'}>
+                  {regProgress?.progressPercentage ?? 100}% complete
+                </Badge>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
+                {(regProgress?.steps || []).map((st: any) => (
+                  <Card
+                    key={st.key}
+                    padding="md"
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      backgroundColor: st.completed ? tokens.colors.successBg : tokens.colors.warningBg,
+                      borderColor: st.completed ? tokens.colors.successBorder : tokens.colors.warningBorder,
+                      gap: tokens.spacing[3],
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                      {st.completed ? (
+                        <CheckCircle2 size={18} color={tokens.colors.successText} aria-hidden="true" />
+                      ) : (
+                        <AlertTriangle size={18} color={tokens.colors.warningText} aria-hidden="true" />
+                      )}
+                      <div>
+                        <div style={{ fontWeight: 700, color: tokens.colors.text, fontSize: tokens.fontSize.sm }}>
+                          Step {st.stepNumber}: {st.label}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: tokens.fontSize.xs,
+                            color: st.completed ? tokens.colors.successText : tokens.colors.warningText,
+                            fontWeight: 600,
+                          }}
+                        >
+                          {st.completed ? 'Completed' : 'Pending — Resume directly'}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  {!st.completed && st.key !== 'verification' && (
-                    <button
-                      type="button"
-                      onClick={() => switchTab(st.key === 'personal' ? 'personal' : st.key === 'business' ? 'business' : 'documents')}
-                      className="btn btn-primary btn-sm"
-                      style={{ fontWeight: 800 }}
-                    >
-                      Continue Registration →
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-      </div>
+                    {!st.completed && st.key !== 'verification' && (
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        onClick={() =>
+                          switchTab(
+                            st.key === 'personal' ? 'personal' : st.key === 'business' ? 'business' : 'documents'
+                          )
+                        }
+                      >
+                        Continue registration
+                      </Button>
+                    )}
+                  </Card>
+                ))}
+              </div>
+            </Card>
+          )}
+        </>
+      )}
 
-      {/* Secure Authenticated Document Viewer Modal */}
       {viewerDoc && (
         <DocumentViewerModal
           docId={viewerDoc.docId}
@@ -1225,179 +1445,292 @@ export const LabOwnerProfilePage: React.FC = () => {
         />
       )}
 
-      {/* Upload / Re-upload Document Modal */}
-      {uploadTarget && (
-        <div
-          style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15,23,42,0.6)', zIndex: 2200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}
-          onClick={() => setUploadTarget(null)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{ backgroundColor: '#ffffff', borderRadius: '18px', padding: '1.5rem', width: '100%', maxWidth: '450px' }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <h3 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 900 }}>Upload {uploadTarget.label}</h3>
-              <button type="button" onClick={() => setUploadTarget(null)} style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
-                <X size={18} />
-              </button>
-            </div>
-            <form onSubmit={handleDocumentUploadSubmit}>
-              <input
-                type="file"
-                accept=".pdf,image/jpeg,image/jpg,image/png,image/webp"
-                onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
-                required
-                style={{ width: '100%', marginBottom: '1rem' }}
-              />
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
-                <button type="button" onClick={() => setUploadTarget(null)} className="btn btn-outline btn-sm">Cancel</button>
-                <button type="submit" disabled={uploadingDoc || !uploadFile} className="btn btn-primary btn-sm">
-                  {uploadingDoc ? 'Uploading...' : 'Submit Document'}
-                </button>
+      {/* Upload Document Modal */}
+      <Modal
+        open={Boolean(uploadTarget)}
+        onClose={() => !uploadingDoc && setUploadTarget(null)}
+        title={uploadTarget ? `Upload ${uploadTarget.label}` : 'Upload document'}
+        description="PDF, JPG, PNG, or WEBP under 10 MB"
+        size="sm"
+      >
+        <form onSubmit={handleDocumentUploadSubmit} style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+          <div className="ui-field">
+            <label htmlFor="lab-doc-upload-file" className="ui-label">
+              Select document file
+              <span className="ui-label__req" aria-hidden="true"> *</span>
+            </label>
+            <input
+              id="lab-doc-upload-file"
+              type="file"
+              accept=".pdf,image/jpeg,image/jpg,image/png,image/webp"
+              onChange={(e) => {
+                setUploadFile(e.target.files?.[0] || null);
+                if (uploadError) setUploadError('');
+              }}
+            />
+            {uploadError && (
+              <div role="alert" className="ui-field-error">
+                {uploadError}
               </div>
-            </form>
+            )}
           </div>
-        </div>
-      )}
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[2] }}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setUploadTarget(null)}
+              disabled={uploadingDoc}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              disabled={!uploadFile}
+              loading={uploadingDoc}
+              loadingText="Uploading..."
+            >
+              Submit document
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Add Phlebotomist Modal */}
-      {showAddStaff && (
-        <div
-          style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15,23,42,0.6)', zIndex: 2200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}
-          onClick={() => setShowAddStaff(false)}
+      <Modal
+        open={showAddStaff}
+        onClose={() => !savingStaff && setShowAddStaff(false)}
+        title="Add phlebotomist or lab staff"
+        description="Upload individual photo and credentials for administrative verification"
+        size="md"
+      >
+        <form
+          ref={staffFormRef}
+          noValidate
+          onSubmit={handleAddPhlebotomist}
+          style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}
         >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{ backgroundColor: '#ffffff', borderRadius: '18px', padding: '1.5rem', width: '100%', maxWidth: '520px', maxHeight: '90vh', overflowY: 'auto' }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 900 }}>Add Phlebotomist / Lab Staff</h3>
-              <button type="button" onClick={() => setShowAddStaff(false)} style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
-                <X size={18} />
-              </button>
+          <div className="ui-field">
+            <label htmlFor="staff-photo-input" className="ui-label">
+              Individual real photograph
+              <span className="ui-label__req" aria-hidden="true"> *</span>
+            </label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3], flexWrap: 'wrap' }}>
+              {staffPhotoPreview && (
+                <img
+                  src={getProviderPhotoUrl(staffPhotoPreview)!}
+                  alt="Preview"
+                  style={{
+                    width: '48px',
+                    height: '48px',
+                    borderRadius: tokens.radius.full,
+                    objectFit: 'cover',
+                    border: `2px solid ${tokens.colors.primary}`,
+                  }}
+                />
+              )}
+              <input
+                id="staff-photo-input"
+                type="file"
+                accept="image/jpeg,image/jpg,image/png,image/webp"
+                onChange={(e) => e.target.files?.[0] && handleStaffAssetUpload(e.target.files[0], 'TEAM_PHOTO')}
+              />
+              {uploadingStaffAsset === 'TEAM_PHOTO' && (
+                <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.primary }}>Uploading...</span>
+              )}
             </div>
-
-            <form onSubmit={handleAddPhlebotomist} style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
-              <div>
-                <label style={{ fontSize: '0.78rem', fontWeight: 700, display: 'block', marginBottom: '0.25rem' }}>
-                  Individual Real Photograph (Mandatory)*
-                </label>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                  {staffPhotoPreview && (
-                    <img src={getProviderPhotoUrl(staffPhotoPreview)!} alt="Preview" style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #0284c7' }} />
-                  )}
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/jpg,image/png,image/webp"
-                    onChange={(e) => e.target.files?.[0] && handleStaffAssetUpload(e.target.files[0], 'TEAM_PHOTO')}
-                  />
-                  {uploadingStaffAsset === 'TEAM_PHOTO' && <span style={{ fontSize: '0.75rem', color: '#0284c7' }}>Uploading...</span>}
-                </div>
+            {staffErrors.staffPhoto && (
+              <div role="alert" className="ui-field-error">
+                {staffErrors.staffPhoto}
               </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                <div>
-                  <label style={{ fontSize: '0.78rem', fontWeight: 700 }}>Full Name*</label>
-                  <input className="form-input" value={staffName} onChange={(e) => setStaffName(e.target.value)} required />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.78rem', fontWeight: 700 }}>Mobile Number*</label>
-                  <input className="form-input" value={staffPhone} onChange={(e) => setStaffPhone(e.target.value)} required />
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                <div>
-                  <label style={{ fontSize: '0.78rem', fontWeight: 700 }}>Gender</label>
-                  <select className="form-input" value={staffGender} onChange={(e: any) => setStaffGender(e.target.value)}>
-                    <option value="MALE">Male</option>
-                    <option value="FEMALE">Female</option>
-                    <option value="OTHER">Other</option>
-                  </select>
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.78rem', fontWeight: 700 }}>Experience (Years)</label>
-                  <input className="form-input" type="number" min={0} value={staffExp} onChange={(e) => setStaffExp(e.target.value)} />
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                <div>
-                  <label style={{ fontSize: '0.78rem', fontWeight: 700 }}>Qualification*</label>
-                  <input className="form-input" value={staffQual} onChange={(e) => setStaffQual(e.target.value)} required />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.78rem', fontWeight: 700 }}>Specialization</label>
-                  <input className="form-input" value={staffSpec} onChange={(e) => setStaffSpec(e.target.value)} />
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                <div>
-                  <label style={{ fontSize: '0.78rem', fontWeight: 700 }}>Email (Optional)</label>
-                  <input className="form-input" type="email" value={staffEmail} onChange={(e) => setStaffEmail(e.target.value)} placeholder="rahul@gmail.com" />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.78rem', fontWeight: 700 }}>Date of Birth</label>
-                  <input className="form-input" type="date" value={staffDob} onChange={(e) => setStaffDob(e.target.value)} />
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                <div>
-                  <label style={{ fontSize: '0.78rem', fontWeight: 700 }}>Professional Category</label>
-                  <select className="form-input" value={staffCategory} onChange={(e) => setStaffCategory(e.target.value)}>
-                    <option value="Phlebotomist">Phlebotomist</option>
-                    <option value="Lab Technician">Lab Technician</option>
-                    <option value="Sample Collector">Sample Collector</option>
-                  </select>
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.78rem', fontWeight: 700 }}>Previous Work Experience (Optional)</label>
-                  <input className="form-input" value={staffPrevExp} onChange={(e) => setStaffPrevExp(e.target.value)} placeholder="e.g. 2 yrs at Apollo Diagnostics" />
-                </div>
-              </div>
-
-              <div>
-                <label style={{ fontSize: '0.78rem', fontWeight: 700, display: 'block' }}>DMLT Certificate (PDF/Image)</label>
-                <input
-                  type="file"
-                  accept=".pdf,image/jpeg,image/jpg,image/png,image/webp"
-                  onChange={(e) => e.target.files?.[0] && handleStaffAssetUpload(e.target.files[0], 'DMLT_CERT')}
-                />
-                {staffDmltDocId && <span style={{ fontSize: '0.72rem', color: '#15803d', fontWeight: 700 }}>✓ DMLT Certificate attached</span>}
-              </div>
-
-              <div>
-                <label style={{ fontSize: '0.78rem', fontWeight: 700, display: 'block' }}>Qualification Certificate (PDF/Image)</label>
-                <input
-                  type="file"
-                  accept=".pdf,image/jpeg,image/jpg,image/png,image/webp"
-                  onChange={(e) => e.target.files?.[0] && handleStaffAssetUpload(e.target.files[0], 'TEAM_QUALIFICATION')}
-                />
-                {staffQualDocId && <span style={{ fontSize: '0.72rem', color: '#15803d', fontWeight: 700 }}>✓ Certificate attached</span>}
-              </div>
-
-              <div>
-                <label style={{ fontSize: '0.78rem', fontWeight: 700, display: 'block' }}>Identity Proof (Aadhaar/PAN)</label>
-                <input
-                  type="file"
-                  accept=".pdf,image/jpeg,image/jpg,image/png,image/webp"
-                  onChange={(e) => e.target.files?.[0] && handleStaffAssetUpload(e.target.files[0], 'TEAM_ID_PROOF')}
-                />
-                {staffIdDocId && <span style={{ fontSize: '0.72rem', color: '#15803d', fontWeight: 700 }}>✓ ID Proof attached</span>}
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
-                <button type="button" onClick={() => setShowAddStaff(false)} className="btn btn-outline btn-sm">Cancel</button>
-                <button type="submit" disabled={savingStaff || !staffPhotoDocId} className="btn btn-primary btn-sm" style={{ fontWeight: 800 }}>
-                  {savingStaff ? 'Submitting...' : 'Add & Submit for Verification'}
-                </button>
-              </div>
-            </form>
+            )}
           </div>
-        </div>
-      )}
+
+          <div className="vit-grid vit-grid--2">
+            <Input
+              id="staff-name"
+              label="Full name"
+              required
+              value={staffName}
+              onChange={(e) => {
+                setStaffName(e.target.value);
+                if (staffErrors.staffName) setStaffErrors((p) => ({ ...p, staffName: '' }));
+              }}
+              error={staffErrors.staffName}
+            />
+            <Input
+              id="staff-phone"
+              label="Mobile number"
+              type="tel"
+              inputMode="numeric"
+              required
+              value={staffPhone}
+              onChange={(e) => {
+                setStaffPhone(e.target.value);
+                if (staffErrors.staffPhone) setStaffErrors((p) => ({ ...p, staffPhone: '' }));
+              }}
+              error={staffErrors.staffPhone}
+            />
+          </div>
+
+          <div className="vit-grid vit-grid--2">
+            <Select
+              label="Gender"
+              value={staffGender}
+              onChange={(e: any) => setStaffGender(e.target.value)}
+              options={[
+                { value: 'MALE', label: 'Male' },
+                { value: 'FEMALE', label: 'Female' },
+                { value: 'OTHER', label: 'Other' },
+              ]}
+            />
+            <Input
+              label="Experience (years)"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              value={staffExp}
+              onChange={(e) => setStaffExp(e.target.value)}
+            />
+          </div>
+
+          <div className="vit-grid vit-grid--2">
+            <Input
+              id="staff-qual"
+              label="Qualification"
+              required
+              value={staffQual}
+              onChange={(e) => {
+                setStaffQual(e.target.value);
+                if (staffErrors.staffQual) setStaffErrors((p) => ({ ...p, staffQual: '' }));
+              }}
+              error={staffErrors.staffQual}
+            />
+            <Input
+              label="Specialization"
+              value={staffSpec}
+              onChange={(e) => setStaffSpec(e.target.value)}
+            />
+          </div>
+
+          <div className="vit-grid vit-grid--2">
+            <Input
+              id="staff-email"
+              label="Email (optional)"
+              type="email"
+              value={staffEmail}
+              onChange={(e) => {
+                setStaffEmail(e.target.value);
+                if (staffErrors.staffEmail) setStaffErrors((p) => ({ ...p, staffEmail: '' }));
+              }}
+              placeholder="rahul@gmail.com"
+              error={staffErrors.staffEmail}
+            />
+            <Input
+              label="Date of birth"
+              type="date"
+              value={staffDob}
+              onChange={(e) => setStaffDob(e.target.value)}
+            />
+          </div>
+
+          <div className="vit-grid vit-grid--2">
+            <Select
+              label="Professional category"
+              value={staffCategory}
+              onChange={(e) => setStaffCategory(e.target.value)}
+              options={[
+                { value: 'Phlebotomist', label: 'Phlebotomist' },
+                { value: 'Lab Technician', label: 'Lab Technician' },
+                { value: 'Sample Collector', label: 'Sample Collector' },
+              ]}
+            />
+            <Input
+              label="Previous work experience (optional)"
+              value={staffPrevExp}
+              onChange={(e) => setStaffPrevExp(e.target.value)}
+              placeholder="e.g. 2 yrs at Apollo Diagnostics"
+            />
+          </div>
+
+          <div className="ui-field">
+            <label htmlFor="staff-dmlt-cert" className="ui-label">
+              DMLT certificate (PDF/Image)
+            </label>
+            <input
+              id="staff-dmlt-cert"
+              type="file"
+              accept=".pdf,image/jpeg,image/jpg,image/png,image/webp"
+              onChange={(e) => e.target.files?.[0] && handleStaffAssetUpload(e.target.files[0], 'DMLT_CERT')}
+            />
+            {staffDmltDocId && (
+              <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.successText, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px', marginTop: '4px' }}>
+                <CheckCircle2 size={13} aria-hidden="true" /> DMLT certificate attached
+              </span>
+            )}
+          </div>
+
+          <div className="ui-field">
+            <label htmlFor="staff-qual-cert" className="ui-label">
+              Qualification certificate (PDF/Image)
+            </label>
+            <input
+              id="staff-qual-cert"
+              type="file"
+              accept=".pdf,image/jpeg,image/jpg,image/png,image/webp"
+              onChange={(e) => e.target.files?.[0] && handleStaffAssetUpload(e.target.files[0], 'TEAM_QUALIFICATION')}
+            />
+            {staffQualDocId && (
+              <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.successText, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px', marginTop: '4px' }}>
+                <CheckCircle2 size={13} aria-hidden="true" /> Certificate attached
+              </span>
+            )}
+          </div>
+
+          <div className="ui-field">
+            <label htmlFor="staff-id-proof" className="ui-label">
+              Identity proof (Aadhaar/PAN)
+            </label>
+            <input
+              id="staff-id-proof"
+              type="file"
+              accept=".pdf,image/jpeg,image/jpg,image/png,image/webp"
+              onChange={(e) => e.target.files?.[0] && handleStaffAssetUpload(e.target.files[0], 'TEAM_ID_PROOF')}
+            />
+            {staffIdDocId && (
+              <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.successText, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px', marginTop: '4px' }}>
+                <CheckCircle2 size={13} aria-hidden="true" /> ID proof attached
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[2] }}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowAddStaff(false)}
+              disabled={savingStaff}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              loading={savingStaff}
+              loadingText="Submitting..."
+            >
+              Add and submit for verification
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };
+
+export default LabOwnerProfilePage;

@@ -1,30 +1,80 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { Booking } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
-import { Calendar, Clock, Eye, XCircle, Repeat, ArrowRight, ShieldCheck } from 'lucide-react';
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmDialog,
+  EmptyState,
+  Input,
+  Modal,
+  Select,
+  SkeletonCard,
+  focusFirstInvalidField,
+  useToast,
+} from '../components/ui';
+import { colors, fontSize, spacing } from '../theme/tokens';
+import { Calendar, Clock, Repeat, ArrowRight, Home } from 'lucide-react';
+
+const BOOKING_FILTERS = [
+  { id: 'ALL', label: 'All' },
+  { id: 'PENDING', label: 'Pending' },
+  { id: 'ACCEPTED', label: 'Accepted' },
+  { id: 'IN_PROGRESS', label: 'In Progress' },
+  { id: 'COMPLETED', label: 'Completed' },
+  { id: 'CANCELLED', label: 'Cancelled' },
+  { id: 'REJECTED', label: 'Declined' },
+  { id: 'RECURRING_PLANS', label: 'Recurring' },
+];
+
+const RESCHEDULE_SLOTS = [
+  '08:00 - 09:00',
+  '09:00 - 10:00',
+  '10:00 - 11:00',
+  '11:00 - 12:00',
+  '14:00 - 15:00',
+  '16:00 - 17:00',
+  '18:00 - 19:00',
+].map((s) => ({ value: s, label: s }));
 
 export const MyBookingsPage: React.FC = () => {
   const { user } = useAuth();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const rescheduleFormRef = useRef<HTMLFormElement>(null);
+
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [selectedFilter, setSelectedFilter] = useState<string>('ALL');
   const [loading, setLoading] = useState(true);
-  const navigate = useNavigate();
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const fetchBookings = async () => {
+  const [cancelTargetId, setCancelTargetId] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+
+  const [reschedulingBooking, setReschedulingBooking] = useState<Booking | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState<string>('');
+  const [rescheduleDateError, setRescheduleDateError] = useState<string>('');
+  const [rescheduleSlot, setRescheduleSlot] = useState<string>('10:00 - 11:00');
+  const [rescheduleSubmitting, setRescheduleSubmitting] = useState(false);
+
+  const fetchBookings = useCallback(async () => {
+    setErrorMsg(null);
     try {
       const res = await api.get('/bookings');
       if (res.data.success) {
         setBookings(res.data.bookings || []);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to fetch bookings', err);
+      setErrorMsg(err.response?.data?.message || 'Unable to load your bookings.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (!user) {
@@ -43,36 +93,40 @@ export const MyBookingsPage: React.FC = () => {
       navigate('/lab/bookings');
       return;
     }
-    fetchBookings();
-  }, [user]);
+    void fetchBookings();
+  }, [user, navigate, fetchBookings]);
 
-  const [reschedulingBooking, setReschedulingBooking] = useState<Booking | null>(null);
-  const [rescheduleDate, setRescheduleDate] = useState<string>('');
-  const [rescheduleSlot, setRescheduleSlot] = useState<string>('10:00 - 11:00');
-  const [rescheduleSubmitting, setRescheduleSubmitting] = useState(false);
-
-  const handleCancelBooking = async (e: React.MouseEvent, bookingId: string) => {
-    e.stopPropagation();
-    if (!window.confirm('Are you sure you want to cancel this booking?')) return;
+  const handleConfirmCancel = async () => {
+    if (!cancelTargetId) return;
+    setCancelling(true);
     try {
-      const res = await api.patch(`/bookings/${bookingId}/cancel`, {
+      const res = await api.patch(`/bookings/${cancelTargetId}/cancel`, {
         cancellationReason: 'Cancelled by customer',
       });
       if (res.data.success) {
-        fetchBookings();
+        toast.success('Booking cancelled.');
+        await fetchBookings();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to cancel booking');
+      toast.error(err.response?.data?.message || 'Failed to cancel booking.');
+    } finally {
+      setCancelling(false);
+      setCancelTargetId(null);
     }
   };
 
-  const handleConfirmReschedule = async () => {
-    if (!reschedulingBooking || !rescheduleDate) {
-      alert('Please select a new date');
+  const handleConfirmReschedule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reschedulingBooking) return;
+    if (!rescheduleDate.trim()) {
+      setRescheduleDateError('Please select a new appointment date.');
+      window.setTimeout(() => focusFirstInvalidField(rescheduleFormRef.current, ['rescheduleDate']), 0);
       return;
     }
+
     const [startTime, endTime] = rescheduleSlot.split(' - ');
     setRescheduleSubmitting(true);
+    setRescheduleDateError('');
     try {
       const res = await api.patch(`/bookings/${reschedulingBooking._id}/reschedule`, {
         newDate: rescheduleDate,
@@ -80,12 +134,12 @@ export const MyBookingsPage: React.FC = () => {
         rescheduleReason: 'Customer requested reschedule',
       });
       if (res.data.success) {
-        alert('Booking rescheduled successfully!');
+        toast.success('Booking rescheduled successfully.');
         setReschedulingBooking(null);
-        fetchBookings();
+        await fetchBookings();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to reschedule booking');
+      toast.error(err.response?.data?.message || 'Failed to reschedule booking.');
     } finally {
       setRescheduleSubmitting(false);
     }
@@ -99,338 +153,292 @@ export const MyBookingsPage: React.FC = () => {
   });
 
   return (
-    <div className="container" style={{ maxWidth: '720px', margin: '0 auto', padding: '0.75rem 0.75rem 5rem' }}>
-      {/* Mobile-Friendly Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '0.5rem 0 0.85rem' }}>
+    <div className="vit-page vit-page--narrow" style={{ maxWidth: '780px' }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: spacing[3],
+          flexWrap: 'wrap',
+          marginBottom: spacing[4],
+        }}
+      >
         <div>
-          <h1 style={{ fontSize: '1.25rem', fontWeight: 900, color: 'var(--text-main)', margin: 0, letterSpacing: '-0.02em' }}>
+          <h1 className="vit-h1" style={{ fontSize: fontSize.xl, margin: 0 }}>
             My Appointments
           </h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.75rem', margin: '0.1rem 0 0' }}>
-            {filteredBookings.length} booking{filteredBookings.length === 1 ? '' : 's'} recorded
+          <p style={{ color: colors.textMuted, fontSize: fontSize.sm, margin: `${spacing[1]} 0 0 0` }}>
+            {filteredBookings.length} booking{filteredBookings.length === 1 ? '' : 's'} shown
           </p>
         </div>
 
-        <Link
-          to="/book?mode=HOME_VISIT"
-          className="btn btn-primary btn-sm"
-          style={{ fontSize: '0.75rem', fontWeight: 800, borderRadius: '999px', padding: '0.35rem 0.8rem' }}
-        >
+        <Link to="/book?mode=HOME_VISIT" className="ui-btn ui-btn--primary ui-btn--sm" style={{ textDecoration: 'none' }}>
           + Book Visit
         </Link>
       </div>
 
       {/* Horizontally Scrollable Filter Chips */}
-      <div className="chip-scroll-row" style={{ marginBottom: '0.85rem' }}>
-        {[
-          { id: 'ALL', label: 'All' },
-          { id: 'PENDING', label: 'Pending' },
-          { id: 'ACCEPTED', label: 'Accepted' },
-          { id: 'IN_PROGRESS', label: 'In Progress' },
-          { id: 'COMPLETED', label: 'Completed' },
-          { id: 'CANCELLED', label: 'Cancelled' },
-          { id: 'REJECTED', label: 'Declined' },
-          { id: 'RECURRING_PLANS', label: 'Recurring' },
-        ].map((st) => (
-          <button
+      <div className="vit-pill-row" style={{ marginBottom: spacing[6] }} role="group" aria-label="Filter appointments">
+        {BOOKING_FILTERS.map((st) => (
+          <Button
             key={st.id}
+            size="sm"
+            variant={selectedFilter === st.id ? 'primary' : 'secondary'}
+            aria-pressed={selectedFilter === st.id}
             onClick={() => setSelectedFilter(st.id)}
-            className={`btn btn-sm ${selectedFilter === st.id ? 'btn-primary' : 'btn-outline'}`}
-            style={{
-              borderRadius: '999px',
-              fontSize: '0.75rem',
-              fontWeight: 700,
-              padding: '0.35rem 0.75rem',
-              whiteSpace: 'nowrap',
-              minHeight: '34px',
-            }}
           >
             {st.label}
-          </button>
+          </Button>
         ))}
       </div>
 
-      {/* Bookings List */}
       {loading ? (
-        <div style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-          Loading your appointments...
+        <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[3] }}>
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={3} />
         </div>
+      ) : errorMsg ? (
+        <EmptyState
+          variant="error"
+          title="Could not load appointments"
+          description={errorMsg}
+          actionLabel="Retry"
+          onAction={() => void fetchBookings()}
+        />
       ) : filteredBookings.length === 0 ? (
-        <div
-          className="card"
-          style={{
-            textAlign: 'center',
-            padding: '2.5rem 1.5rem',
-            borderRadius: '16px',
-            backgroundColor: 'white',
-            border: '1px dashed #cbd5e1',
-          }}
-        >
-          <Calendar size={36} color="#94a3b8" style={{ margin: '0 auto 0.5rem' }} />
-          <h3 style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--text-main)', margin: 0 }}>
-            No appointments found
-          </h3>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.78rem', margin: '0.3rem 0 1rem' }}>
-            {selectedFilter === 'ALL'
+        <EmptyState
+          variant="empty"
+          icon={<Calendar size={26} strokeWidth={2} aria-hidden="true" />}
+          title="No appointments found"
+          description={
+            selectedFilter === 'ALL'
               ? 'You have not booked any healthcare visits yet.'
-              : `No appointments under the "${selectedFilter.replace('_', ' ')}" filter.`}
-          </p>
-          <Link to="/book?mode=HOME_VISIT" className="btn btn-primary btn-sm" style={{ borderRadius: '10px', fontWeight: 800 }}>
-            Book Doorstep Care Now
-          </Link>
-        </div>
+              : `No appointments under the "${selectedFilter.replace('_', ' ')}" filter.`
+          }
+          actionLabel="Book Visit"
+          onAction={() => navigate('/book?mode=HOME_VISIT')}
+        />
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-          {filteredBookings.map((b) => (
-            <div
-              key={b._id}
-              className="card"
-              onClick={() => navigate(`/bookings/${b._id}`)}
-              style={{
-                padding: '0.9rem',
-                borderRadius: '14px',
-                backgroundColor: 'white',
-                border: b.isRecurringParent ? '2px solid var(--primary)' : '1px solid #e2e8f0',
-                cursor: 'pointer',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '0.45rem',
-                boxShadow: '0 1px 4px rgba(0,0,0,0.03)',
-                transition: 'transform 0.15s ease',
-              }}
-            >
-              {/* Row 1: Booking Number, Mode & Status */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#0284c7' }}>
-                    #{b.bookingNumber}
-                  </span>
-                  <span
-                    style={{
-                      fontSize: '0.65rem',
-                      backgroundColor: '#f1f5f9',
-                      color: '#475569',
-                      padding: '0.1rem 0.4rem',
-                      borderRadius: '6px',
-                      fontWeight: 700,
-                    }}
-                  >
-                    🏠 Home Visit
-                  </span>
-                  {b.bookingPlan === 'WEEKLY' ? (
-                    <span style={{ fontSize: '0.65rem', backgroundColor: '#e0f2fe', color: '#0369a1', padding: '0.1rem 0.45rem', borderRadius: '6px', fontWeight: 800 }}>
-                      Weekly Plan
-                    </span>
-                  ) : b.bookingPlan === 'MONTHLY' ? (
-                    <span style={{ fontSize: '0.65rem', backgroundColor: '#f3e8ff', color: '#7c3aed', padding: '0.1rem 0.45rem', borderRadius: '6px', fontWeight: 800 }}>
-                      Monthly Plan
-                    </span>
-                  ) : (
-                    <span style={{ fontSize: '0.65rem', backgroundColor: '#f1f5f9', color: '#475569', padding: '0.1rem 0.45rem', borderRadius: '6px', fontWeight: 700 }}>
-                      Single Visit
-                    </span>
-                  )}
-                </div>
-                <StatusBadge status={b.status} />
-              </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[3] }}>
+          {filteredBookings.map((b) => {
+            const serviceTitle =
+              (b as any).serviceName ||
+              (typeof b.serviceId === 'object' ? b.serviceId?.name : undefined) ||
+              (Array.isArray((b as any).items) && (b as any).items.length > 0
+                ? (b as any).items.map((it: any) => it.name || it.serviceName).filter(Boolean).join(', ')
+                : 'Healthcare Service');
 
-              {/* Row 2: Service Name */}
-              <h3 style={{ fontSize: '0.95rem', fontWeight: 800, color: 'var(--text-main)', margin: 0, lineHeight: 1.3 }}>
-                {(b as any).serviceName ||
-                  (typeof b.serviceId === 'object' ? b.serviceId?.name : undefined) ||
-                  (Array.isArray((b as any).items) && (b as any).items.length > 0
-                    ? (b as any).items.map((it: any) => it.name || it.serviceName).filter(Boolean).join(', ')
-                    : 'Healthcare Service')}
-              </h3>
-
-              {/* Row 3: Date & Time */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-                  <Calendar size={13} color="#0284c7" /> {b.bookingDate}
-                </span>
-                {b.timeSlot?.startTime && (
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-                    <Clock size={13} color="#0284c7" /> {b.timeSlot.startTime} - {b.timeSlot.endTime}
-                  </span>
-                )}
-              </div>
-
-              {/* Row 4: Price & Action Buttons */}
-              <div
+            return (
+              <Card
+                key={b._id}
+                padding="md"
+                onClick={() => navigate(`/bookings/${b._id}`)}
                 style={{
+                  borderColor: b.isRecurringParent ? colors.primaryBorder : undefined,
                   display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  borderTop: '1px solid #f1f5f9',
-                  paddingTop: '0.5rem',
-                  marginTop: '0.2rem',
+                  flexDirection: 'column',
+                  gap: spacing[3],
                 }}
               >
-                <div>
-                  <span style={{ fontSize: '0.62rem', color: '#64748b', fontWeight: 700, display: 'block' }}>
-                    {b.bookingPlan && b.bookingPlan !== 'SINGLE' ? 'PER-VISIT PRICE' : 'TOTAL FARE'}
-                  </span>
-                  <span style={{ fontSize: '1.05rem', fontWeight: 900, color: 'var(--text-main)' }}>
-                    ₹{b.perVisitPrice || b.pricingRules?.perVisitCustomerPrice || b.pricing?.totalAmount || 450}
-                    {b.bookingPlan && b.bookingPlan !== 'SINGLE' && <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}> / visit</span>}
-                  </span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: spacing[2], flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2], flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: fontSize.xs, fontWeight: 700, color: colors.primary }}>
+                      #{b.bookingNumber}
+                    </span>
+                    <Badge variant="neutral" icon={<Home size={12} strokeWidth={2} aria-hidden="true" />}>
+                      Home Visit
+                    </Badge>
+                    {b.bookingPlan === 'WEEKLY' ? (
+                      <Badge variant="info">Weekly Plan</Badge>
+                    ) : b.bookingPlan === 'MONTHLY' ? (
+                      <Badge variant="info">Monthly Plan</Badge>
+                    ) : (
+                      <Badge variant="neutral">Single Visit</Badge>
+                    )}
+                  </div>
+                  <StatusBadge status={b.status} />
                 </div>
 
-                <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      navigate(`/bookings/${b._id}`);
-                    }}
-                    className="btn btn-outline btn-sm"
-                    style={{ fontSize: '0.72rem', padding: '0.3rem 0.65rem', borderRadius: '8px', minHeight: '32px' }}
-                  >
-                    Details <ArrowRight size={12} style={{ display: 'inline', marginLeft: '0.15rem' }} />
-                  </button>
+                <h2 style={{ fontSize: fontSize.base, fontWeight: 800, color: colors.text, margin: 0, lineHeight: 1.3 }}>
+                  {serviceTitle}
+                </h2>
 
-                  {['REQUESTED', 'SEARCHING', 'PENDING', 'ACCEPTED'].includes(b.status) && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setReschedulingBooking(b);
-                        setRescheduleDate(b.bookingDate);
-                      }}
-                      className="btn btn-outline btn-sm"
-                      style={{ fontSize: '0.72rem', padding: '0.3rem 0.6rem', borderRadius: '8px', minHeight: '32px', color: '#0284c7', borderColor: '#0284c7', fontWeight: 700 }}
-                    >
-                      Reschedule
-                    </button>
-                  )}
-
-                  {['COMPLETED', 'PAID', 'CANCELLED'].includes(b.status) && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const srvId = typeof b.serviceId === 'object' ? (b.serviceId as any)?._id : b.serviceId;
-                        navigate(`/book/${srvId}`, {
-                          state: {
-                            rebookedFromBookingId: b._id,
-                            preselectedProviderId: typeof b.providerId === 'object' ? (b.providerId as any)?._id : b.providerId,
-                            bookingFor: b.bookingFor,
-                            patientType: b.patientType,
-                            preferredProviderGender: b.preferredProviderGender,
-                          },
-                        });
-                      }}
-                      className="btn btn-primary btn-sm"
-                      style={{ fontSize: '0.72rem', padding: '0.3rem 0.65rem', borderRadius: '8px', minHeight: '32px', fontWeight: 800 }}
-                    >
-                      <Repeat size={12} /> Book Again
-                    </button>
-                  )}
-
-                  {['REQUESTED', 'SEARCHING', 'PENDING', 'ACCEPTED'].includes(b.status) && (
-                    <button
-                      type="button"
-                      onClick={(e) => handleCancelBooking(e, b._id)}
-                      className="btn btn-danger btn-sm"
-                      style={{ fontSize: '0.72rem', padding: '0.3rem 0.6rem', borderRadius: '8px', minHeight: '32px' }}
-                    >
-                      Cancel
-                    </button>
-                  )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: spacing[4], fontSize: fontSize.xs, color: colors.textMuted, flexWrap: 'wrap' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: spacing[1] }}>
+                    <Calendar size={13} strokeWidth={2} color={colors.primary} aria-hidden="true" /> {b.bookingDate}
+                  </span>
+                  {b.timeSlot?.startTime ? (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: spacing[1] }}>
+                      <Clock size={13} strokeWidth={2} color={colors.primary} aria-hidden="true" /> {b.timeSlot.startTime} - {b.timeSlot.endTime}
+                    </span>
+                  ) : null}
                 </div>
-              </div>
-            </div>
-          ))}
+
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    borderTop: `1px solid ${colors.border}`,
+                    paddingTop: spacing[3],
+                    gap: spacing[2],
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div>
+                    <span style={{ fontSize: fontSize.xs, color: colors.textMuted, fontWeight: 700, display: 'block' }}>
+                      {b.bookingPlan && b.bookingPlan !== 'SINGLE' ? 'PER-VISIT PRICE' : 'TOTAL FARE'}
+                    </span>
+                    <span style={{ fontSize: fontSize.lg, fontWeight: 800, color: colors.text }}>
+                      ₹{b.perVisitPrice || b.pricingRules?.perVisitCustomerPrice || b.pricing?.totalAmount || 450}
+                      {b.bookingPlan && b.bookingPlan !== 'SINGLE' ? (
+                        <span style={{ fontSize: fontSize.xs, color: colors.textMuted, fontWeight: 600 }}> / visit</span>
+                      ) : null}
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: spacing[2], flexWrap: 'wrap', alignItems: 'center' }}>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      rightIcon={<ArrowRight size={13} strokeWidth={2} />}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigate(`/bookings/${b._id}`);
+                      }}
+                    >
+                      Details
+                    </Button>
+
+                    {['REQUESTED', 'SEARCHING', 'PENDING', 'ACCEPTED'].includes(b.status) ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setReschedulingBooking(b);
+                          setRescheduleDate(b.bookingDate);
+                          setRescheduleDateError('');
+                        }}
+                      >
+                        Reschedule
+                      </Button>
+                    ) : null}
+
+                    {['COMPLETED', 'PAID', 'CANCELLED'].includes(b.status) ? (
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        leftIcon={<Repeat size={13} strokeWidth={2} />}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const srvId = typeof b.serviceId === 'object' ? (b.serviceId as any)?._id : b.serviceId;
+                          navigate(`/book/${srvId}`, {
+                            state: {
+                              rebookedFromBookingId: b._id,
+                              preselectedProviderId: typeof b.providerId === 'object' ? (b.providerId as any)?._id : b.providerId,
+                              bookingFor: b.bookingFor,
+                              patientType: b.patientType,
+                              preferredProviderGender: b.preferredProviderGender,
+                            },
+                          });
+                        }}
+                      >
+                        Book Again
+                      </Button>
+                    ) : null}
+
+                    {['REQUESTED', 'SEARCHING', 'PENDING', 'ACCEPTED'].includes(b.status) ? (
+                      <Button
+                        type="button"
+                        variant="danger"
+                        size="sm"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setCancelTargetId(b._id);
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
         </div>
       )}
 
-      {/* Reschedule Modal */}
-      {reschedulingBooking && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: 'rgba(0,0,0,0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: '1rem',
-          }}
-          onClick={() => setReschedulingBooking(null)}
-        >
-          <div
-            style={{
-              backgroundColor: 'white',
-              borderRadius: '16px',
-              maxWidth: '420px',
-              width: '100%',
-              padding: '1.5rem',
-              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 style={{ fontSize: '1.15rem', fontWeight: 800, margin: '0 0 0.5rem', color: '#0f172a' }}>
-              Reschedule Visit
-            </h3>
-            <p style={{ fontSize: '0.82rem', color: '#64748b', margin: '0 0 1.25rem' }}>
-              Select a new date and time slot for booking #{reschedulingBooking.bookingNumber}.
-            </p>
+      {/* Accessible Reschedule Modal */}
+      <Modal
+        open={Boolean(reschedulingBooking)}
+        onClose={() => !rescheduleSubmitting && setReschedulingBooking(null)}
+        closeOnBackdrop={!rescheduleSubmitting}
+        title="Reschedule Visit"
+        description={
+          reschedulingBooking ? `Select a new date and slot for booking #${reschedulingBooking.bookingNumber}.` : ''
+        }
+        size="sm"
+      >
+        <form ref={rescheduleFormRef} onSubmit={handleConfirmReschedule} noValidate>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[4] }}>
+            <Input
+              name="rescheduleDate"
+              label="New Appointment Date"
+              type="date"
+              required
+              min={new Date().toISOString().slice(0, 10)}
+              value={rescheduleDate}
+              error={rescheduleDateError}
+              onChange={(e) => {
+                setRescheduleDate(e.target.value);
+                if (e.target.value) setRescheduleDateError('');
+              }}
+            />
 
-            <div style={{ marginBottom: '1rem' }}>
-              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#334155', marginBottom: '0.35rem' }}>
-                New Appointment Date
-              </label>
-              <input
-                type="date"
-                min={new Date().toISOString().slice(0, 10)}
-                value={rescheduleDate}
-                onChange={(e) => setRescheduleDate(e.target.value)}
-                className="form-input"
-                style={{ width: '100%' }}
-              />
-            </div>
+            <Select
+              label="Time Slot"
+              value={rescheduleSlot}
+              onChange={(e) => setRescheduleSlot(e.target.value)}
+              options={RESCHEDULE_SLOTS}
+            />
 
-            <div style={{ marginBottom: '1.25rem' }}>
-              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#334155', marginBottom: '0.35rem' }}>
-                Select Time Slot
-              </label>
-              <select
-                value={rescheduleSlot}
-                onChange={(e) => setRescheduleSlot(e.target.value)}
-                className="form-select"
-                style={{ width: '100%' }}
-              >
-                {['08:00 - 09:00', '09:00 - 10:00', '10:00 - 11:00', '11:00 - 12:00', '14:00 - 15:00', '16:00 - 17:00', '18:00 - 19:00'].map((s) => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select>
-            </div>
-
-            <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
-              <button
+            <div style={{ display: 'flex', gap: spacing[2], justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              <Button
                 type="button"
+                variant="secondary"
+                disabled={rescheduleSubmitting}
                 onClick={() => setReschedulingBooking(null)}
-                className="btn btn-outline btn-sm"
               >
                 Cancel
-              </button>
-              <button
-                type="button"
-                disabled={rescheduleSubmitting}
-                onClick={handleConfirmReschedule}
-                className="btn btn-primary btn-sm"
-                style={{ fontWeight: 800 }}
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                loading={rescheduleSubmitting}
+                loadingText="Rescheduling..."
               >
-                {rescheduleSubmitting ? 'Rescheduling...' : 'Confirm New Slot'}
-              </button>
+                Confirm New Slot
+              </Button>
             </div>
           </div>
-        </div>
-      )}
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(cancelTargetId)}
+        onClose={() => !cancelling && setCancelTargetId(null)}
+        onConfirm={() => void handleConfirmCancel()}
+        title="Cancel Booking?"
+        message="Are you sure you want to cancel this booking?"
+        confirmLabel="Yes, Cancel"
+        confirmVariant="danger"
+        loading={cancelling}
+      />
     </div>
   );
 };

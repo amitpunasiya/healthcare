@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -7,15 +7,32 @@ import { StatusBadge } from '../components/StatusBadge';
 import { RazorpayCheckoutModal } from '../components/payment/RazorpayCheckoutModal';
 import { LiveTrackingWebCard } from '../components/LiveTrackingWebCard';
 import { AssignedProfessionalCard } from '../components/AssignedProfessionalCard';
-import { Calendar, Clock, MapPin, Repeat, ArrowLeft, XCircle, ShieldCheck, UserCheck, Activity, Star, User } from 'lucide-react';
-import { getProviderPhotoUrl } from '../utils/photoUtils';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  Modal,
+  Select,
+  SkeletonCard,
+  Table,
+  TableColumn,
+  useToast,
+} from '../components/ui';
+import { colors, fontSize, radius, spacing } from '../theme/tokens';
+import { Repeat, ArrowLeft, XCircle, Lock, Check } from 'lucide-react';
 
 export const BookingDetailsPage: React.FC = () => {
   const { user } = useAuth();
   const { bookingId } = useParams<{ bookingId: string }>();
+  const navigate = useNavigate();
+  const toast = useToast();
+
   const [booking, setBooking] = useState<Booking | null>(null);
   const [childSessions, setChildSessions] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [showCheckoutModal, setShowCheckoutModal] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
@@ -23,9 +40,11 @@ export const BookingDetailsPage: React.FC = () => {
   const [cancelPreview, setCancelPreview] = useState<any>(null);
   const [selectedCancelReason, setSelectedCancelReason] = useState('Change of plans / no longer needed');
   const [customCancelNote, setCustomCancelNote] = useState('');
-  const navigate = useNavigate();
 
-  const fetchDetails = async () => {
+  const fetchDetails = useCallback(async () => {
+    if (!bookingId) return;
+    setLoading(true);
+    setErrorMsg(null);
     try {
       const res = await api.get(`/bookings/${bookingId}`);
       if (res.data.success) {
@@ -33,21 +52,24 @@ export const BookingDetailsPage: React.FC = () => {
         if (res.data.childSessions) {
           setChildSessions(res.data.childSessions);
         }
+      } else {
+        setBooking(null);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load booking details', err);
+      setErrorMsg(err.response?.data?.message || 'Unable to load booking record.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [bookingId]);
 
   useEffect(() => {
     if (!user) {
       navigate(`/auth/login?redirect=/bookings/${bookingId}`);
       return;
     }
-    if (bookingId) fetchDetails();
-  }, [user, bookingId]);
+    if (bookingId) void fetchDetails();
+  }, [user, bookingId, navigate, fetchDetails]);
 
   const openCancelModal = async () => {
     setShowCancelModal(true);
@@ -60,7 +82,7 @@ export const BookingDetailsPage: React.FC = () => {
           setSelectedCancelReason(res.data.cancellationReasons[0]);
         }
       }
-    } catch (err) {
+    } catch {
       setCancelPreview(null);
     } finally {
       setCancelPreviewLoading(false);
@@ -81,81 +103,166 @@ export const BookingDetailsPage: React.FC = () => {
         cancellationReason: finalReason || 'Cancelled by user from booking details page',
       });
       if (res.data.success) {
+        toast.success('Booking cancelled.');
         setShowCancelModal(false);
-        fetchDetails();
+        await fetchDetails();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to cancel booking');
+      toast.error(err.response?.data?.message || 'Failed to cancel booking.');
     } finally {
       setCancelling(false);
     }
   };
 
   if (loading) {
-    return <div className="container" style={{ padding: '4rem 1.5rem', textAlign: 'center' }}>Loading appointment record...</div>;
+    return (
+      <div className="vit-page vit-page--narrow">
+        <SkeletonCard lines={4} />
+        <div className="vit-grid--split" style={{ marginTop: spacing[6] }}>
+          <SkeletonCard lines={4} />
+          <SkeletonCard lines={4} />
+        </div>
+      </div>
+    );
+  }
+
+  if (errorMsg) {
+    return (
+      <div className="vit-page vit-page--narrow">
+        <EmptyState
+          variant="error"
+          title="Could not load booking details"
+          description={errorMsg}
+          actionLabel="Retry"
+          onAction={() => void fetchDetails()}
+          secondaryActionLabel="Back to Bookings"
+          onSecondaryAction={() => navigate('/my-bookings')}
+        />
+      </div>
+    );
   }
 
   if (!booking) {
-    return <div className="container" style={{ padding: '4rem 1.5rem', textAlign: 'center' }}>Booking record not found or access denied.</div>;
+    return (
+      <div className="vit-page vit-page--narrow">
+        <EmptyState
+          variant="empty"
+          title="Booking not found"
+          description="This booking record does not exist or access is restricted."
+          actionLabel="My Bookings"
+          onAction={() => navigate('/my-bookings')}
+        />
+      </div>
+    );
   }
 
-  return (
-    <div className="container" style={{ padding: '3.5rem 1.5rem', maxWidth: '950px' }}>
-      <button onClick={() => navigate(-1)} className="btn btn-outline btn-sm" style={{ marginBottom: '1.5rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-        <ArrowLeft size={16} /> Back to Bookings
-      </button>
+  const cancelReasonsList: string[] =
+    cancelPreview?.cancellationReasons || [
+      'Change of plans / no longer needed',
+      'Booked by mistake or wrong time slot',
+      'Need to reschedule to another date/time',
+      'Provider delayed / taking too long',
+      'Other reason',
+    ];
 
-      {/* Header Banner */}
-      <div className="card" style={{ padding: '2rem', marginBottom: '2rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem', marginBottom: '1rem' }}>
+  const childColumns: TableColumn<Booking>[] = [
+    {
+      key: 'session',
+      header: 'Session #',
+      render: (s) => <strong>#{s.bookingNumber}</strong>,
+    },
+    {
+      key: 'date',
+      header: 'Date',
+      render: (s) => s.bookingDate,
+    },
+    {
+      key: 'slot',
+      header: 'Time Slot',
+      render: (s) => `${s.timeSlot?.startTime || ''} - ${s.timeSlot?.endTime || ''}`,
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (s) => <StatusBadge status={s.status} />,
+    },
+  ];
+
+  return (
+    <div className="vit-page vit-page--narrow">
+      <div style={{ marginBottom: spacing[4] }}>
+        <Button variant="ghost" size="sm" leftIcon={<ArrowLeft size={16} strokeWidth={2} />} onClick={() => navigate(-1)}>
+          Back to Bookings
+        </Button>
+      </div>
+
+      {/* Header Card */}
+      <Card padding="lg" style={{ marginBottom: spacing[6] }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            flexWrap: 'wrap',
+            gap: spacing[3],
+            marginBottom: spacing[3],
+          }}
+        >
           <div>
-            <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 700 }}>
-              BOOKING REFERENCE
-            </span>
-            <h1 style={{ fontSize: '1.75rem', fontWeight: 800, color: 'var(--text-main)', marginTop: '0.1rem' }}>
-              #{booking.bookingNumber}
-            </h1>
+            <span className="vit-eyebrow" style={{ color: colors.textMuted }}>BOOKING REFERENCE</span>
+            <h1 className="vit-h1" style={{ margin: 0 }}>#{booking.bookingNumber}</h1>
           </div>
 
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: spacing[2], flexWrap: 'wrap' }}>
             <StatusBadge status={booking.bookingSource} />
             <StatusBadge status={booking.status} />
-            {booking.isRecurringParent && (
-              <span className="badge badge-manual" style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                <Repeat size={12} /> RECURRING PLAN ({booking.planStatus || 'ACTIVE'})
-              </span>
-            )}
+            {booking.isRecurringParent ? (
+              <Badge variant="info" icon={<Repeat size={12} strokeWidth={2} aria-hidden="true" />}>
+                Recurring Plan ({booking.planStatus || 'ACTIVE'})
+              </Badge>
+            ) : null}
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '2rem', flexWrap: 'wrap', fontSize: '0.9rem', color: 'var(--text-muted)' }}>
+        <div style={{ display: 'flex', gap: spacing[6], flexWrap: 'wrap', fontSize: fontSize.sm, color: colors.textMuted }}>
           <span><strong>Service Mode:</strong> {booking.serviceMode.replace('_', ' ')}</span>
-          <span><strong>Engagement Type:</strong> {booking.engagementType.replace('_', ' ')}</span>
-          <span><strong>Created On:</strong> {new Date(booking.createdAt).toLocaleDateString()}</span>
+          <span><strong>Engagement:</strong> {booking.engagementType.replace('_', ' ')}</span>
+          <span><strong>Created:</strong> {new Date(booking.createdAt).toLocaleDateString()}</span>
         </div>
 
-        {booking.status === 'REJECTED' && (
-          <div style={{ marginTop: '1.25rem', backgroundColor: '#fff1f2', border: '1.5px solid #fecdd3', padding: '1.25rem', borderRadius: '12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', color: '#dc2626', fontWeight: 800, fontSize: '1.1rem', marginBottom: '0.35rem' }}>
-              ❌ Request Rejected
+        {booking.status === 'REJECTED' ? (
+          <div
+            role="status"
+            style={{
+              marginTop: spacing[4],
+              backgroundColor: colors.dangerBg,
+              border: `1px solid ${colors.dangerBorder}`,
+              padding: spacing[4],
+              borderRadius: radius.md,
+            }}
+          >
+            <div style={{ color: colors.dangerText, fontWeight: 800, fontSize: fontSize.base, marginBottom: spacing[1] }}>
+              Request Declined
             </div>
-            <p style={{ color: '#475569', fontSize: '0.95rem', margin: '0.25rem 0 0.75rem 0' }}>
+            <p style={{ color: colors.textSecondary, fontSize: fontSize.sm, margin: `0 0 ${spacing[3]} 0` }}>
               {typeof booking.providerId === 'object' && (booking.providerId as any)?.fullName
-                ? `${(booking.providerId as any).fullName} has rejected your booking request.`
-                : 'The specialist has rejected your booking request.'}
-              {booking.rejectionReason && (
-                <span style={{ display: 'block', fontStyle: 'italic', color: '#b91c1c', marginTop: '0.25rem' }}>
-                  Reason: "{booking.rejectionReason}"
+                ? `${(booking.providerId as any).fullName} could not accept this booking request.`
+                : 'The specialist could not accept this booking request.'}
+              {booking.rejectionReason ? (
+                <span style={{ display: 'block', fontStyle: 'italic', color: colors.dangerText, marginTop: spacing[1] }}>
+                  Reason: &ldquo;{booking.rejectionReason}&rdquo;
                 </span>
-              )}
+              ) : null}
             </p>
 
-            <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)', marginBottom: '0.75rem' }}>
-              What would you like to do?
+            <div style={{ fontWeight: 700, fontSize: fontSize.sm, color: colors.text, marginBottom: spacing[2] }}>
+              Choose how to proceed:
             </div>
 
-            <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-              <button
+            <div style={{ display: 'flex', gap: spacing[3], flexWrap: 'wrap' }}>
+              <Button
+                variant="primary"
+                size="sm"
                 onClick={() => {
                   const srvId = typeof booking.serviceId === 'object' ? (booking.serviceId as any)?._id : booking.serviceId;
                   const rejProvId = typeof booking.providerId === 'object' ? (booking.providerId as any)?._id : booking.providerId;
@@ -169,13 +276,13 @@ export const BookingDetailsPage: React.FC = () => {
                     },
                   });
                 }}
-                className="btn btn-primary"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.875rem' }}
               >
-                Find Available Provider (5 KM)
-              </button>
+                Find Available Provider (5 km)
+              </Button>
 
-              <button
+              <Button
+                variant="secondary"
+                size="sm"
                 onClick={() => {
                   const srvId = typeof booking.serviceId === 'object' ? (booking.serviceId as any)?._id : booking.serviceId;
                   navigate(`/book/${srvId}?showPrevious=true`, {
@@ -187,18 +294,19 @@ export const BookingDetailsPage: React.FC = () => {
                     },
                   });
                 }}
-                className="btn btn-outline"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.875rem' }}
               >
                 Choose From Previously Booked
-              </button>
+              </Button>
             </div>
           </div>
-        )}
+        ) : null}
 
-        {['COMPLETED', 'PAID', 'CANCELLED'].includes(booking.status) && (
-          <div style={{ marginTop: '1.25rem' }}>
-            <button
+        {['COMPLETED', 'PAID', 'CANCELLED'].includes(booking.status) ? (
+          <div style={{ marginTop: spacing[4] }}>
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<Repeat size={15} strokeWidth={2} />}
               onClick={() => {
                 const srvId = typeof booking.serviceId === 'object' ? (booking.serviceId as any)?._id : booking.serviceId;
                 const provId = typeof booking.providerId === 'object' ? (booking.providerId as any)?._id : booking.providerId;
@@ -212,501 +320,492 @@ export const BookingDetailsPage: React.FC = () => {
                   },
                 });
               }}
-              className="btn btn-primary"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.9rem' }}
             >
-              <Repeat size={16} /> Book Again
-            </button>
+              Book Again
+            </Button>
           </div>
-        )}
-      </div>
+        ) : null}
+      </Card>
 
-      {/* Real-time Specialist Tracking Card */}
-      {['ACCEPTED', 'IN_PROGRESS'].includes(booking.status) && (
+      {/* Real-time Tracking */}
+      {['ACCEPTED', 'IN_PROGRESS'].includes(booking.status) ? (
         <LiveTrackingWebCard
           bookingId={booking._id}
           bookingStatus={booking.status}
           serviceOtp={booking.serviceOtp}
           destinationAddress={booking.serviceAddress}
         />
-      )}
+      ) : null}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '2rem' }}>
-        {/* Left Column: Service, Provider/Clinic & Location */}
-        <div>
-          <div className="card" style={{ marginBottom: '1.5rem' }}>
-            <h3 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '1rem', borderBottom: '1px solid var(--border)', paddingBottom: '0.5rem' }}>
+      <div className="vit-grid--split">
+        {/* Left Column */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[4] }}>
+          <Card padding="md">
+            <h2 className="vit-h2" style={{ fontSize: fontSize.lg, borderBottom: `1px solid ${colors.border}`, paddingBottom: spacing[2] }}>
               Service Details
-            </h3>
+            </h2>
 
-            <div style={{ fontSize: '0.925rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-              <div><strong>Service Name:</strong> {booking.serviceId?.name || 'Healthcare Service'}</div>
+            <div style={{ fontSize: fontSize.sm, display: 'flex', flexDirection: 'column', gap: spacing[2] }}>
+              <div><strong>Service:</strong> {booking.serviceId?.name || 'Healthcare Service'}</div>
               <div><strong>Base Price:</strong> ₹{booking.pricing?.baseFee}</div>
               <div><strong>Duration:</strong> {booking.serviceId?.durationMinutes || 45} mins per session</div>
-              {booking.serviceId?.prepInstructions && (
-                <div style={{ background: '#fffbeb', padding: '0.65rem', borderRadius: '6px', color: '#92400e', fontSize: '0.825rem' }}>
-                  <strong>Prep:</strong> {booking.serviceId.prepInstructions}
+              {booking.serviceId?.prepInstructions ? (
+                <div
+                  style={{
+                    backgroundColor: colors.warningBg,
+                    border: `1px solid ${colors.warningBorder}`,
+                    padding: spacing[3],
+                    borderRadius: radius.sm,
+                    color: colors.warningText,
+                    fontSize: fontSize.xs,
+                  }}
+                >
+                  <strong>Preparation:</strong> {booking.serviceId.prepInstructions}
                 </div>
-              )}
+              ) : null}
 
-              {/* Multi-Test Diagnostic Items Breakdown */}
-              {(booking as any).items && (booking as any).items.length > 0 && (
-                <div style={{ marginTop: '0.5rem', paddingTop: '0.5rem', borderTop: '1px solid #f1f5f9' }}>
-                  <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
-                    Ordered Diagnostic Tests ({(booking as any).items.length}):
+              {(booking as any).items && (booking as any).items.length > 0 ? (
+                <div style={{ marginTop: spacing[2], paddingTop: spacing[2], borderTop: `1px solid ${colors.border}` }}>
+                  <span style={{ fontSize: fontSize.xs, fontWeight: 700, color: colors.textMuted, textTransform: 'uppercase' }}>
+                    Ordered Diagnostic Tests ({(booking as any).items.length})
                   </span>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '4px' }}>
+                  <div style={{ marginTop: spacing[1] }}>
                     {(booking as any).items.map((it: any, idx: number) => (
-                      <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', padding: '2px 0' }}>
-                        <span>• {it.name}</span>
+                      <div key={idx} className="vit-kv-row">
+                        <span>{it.name}</span>
                         <strong>₹{it.price}</strong>
                       </div>
                     ))}
                   </div>
                 </div>
-              )}
+              ) : null}
             </div>
-          </div>
+          </Card>
 
-          {/* WHO IS COMING — Verified Assigned Healthcare Professional (Individual Provider, Team Member, or Lab Phlebotomist) */}
           <AssignedProfessionalCard booking={booking} />
 
-          <div className="card" style={{ marginBottom: '1.5rem' }}>
-            <h3 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '1rem', borderBottom: '1px solid var(--border)', paddingBottom: '0.5rem' }}>
-              Patient & Delivery Address
-            </h3>
+          <Card padding="md">
+            <h2 className="vit-h2" style={{ fontSize: fontSize.lg, borderBottom: `1px solid ${colors.border}`, paddingBottom: spacing[2] }}>
+              Patient &amp; Delivery Address
+            </h2>
 
-            <div style={{ fontSize: '0.9rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+            <div style={{ fontSize: fontSize.sm, display: 'flex', flexDirection: 'column', gap: spacing[2] }}>
               <div><strong>Patient Name:</strong> {booking.customerDetails?.name}</div>
-              {booking.bookingFor && (
+              {booking.bookingFor ? (
                 <div>
                   <strong>Booking For:</strong>{' '}
-                  <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>
-                    {booking.bookingFor === 'SELF' ? 'Myself' : 'Someone Else (Family Member / Other Person)'}
-                  </span>
+                  {booking.bookingFor === 'SELF' ? 'Myself' : 'Someone Else (Family Member / Other Person)'}
                 </div>
-              )}
-              {booking.patientType && (
+              ) : null}
+              {booking.patientType ? (
                 <div>
-                  <strong>Patient's Gender:</strong>{' '}
-                  <span style={{ fontWeight: 600, color: '#0284c7' }}>
-                    {booking.patientType === 'CHILD' ? 'Child Patient 🧒' : booking.patientType === 'FEMALE' ? 'Female Patient 👩' : 'Male Patient 👨'}
+                  <strong>Patient Profile:</strong>{' '}
+                  <span style={{ fontWeight: 600, color: colors.primary }}>
+                    {booking.patientType === 'CHILD'
+                      ? 'Child Patient'
+                      : booking.patientType === 'FEMALE'
+                      ? 'Female Patient'
+                      : 'Male Patient'}
                   </span>
                 </div>
-              )}
-              {booking.preferredProviderGender && booking.preferredProviderGender !== 'NO_PREFERENCE' && (
+              ) : null}
+              {booking.preferredProviderGender && booking.preferredProviderGender !== 'NO_PREFERENCE' ? (
                 <div>
                   <strong>Required Provider:</strong>{' '}
-                  <span style={{ fontWeight: 600, color: '#0d9488' }}>
-                    {booking.preferredProviderGender === 'FEMALE' ? 'Female Provider 👩‍⚕️' : 'Male Provider 👨‍⚕️'}
+                  <span style={{ fontWeight: 600, color: colors.secondary }}>
+                    {booking.preferredProviderGender === 'FEMALE' ? 'Female Specialist' : 'Male Specialist'}
                   </span>
                 </div>
-              )}
-              <div><strong>Contact Phone:</strong> {booking.customerDetails?.phone}</div>
-              {booking.customerDetails?.email && <div><strong>Email:</strong> {booking.customerDetails.email}</div>}
+              ) : null}
+              <div><strong>Phone:</strong> {booking.customerDetails?.phone}</div>
+              {booking.customerDetails?.email ? <div><strong>Email:</strong> {booking.customerDetails.email}</div> : null}
 
-              {booking.serviceAddress && (
-                <div style={{ marginTop: '0.5rem', paddingTop: '0.5rem', borderTop: '1px solid var(--border)' }}>
+              {booking.serviceAddress ? (
+                <div style={{ marginTop: spacing[2], paddingTop: spacing[2], borderTop: `1px solid ${colors.border}` }}>
                   <strong>Home Visit Address:</strong>
-                  <p style={{ color: 'var(--text-muted)' }}>
+                  <p style={{ color: colors.textMuted, margin: `${spacing[1]} 0 0 0` }}>
                     {booking.serviceAddress.addressLine1}, {booking.serviceAddress.city}, {booking.serviceAddress.state} - {booking.serviceAddress.pincode}
                   </p>
                 </div>
-              )}
+              ) : null}
             </div>
-          </div>
+          </Card>
         </div>
 
-        {/* Right Column: Pricing & Status Timeline */}
-        <div>
-          <div className="card" style={{ marginBottom: '1.5rem' }}>
-            <h3 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '1rem', borderBottom: '1px solid var(--border)', paddingBottom: '0.5rem' }}>
+        {/* Right Column */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[4] }}>
+          <Card padding="md">
+            <h2 className="vit-h2" style={{ fontSize: fontSize.lg, borderBottom: `1px solid ${colors.border}`, paddingBottom: spacing[2] }}>
               Financial Summary
-            </h3>
+            </h2>
 
-            <div style={{ fontSize: '0.9rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span>Service Fee:</span>
+            <div style={{ fontSize: fontSize.sm }}>
+              <div className="vit-kv-row">
+                <span>Service Fee</span>
                 <span>₹{booking.pricing?.baseFee}</span>
               </div>
-              {booking.pricing?.homeCollectionFee > 0 && (
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span>Home Collection Fee:</span>
+              {booking.pricing?.homeCollectionFee > 0 ? (
+                <div className="vit-kv-row">
+                  <span>Home Collection Fee</span>
                   <span>₹{booking.pricing.homeCollectionFee}</span>
                 </div>
-              )}
-              <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.5rem', display: 'flex', justifyContent: 'space-between', fontSize: '1.15rem', fontWeight: 800 }}>
-                <span>Total Amount:</span>
-                <span style={{ color: 'var(--primary)' }}>₹{booking.pricing?.totalAmount}</span>
+              ) : null}
+              <div
+                style={{
+                  borderTop: `1px solid ${colors.borderStrong}`,
+                  paddingTop: spacing[3],
+                  marginTop: spacing[2],
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  fontSize: fontSize.lg,
+                  fontWeight: 800,
+                }}
+              >
+                <span>Total Amount</span>
+                <span style={{ color: colors.primary }}>₹{booking.pricing?.totalAmount}</span>
               </div>
 
-              {booking.status === 'PENDING' && (
-                <button
+              {booking.status === 'PENDING' ? (
+                <Button
+                  variant="primary"
+                  fullWidth
                   onClick={() => setShowCheckoutModal(true)}
-                  className="btn btn-primary"
-                  style={{ marginTop: '1rem', width: '100%' }}
+                  style={{ marginTop: spacing[4] }}
                 >
                   Pay ₹{booking.pricing?.totalAmount} Now via Razorpay
-                </button>
-              )}
+                </Button>
+              ) : null}
             </div>
-          </div>
+          </Card>
 
-          <div className="card">
-            <h3 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '1rem', borderBottom: '1px solid var(--border)', paddingBottom: '0.5rem' }}>
+          <Card padding="md">
+            <h2 className="vit-h2" style={{ fontSize: fontSize.lg, borderBottom: `1px solid ${colors.border}`, paddingBottom: spacing[2] }}>
               Status History Timeline
-            </h3>
+            </h2>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[2] }}>
               {booking.statusHistory?.map((h, idx) => (
-                <div key={idx} style={{ padding: '0.5rem 0.75rem', backgroundColor: '#f8fafc', borderRadius: '6px', borderLeft: '3px solid var(--primary)', fontSize: '0.85rem' }}>
-                  <div style={{ fontWeight: 700 }}>{h.status}</div>
-                  <div style={{ color: 'var(--text-muted)', fontSize: '0.775rem' }}>
-                    {new Date(h.timestamp).toLocaleString()} {h.notes && `— ${h.notes}`}
+                <div
+                  key={idx}
+                  style={{
+                    padding: `${spacing[2]} ${spacing[3]}`,
+                    backgroundColor: colors.surfaceSubtle,
+                    borderRadius: radius.xs,
+                    borderLeft: `3px solid ${colors.primary}`,
+                    fontSize: fontSize.xs,
+                  }}
+                >
+                  <div style={{ fontWeight: 700, color: colors.text }}>{h.status}</div>
+                  <div style={{ color: colors.textMuted }}>
+                    {new Date(h.timestamp).toLocaleString()} {h.notes ? `— ${h.notes}` : ''}
                   </div>
                 </div>
               ))}
             </div>
 
-            {/* Booking Policy Snapshot Info */}
             <div
               data-testid="booking-details-policy-box"
               style={{
-                marginTop: '1.25rem',
-                padding: '0.85rem 1rem',
-                backgroundColor: '#f8fafc',
-                border: '1px solid #e2e8f0',
-                borderRadius: '10px',
-                fontSize: '0.78rem',
-                color: '#334155',
+                marginTop: spacing[4],
+                padding: spacing[3],
+                backgroundColor: colors.surfaceSubtle,
+                border: `1px solid ${colors.border}`,
+                borderRadius: radius.sm,
+                fontSize: fontSize.xs,
+                color: colors.textSecondary,
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.35rem', flexWrap: 'wrap' }}>
-                <strong style={{ color: '#0369a1' }}>Applicable Cancellation &amp; Refund Policy</strong>
-                <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#0369a1', backgroundColor: '#e0f2fe', padding: '0.1rem 0.45rem', borderRadius: '999px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: spacing[2], marginBottom: spacing[1], flexWrap: 'wrap' }}>
+                <strong style={{ color: colors.primary }}>Cancellation &amp; Refund Policy</strong>
+                <Badge variant="info">
                   v{(booking as any).policySnapshot?.cancellationPolicyVersion || '1.0'}
-                </span>
+                </Badge>
               </div>
-              <p style={{ margin: '0 0 0.45rem', color: '#475569', lineHeight: 1.45 }}>
+              <p style={{ margin: `0 0 ${spacing[2]} 0`, color: colors.textMuted, lineHeight: 1.45 }}>
                 {(booking as any).policySnapshot?.summary ||
                   'Free cancellation (₹0) before provider acceptance. Clear charges apply after acceptance until provider arrival.'}
               </p>
               <Link
                 to={user?.role === 'PROVIDER' ? '/provider/policies' : '/customer/policies'}
-                style={{ color: '#0284c7', fontWeight: 700, textDecoration: 'underline', fontSize: '0.76rem' }}
+                style={{ color: colors.primary, fontWeight: 700, textDecoration: 'underline' }}
               >
-                View Full Vitlojas Policies →
+                View Full Vitlojas Policies
               </Link>
             </div>
 
-            {['REQUESTED', 'SEARCHING', 'PENDING', 'ACCEPTED'].includes(booking.status) && (
+            {['REQUESTED', 'SEARCHING', 'PENDING', 'ACCEPTED'].includes(booking.status) ? (
               (booking as any).providerArrivedAt && user?.role === 'CUSTOMER' ? (
                 <div
                   data-testid="booking-arrived-cancel-disabled"
                   style={{
-                    marginTop: '1rem',
-                    padding: '0.9rem 1rem',
-                    backgroundColor: '#fffbeb',
-                    border: '1px solid #fcd34d',
-                    borderRadius: '10px',
-                    fontSize: '0.82rem',
-                    color: '#92400e',
+                    marginTop: spacing[4],
+                    padding: spacing[3],
+                    backgroundColor: colors.warningBg,
+                    border: `1px solid ${colors.warningBorder}`,
+                    borderRadius: radius.sm,
+                    fontSize: fontSize.xs,
+                    color: colors.warningText,
                   }}
                 >
-                  <strong>Provider Arrived at Location:</strong> Normal cancellation is disabled once your provider has arrived. If the provider did not actually arrive or you face any issue, you can still raise a complaint and request a refund.
-                  <div style={{ marginTop: '0.6rem' }}>
+                  <strong>Provider Arrived at Location:</strong> Standard cancellation is disabled once your provider has arrived. If the provider did not actually arrive, raise a complaint and request a refund.
+                  <div style={{ marginTop: spacing[2] }}>
                     <Link
                       to="/complaints"
-                      className="btn btn-outline btn-sm"
-                      style={{ borderColor: '#d97706', color: '#b45309', fontSize: '0.78rem', width: '100%', justifyContent: 'center' }}
+                      className="ui-btn ui-btn--secondary ui-btn--sm ui-btn--full"
+                      style={{ textDecoration: 'none' }}
                     >
                       Report Non-Arrival / Raise Complaint
                     </Link>
                   </div>
                 </div>
               ) : (
-                <button
+                <Button
                   type="button"
                   data-testid="open-cancel-booking-modal-btn"
-                  onClick={openCancelModal}
-                  disabled={cancelling}
-                  className="btn btn-danger btn-sm"
-                  style={{ width: '100%', marginTop: '1rem', justifyContent: 'center' }}
+                  variant="danger"
+                  size="sm"
+                  fullWidth
+                  loading={cancelling}
+                  loadingText="Cancelling..."
+                  leftIcon={<XCircle size={15} strokeWidth={2} />}
+                  onClick={() => void openCancelModal()}
+                  style={{ marginTop: spacing[4] }}
                 >
-                  <XCircle size={16} /> {cancelling ? 'Cancelling...' : 'Cancel Booking'}
-                </button>
+                  Cancel Booking
+                </Button>
               )
-            )}
+            ) : null}
 
-            {booking.status === 'CANCELLED' && (
-              <div style={{ marginTop: '1.5rem', padding: '1rem', backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '10px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#dc2626', fontWeight: 700, marginBottom: '0.4rem', fontSize: '0.9rem' }}>
-                  <XCircle size={18} /> {booking.cancelledByRole === 'CUSTOMER' ? 'Cancelled by Patient' : 'Booking Cancelled'}
+            {booking.status === 'CANCELLED' ? (
+              <div
+                style={{
+                  marginTop: spacing[4],
+                  padding: spacing[4],
+                  backgroundColor: colors.dangerBg,
+                  border: `1px solid ${colors.dangerBorder}`,
+                  borderRadius: radius.sm,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2], color: colors.dangerText, fontWeight: 700, marginBottom: spacing[1], fontSize: fontSize.sm }}>
+                  <XCircle size={16} strokeWidth={2} aria-hidden="true" />
+                  {booking.cancelledByRole === 'CUSTOMER' ? 'Cancelled by Patient' : 'Booking Cancelled'}
                 </div>
-                {booking.cancelledAt && (
-                  <div style={{ fontSize: '0.8rem', color: '#7f1d1d', marginBottom: '0.25rem' }}>
+                {booking.cancelledAt ? (
+                  <div style={{ fontSize: fontSize.xs, color: colors.dangerText, marginBottom: spacing[1] }}>
                     Cancelled on: <strong>{new Date(booking.cancelledAt).toLocaleString()}</strong>
                   </div>
-                )}
-                {booking.cancellationReason && (
-                  <div style={{ fontSize: '0.8rem', color: '#4b5563', marginBottom: '0.25rem' }}>
+                ) : null}
+                {booking.cancellationReason ? (
+                  <div style={{ fontSize: fontSize.xs, color: colors.textSecondary, marginBottom: spacing[1] }}>
                     Reason: <em>{booking.cancellationReason}</em>
                   </div>
-                )}
-                <div style={{ fontSize: '0.78rem', color: '#16a34a', fontWeight: 600 }}>
-                  ✓ ₹0 Cancellation Fee Charged
+                ) : null}
+                <div style={{ fontSize: fontSize.xs, color: colors.successText, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                  <Check size={13} strokeWidth={2} aria-hidden="true" />
+                  ₹0 Cancellation Fee Charged
                 </div>
               </div>
-            )}
+            ) : null}
 
-            {booking.status === 'IN_PROGRESS' && (
-              <div style={{ marginTop: '1.5rem', padding: '0.85rem 1rem', backgroundColor: '#fffbeb', border: '1px solid #fde68a', borderRadius: '10px', fontSize: '0.825rem', color: '#92400e' }}>
-                🔒 <strong>Active Service Session:</strong> Service has started after OTP verification. Direct cancellation is locked.
-                <div style={{ marginTop: '0.5rem' }}>
-                  <Link to="/support" className="btn btn-outline btn-sm" style={{ borderColor: '#d97706', color: '#b45309', fontSize: '0.75rem', width: '100%', justifyContent: 'center' }}>
-                    Contact Support
-                  </Link>
+            {booking.status === 'IN_PROGRESS' ? (
+              <div
+                style={{
+                  marginTop: spacing[4],
+                  padding: spacing[3],
+                  backgroundColor: colors.warningBg,
+                  border: `1px solid ${colors.warningBorder}`,
+                  borderRadius: radius.sm,
+                  fontSize: fontSize.xs,
+                  color: colors.warningText,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: spacing[1], fontWeight: 700, marginBottom: spacing[2] }}>
+                  <Lock size={14} strokeWidth={2} aria-hidden="true" />
+                  Active Service Session: Cancellation locked after OTP start.
                 </div>
+                <Link to="/support" className="ui-btn ui-btn--secondary ui-btn--sm ui-btn--full" style={{ textDecoration: 'none' }}>
+                  Contact Support
+                </Link>
               </div>
-            )}
-          </div>
+            ) : null}
+          </Card>
         </div>
       </div>
 
-      {/* If Master Recurring Plan: Child Sessions Table */}
-      {booking.isRecurringParent && (
-        <div className="card" style={{ marginTop: '2rem' }}>
-          <h3 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Repeat size={20} color="var(--primary)" /> Scheduled Child Sessions ({childSessions.length})
-          </h3>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginBottom: '1.25rem' }}>
-            Recurring Schedule: <strong>{booking.recurringConfig?.frequency}</strong> for <strong>{booking.recurringConfig?.durationWeeks} Weeks</strong>.
+      {/* Recurring Child Sessions Table (Auto-stacks to mobile cards below 768px) */}
+      {booking.isRecurringParent ? (
+        <Card padding="md" style={{ marginTop: spacing[6] }}>
+          <h2 className="vit-h2" style={{ display: 'flex', alignItems: 'center', gap: spacing[2] }}>
+            <Repeat size={20} strokeWidth={2} color={colors.primary} aria-hidden="true" />
+            <span>Scheduled Child Sessions ({childSessions.length})</span>
+          </h2>
+          <p style={{ color: colors.textMuted, fontSize: fontSize.sm, marginBottom: spacing[4] }}>
+            Recurring Schedule: <strong>{booking.recurringConfig?.frequency}</strong> for{' '}
+            <strong>{booking.recurringConfig?.durationWeeks} Weeks</strong>.
           </p>
 
-          {childSessions.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No child sessions generated yet.</div>
+          <Table
+            columns={childColumns}
+            data={childSessions}
+            rowKey={(s) => s._id}
+            caption="Recurring scheduled sessions"
+            emptyState={
+              <EmptyState
+                variant="empty"
+                title="No child sessions generated yet"
+                description="Scheduled session visits will appear here once generated."
+              />
+            }
+          />
+        </Card>
+      ) : null}
+
+      {/* Accessible Cancellation Modal */}
+      <Modal
+        open={Boolean(showCancelModal && booking)}
+        onClose={() => !cancelling && setShowCancelModal(false)}
+        closeOnBackdrop={!cancelling}
+        title="Cancellation Confirmation"
+        size="md"
+      >
+        <div data-testid="cancel-confirmation-modal">
+          {cancelPreviewLoading ? (
+            <div style={{ padding: spacing[6], textAlign: 'center', color: colors.textMuted, fontSize: fontSize.sm }}>
+              Checking cancellation charges &amp; refund eligibility...
+            </div>
           ) : (
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.875rem' }}>
-                <thead>
-                  <tr style={{ backgroundColor: '#f1f5f9', textAlign: 'left' }}>
-                    <th style={{ padding: '0.65rem 1rem' }}>Session #</th>
-                    <th style={{ padding: '0.65rem 1rem' }}>Date</th>
-                    <th style={{ padding: '0.65rem 1rem' }}>Time Slot</th>
-                    <th style={{ padding: '0.65rem 1rem' }}>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {childSessions.map((s) => (
-                    <tr key={s._id} style={{ borderBottom: '1px solid var(--border)' }}>
-                      <td style={{ padding: '0.65rem 1rem', fontWeight: 700 }}>#{s.bookingNumber}</td>
-                      <td style={{ padding: '0.65rem 1rem' }}>{s.bookingDate}</td>
-                      <td style={{ padding: '0.65rem 1rem' }}>{s.timeSlot?.startTime} - {s.timeSlot?.endTime}</td>
-                      <td style={{ padding: '0.65rem 1rem' }}>
-                        <StatusBadge status={s.status} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-
-      {showCancelModal && booking && (
-        <div
-          className="modal-overlay"
-          data-testid="cancel-confirmation-modal"
-          onClick={() => !cancelling && setShowCancelModal(false)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.55)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '1rem',
-            zIndex: 1000,
-          }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              backgroundColor: '#ffffff',
-              borderRadius: '18px',
-              maxWidth: '520px',
-              width: '100%',
-              padding: '1.5rem',
-              maxHeight: '90vh',
-              overflowY: 'auto',
-              boxShadow: '0 20px 50px rgba(15, 23, 42, 0.25)',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 900, color: '#0f172a' }}>
-                Cancellation Confirmation
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowCancelModal(false)}
-                style={{ background: 'none', border: 'none', fontSize: '1.2rem', cursor: 'pointer', color: '#64748b' }}
+            <>
+              <div
+                style={{
+                  backgroundColor: cancelPreview?.canCancelNormally === false ? colors.warningBg : colors.surfaceSubtle,
+                  border: `1px solid ${cancelPreview?.canCancelNormally === false ? colors.warningBorder : colors.border}`,
+                  borderRadius: radius.md,
+                  padding: spacing[4],
+                  marginBottom: spacing[4],
+                  fontSize: fontSize.sm,
+                }}
               >
-                ✕
-              </button>
-            </div>
-
-            {cancelPreviewLoading ? (
-              <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b', fontSize: '0.88rem' }}>
-                Checking cancellation charges &amp; refund eligibility...
-              </div>
-            ) : (
-              <>
-                {/* Charge & Refund Breakdown Box */}
-                <div
-                  style={{
-                    backgroundColor: cancelPreview?.canCancelNormally === false ? '#fffbeb' : '#f8fafc',
-                    border: `1px solid ${cancelPreview?.canCancelNormally === false ? '#fcd34d' : '#e2e8f0'}`,
-                    borderRadius: '12px',
-                    padding: '1rem',
-                    marginBottom: '1rem',
-                    fontSize: '0.84rem',
-                  }}
-                >
-                  {cancelPreview?.canCancelNormally === false ? (
-                    <div style={{ color: '#92400e', lineHeight: 1.5 }}>
-                      <strong>Normal Cancellation Unavailable:</strong>{' '}
-                      {cancelPreview.blockReason}
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span style={{ color: '#475569' }}>Applicable Cancellation Charge:</span>
-                        <strong style={{ color: (cancelPreview?.cancellationCharge || 0) === 0 ? '#15803d' : '#dc2626' }}>
-                          ₹{cancelPreview?.cancellationCharge ?? 0}
-                          {cancelPreview?.beforeProviderAcceptance ? ' (Free before acceptance)' : ''}
-                        </strong>
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span style={{ color: '#475569' }}>Refund Eligibility:</span>
-                        <strong style={{ color: '#0f172a' }}>
-                          {cancelPreview?.isPaidOnline
-                            ? cancelPreview?.refundEligible
-                              ? `Eligible — ₹${cancelPreview.refundAmount} (${cancelPreview.refundPercentage}%)`
-                              : 'Not Eligible'
-                            : 'No advance paid (₹0 due)'}
-                        </strong>
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
-                        <span style={{ color: '#475569' }}>Expected Refund Time:</span>
-                        <strong style={{ color: '#0369a1', textAlign: 'right' }}>
-                          {cancelPreview?.expectedRefundProcessingTime || '3–5 business days'}
-                        </strong>
-                      </div>
-                      <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: '#475569', borderTop: '1px dashed #cbd5e1', paddingTop: '0.45rem' }}>
-                        {cancelPreview?.policyNotes || 'Cancellation follows the Vitlojas Cancellation & Refund Policy active at booking time.'}
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                {cancelPreview?.canCancelNormally !== false ? (
-                  <>
-                    <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.4rem' }}>
-                      Select Cancellation Reason *
-                    </label>
-                    <select
-                      value={selectedCancelReason}
-                      onChange={(e) => setSelectedCancelReason(e.target.value)}
-                      className="form-input"
-                      style={{ marginBottom: '0.75rem', width: '100%' }}
-                    >
-                      {(
-                        cancelPreview?.cancellationReasons || [
-                          'Change of plans / no longer needed',
-                          'Booked by mistake or wrong time slot',
-                          'Need to reschedule to another date/time',
-                          'Provider delayed / taking too long',
-                          'Other reason',
-                        ]
-                      ).map((r: string) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
-                    </select>
-
-                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#475569', marginBottom: '0.35rem' }}>
-                      Additional Details (Optional)
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={customCancelNote}
-                      onChange={(e) => setCustomCancelNote(e.target.value)}
-                      placeholder="Optional note for Vitlojas support..."
-                      className="form-input"
-                      style={{ width: '100%', marginBottom: '1rem' }}
-                    />
-
-                    <div style={{ display: 'flex', gap: '0.65rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        onClick={() => setShowCancelModal(false)}
-                        className="btn btn-outline btn-sm"
-                        disabled={cancelling}
-                      >
-                        Keep Booking
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="confirm-cancel-booking-btn"
-                        onClick={handleConfirmCancelBooking}
-                        disabled={cancelling}
-                        className="btn btn-danger btn-sm"
-                      >
-                        {cancelling ? 'Cancelling...' : 'Confirm Cancellation'}
-                      </button>
-                    </div>
-                  </>
+                {cancelPreview?.canCancelNormally === false ? (
+                  <div style={{ color: colors.warningText, lineHeight: 1.5 }}>
+                    <strong>Normal Cancellation Unavailable:</strong> {cancelPreview.blockReason}
+                  </div>
                 ) : (
-                  <div style={{ display: 'flex', gap: '0.65rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      onClick={() => setShowCancelModal(false)}
-                      className="btn btn-outline btn-sm"
-                    >
-                      Close
-                    </button>
-                    <Link to="/complaints" className="btn btn-primary btn-sm">
-                      Report Non-Arrival / Raise Complaint
-                    </Link>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[2] }}>
+                    <div className="vit-kv-row">
+                      <span style={{ color: colors.textMuted }}>Applicable Charge</span>
+                      <strong style={{ color: (cancelPreview?.cancellationCharge || 0) === 0 ? colors.successText : colors.dangerText }}>
+                        ₹{cancelPreview?.cancellationCharge ?? 0}
+                        {cancelPreview?.beforeProviderAcceptance ? ' (Free before acceptance)' : ''}
+                      </strong>
+                    </div>
+                    <div className="vit-kv-row">
+                      <span style={{ color: colors.textMuted }}>Refund Eligibility</span>
+                      <strong>
+                        {cancelPreview?.isPaidOnline
+                          ? cancelPreview?.refundEligible
+                            ? `Eligible — ₹${cancelPreview.refundAmount} (${cancelPreview.refundPercentage}%)`
+                            : 'Not Eligible'
+                          : 'No advance paid (₹0 due)'}
+                      </strong>
+                    </div>
+                    <div className="vit-kv-row">
+                      <span style={{ color: colors.textMuted }}>Expected Refund Time</span>
+                      <strong style={{ color: colors.primary }}>
+                        {cancelPreview?.expectedRefundProcessingTime || '3–5 business days'}
+                      </strong>
+                    </div>
+                    <p style={{ margin: `${spacing[2]} 0 0 0`, fontSize: fontSize.xs, color: colors.textMuted }}>
+                      {cancelPreview?.policyNotes || 'Cancellation follows the Vitlojas Cancellation & Refund Policy active at booking time.'}
+                    </p>
                   </div>
                 )}
+              </div>
 
-                <div style={{ marginTop: '0.9rem', paddingTop: '0.75rem', borderTop: '1px solid #f1f5f9', fontSize: '0.76rem', color: '#64748b', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-                  <span>Provider did not arrive?</span>
-                  <Link to="/complaints" style={{ color: '#0284c7', fontWeight: 700, textDecoration: 'underline' }}>
-                    Raise Complaint &amp; Refund Request →
+              {cancelPreview?.canCancelNormally !== false ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[3] }}>
+                  <Select
+                    label="Select Cancellation Reason"
+                    required
+                    value={selectedCancelReason}
+                    onChange={(e) => setSelectedCancelReason(e.target.value)}
+                    options={cancelReasonsList.map((r) => ({ value: r, label: r }))}
+                  />
+
+                  <Input
+                    label="Additional Details (Optional)"
+                    type="text"
+                    value={customCancelNote}
+                    onChange={(e) => setCustomCancelNote(e.target.value)}
+                    placeholder="Optional note for Vitlojas support..."
+                  />
+
+                  <div style={{ display: 'flex', gap: spacing[2], justifyContent: 'flex-end', flexWrap: 'wrap', marginTop: spacing[2] }}>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={cancelling}
+                      onClick={() => setShowCancelModal(false)}
+                    >
+                      Keep Booking
+                    </Button>
+                    <Button
+                      type="button"
+                      data-testid="confirm-cancel-booking-btn"
+                      variant="danger"
+                      loading={cancelling}
+                      loadingText="Cancelling..."
+                      onClick={() => void handleConfirmCancelBooking()}
+                    >
+                      Confirm Cancellation
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', gap: spacing[2], justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                  <Button type="button" variant="secondary" onClick={() => setShowCancelModal(false)}>
+                    Close
+                  </Button>
+                  <Link to="/complaints" className="ui-btn ui-btn--primary ui-btn--sm" style={{ textDecoration: 'none' }}>
+                    Report Non-Arrival / Raise Complaint
                   </Link>
                 </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
+              )}
 
-      {showCheckoutModal && booking && (
+              <div
+                style={{
+                  marginTop: spacing[4],
+                  paddingTop: spacing[3],
+                  borderTop: `1px solid ${colors.border}`,
+                  fontSize: fontSize.xs,
+                  color: colors.textMuted,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: spacing[2],
+                }}
+              >
+                <span>Provider did not arrive?</span>
+                <Link to="/complaints" style={{ color: colors.primary, fontWeight: 700, textDecoration: 'underline' }}>
+                  Raise Complaint &amp; Refund Request
+                </Link>
+              </div>
+            </>
+          )}
+        </div>
+      </Modal>
+
+      {showCheckoutModal && booking ? (
         <RazorpayCheckoutModal
           bookingId={booking._id}
           bookingNumber={booking.bookingNumber}
           totalAmount={booking.pricing?.totalAmount || 0}
           onSuccess={() => {
             setShowCheckoutModal(false);
-            fetchDetails();
+            void fetchDetails();
           }}
           onClose={() => setShowCheckoutModal(false)}
         />
-      )}
+      ) : null}
     </div>
   );
 };

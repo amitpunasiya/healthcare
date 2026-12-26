@@ -16,6 +16,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
 import { ProfileMenuLayout, ProfileMenuItem } from '../components/profile/ProfileMenuLayout';
+import { colors } from '../theme/tokens';
 
 export const CustomerProfileMenuPage: React.FC = () => {
   const { user, logout } = useAuth();
@@ -48,11 +49,11 @@ export const CustomerProfileMenuPage: React.FC = () => {
         if (policyRes?.data?.success && policyRes.data.summary?.pendingReacceptanceCount > 0) {
           setPolicyUpdateCount(policyRes.data.summary.pendingReacceptanceCount);
         }
-      } catch (_) {
+      } catch {
         // non-blocking metadata
       }
     };
-    loadMeta();
+    void loadMeta();
   }, []);
 
   const handleLogout = async () => {
@@ -65,100 +66,100 @@ export const CustomerProfileMenuPage: React.FC = () => {
       id: 'my-profile',
       label: 'My Profile',
       subtitle: 'Personal info, doorstep addresses & emergency contact',
-      icon: <User size={19} color="#0284c7" />,
-      iconBg: '#e0f2fe',
+      icon: <User size={19} strokeWidth={2} color={colors.primary} aria-hidden="true" />,
+      iconBg: colors.primaryLight,
       onClick: () => navigate('/customer/profile'),
     },
     {
       id: 'my-ratings',
       label: 'My Ratings & Reviews',
       subtitle: 'Reviews you shared for healthcare specialists',
-      icon: <Star size={19} color="#d97706" />,
-      iconBg: '#fef3c7',
+      icon: <Star size={19} strokeWidth={2} color={colors.warning} aria-hidden="true" />,
+      iconBg: colors.warningBg,
       badge: reviewSummary.totalReviews > 0 ? `${reviewSummary.totalReviews} Reviews` : undefined,
-      badgeColor: '#b45309',
-      badgeBg: '#fef3c7',
+      badgeColor: colors.warningText,
+      badgeBg: colors.warningBg,
       onClick: () => navigate('/customer/ratings'),
     },
     {
       id: 'help-support',
       label: 'Help & Support',
       subtitle: 'Vitlojas AI Chatbot, previous chats, FAQs & 24/7 helpline',
-      icon: <HelpCircle size={19} color="#2563eb" />,
-      iconBg: '#dbeafe',
+      icon: <HelpCircle size={19} strokeWidth={2} color={colors.primary} aria-hidden="true" />,
+      iconBg: colors.infoBg,
       badge: 'AI Chat',
-      badgeColor: '#1d4ed8',
-      badgeBg: '#dbeafe',
+      badgeColor: colors.infoText,
+      badgeBg: colors.infoBg,
       onClick: () => navigate('/help-support'),
     },
     {
       id: 'payments',
       label: 'Payment & Transactions',
       subtitle: 'Invoices, UPI/card receipts & payment history',
-      icon: <CreditCard size={19} color="#059669" />,
-      iconBg: '#d1fae5',
+      icon: <CreditCard size={19} strokeWidth={2} color={colors.secondary} aria-hidden="true" />,
+      iconBg: colors.secondaryLight,
       onClick: () => navigate('/payments'),
     },
     {
       id: 'my-bookings',
       label: 'My Bookings',
       subtitle: 'Active visits, lab bookings & appointment history',
-      icon: <CalendarClock size={19} color="#0d9488" />,
-      iconBg: '#ccfbf1',
+      icon: <CalendarClock size={19} strokeWidth={2} color={colors.secondary} aria-hidden="true" />,
+      iconBg: colors.secondaryLight,
       onClick: () => navigate('/customer/bookings/current'),
     },
     {
       id: 'safety',
       label: 'Safety',
       subtitle: 'Verified specialists, 4-digit Start OTP & emergency SOS',
-      icon: <ShieldCheck size={19} color="#16a34a" />,
-      iconBg: '#dcfce7',
+      icon: <ShieldCheck size={19} strokeWidth={2} color={colors.success} aria-hidden="true" />,
+      iconBg: colors.successBg,
       onClick: () => navigate('/safety'),
     },
     {
       id: 'refer-earn',
       label: 'Refer & Earn',
       subtitle: 'Invite family & friends to Vitlojas home healthcare',
-      icon: <Gift size={19} color="#9333ea" />,
-      iconBg: '#f3e8ff',
+      icon: <Gift size={19} strokeWidth={2} color={colors.primary} aria-hidden="true" />,
+      iconBg: colors.primaryLight,
       onClick: () => navigate('/refer-earn'),
     },
     {
       id: 'notifications',
       label: 'Notifications',
       subtitle: 'Booking updates, specialist arrival & report alerts',
-      icon: <Bell size={19} color="#7c3aed" />,
-      iconBg: '#ede9fe',
+      icon: <Bell size={19} strokeWidth={2} color={colors.info} aria-hidden="true" />,
+      iconBg: colors.infoBg,
       badge: unreadNotifs > 0 ? `${unreadNotifs} New` : undefined,
-      badgeColor: '#6d28d9',
-      badgeBg: '#ede9fe',
+      badgeColor: colors.infoText,
+      badgeBg: colors.infoBg,
       onClick: () => navigate('/notifications'),
     },
     {
       id: 'complaints',
       label: 'Complaints',
       subtitle: 'Track support tickets or report a service issue',
-      icon: <AlertTriangle size={19} color="#ea580c" />,
-      iconBg: '#ffedd5',
+      icon: <AlertTriangle size={19} strokeWidth={2} color={colors.warning} aria-hidden="true" />,
+      iconBg: colors.warningBg,
       onClick: () => navigate('/complaints'),
     },
     {
       id: 'policies',
       label: 'Policies',
       subtitle: 'Cancellation, Refund, Rescheduling, Privacy & Patient Terms',
-      icon: <FileText size={19} color="#0284c7" />,
-      iconBg: '#e0f2fe',
+      icon: <FileText size={19} strokeWidth={2} color={colors.primary} aria-hidden="true" />,
+      iconBg: colors.primaryLight,
       badge: policyUpdateCount > 0 ? 'Updated' : undefined,
-      badgeColor: '#b45309',
-      badgeBg: '#fef3c7',
+      badgeColor: colors.warningText,
+      badgeBg: colors.warningBg,
       onClick: () => navigate('/customer/policies'),
     },
     {
       id: 'settings',
       label: 'Settings',
       subtitle: 'Account security, preferences & privacy controls',
-      icon: <Settings size={19} color="#475569" />,
-      iconBg: '#f1f5f9',
+      icon: <Settings size={19} strokeWidth={2} color={colors.textSecondary} aria-hidden="true" />,
+      iconBg: colors.surfaceSubtle,
       onClick: () => navigate('/settings'),
     },
   ];
@@ -172,9 +173,9 @@ export const CustomerProfileMenuPage: React.FC = () => {
       photo={user?.profile?.photo || user?.photo}
       statusBadge={{
         label: 'Verified Patient',
-        color: '#15803d',
-        bg: '#dcfce7',
-        border: '1px solid #bbf7d0',
+        color: colors.successText,
+        bg: colors.successBg,
+        border: `1px solid ${colors.successBorder}`,
       }}
       subtitleText={user?.carePulseId ? `Vitlojas ID: ${user.carePulseId}` : 'Tap to edit your customer profile'}
       onHeaderClick={() => navigate('/customer/profile')}

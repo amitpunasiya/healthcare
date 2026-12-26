@@ -1,23 +1,22 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { Booking } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
+import { Badge, Button, Card, EmptyState, Input, SkeletonCard } from '../components/ui';
+import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import {
   Calendar,
   Clock,
   Search,
-  Filter,
   Repeat,
   ArrowRight,
-  ShieldCheck,
-  RefreshCw,
-  CheckCircle2,
-  XCircle,
-  FileText,
   User,
+  X,
 } from 'lucide-react';
+
+const HISTORICAL_STATUSES = ['COMPLETED', 'PAID', 'CANCELLED', 'REJECTED', 'NO_PROVIDER_FOUND'];
 
 export const CustomerBookingHistoryPage: React.FC = () => {
   const { user } = useAuth();
@@ -25,42 +24,41 @@ export const CustomerBookingHistoryPage: React.FC = () => {
 
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
 
-  const HISTORICAL_STATUSES = ['COMPLETED', 'PAID', 'CANCELLED', 'REJECTED', 'NO_PROVIDER_FOUND'];
-
-  const fetchHistory = async () => {
+  const fetchHistory = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
     try {
-      setLoading(true);
       const res = await api.get('/bookings');
       if (res.data?.success) {
         const rawList: Booking[] = res.data.bookings || [];
-        // Only include completed/paid or cancelled/rejected historical records
         const past = rawList.filter((b) => {
           if (b.paymentStatus === 'PAID') return true;
           return HISTORICAL_STATUSES.includes(b.status);
         });
         setBookings(past);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load booking history:', err);
+      setErrorMsg(err.response?.data?.message || 'Unable to load booking history.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (!user) {
       navigate('/auth/login?redirect=/customer/bookings/history');
       return;
     }
-    fetchHistory();
-  }, [user, navigate]);
+    void fetchHistory();
+  }, [user, navigate, fetchHistory]);
 
   const filteredBookings = useMemo(() => {
     return bookings.filter((b) => {
-      // 1. Status Filter
       if (statusFilter === 'COMPLETED') {
         if (b.status !== 'COMPLETED' && b.status !== 'PAID') return false;
       } else if (statusFilter === 'CANCELLED') {
@@ -69,7 +67,6 @@ export const CustomerBookingHistoryPage: React.FC = () => {
         if (b.status !== 'REJECTED' && b.status !== 'NO_PROVIDER_FOUND') return false;
       }
 
-      // 2. Search Filter
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const serviceName = ((b.serviceId as any)?.name || '').toLowerCase();
@@ -105,216 +102,262 @@ export const CustomerBookingHistoryPage: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="container" style={{ padding: '4rem 1.5rem', textAlign: 'center' }}>
-        <RefreshCw size={32} className="spin" color="var(--primary)" style={{ margin: '0 auto 1rem' }} />
-        <p style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Loading your past appointments...</p>
+      <div className="vit-page vit-page--narrow" style={{ maxWidth: '840px' }}>
+        <SkeletonCard lines={3} />
+        <div style={{ marginTop: spacing[4] }}>
+          <SkeletonCard lines={3} />
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="container" style={{ padding: '2.5rem 1.25rem', maxWidth: '820px' }}>
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '0.75rem' }}>
+    <div className="vit-page vit-page--narrow" style={{ maxWidth: '840px' }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          marginBottom: spacing[6],
+          flexWrap: 'wrap',
+          gap: spacing[3],
+        }}
+      >
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <h1 style={{ fontSize: '1.65rem', fontWeight: 800, color: 'var(--text-main)', margin: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2], flexWrap: 'wrap' }}>
+            <h1 className="vit-h1" style={{ fontSize: fontSize.xl, margin: 0 }}>
               Booking History
             </h1>
-            <span style={{ fontSize: '0.75rem', fontWeight: 800, backgroundColor: '#f1f5f9', color: '#475569', padding: '0.15rem 0.55rem', borderRadius: '999px' }}>
-              {bookings.length} Records
-            </span>
+            <Badge variant="neutral">{bookings.length} Records</Badge>
           </div>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
-            View completed sessions, invoices, rebook your favorite specialists, and track refund statuses
+          <p style={{ color: colors.textMuted, fontSize: fontSize.sm, margin: `${spacing[1]} 0 0 0` }}>
+            View completed sessions, invoices, rebook specialists, and track refunds
           </p>
         </div>
 
-        <Link to="/customer/bookings/current" className="btn btn-outline btn-sm" style={{ fontWeight: 700 }}>
-          View Current Bookings →
+        <Link to="/customer/bookings/current" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ textDecoration: 'none' }}>
+          View Current Bookings
         </Link>
       </div>
 
-      {/* Search and Filters Bar */}
-      <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
-        <div style={{ position: 'relative', flex: 1, minWidth: '240px' }}>
-          <Search size={16} color="#94a3b8" style={{ position: 'absolute', left: '0.9rem', top: '50%', transform: 'translateY(-50%)' }} />
-          <input
-            type="text"
-            placeholder="Search by service, specialist, or booking ID..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="form-input"
-            style={{ paddingLeft: '2.4rem', height: '42px', borderRadius: '12px' }}
-          />
-        </div>
+      {/* Search and Filters */}
+      <div className="vit-filter-bar">
+        <div style={{ display: 'flex', gap: spacing[3], flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <div style={{ flex: 1, minWidth: '220px' }}>
+            <Input
+              label="Search bookings"
+              type="search"
+              placeholder="Service, specialist, or booking ID..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              leftAdornment={<Search size={18} strokeWidth={2} aria-hidden="true" />}
+              rightAdornment={
+                searchQuery ? (
+                  <button
+                    type="button"
+                    className="ui-icon-btn"
+                    aria-label="Clear search"
+                    onClick={() => setSearchQuery('')}
+                  >
+                    <X size={16} strokeWidth={2} aria-hidden="true" />
+                  </button>
+                ) : null
+              }
+            />
+          </div>
 
-        {/* Filter Pills */}
-        <div style={{ display: 'flex', gap: '0.35rem', overflowX: 'auto', paddingBottom: '0.25rem' }}>
-          {[
-            { id: 'ALL', label: 'All Past' },
-            { id: 'COMPLETED', label: 'Completed / Paid' },
-            { id: 'CANCELLED', label: 'Cancelled' },
-            { id: 'REJECTED', label: 'Rejected' },
-          ].map((pill) => (
-            <button
-              key={pill.id}
-              onClick={() => setStatusFilter(pill.id)}
-              style={{
-                padding: '0.45rem 0.85rem',
-                borderRadius: '10px',
-                border: statusFilter === pill.id ? '2px solid var(--primary)' : '1px solid #cbd5e1',
-                backgroundColor: statusFilter === pill.id ? '#f0f9ff' : 'white',
-                color: statusFilter === pill.id ? 'var(--primary)' : '#475569',
-                fontWeight: 700,
-                fontSize: '0.8rem',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {pill.label}
-            </button>
-          ))}
+          <div className="vit-pill-row" role="group" aria-label="Filter past bookings">
+            {[
+              { id: 'ALL', label: 'All Past' },
+              { id: 'COMPLETED', label: 'Completed / Paid' },
+              { id: 'CANCELLED', label: 'Cancelled' },
+              { id: 'REJECTED', label: 'Rejected' },
+            ].map((pill) => (
+              <Button
+                key={pill.id}
+                size="sm"
+                variant={statusFilter === pill.id ? 'primary' : 'secondary'}
+                aria-pressed={statusFilter === pill.id}
+                onClick={() => setStatusFilter(pill.id)}
+              >
+                {pill.label}
+              </Button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {/* Records List */}
-      {filteredBookings.length === 0 ? (
-        <div className="card" style={{ padding: '3.5rem 1.5rem', textAlign: 'center', borderRadius: '20px', border: '1px dashed var(--border)' }}>
-          <div style={{ width: '56px', height: '56px', borderRadius: '50%', backgroundColor: '#f8fafc', color: '#94a3b8', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1rem' }}>
-            <FileText size={28} />
-          </div>
-          <h3 style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.35rem' }}>
-            No Historical Records Found
-          </h3>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', maxWidth: '380px', margin: '0 auto' }}>
-            {searchQuery || statusFilter !== 'ALL'
-              ? 'No bookings match your current search and status filter criteria.'
-              : 'You have not completed any bookings yet.'}
-          </p>
-        </div>
+      {errorMsg ? (
+        <EmptyState
+          variant="error"
+          title="Could not load booking history"
+          description={errorMsg}
+          actionLabel="Retry"
+          onAction={() => void fetchHistory()}
+        />
+      ) : filteredBookings.length === 0 ? (
+        <EmptyState
+          variant="empty"
+          title="No historical records found"
+          description={
+            searchQuery || statusFilter !== 'ALL'
+              ? 'No bookings match your search and status filter criteria.'
+              : 'You have not completed any bookings yet.'
+          }
+          actionLabel={searchQuery || statusFilter !== 'ALL' ? 'Reset Filters' : 'Book a Visit'}
+          onAction={
+            searchQuery || statusFilter !== 'ALL'
+              ? () => {
+                  setSearchQuery('');
+                  setStatusFilter('ALL');
+                }
+              : () => navigate('/book')
+          }
+        />
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          {filteredBookings.map((b) => {
-            const providerObj: any = b.assignedProvider || b.providerId;
-            const providerName = providerObj?.fullName || (b as any).providerContact?.name;
-            const providerPhoto = providerObj?.photo || (b as any).providerContact?.photo;
-            const serviceName = (b.serviceId as any)?.name || 'Healthcare Service';
-            const categoryName = (b.serviceCategoryId as any)?.name || 'Care Service';
-
-            const isPaid = b.paymentStatus === 'PAID' || b.status === 'PAID';
-            const isCancelled = b.status === 'CANCELLED';
-
-            return (
-              <div
-                key={b._id}
-                className="card"
-                style={{
-                  borderRadius: '16px',
-                  padding: '1.25rem',
-                  backgroundColor: 'white',
-                  border: '1px solid var(--border)',
-                  boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
-                }}
-              >
-                {/* Row 1: Header tags & Status */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0284c7' }}>
-                      #{b.bookingNumber}
-                    </span>
-                    <span style={{ fontSize: '0.68rem', backgroundColor: '#f1f5f9', color: '#475569', padding: '0.1rem 0.45rem', borderRadius: '6px', fontWeight: 700 }}>
-                      {categoryName}
-                    </span>
-                    {b.bookingPlan && b.bookingPlan !== 'SINGLE' && (
-                      <span style={{ fontSize: '0.65rem', backgroundColor: '#f3e8ff', color: '#7c3aed', padding: '0.1rem 0.4rem', borderRadius: '6px', fontWeight: 800 }}>
-                        {b.bookingPlan}
-                      </span>
-                    )}
-                  </div>
-                  <StatusBadge status={b.status} />
-                </div>
-
-                {/* Row 2: Service Title & Provider info */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-                  <h3 style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-main)', margin: 0 }}>
-                    {serviceName}
-                  </h3>
-
-                  {providerName && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                      {providerPhoto ? (
-                        <img src={providerPhoto} alt={providerName} style={{ width: '26px', height: '26px', borderRadius: '50%', objectFit: 'cover' }} />
-                      ) : (
-                        <div style={{ width: '26px', height: '26px', borderRadius: '50%', backgroundColor: '#e2e8f0', color: '#475569', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                          <User size={14} />
-                        </div>
-                      )}
-                      <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#334155' }}>
-                        {providerName}
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Row 3: Date, Time & Payment info */}
-                <div style={{ display: 'flex', gap: '1.25rem', fontSize: '0.78rem', color: '#64748b', marginBottom: '0.85rem', flexWrap: 'wrap' }}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                    <Calendar size={13} color="var(--primary)" /> {b.bookingDate}
-                  </span>
-                  {b.timeSlot?.startTime && (
-                    <span style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                      <Clock size={13} color="var(--primary)" /> {b.timeSlot.startTime} - {b.timeSlot.endTime}
-                    </span>
-                  )}
-                  {isCancelled && b.cancellationReason && (
-                    <span style={{ color: '#dc2626' }}>
-                      Reason: {b.cancellationReason}
-                    </span>
-                  )}
-                </div>
-
-                {/* Row 4: Price & Actions */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #f1f5f9', paddingTop: '0.75rem' }}>
-                  <div>
-                    <span style={{ fontSize: '0.65rem', color: '#64748b', fontWeight: 700, display: 'block' }}>
-                      AMOUNT PAID
-                    </span>
-                    <span style={{ fontSize: '1.1rem', fontWeight: 900, color: isPaid ? '#166534' : 'var(--text-main)' }}>
-                      ₹{b.pricing?.totalAmount || 450}
-                    </span>
-                    <span style={{ fontSize: '0.68rem', marginLeft: '0.4rem', color: isPaid ? '#16a34a' : '#94a3b8', fontWeight: 700 }}>
-                      {isPaid ? 'PAID ✓' : b.paymentStatus || 'UNPAID'}
-                    </span>
-                  </div>
-
-                  <div style={{ display: 'flex', gap: '0.5rem' }}>
-                    {/* Book Again Action */}
-                    <button
-                      type="button"
-                      onClick={() => handleBookAgain(b)}
-                      className="btn btn-primary btn-sm"
-                      style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontWeight: 800, padding: '0.35rem 0.8rem', borderRadius: '8px' }}
-                    >
-                      <Repeat size={13} /> Book Again
-                    </button>
-
-                    {/* View Details / Receipt */}
-                    <Link
-                      to={`/bookings/${b._id}`}
-                      className="btn btn-outline btn-sm"
-                      style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', padding: '0.35rem 0.75rem', borderRadius: '8px' }}
-                    >
-                      Details <ArrowRight size={12} />
-                    </Link>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[4] }}>
+          {filteredBookings.map((b) => (
+            <HistoryBookingCard key={b._id} booking={b} onBookAgain={() => handleBookAgain(b)} />
+          ))}
         </div>
       )}
     </div>
   );
 };
+
+const HistoryBookingCard: React.FC<{
+  booking: Booking;
+  onBookAgain: () => void;
+}> = ({ booking: b, onBookAgain }) => {
+  const [photoFailed, setPhotoFailed] = useState(false);
+
+  const providerObj: any = b.assignedProvider || b.providerId;
+  const providerName = providerObj?.fullName || (b as any).providerContact?.name;
+  const providerPhoto = providerObj?.photo || (b as any).providerContact?.photo;
+  const serviceName = (b.serviceId as any)?.name || 'Healthcare Service';
+  const categoryName = (b.serviceCategoryId as any)?.name || 'Care Service';
+
+  const isPaid = b.paymentStatus === 'PAID' || b.status === 'PAID';
+  const isCancelled = b.status === 'CANCELLED';
+
+  return (
+    <Card padding="md">
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: spacing[2],
+          flexWrap: 'wrap',
+          marginBottom: spacing[2],
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2], flexWrap: 'wrap' }}>
+          <span style={{ fontSize: fontSize.xs, fontWeight: 700, color: colors.primary }}>#{b.bookingNumber}</span>
+          <Badge variant="neutral">{categoryName}</Badge>
+          {b.bookingPlan && b.bookingPlan !== 'SINGLE' ? <Badge variant="info">{b.bookingPlan}</Badge> : null}
+        </div>
+        <StatusBadge status={b.status} />
+      </div>
+
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          marginBottom: spacing[2],
+          flexWrap: 'wrap',
+          gap: spacing[2],
+        }}
+      >
+        <h2 style={{ fontSize: fontSize.base, fontWeight: 800, color: colors.text, margin: 0 }}>{serviceName}</h2>
+
+        {providerName ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2] }}>
+            {providerPhoto && !photoFailed ? (
+              <img
+                src={providerPhoto}
+                alt={providerName}
+                onError={() => setPhotoFailed(true)}
+                style={{ width: '26px', height: '26px', borderRadius: radius.full, objectFit: 'cover' }}
+              />
+            ) : (
+              <div
+                style={{
+                  width: '26px',
+                  height: '26px',
+                  borderRadius: radius.full,
+                  backgroundColor: colors.surfaceSubtle,
+                  color: colors.textSecondary,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <User size={14} strokeWidth={2} aria-hidden="true" />
+              </div>
+            )}
+            <span style={{ fontSize: fontSize.xs, fontWeight: 700, color: colors.textSecondary }}>{providerName}</span>
+          </div>
+        ) : null}
+      </div>
+
+      <div style={{ display: 'flex', gap: spacing[4], fontSize: fontSize.xs, color: colors.textMuted, marginBottom: spacing[3], flexWrap: 'wrap' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: spacing[1] }}>
+          <Calendar size={13} strokeWidth={2} color={colors.primary} aria-hidden="true" /> {b.bookingDate}
+        </span>
+        {b.timeSlot?.startTime ? (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: spacing[1] }}>
+            <Clock size={13} strokeWidth={2} color={colors.primary} aria-hidden="true" /> {b.timeSlot.startTime} - {b.timeSlot.endTime}
+          </span>
+        ) : null}
+        {isCancelled && b.cancellationReason ? (
+          <span style={{ color: colors.dangerText }}>Reason: {b.cancellationReason}</span>
+        ) : null}
+      </div>
+
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          borderTop: `1px solid ${colors.border}`,
+          paddingTop: spacing[3],
+          flexWrap: 'wrap',
+          gap: spacing[3],
+        }}
+      >
+        <div>
+          <span style={{ fontSize: fontSize.xs, color: colors.textMuted, fontWeight: 700, display: 'block' }}>
+            AMOUNT
+          </span>
+          <span style={{ fontSize: fontSize.lg, fontWeight: 800, color: isPaid ? colors.successText : colors.text }}>
+            ₹{b.pricing?.totalAmount || 450}
+          </span>
+          <span
+            style={{
+              fontSize: fontSize.xs,
+              marginLeft: spacing[2],
+              color: isPaid ? colors.successText : colors.textMuted,
+              fontWeight: 700,
+            }}
+          >
+            {isPaid ? 'PAID' : b.paymentStatus || 'UNPAID'}
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', gap: spacing[2] }}>
+          <Button variant="primary" size="sm" leftIcon={<Repeat size={14} strokeWidth={2} />} onClick={onBookAgain}>
+            Book Again
+          </Button>
+          <Link to={`/bookings/${b._id}`} className="ui-btn ui-btn--secondary ui-btn--sm" style={{ textDecoration: 'none' }}>
+            <span>Details</span>
+            <ArrowRight size={14} strokeWidth={2} aria-hidden="true" />
+          </Link>
+        </div>
+      </div>
+    </Card>
+  );
+};
+
 export default CustomerBookingHistoryPage;

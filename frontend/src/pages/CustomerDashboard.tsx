@@ -1,35 +1,46 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { Booking } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Modal, SkeletonCard, useToast } from '../components/ui';
+import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import { Calendar, Clock, Eye, XCircle, Repeat } from 'lucide-react';
+
+const STATUS_FILTERS = ['ALL', 'RECURRING_PLANS', 'PENDING', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'];
 
 export const CustomerDashboard: React.FC = () => {
   const { user } = useAuth();
+  const toast = useToast();
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [selectedFilter, setSelectedFilter] = useState<string>('ALL');
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
   const [childSessions, setChildSessions] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [cancelTargetId, setCancelTargetId] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
 
-  const fetchBookings = async () => {
+  const fetchBookings = useCallback(async () => {
+    setErrorMsg(null);
     try {
       const res = await api.get('/bookings');
       if (res.data.success) {
-        setBookings(res.data.bookings);
+        setBookings(res.data.bookings || []);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to fetch bookings', err);
+      setErrorMsg(err.response?.data?.message || 'Unable to load your bookings right now.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (!user) return;
-    fetchBookings();
-  }, [user]);
+    void fetchBookings();
+  }, [user, fetchBookings]);
 
   const handleOpenDetails = async (b: Booking) => {
     setSelectedBooking(b);
@@ -46,21 +57,26 @@ export const CustomerDashboard: React.FC = () => {
     }
   };
 
-  const handleCancelBooking = async (bookingId: string) => {
-    if (!window.confirm('Are you sure you want to cancel this booking/plan?')) return;
+  const handleConfirmCancel = async () => {
+    if (!cancelTargetId) return;
+    setCancelling(true);
     try {
-      const res = await api.patch(`/bookings/${bookingId}/status`, {
+      const res = await api.patch(`/bookings/${cancelTargetId}/status`, {
         status: 'CANCELLED',
         notes: 'Cancelled by customer',
       });
       if (res.data.success) {
-        fetchBookings();
-        if (selectedBooking?._id === bookingId) {
+        toast.success('Booking cancelled.');
+        await fetchBookings();
+        if (selectedBooking?._id === cancelTargetId) {
           setSelectedBooking(res.data.booking);
         }
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to cancel booking');
+      toast.error(err.response?.data?.message || 'Failed to cancel booking.');
+    } finally {
+      setCancelling(false);
+      setCancelTargetId(null);
     }
   };
 
@@ -71,146 +87,275 @@ export const CustomerDashboard: React.FC = () => {
   });
 
   return (
-    <div className="container" style={{ padding: '3rem 1.5rem' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
-        <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 800, color: 'var(--text-main)' }}>Patient Portal</h1>
-          <p style={{ color: 'var(--text-muted)' }}>Manage your appointments & regular recurring hiring plans</p>
-        </div>
+    <div className="vit-page">
+      <div className="vit-page-header">
+        <h1 className="vit-h1">Patient Portal</h1>
+        <p className="vit-subtitle">
+          Manage your appointments and recurring care plans
+        </p>
       </div>
 
-      {/* Helper Banner for Explanation & Provider Testing */}
-      {bookings.some((b) => b.status === 'REQUESTED') && (
-        <div style={{ backgroundColor: '#f0f9ff', border: '1px solid #bae6fd', padding: '1rem 1.25rem', borderRadius: '14px', marginBottom: '1.75rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
-          <div style={{ fontSize: '0.875rem', color: '#0369a1', fontWeight: 600 }}>
-            💡 <strong>Patient Note:</strong> Your request is currently <strong>REQUESTED</strong> and broadcasted to nearby healthcare specialists. Accept/Reject options appear on the <strong>Provider Dashboard</strong> for specialists.
+      {bookings.some((b) => b.status === 'REQUESTED') ? (
+        <Card
+          padding="md"
+          style={{
+            marginBottom: spacing[6],
+            borderColor: colors.infoBorder,
+            backgroundColor: colors.infoBg,
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: spacing[3],
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ fontSize: fontSize.sm, color: colors.infoText, fontWeight: 600 }}>
+              <strong>Request Status:</strong> Pending bookings with status <strong>REQUESTED</strong> have been sent to nearby verified healthcare specialists.
+            </div>
+            <Link to="/auth/login" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ textDecoration: 'none' }}>
+              Switch Account
+            </Link>
           </div>
-          <a href="/auth/login" className="btn btn-outline btn-sm" style={{ borderRadius: '8px', fontWeight: 700, textDecoration: 'none', backgroundColor: 'white' }}>
-            👨‍⚕️ Switch to Provider Account
-          </a>
-        </div>
-      )}
+        </Card>
+      ) : null}
 
       {/* Filter Tabs */}
-      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '2rem', flexWrap: 'wrap' }}>
-        {['ALL', 'RECURRING_PLANS', 'PENDING', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'].map((st) => (
-          <button
+      <div className="vit-pill-row" style={{ marginBottom: spacing[6] }} role="group" aria-label="Filter bookings by status">
+        {STATUS_FILTERS.map((st) => (
+          <Button
             key={st}
+            size="sm"
+            variant={selectedFilter === st ? 'primary' : 'secondary'}
+            aria-pressed={selectedFilter === st}
             onClick={() => setSelectedFilter(st)}
-            className={`btn btn-sm ${selectedFilter === st ? 'btn-primary' : 'btn-outline'}`}
           >
             {st.replace('_', ' ')}
-          </button>
+          </Button>
         ))}
       </div>
 
       {/* Bookings List */}
       {loading ? (
-        <div style={{ textAlign: 'center', padding: '3rem' }}>Loading appointments...</div>
-      ) : filteredBookings.length === 0 ? (
-        <div className="card" style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}>
-          No bookings found under this filter.
+        <div className="vit-grid">
+          <SkeletonCard lines={3} />
+          <SkeletonCard lines={3} />
         </div>
+      ) : errorMsg ? (
+        <EmptyState
+          variant="error"
+          title="Could not load appointments"
+          description={errorMsg}
+          actionLabel="Retry"
+          onAction={() => void fetchBookings()}
+        />
+      ) : filteredBookings.length === 0 ? (
+        <EmptyState
+          variant="empty"
+          title="No bookings found"
+          description="No appointments match the selected filter."
+          actionLabel={selectedFilter !== 'ALL' ? 'Show All Bookings' : 'Book a Visit'}
+          onAction={selectedFilter !== 'ALL' ? () => setSelectedFilter('ALL') : undefined}
+        />
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.5rem' }}>
+        <div className="vit-grid">
           {filteredBookings.map((b) => (
-            <div key={b._id} className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', border: b.isRecurringParent ? '2px solid var(--primary)' : '1px solid var(--border)' }}>
+            <Card
+              key={b._id}
+              padding="md"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                gap: spacing[3],
+                borderColor: b.isRecurringParent ? colors.primaryBorder : undefined,
+              }}
+            >
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                  <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)' }}>#{b.bookingNumber}</span>
-                  <div style={{ display: 'flex', gap: '0.35rem' }}>
-                    {b.isRecurringParent && (
-                      <span className="badge badge-manual" style={{ display: 'flex', alignItems: 'center', gap: '0.2rem' }}>
-                        <Repeat size={12} /> RECURRING PLAN
-                      </span>
-                    )}
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: spacing[2],
+                    flexWrap: 'wrap',
+                    marginBottom: spacing[2],
+                  }}
+                >
+                  <span style={{ fontSize: fontSize.xs, fontWeight: 700, color: colors.textMuted }}>
+                    #{b.bookingNumber}
+                  </span>
+                  <div style={{ display: 'flex', gap: spacing[1], flexWrap: 'wrap' }}>
+                    {b.isRecurringParent ? (
+                      <Badge variant="info" icon={<Repeat size={12} strokeWidth={2} aria-hidden="true" />}>
+                        Recurring Plan
+                      </Badge>
+                    ) : null}
                     <StatusBadge status={b.status} />
                   </div>
                 </div>
 
-                <h3 style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '0.4rem' }}>
+                <h2 style={{ fontSize: fontSize.base, fontWeight: 700, color: colors.text, margin: `0 0 ${spacing[1]} 0` }}>
                   {b.serviceId?.name || 'Healthcare Service'}
-                </h3>
+                </h2>
 
-                <p style={{ fontSize: '0.85rem', color: 'var(--primary)', fontWeight: 600, marginBottom: '0.75rem' }}>
-                  Mode: {b.serviceMode.replace('_', ' ')} • {b.engagementType.replace('_', ' ')}
+                <p style={{ fontSize: fontSize.xs, color: colors.primary, fontWeight: 600, margin: `0 0 ${spacing[3]} 0` }}>
+                  {b.serviceMode.replace('_', ' ')} • {b.engagementType.replace('_', ' ')}
                 </p>
 
-                <div style={{ fontSize: '0.875rem', color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: '0.35rem', marginBottom: '1.25rem' }}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                    <Calendar size={16} /> Date / Start: {b.bookingDate}
+                <div
+                  style={{
+                    fontSize: fontSize.sm,
+                    color: colors.textMuted,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: spacing[1],
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: spacing[2] }}>
+                    <Calendar size={15} strokeWidth={2} aria-hidden="true" /> Date / Start: {b.bookingDate}
                   </span>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                    <Clock size={16} /> Time Slot: {b.timeSlot?.startTime} - {b.timeSlot?.endTime}
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: spacing[2] }}>
+                    <Clock size={15} strokeWidth={2} aria-hidden="true" /> Time Slot: {b.timeSlot?.startTime} - {b.timeSlot?.endTime}
                   </span>
                 </div>
 
-                {b.status === 'REJECTED' && b.rejectionReason && (
-                  <div style={{ background: '#fef2f2', border: '1px solid #fca5a5', padding: '0.5rem 0.75rem', borderRadius: '6px', fontSize: '0.8rem', color: '#991b1b', marginBottom: '1rem' }}>
+                {b.status === 'REJECTED' && b.rejectionReason ? (
+                  <div
+                    role="status"
+                    style={{
+                      backgroundColor: colors.dangerBg,
+                      border: `1px solid ${colors.dangerBorder}`,
+                      padding: `${spacing[2]} ${spacing[3]}`,
+                      borderRadius: radius.sm,
+                      fontSize: fontSize.xs,
+                      color: colors.dangerText,
+                      marginTop: spacing[3],
+                    }}
+                  >
                     <strong>Rejection Reason:</strong> {b.rejectionReason}
                   </div>
-                )}
+                ) : null}
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border)', paddingTop: '1rem' }}>
-                <span style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-main)' }}>₹{b.pricing?.totalAmount}</span>
-                <div style={{ display: 'flex', gap: '0.5rem' }}>
-                  <button onClick={() => handleOpenDetails(b)} className="btn btn-outline btn-sm">
-                    <Eye size={14} /> Details
-                  </button>
-                  {['PENDING', 'ACCEPTED'].includes(b.status) && (
-                    <button onClick={() => handleCancelBooking(b._id)} className="btn btn-danger btn-sm">
-                      <XCircle size={14} /> Cancel
-                    </button>
-                  )}
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  borderTop: `1px solid ${colors.border}`,
+                  paddingTop: spacing[3],
+                  gap: spacing[2],
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span style={{ fontSize: fontSize.lg, fontWeight: 800, color: colors.text }}>
+                  ₹{b.pricing?.totalAmount}
+                </span>
+                <div style={{ display: 'flex', gap: spacing[2] }}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leftIcon={<Eye size={14} strokeWidth={2} />}
+                    onClick={() => void handleOpenDetails(b)}
+                  >
+                    Details
+                  </Button>
+                  {['PENDING', 'ACCEPTED'].includes(b.status) ? (
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      leftIcon={<XCircle size={14} strokeWidth={2} />}
+                      onClick={() => setCancelTargetId(b._id)}
+                    >
+                      Cancel
+                    </Button>
+                  ) : null}
                 </div>
               </div>
-            </div>
+            </Card>
           ))}
         </div>
       )}
 
       {/* Details Modal */}
-      {selectedBooking && (
-        <div className="modal-overlay" onClick={() => setSelectedBooking(null)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '1rem' }}>
-              {selectedBooking.isRecurringParent ? 'Recurring Plan Details' : 'Booking Details'} #{selectedBooking.bookingNumber}
-            </h3>
-            <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.5rem' }}>
+      <Modal
+        open={Boolean(selectedBooking)}
+        onClose={() => setSelectedBooking(null)}
+        title={
+          selectedBooking
+            ? `${selectedBooking.isRecurringParent ? 'Recurring Plan Details' : 'Booking Details'} #${selectedBooking.bookingNumber}`
+            : ''
+        }
+        size="md"
+        footer={
+          <Button variant="secondary" fullWidth onClick={() => setSelectedBooking(null)}>
+            Close
+          </Button>
+        }
+      >
+        {selectedBooking ? (
+          <div>
+            <div style={{ display: 'flex', gap: spacing[2], flexWrap: 'wrap', marginBottom: spacing[4] }}>
               <StatusBadge status={selectedBooking.status} />
               <StatusBadge status={selectedBooking.bookingSource} />
-              {selectedBooking.isRecurringParent && <span className="badge badge-manual">RECURRING MASTER PLAN</span>}
+              {selectedBooking.isRecurringParent ? <Badge variant="info">Recurring Master Plan</Badge> : null}
             </div>
 
-            <div style={{ fontSize: '0.9rem', display: 'flex', flexDirection: 'column', gap: '0.6rem', marginBottom: '1.5rem' }}>
+            <div style={{ fontSize: fontSize.sm, display: 'flex', flexDirection: 'column', gap: spacing[2], marginBottom: spacing[4] }}>
               <div><strong>Service:</strong> {selectedBooking.serviceId?.name}</div>
               <div><strong>Service Mode:</strong> {selectedBooking.serviceMode}</div>
-              <div><strong>Start Date & Time:</strong> {selectedBooking.bookingDate} ({selectedBooking.timeSlot?.startTime} - {selectedBooking.timeSlot?.endTime})</div>
+              <div>
+                <strong>Start Date &amp; Time:</strong> {selectedBooking.bookingDate} ({selectedBooking.timeSlot?.startTime} - {selectedBooking.timeSlot?.endTime})
+              </div>
               <div><strong>Total Amount:</strong> ₹{selectedBooking.pricing?.totalAmount}</div>
-              {selectedBooking.serviceAddress && (
-                <div><strong>Address:</strong> {selectedBooking.serviceAddress.addressLine1}, {selectedBooking.serviceAddress.city}</div>
-              )}
-              {selectedBooking.status === 'REJECTED' && selectedBooking.rejectionReason && (
-                <div style={{ background: '#fef2f2', border: '1px solid #fca5a5', padding: '0.65rem', borderRadius: '6px', color: '#991b1b', marginTop: '0.5rem' }}>
+              {selectedBooking.serviceAddress ? (
+                <div>
+                  <strong>Address:</strong> {selectedBooking.serviceAddress.addressLine1}, {selectedBooking.serviceAddress.city}
+                </div>
+              ) : null}
+              {selectedBooking.status === 'REJECTED' && selectedBooking.rejectionReason ? (
+                <div
+                  style={{
+                    backgroundColor: colors.dangerBg,
+                    border: `1px solid ${colors.dangerBorder}`,
+                    padding: spacing[3],
+                    borderRadius: radius.sm,
+                    color: colors.dangerText,
+                    marginTop: spacing[2],
+                  }}
+                >
                   <strong>Rejection Reason:</strong> {selectedBooking.rejectionReason}
                 </div>
-              )}
+              ) : null}
             </div>
 
-            {/* If Recurring Parent, render list of generated child sessions */}
-            {selectedBooking.isRecurringParent && (
-              <div style={{ marginTop: '1.5rem', borderTop: '1px solid var(--border)', paddingTop: '1.25rem' }}>
-                <h4 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '0.75rem' }}>
+            {selectedBooking.isRecurringParent ? (
+              <div style={{ marginTop: spacing[4], borderTop: `1px solid ${colors.border}`, paddingTop: spacing[4] }}>
+                <h3 style={{ fontSize: fontSize.base, fontWeight: 700, margin: `0 0 ${spacing[3]} 0` }}>
                   Scheduled Sessions ({childSessions.length})
-                </h4>
+                </h3>
 
                 {childSessions.length === 0 ? (
-                  <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>No child sessions generated yet.</div>
+                  <div style={{ fontSize: fontSize.sm, color: colors.textMuted }}>No child sessions generated yet.</div>
                 ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '200px', overflowY: 'auto' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[2], maxHeight: '220px', overflowY: 'auto' }}>
                     {childSessions.map((s) => (
-                      <div key={s._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.5rem 0.75rem', backgroundColor: '#f8fafc', borderRadius: '6px', fontSize: '0.85rem' }}>
+                      <div
+                        key={s._id}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          padding: `${spacing[2]} ${spacing[3]}`,
+                          backgroundColor: colors.surfaceSubtle,
+                          borderRadius: radius.sm,
+                          fontSize: fontSize.sm,
+                        }}
+                      >
                         <div>
                           <strong>#{s.bookingNumber}</strong> — {s.bookingDate} ({s.timeSlot?.startTime})
                         </div>
@@ -220,14 +365,22 @@ export const CustomerDashboard: React.FC = () => {
                   </div>
                 )}
               </div>
-            )}
-
-            <button onClick={() => setSelectedBooking(null)} className="btn btn-outline" style={{ width: '100%', marginTop: '1.5rem' }}>
-              Close
-            </button>
+            ) : null}
           </div>
-        </div>
-      )}
+        ) : null}
+      </Modal>
+
+      {/* Cancel Confirmation */}
+      <ConfirmDialog
+        open={Boolean(cancelTargetId)}
+        onClose={() => !cancelling && setCancelTargetId(null)}
+        onConfirm={() => void handleConfirmCancel()}
+        title="Cancel Booking?"
+        message="Are you sure you want to cancel this booking or recurring plan?"
+        confirmLabel="Yes, Cancel"
+        confirmVariant="danger"
+        loading={cancelling}
+      />
     </div>
   );
 };

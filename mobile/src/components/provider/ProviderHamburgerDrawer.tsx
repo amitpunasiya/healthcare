@@ -9,16 +9,17 @@ import {
   Image,
   Dimensions,
   Animated,
-  Platform,
-  Alert,
+  ScrollView,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors } from '../../theme/colors';
+import { FontFamily, FontSize, Palette, Radius, Shadow, Spacing, TouchTarget } from '../../theme/tokens';
+import { ConfirmDialog } from '../ui';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../api/client';
 
-const { width, height } = Dimensions.get('window');
-const DRAWER_WIDTH = Math.min(width * 0.78, 320);
+const { width } = Dimensions.get('window');
+const DRAWER_WIDTH = Math.min(width * 0.8, 320);
 
 interface ProviderHamburgerDrawerProps {
   visible: boolean;
@@ -35,23 +36,27 @@ export const ProviderHamburgerDrawer: React.FC<ProviderHamburgerDrawerProps> = (
   currentRoute,
   pendingCount: initialPendingCount,
 }) => {
+  const insets = useSafeAreaInsets();
   const { user, logout } = useAuth();
   const [profileData, setProfileData] = useState<any>(null);
   const [pendingCount, setPendingCount] = useState<number>(initialPendingCount ?? 0);
+  const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const [slideAnim] = useState(new Animated.Value(DRAWER_WIDTH));
   const [fadeAnim] = useState(new Animated.Value(0));
 
   useEffect(() => {
     if (visible) {
+      setAvatarFailed(false);
       Animated.parallel([
         Animated.timing(slideAnim, {
           toValue: 0,
-          duration: 250,
+          duration: 220,
           useNativeDriver: true,
         }),
         Animated.timing(fadeAnim, {
           toValue: 1,
-          duration: 250,
+          duration: 220,
           useNativeDriver: true,
         }),
       ]).start();
@@ -61,12 +66,12 @@ export const ProviderHamburgerDrawer: React.FC<ProviderHamburgerDrawerProps> = (
       Animated.parallel([
         Animated.timing(slideAnim, {
           toValue: DRAWER_WIDTH,
-          duration: 200,
+          duration: 180,
           useNativeDriver: true,
         }),
         Animated.timing(fadeAnim, {
           toValue: 0,
-          duration: 200,
+          duration: 180,
           useNativeDriver: true,
         }),
       ]).start();
@@ -86,7 +91,7 @@ export const ProviderHamburgerDrawer: React.FC<ProviderHamburgerDrawerProps> = (
       if (pendingRes?.data?.success && pendingRes.data.count !== undefined) {
         setPendingCount(pendingRes.data.count);
       }
-    } catch (e) {
+    } catch {
       // silent fallback
     }
   };
@@ -96,20 +101,6 @@ export const ProviderHamburgerDrawer: React.FC<ProviderHamburgerDrawerProps> = (
     setTimeout(() => {
       navigation.navigate(screenName);
     }, 150);
-  };
-
-  const handleLogout = () => {
-    Alert.alert('Sign Out', 'Are you sure you want to log out of Vitlojas Provider?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Log Out',
-        style: 'destructive',
-        onPress: async () => {
-          onClose();
-          await logout();
-        },
-      },
-    ]);
   };
 
   const verificationStatus =
@@ -198,182 +189,175 @@ export const ProviderHamburgerDrawer: React.FC<ProviderHamburgerDrawerProps> = (
   ];
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="none"
-      onRequestClose={onClose}
-      statusBarTranslucent
-    >
-      <View style={styles.overlayContainer}>
-        {/* Semi-transparent Backdrop */}
-        <TouchableWithoutFeedback onPress={onClose}>
-          <Animated.View style={[styles.backdrop, { opacity: fadeAnim }]} />
-        </TouchableWithoutFeedback>
+    <>
+      <Modal
+        visible={visible}
+        transparent
+        animationType="none"
+        onRequestClose={onClose}
+        statusBarTranslucent
+      >
+        <View style={styles.overlayContainer}>
+          <TouchableWithoutFeedback onPress={onClose}>
+            <Animated.View style={[styles.backdrop, { opacity: fadeAnim }]} />
+          </TouchableWithoutFeedback>
 
-        {/* Sliding Right-Side Drawer */}
-        <Animated.View
-          style={[
-            styles.drawer,
-            {
-              transform: [{ translateX: slideAnim }],
-            },
-          ]}
-        >
-          {/* Header Profile Section */}
-          <View style={styles.header}>
-            <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
-              <Ionicons name="close" size={24} color={Colors.textMuted} />
-            </TouchableOpacity>
+          <Animated.View
+            style={[
+              styles.drawer,
+              {
+                paddingTop: Math.max(insets.top, Spacing[6]) + Spacing[2],
+                paddingBottom: Math.max(insets.bottom, Spacing[4]),
+                transform: [{ translateX: slideAnim }],
+              },
+            ]}
+          >
+            <View style={styles.header}>
+              <TouchableOpacity
+                style={styles.closeBtn}
+                onPress={onClose}
+                accessibilityRole="button"
+                accessibilityLabel="Close menu"
+              >
+                <Ionicons name="close" size={22} color={Palette.textMuted} />
+              </TouchableOpacity>
 
-            <TouchableOpacity
-              style={styles.profileRow}
-              onPress={() => handleNavigate('ProviderProfile')}
-              activeOpacity={0.7}
-              accessibilityLabel="View Provider Profile"
-            >
-              <View style={styles.avatarContainer}>
-                {profileData?.profile?.photo ? (
-                  <Image
-                    source={{ uri: profileData.profile.photo }}
-                    style={styles.avatarImage}
-                  />
-                ) : (
-                  <View style={styles.avatarFallback}>
-                    <Text style={styles.avatarText}>
-                      {providerName.charAt(0).toUpperCase()}
-                    </Text>
-                  </View>
-                )}
-                {isVerified && (
-                  <View style={styles.verifiedCheckBadge}>
-                    <Ionicons name="checkmark-circle" size={16} color={Colors.success} />
-                  </View>
-                )}
-              </View>
-
-              <View style={styles.profileDetails}>
-                <Text style={styles.providerName} numberOfLines={1}>
-                  {providerName}
-                </Text>
-                <Text style={styles.categoryBadge} numberOfLines={1}>
-                  {categoryName}
-                </Text>
-
-                {/* Verification Status Badge */}
-                <View
-                  style={[
-                    styles.statusPill,
-                    isVerified ? styles.statusPillVerified : styles.statusPillPending,
-                  ]}
-                >
-                  <View
-                    style={[
-                    styles.statusDot,
-                    { backgroundColor: isVerified ? Colors.success : Colors.warning },
-                    ]}
-                  />
-                  <Text
-                    style={[
-                      styles.statusText,
-                      { color: isVerified ? '#065f46' : '#92400e' },
-                    ]}
-                  >
-                    {isVerified ? 'Verified Provider' : 'Under Review'}
-                  </Text>
-                </View>
-              </View>
-            </TouchableOpacity>
-
-            {phoneOrEmail ? (
-              <View style={styles.contactRow}>
-                <Ionicons name="call-outline" size={13} color={Colors.textMuted} />
-                <Text style={styles.contactText} numberOfLines={1}>
-                  {phoneOrEmail}
-                </Text>
-              </View>
-            ) : null}
-          </View>
-
-          <View style={styles.divider} />
-
-          {/* Menu Items */}
-          <View style={styles.menuContainer}>
-            {menuItems.map((item) => {
-              const isSelected = currentRoute === item.screen;
-              return (
-                <TouchableOpacity
-                  key={item.id}
-                  style={[styles.menuItem, isSelected && styles.menuItemActive]}
-                  onPress={() => handleNavigate(item.screen)}
-                  activeOpacity={0.7}
-                >
-                  <View style={styles.menuItemLeft}>
-                    <View
-                      style={[
-                        styles.iconBox,
-                        isSelected && { backgroundColor: Colors.primary },
-                      ]}
-                    >
-                      <Ionicons
-                        name={(isSelected ? item.activeIcon : item.icon) as any}
-                        size={20}
-                        color={isSelected ? '#ffffff' : Colors.primary}
-                      />
-                    </View>
-                    <Text
-                      style={[
-                        styles.menuItemText,
-                        isSelected && styles.menuItemTextActive,
-                      ]}
-                    >
-                      {item.title}
-                    </Text>
-                  </View>
-
-                  {/* Pending Badge */}
-                  {item.badge !== undefined && (
-                    <View
-                      style={[
-                        styles.badgePill,
-                        item.badge > 0 ? styles.badgePillActive : styles.badgePillZero,
-                      ]}
-                    >
-                      {item.badge > 0 && <View style={styles.badgePulseDot} />}
-                      <Text
-                        style={[
-                          styles.badgeText,
-                          item.badge > 0 ? styles.badgeTextActive : styles.badgeTextZero,
-                        ]}
-                      >
-                        {item.badge}
-                      </Text>
+              <TouchableOpacity
+                style={styles.profileRow}
+                onPress={() => handleNavigate('ProviderProfile')}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel="View Provider Profile"
+              >
+                <View style={styles.avatarContainer}>
+                  {profileData?.profile?.photo && !avatarFailed ? (
+                    <Image
+                      source={{ uri: profileData.profile.photo }}
+                      style={styles.avatarImage}
+                      onError={() => setAvatarFailed(true)}
+                    />
+                  ) : (
+                    <View style={styles.avatarFallback}>
+                      <Text style={styles.avatarText}>{providerName.charAt(0).toUpperCase()}</Text>
                     </View>
                   )}
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+                  {isVerified ? (
+                    <View style={styles.verifiedCheckBadge}>
+                      <Ionicons name="checkmark-circle" size={16} color={Palette.success} />
+                    </View>
+                  ) : null}
+                </View>
 
-          {/* Bottom Logout Button & Footer */}
-          <View style={styles.footer}>
-            <TouchableOpacity
-              style={styles.logoutBtn}
-              onPress={handleLogout}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="log-out-outline" size={20} color={Colors.danger} />
-              <Text style={styles.logoutText}>Sign Out</Text>
-            </TouchableOpacity>
+                <View style={styles.profileDetails}>
+                  <Text style={styles.providerName} numberOfLines={1}>
+                    {providerName}
+                  </Text>
+                  <Text style={styles.categoryBadge} numberOfLines={1}>
+                    {categoryName}
+                  </Text>
 
-            <View style={styles.brandFooter}>
-              <Ionicons name="pulse" size={14} color={Colors.primary} />
-              <Text style={styles.versionText}>Vitlojas Provider v1.0 • 2026</Text>
+                  <View style={[styles.statusPill, isVerified ? styles.statusPillVerified : styles.statusPillPending]}>
+                    <View
+                      style={[
+                        styles.statusDot,
+                        { backgroundColor: isVerified ? Palette.success : Palette.warning },
+                      ]}
+                    />
+                    <Text
+                      style={[
+                        styles.statusText,
+                        { color: isVerified ? Palette.successText : Palette.warningText },
+                      ]}
+                    >
+                      {isVerified ? 'Verified Provider' : 'Under Review'}
+                    </Text>
+                  </View>
+                </View>
+              </TouchableOpacity>
+
+              {phoneOrEmail ? (
+                <View style={styles.contactRow}>
+                  <Ionicons name="call-outline" size={14} color={Palette.textMuted} />
+                  <Text style={styles.contactText} numberOfLines={1}>
+                    {phoneOrEmail}
+                  </Text>
+                </View>
+              ) : null}
             </View>
-          </View>
-        </Animated.View>
-      </View>
-    </Modal>
+
+            <View style={styles.divider} />
+
+            <ScrollView style={styles.menuContainer} showsVerticalScrollIndicator={false}>
+              {menuItems.map((item) => {
+                const isSelected = currentRoute === item.screen;
+                return (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={[styles.menuItem, isSelected && styles.menuItemActive]}
+                    onPress={() => handleNavigate(item.screen)}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                  >
+                    <View style={styles.menuItemLeft}>
+                      <View style={[styles.iconBox, isSelected && { backgroundColor: Palette.primary }]}>
+                        <Ionicons
+                          name={(isSelected ? item.activeIcon : item.icon) as any}
+                          size={20}
+                          color={isSelected ? Palette.textInverse : Palette.primary}
+                        />
+                      </View>
+                      <Text style={[styles.menuItemText, isSelected && styles.menuItemTextActive]}>
+                        {item.title}
+                      </Text>
+                    </View>
+
+                    {item.badge !== undefined ? (
+                      <View style={[styles.badgePill, item.badge > 0 ? styles.badgePillActive : styles.badgePillZero]}>
+                        {item.badge > 0 ? <View style={styles.badgePulseDot} /> : null}
+                        <Text style={[styles.badgeText, item.badge > 0 ? styles.badgeTextActive : styles.badgeTextZero]}>
+                          {item.badge}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            <View style={styles.footer}>
+              <TouchableOpacity
+                style={styles.logoutBtn}
+                onPress={() => setConfirmLogoutOpen(true)}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel="Sign Out"
+              >
+                <Ionicons name="log-out-outline" size={20} color={Palette.danger} />
+                <Text style={styles.logoutText}>Sign Out</Text>
+              </TouchableOpacity>
+
+              <View style={styles.brandFooter}>
+                <Text style={styles.versionText}>Vitlojas Provider</Text>
+              </View>
+            </View>
+          </Animated.View>
+        </View>
+      </Modal>
+
+      <ConfirmDialog
+        open={confirmLogoutOpen}
+        onClose={() => setConfirmLogoutOpen(false)}
+        onConfirm={async () => {
+          setConfirmLogoutOpen(false);
+          onClose();
+          await logout();
+        }}
+        title="Sign out?"
+        message="Are you sure you want to log out of Vitlojas Provider?"
+        confirmLabel="Sign Out"
+        confirmVariant="danger"
+      />
+    </>
   );
 };
 
@@ -385,105 +369,100 @@ const styles = StyleSheet.create({
   },
   backdrop: {
     position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
+    inset: 0,
     backgroundColor: 'rgba(15, 23, 42, 0.55)',
   },
   drawer: {
     width: DRAWER_WIDTH,
     height: '100%',
-    backgroundColor: Colors.surface,
-    paddingTop: Platform.OS === 'ios' ? 48 : 36,
-    paddingBottom: 24,
-    shadowColor: '#000',
-    shadowOffset: { width: -4, height: 0 },
-    shadowOpacity: 0.25,
-    shadowRadius: 12,
-    elevation: 20,
+    backgroundColor: Palette.surface,
+    ...Shadow.md,
     justifyContent: 'space-between',
   },
   header: {
-    paddingHorizontal: 20,
-    paddingBottom: 16,
+    paddingHorizontal: Spacing[4],
+    paddingBottom: Spacing[4],
   },
   closeBtn: {
     alignSelf: 'flex-end',
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: Colors.borderLight,
+    width: TouchTarget.minWidth,
+    height: TouchTarget.minHeight,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.surfaceSubtle,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 12,
+    marginBottom: Spacing[2],
   },
   profileRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: Spacing[3],
   },
   avatarContainer: {
     position: 'relative',
   },
   avatarImage: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+    width: 56,
+    height: 56,
+    borderRadius: Radius.full,
     borderWidth: 2,
-    borderColor: Colors.primary,
+    borderColor: Palette.primary,
   },
   avatarFallback: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: Colors.primaryLight,
+    width: 56,
+    height: 56,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
-    borderColor: Colors.primary,
+    borderColor: Palette.primary,
   },
   avatarText: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: Colors.primary,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xl,
+    fontWeight: '700',
+    color: Palette.primary,
   },
   verifiedCheckBadge: {
     position: 'absolute',
     bottom: -2,
     right: -2,
-    backgroundColor: Colors.surface,
-    borderRadius: 10,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.full,
   },
   profileDetails: {
     flex: 1,
+    minWidth: 0,
   },
   providerName: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
     marginBottom: 2,
   },
   categoryBadge: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '600',
-    color: Colors.textMuted,
-    marginBottom: 6,
+    color: Palette.textMuted,
+    marginBottom: Spacing[1],
   },
   statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 8,
+    gap: Spacing[1],
+    paddingHorizontal: Spacing[2],
     paddingVertical: 3,
-    borderRadius: 12,
+    borderRadius: Radius.full,
     alignSelf: 'flex-start',
   },
   statusPillVerified: {
-    backgroundColor: '#d1fae5',
+    backgroundColor: Palette.successBg,
   },
   statusPillPending: {
-    backgroundColor: '#fef3c7',
+    backgroundColor: Palette.warningBg,
   },
   statusDot: {
     width: 6,
@@ -491,126 +470,132 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   statusText: {
-    fontSize: 10,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '700',
   },
   contactRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginTop: 12,
-    paddingHorizontal: 4,
+    gap: Spacing[2],
+    marginTop: Spacing[3],
   },
   contactText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '500',
-    color: Colors.textMuted,
+    color: Palette.textMuted,
   },
   divider: {
     height: 1,
-    backgroundColor: Colors.border,
-    marginVertical: 4,
+    backgroundColor: Palette.border,
+    marginVertical: Spacing[1],
   },
   menuContainer: {
     flex: 1,
-    paddingHorizontal: 12,
-    paddingTop: 12,
+    paddingHorizontal: Spacing[3],
+    paddingTop: Spacing[2],
   },
   menuItem: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 12,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    marginBottom: 4,
+    minHeight: TouchTarget.minHeight,
+    paddingVertical: Spacing[2],
+    paddingHorizontal: Spacing[3],
+    borderRadius: Radius.md,
+    marginBottom: Spacing[1],
   },
   menuItemActive: {
-    backgroundColor: Colors.primaryLight,
+    backgroundColor: Palette.primaryLight,
   },
   menuItemLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: Spacing[3],
+    flex: 1,
   },
   iconBox: {
     width: 36,
     height: 36,
-    borderRadius: 10,
-    backgroundColor: '#f1f5f9',
+    borderRadius: Radius.sm,
+    backgroundColor: Palette.surfaceSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
   menuItemText: {
-    fontSize: 15,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '600',
-    color: Colors.textMain,
+    color: Palette.text,
   },
   menuItemTextActive: {
-    color: Colors.primaryDark,
-    fontWeight: '800',
+    color: Palette.primaryHover,
+    fontWeight: '700',
   },
   badgePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 8,
+    paddingHorizontal: Spacing[2],
     paddingVertical: 3,
-    borderRadius: 10,
-    gap: 4,
+    borderRadius: Radius.full,
+    gap: Spacing[1],
   },
   badgePillActive: {
-    backgroundColor: '#fee2e2',
+    backgroundColor: Palette.dangerBg,
   },
   badgePillZero: {
-    backgroundColor: '#f1f5f9',
+    backgroundColor: Palette.surfaceSubtle,
   },
   badgePulseDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: Colors.danger,
+    backgroundColor: Palette.danger,
   },
   badgeText: {
-    fontSize: 11,
-    fontWeight: '800',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
   },
   badgeTextActive: {
-    color: Colors.danger,
+    color: Palette.dangerText,
   },
   badgeTextZero: {
-    color: Colors.textMuted,
+    color: Palette.textMuted,
   },
   footer: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
+    paddingHorizontal: Spacing[4],
+    paddingTop: Spacing[3],
     borderTopWidth: 1,
-    borderTopColor: Colors.borderLight,
+    borderTopColor: Palette.border,
   },
   logoutBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingVertical: 12,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    backgroundColor: '#fee2e2',
+    gap: Spacing[2],
+    minHeight: TouchTarget.minHeight,
+    paddingVertical: Spacing[2],
+    paddingHorizontal: Spacing[3],
+    borderRadius: Radius.sm,
+    backgroundColor: Palette.dangerBg,
     justifyContent: 'center',
-    marginBottom: 16,
+    marginBottom: Spacing[3],
   },
   logoutText: {
-    fontSize: 14,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '700',
-    color: Colors.danger,
+    color: Palette.dangerText,
   },
   brandFooter: {
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
   },
   versionText: {
-    fontSize: 11,
-    color: Colors.textLight,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textSubtle,
     fontWeight: '600',
   },
 });

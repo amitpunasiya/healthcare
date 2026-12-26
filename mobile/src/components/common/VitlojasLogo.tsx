@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, Image, StyleSheet } from 'react-native';
-import { Colors } from '../../theme/colors';
+import { FontFamily, FontSize, Palette, Radius, Spacing } from '../../theme/tokens';
 
 interface VitlojasLogoProps {
   size?: 'sm' | 'md' | 'lg' | 'xl';
@@ -13,17 +13,17 @@ export const VitlojasLogo: React.FC<VitlojasLogoProps> = ({
   size = 'md',
   variant = 'full',
   theme = 'light',
-  subtitle = 'Your Health, Our Care.',
+  subtitle = 'Home Healthcare Bookings',
 }) => {
   const dimensions = {
-    sm: { box: 32, radius: 8, title: 18, sub: 9, gap: 8 },
-    md: { box: 44, radius: 11, title: 23, sub: 10.5, gap: 10 },
-    lg: { box: 62, radius: 15, title: 30, sub: 12.5, gap: 12 },
-    xl: { box: 78, radius: 19, title: 36, sub: 14, gap: 14 },
+    sm: { box: 32, radius: Radius.sm, title: FontSize.lg, sub: FontSize.xs, gap: Spacing[2] },
+    md: { box: 44, radius: Radius.md, title: FontSize.xl, sub: FontSize.xs, gap: Spacing[3] },
+    lg: { box: 56, radius: Radius.lg, title: FontSize.xl, sub: FontSize.xs, gap: Spacing[3] },
+    xl: { box: 68, radius: Radius.lg, title: FontSize['2xl'], sub: FontSize.sm, gap: Spacing[4] },
   }[size];
 
-  const primaryBrandColor = theme === 'dark' ? '#FFFFFF' : '#0F172A';
-  const taglineColor = theme === 'dark' ? '#38BDF8' : Colors.primary;
+  const primaryBrandColor = theme === 'dark' ? Palette.textInverse : Palette.text;
+  const taglineColor = theme === 'dark' ? Palette.brandNeon : Palette.primary;
 
   return (
     <View style={[styles.container, { gap: dimensions.gap }]}>
@@ -36,7 +36,7 @@ export const VitlojasLogo: React.FC<VitlojasLogoProps> = ({
         }}
         resizeMode="contain"
       />
-      {variant === 'full' && (
+      {variant === 'full' ? (
         <View style={styles.textContainer}>
           <Text
             style={[
@@ -44,7 +44,7 @@ export const VitlojasLogo: React.FC<VitlojasLogoProps> = ({
               {
                 fontSize: dimensions.title,
                 color: primaryBrandColor,
-                lineHeight: dimensions.title + 2,
+                lineHeight: dimensions.title + 4,
               },
             ]}
           >
@@ -64,7 +64,7 @@ export const VitlojasLogo: React.FC<VitlojasLogoProps> = ({
             </Text>
           ) : null}
         </View>
-      )}
+      ) : null}
     </View>
   );
 };
@@ -78,13 +78,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   title: {
-    fontWeight: '900',
-    letterSpacing: 0.6,
+    fontFamily: FontFamily,
+    fontWeight: '700',
+    letterSpacing: 0.4,
     textTransform: 'uppercase',
   },
   subtitle: {
-    fontWeight: '800',
-    letterSpacing: 0.2,
+    fontFamily: FontFamily,
+    fontWeight: '600',
     marginTop: 1,
   },
 });

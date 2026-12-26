@@ -1,10 +1,12 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { View, Text, ActivityIndicator } from 'react-native';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
-import { Colors } from '../theme/colors';
+import { FontFamily, FontSize, Palette, Spacing } from '../theme/tokens';
+import { Button } from '../components/ui';
 import { Ionicons } from '@expo/vector-icons';
 import * as Notifications from 'expo-notifications';
 import {
@@ -13,7 +15,6 @@ import {
 } from '../services/pushNotificationService';
 import { connectSocket, getSocket, subscribeSocketInstance } from '../api/socket';
 
-// Screens
 import { LoginScreen } from '../screens/auth/LoginScreen';
 import { RegisterScreen } from '../screens/auth/RegisterScreen';
 import { HomeScreen } from '../screens/customer/HomeScreen';
@@ -29,7 +30,6 @@ import { ProviderEarningsScreen } from '../screens/provider/ProviderEarningsScre
 import { ProviderPendingBookingsScreen } from '../screens/provider/ProviderPendingBookingsScreen';
 import { ProviderSettingsScreen } from '../screens/provider/ProviderSettingsScreen';
 import { RegistrationCompletionDashboardScreen } from '../screens/provider/RegistrationCompletionDashboardScreen';
-import { ProfileScreen } from '../screens/common/ProfileScreen';
 import { HelpCenterScreen } from '../screens/common/HelpCenterScreen';
 import { SupportChatScreen } from '../screens/common/SupportChatScreen';
 import { ReportIssueScreen } from '../screens/common/ReportIssueScreen';
@@ -59,132 +59,113 @@ const LabStack = createNativeStackNavigator();
 const LabEmployeeStack = createNativeStackNavigator();
 const CustomerHomeStack = createNativeStackNavigator();
 const CustomerBookingsStack = createNativeStackNavigator();
+const CustomerStack = createNativeStackNavigator();
 
-// Customer Home Stack (Home -> Book -> FindingProvider -> Details)
+const sharedHeaderOptions = {
+  headerStyle: { backgroundColor: Palette.surface },
+  headerTintColor: Palette.primary,
+  headerTitleStyle: {
+    fontFamily: FontFamily,
+    fontWeight: '700' as const,
+    fontSize: FontSize.lg,
+    color: Palette.text,
+  },
+  headerShadowVisible: false,
+};
+
 const CustomerHomeStackNavigator = () => (
   <CustomerHomeStack.Navigator screenOptions={{ headerShown: false }}>
     <CustomerHomeStack.Screen name="Home" component={HomeScreen} />
     <CustomerHomeStack.Screen
       name="BookService"
       component={BookServiceScreen}
-      options={{ headerShown: true, title: 'Schedule Visit', headerTintColor: Colors.primary }}
-    />
-    <CustomerHomeStack.Screen
-      name="FindingProvider"
-      component={FindingProviderScreen}
       options={{ headerShown: false }}
     />
-    <CustomerHomeStack.Screen
-      name="Notifications"
-      component={NotificationsScreen}
-      options={{ headerShown: false }}
-    />
+    <CustomerHomeStack.Screen name="FindingProvider" component={FindingProviderScreen} />
+    <CustomerHomeStack.Screen name="Notifications" component={NotificationsScreen} />
     <CustomerHomeStack.Screen
       name="Cart"
       component={CartScreen}
-      options={{ headerShown: true, title: 'Diagnostic Cart', headerTintColor: Colors.primary }}
+      options={{ ...sharedHeaderOptions, headerShown: true, title: 'Diagnostic Cart' }}
     />
     <CustomerHomeStack.Screen
       name="MyLabReports"
       component={MyLabReportsScreen}
-      options={{ headerShown: true, title: 'My Lab Reports', headerTintColor: Colors.primary }}
+      options={{ ...sharedHeaderOptions, headerShown: true, title: 'My Lab Reports' }}
     />
-    <CustomerHomeStack.Screen
-      name="CustomerProfileMenu"
-      component={CustomerProfileMenuScreen}
-      options={{ headerShown: false }}
-    />
-    <CustomerHomeStack.Screen
-      name="CustomerProfileEdit"
-      component={CustomerProfileScreen}
-      options={{ headerShown: false }}
-    />
+    <CustomerHomeStack.Screen name="CustomerProfileMenu" component={CustomerProfileMenuScreen} />
+    <CustomerHomeStack.Screen name="CustomerProfileEdit" component={CustomerProfileScreen} />
     <CustomerHomeStack.Screen
       name="CustomerPolicies"
       component={PoliciesScreen}
       initialParams={{ audience: 'PATIENT' }}
-      options={{ headerShown: false }}
     />
-    <CustomerHomeStack.Screen
-      name="CustomerProfile"
-      component={CustomerProfileScreen}
-      options={{ headerShown: false }}
-    />
-    <CustomerHomeStack.Screen
-      name="MyRatings"
-      component={MyRatingsScreen}
-      options={{ headerShown: false }}
-    />
-    <CustomerHomeStack.Screen
-      name="CustomerPayments"
-      component={CustomerPaymentsScreen}
-      options={{ headerShown: false }}
-    />
+    <CustomerHomeStack.Screen name="CustomerProfile" component={CustomerProfileScreen} />
+    <CustomerHomeStack.Screen name="MyRatings" component={MyRatingsScreen} />
+    <CustomerHomeStack.Screen name="CustomerPayments" component={CustomerPaymentsScreen} />
   </CustomerHomeStack.Navigator>
 );
 
-// Customer Bookings Stack (List -> FindingProvider -> Detail)
 const CustomerBookingsStackNavigator = () => (
   <CustomerBookingsStack.Navigator screenOptions={{ headerShown: false }}>
     <CustomerBookingsStack.Screen name="BookingsList" component={MyBookingsScreen} />
-    <CustomerBookingsStack.Screen
-      name="FindingProvider"
-      component={FindingProviderScreen}
-      options={{ headerShown: false }}
-    />
+    <CustomerBookingsStack.Screen name="FindingProvider" component={FindingProviderScreen} />
     <CustomerBookingsStack.Screen
       name="BookingDetail"
       component={BookingDetailScreen}
-      options={{ headerShown: true, title: 'Appointment Details', headerTintColor: Colors.primary }}
+      options={{ ...sharedHeaderOptions, headerShown: true, title: 'Appointment Details' }}
     />
   </CustomerBookingsStack.Navigator>
 );
 
-const CustomerStack = createNativeStackNavigator();
+const CustomerTabNavigator = () => {
+  const insets = useSafeAreaInsets();
+  const bottomPad = Math.max(insets.bottom, Spacing[2]);
 
-// Customer Main Tabs
-const CustomerTabNavigator = () => (
-  <CustomerTab.Navigator
-    initialRouteName="HomeTab"
-    backBehavior="history"
-    screenOptions={({ route }) => ({
-      headerShown: false,
-      tabBarActiveTintColor: Colors.primary,
-      tabBarInactiveTintColor: Colors.textLight,
-      tabBarStyle: {
-        backgroundColor: Colors.surface,
-        borderTopColor: Colors.border,
-        height: 60,
-        paddingBottom: 8,
-        paddingTop: 6,
-      },
-      tabBarLabelStyle: {
-        fontSize: 11,
-        fontWeight: '700',
-      },
-      tabBarIcon: ({ focused, color, size }) => {
-        let iconName: any = 'home';
-        if (route.name === 'HomeTab') {
-          iconName = focused ? 'home' : 'home-outline';
-        } else if (route.name === 'BookTab') {
-          iconName = focused ? 'add-circle' : 'add-circle-outline';
-        } else if (route.name === 'MyBookingsTab') {
-          iconName = focused ? 'calendar' : 'calendar-outline';
-        } else if (route.name === 'ProfileTab') {
-          iconName = focused ? 'person' : 'person-outline';
-        }
-        return <Ionicons name={iconName} size={size} color={color} />;
-      },
-    })}
-  >
-    <CustomerTab.Screen name="HomeTab" component={CustomerHomeStackNavigator} options={{ title: 'Home' }} />
-    <CustomerTab.Screen name="BookTab" component={BookServiceScreen} options={{ title: 'Book Visit' }} />
-    <CustomerTab.Screen name="MyBookingsTab" component={CustomerBookingsStackNavigator} options={{ title: 'Bookings' }} />
-    <CustomerTab.Screen name="ProfileTab" component={CustomerProfileMenuScreen} options={{ title: 'Profile' }} />
-  </CustomerTab.Navigator>
-);
+  return (
+    <CustomerTab.Navigator
+      initialRouteName="HomeTab"
+      backBehavior="history"
+      screenOptions={({ route }) => ({
+        headerShown: false,
+        tabBarActiveTintColor: Palette.primary,
+        tabBarInactiveTintColor: Palette.textSubtle,
+        tabBarStyle: {
+          backgroundColor: Palette.surface,
+          borderTopColor: Palette.border,
+          borderTopWidth: 1,
+          height: 56 + bottomPad,
+          paddingBottom: bottomPad,
+          paddingTop: Spacing[1],
+        },
+        tabBarLabelStyle: {
+          fontFamily: FontFamily,
+          fontSize: FontSize.xs,
+          fontWeight: '600',
+        },
+        tabBarIcon: ({ focused, color, size }) => {
+          let iconName: keyof typeof Ionicons.glyphMap = 'home';
+          if (route.name === 'HomeTab') {
+            iconName = focused ? 'home' : 'home-outline';
+          } else if (route.name === 'BookTab') {
+            iconName = focused ? 'add-circle' : 'add-circle-outline';
+          } else if (route.name === 'MyBookingsTab') {
+            iconName = focused ? 'calendar' : 'calendar-outline';
+          } else if (route.name === 'ProfileTab') {
+            iconName = focused ? 'person' : 'person-outline';
+          }
+          return <Ionicons name={iconName} size={size} color={color} />;
+        },
+      })}
+    >
+      <CustomerTab.Screen name="HomeTab" component={CustomerHomeStackNavigator} options={{ title: 'Home' }} />
+      <CustomerTab.Screen name="BookTab" component={BookServiceScreen} options={{ title: 'Book Visit' }} />
+      <CustomerTab.Screen name="MyBookingsTab" component={CustomerBookingsStackNavigator} options={{ title: 'Bookings' }} />
+      <CustomerTab.Screen name="ProfileTab" component={CustomerProfileMenuScreen} options={{ title: 'Profile' }} />
+    </CustomerTab.Navigator>
+  );
+};
 
-// Customer Top-Level Stack with Fullscreen Support Screens
 const CustomerStackNavigator = () => (
   <CustomerStack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
     <CustomerStack.Screen name="CustomerTabs" component={CustomerTabNavigator} />
@@ -207,17 +188,16 @@ const CustomerStackNavigator = () => (
     <CustomerStack.Screen
       name="Cart"
       component={CartScreen}
-      options={{ headerShown: true, title: 'Diagnostic Cart', headerTintColor: Colors.primary }}
+      options={{ ...sharedHeaderOptions, headerShown: true, title: 'Diagnostic Cart' }}
     />
     <CustomerStack.Screen
       name="MyLabReports"
       component={MyLabReportsScreen}
-      options={{ headerShown: true, title: 'My Lab Reports', headerTintColor: Colors.primary }}
+      options={{ ...sharedHeaderOptions, headerShown: true, title: 'My Lab Reports' }}
     />
   </CustomerStack.Navigator>
 );
 
-// Provider Stack Navigator - Complete Professional Ecosystem
 const ProviderStackNavigator = () => (
   <ProviderStack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
     <ProviderStack.Screen name="ProviderHome" component={ProviderDashboardScreen} />
@@ -238,7 +218,7 @@ const ProviderStackNavigator = () => (
     <ProviderStack.Screen
       name="RegistrationCompletionDashboard"
       component={RegistrationCompletionDashboardScreen}
-      options={{ headerShown: true, title: 'Complete Registration', headerTintColor: Colors.primary }}
+      options={{ ...sharedHeaderOptions, headerShown: true, title: 'Complete Registration' }}
     />
     <ProviderStack.Screen name="Notifications" component={NotificationsScreen} />
     <ProviderStack.Screen name="HelpCenter" component={HelpCenterScreen} />
@@ -246,32 +226,26 @@ const ProviderStackNavigator = () => (
     <ProviderStack.Screen name="ReportIssue" component={ReportIssueScreen} />
     <ProviderStack.Screen name="MySupportRequests" component={MySupportRequestsScreen} />
     <ProviderStack.Screen name="ShareInvite" component={ShareInviteScreen} />
-    {/* Personal Booking Flow (strictly accessed from Provider Profile Menu -> Book Healthcare Services) */}
-    <ProviderStack.Screen
-      name="BookService"
-      component={BookServiceScreen}
-      options={{ headerShown: true, title: 'Book Healthcare Service', headerTintColor: Colors.primary }}
-    />
+    <ProviderStack.Screen name="BookService" component={BookServiceScreen} options={{ headerShown: false }} />
     <ProviderStack.Screen name="FindingProvider" component={FindingProviderScreen} />
     <ProviderStack.Screen
       name="BookingDetail"
       component={BookingDetailScreen}
-      options={{ headerShown: true, title: 'Appointment Details', headerTintColor: Colors.primary }}
+      options={{ ...sharedHeaderOptions, headerShown: true, title: 'Appointment Details' }}
     />
     <ProviderStack.Screen
       name="Cart"
       component={CartScreen}
-      options={{ headerShown: true, title: 'Diagnostic Cart', headerTintColor: Colors.primary }}
+      options={{ ...sharedHeaderOptions, headerShown: true, title: 'Diagnostic Cart' }}
     />
     <ProviderStack.Screen
       name="MyLabReports"
       component={MyLabReportsScreen}
-      options={{ headerShown: true, title: 'My Lab Reports', headerTintColor: Colors.primary }}
+      options={{ ...sharedHeaderOptions, headerShown: true, title: 'My Lab Reports' }}
     />
   </ProviderStack.Navigator>
 );
 
-// Lab Owner Stack Navigator — Dedicated Blood Sample Collection & Lab Owner Menu
 const LabStackNavigator = () => (
   <LabStack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
     <LabStack.Screen name="LabOwnerHome" component={LabOwnerDashboardScreen} />
@@ -294,31 +268,26 @@ const LabStackNavigator = () => (
     <LabStack.Screen name="ReportIssue" component={ReportIssueScreen} />
     <LabStack.Screen name="MySupportRequests" component={MySupportRequestsScreen} />
     <LabStack.Screen name="ProviderSettings" component={ProviderSettingsScreen} />
-    <LabStack.Screen
-      name="BookService"
-      component={BookServiceScreen}
-      options={{ headerShown: true, title: 'Book Healthcare Service', headerTintColor: Colors.primary }}
-    />
+    <LabStack.Screen name="BookService" component={BookServiceScreen} options={{ headerShown: false }} />
     <LabStack.Screen name="FindingProvider" component={FindingProviderScreen} />
     <LabStack.Screen
       name="BookingDetail"
       component={BookingDetailScreen}
-      options={{ headerShown: true, title: 'Appointment Details', headerTintColor: Colors.primary }}
+      options={{ ...sharedHeaderOptions, headerShown: true, title: 'Appointment Details' }}
     />
     <LabStack.Screen
       name="Cart"
       component={CartScreen}
-      options={{ headerShown: true, title: 'Diagnostic Cart', headerTintColor: Colors.primary }}
+      options={{ ...sharedHeaderOptions, headerShown: true, title: 'Diagnostic Cart' }}
     />
     <LabStack.Screen
       name="MyLabReports"
       component={MyLabReportsScreen}
-      options={{ headerShown: true, title: 'My Lab Reports', headerTintColor: Colors.primary }}
+      options={{ ...sharedHeaderOptions, headerShown: true, title: 'My Lab Reports' }}
     />
   </LabStack.Navigator>
 );
 
-// Lab Employee Stack Navigator — Strictly Isolated Field Phlebotomist Portal
 const LabEmployeeStackNavigator = () => (
   <LabEmployeeStack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
     <LabEmployeeStack.Screen name="LabEmployeeHome" component={LabEmployeePortalScreen} />
@@ -327,28 +296,23 @@ const LabEmployeeStackNavigator = () => (
     <LabEmployeeStack.Screen name="Notifications" component={NotificationsScreen} />
     <LabEmployeeStack.Screen name="HelpCenter" component={HelpCenterScreen} />
     <LabEmployeeStack.Screen name="SupportChat" component={SupportChatScreen} />
-    <LabEmployeeStack.Screen
-      name="BookService"
-      component={BookServiceScreen}
-      options={{ headerShown: true, title: 'Book Healthcare Service', headerTintColor: Colors.primary }}
-    />
+    <LabEmployeeStack.Screen name="BookService" component={BookServiceScreen} options={{ headerShown: false }} />
     <LabEmployeeStack.Screen name="FindingProvider" component={FindingProviderScreen} />
     <LabEmployeeStack.Screen
       name="BookingDetail"
       component={BookingDetailScreen}
-      options={{ headerShown: true, title: 'Appointment Details', headerTintColor: Colors.primary }}
+      options={{ ...sharedHeaderOptions, headerShown: true, title: 'Appointment Details' }}
     />
     <LabEmployeeStack.Screen
       name="Cart"
       component={CartScreen}
-      options={{ headerShown: true, title: 'Diagnostic Cart', headerTintColor: Colors.primary }}
+      options={{ ...sharedHeaderOptions, headerShown: true, title: 'Diagnostic Cart' }}
     />
   </LabEmployeeStack.Navigator>
 );
 
 export const navigationRef = createNavigationContainerRef();
 
-// Root Navigator Switching between Auth, Customer and Provider
 export const RootNavigator = () => {
   const { user, token, loading, logout } = useAuth();
   const normalizedRole = String(user?.role || '').toUpperCase().trim();
@@ -362,8 +326,6 @@ export const RootNavigator = () => {
       },
       (response) => {
         const data = response.notification.request.content.data;
-        console.log('[PushNotification] User interacted with notification:', data);
-
         if (navigationRef.isReady()) {
           if (data?.bookingId) {
             if (user.role === 'PROVIDER') {
@@ -378,23 +340,22 @@ export const RootNavigator = () => {
       }
     );
 
-    // Handle cold-boot / terminated app launch from tapped push notification
-    Notifications.getLastNotificationResponseAsync().then((response) => {
-      if (response && response.notification?.request?.content?.data) {
-        const data = response.notification.request.content.data;
-        if (data?.bookingId && navigationRef.isReady()) {
-          if (user.role === 'PROVIDER') {
-            (navigationRef as any).navigate('ProviderBookingDetails', { bookingId: data.bookingId });
-          } else {
-            (navigationRef as any).navigate('BookingDetail', { bookingId: data.bookingId });
+    Notifications.getLastNotificationResponseAsync()
+      .then((response) => {
+        if (response && response.notification?.request?.content?.data) {
+          const data = response.notification.request.content.data;
+          if (data?.bookingId && navigationRef.isReady()) {
+            if (user.role === 'PROVIDER') {
+              (navigationRef as any).navigate('ProviderBookingDetails', { bookingId: data.bookingId });
+            } else {
+              (navigationRef as any).navigate('BookingDetail', { bookingId: data.bookingId });
+            }
           }
         }
-      }
-    }).catch(() => {});
+      })
+      .catch(() => {});
 
-    // Global real-time socket listener for incoming notifications
     const handleIncomingNotif = (notif: any) => {
-      console.log('[RootNavigator] Real-time notification received via socket:', notif?.title);
       if (notif?.title && notif?.message) {
         showLocalNotification(notif.title, notif.message, notif);
       }
@@ -423,70 +384,87 @@ export const RootNavigator = () => {
 
   if (loading) {
     return (
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: Colors.background }}>
-        <ActivityIndicator size="large" color={Colors.primary} />
-        <Text style={{ marginTop: 12, fontSize: 13, fontWeight: '600', color: Colors.textMuted }}>
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: Palette.bg }}>
+        <ActivityIndicator size="large" color={Palette.primary} />
+        <Text
+          style={{
+            fontFamily: FontFamily,
+            marginTop: Spacing[3],
+            fontSize: FontSize.sm,
+            fontWeight: '600',
+            color: Palette.textMuted,
+          }}
+        >
           Restoring your Vitlojas session...
         </Text>
       </View>
     );
   }
 
-  // Strictly block web-only roles (CLINIC, ADMIN) from falling into Customer Homepage
-  if (
-    token &&
-    user &&
-    !['PROVIDER', 'CUSTOMER', 'LAB', 'LAB_EMPLOYEE'].includes(normalizedRole)
-  ) {
+  if (token && user && !['PROVIDER', 'CUSTOMER', 'LAB', 'LAB_EMPLOYEE'].includes(normalizedRole)) {
     return (
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 28, backgroundColor: Colors.background }}>
-        <Ionicons name="shield-checkmark" size={52} color={Colors.primary} />
-        <Text style={{ fontSize: 20, fontWeight: '800', color: Colors.textMain, marginTop: 14, textAlign: 'center' }}>
-          {normalizedRole.replace('_', ' ')} Account Signed In
-        </Text>
-        <Text style={{ fontSize: 14, color: Colors.textMuted, marginTop: 8, textAlign: 'center', lineHeight: 20 }}>
-          This account ({user.fullName || user.phone}) has role {normalizedRole}. Please use the dedicated Vitlojas Web Portal for {normalizedRole.replace('_', ' ')} management, or sign out to switch accounts.
-        </Text>
-        <TouchableOpacity
-          onPress={logout}
+      <View
+        style={{
+          flex: 1,
+          justifyContent: 'center',
+          alignItems: 'center',
+          padding: Spacing[6],
+          backgroundColor: Palette.bg,
+          gap: Spacing[3],
+        }}
+      >
+        <Ionicons name="shield-checkmark-outline" size={48} color={Palette.primary} />
+        <Text
           style={{
-            marginTop: 22,
-            backgroundColor: Colors.primary,
-            paddingHorizontal: 24,
-            paddingVertical: 12,
-            borderRadius: 12,
+            fontFamily: FontFamily,
+            fontSize: FontSize.lg,
+            fontWeight: '700',
+            color: Palette.text,
+            textAlign: 'center',
           }}
         >
-          <Text style={{ color: '#ffffff', fontWeight: '800', fontSize: 14 }}>Sign Out & Switch Account</Text>
-        </TouchableOpacity>
+          {normalizedRole.replace('_', ' ')} Account Signed In
+        </Text>
+        <Text
+          style={{
+            fontFamily: FontFamily,
+            fontSize: FontSize.base,
+            color: Palette.textMuted,
+            textAlign: 'center',
+            lineHeight: 22,
+          }}
+        >
+          This account ({user.fullName || user.phone}) has role {normalizedRole}. Use the Vitlojas Web Portal for{' '}
+          {normalizedRole.replace('_', ' ')} management, or sign out to switch accounts.
+        </Text>
+        <Button title="Sign Out & Switch Account" onPress={logout} style={{ marginTop: Spacing[2] }} />
       </View>
     );
   }
 
   return (
-    <NavigationContainer
-      key={token && user ? `${normalizedRole}-${user.id}` : 'guest'}
-      ref={navigationRef}
-    >
-      {!token || !user ? (
-        <AuthStack.Navigator screenOptions={{ headerShown: false }}>
-          <AuthStack.Screen name="Login" component={LoginScreen} />
-          <AuthStack.Screen name="Register" component={RegisterScreen} />
-          <AuthStack.Screen
-            name="RegistrationCompletionDashboard"
-            component={RegistrationCompletionDashboardScreen}
-            options={{ headerShown: true, title: 'Complete Registration', headerTintColor: Colors.primary }}
-          />
-        </AuthStack.Navigator>
-      ) : normalizedRole === 'PROVIDER' ? (
-        <ProviderStackNavigator />
-      ) : normalizedRole === 'LAB' ? (
-        <LabStackNavigator />
-      ) : normalizedRole === 'LAB_EMPLOYEE' ? (
-        <LabEmployeeStackNavigator />
-      ) : (
-        <CustomerStackNavigator />
-      )}
-    </NavigationContainer>
+    <View style={{ flex: 1, backgroundColor: Palette.bg }}>
+      <NavigationContainer key={token && user ? `${normalizedRole}-${user.id}` : 'guest'} ref={navigationRef}>
+        {!token || !user ? (
+          <AuthStack.Navigator screenOptions={{ headerShown: false }}>
+            <AuthStack.Screen name="Login" component={LoginScreen} />
+            <AuthStack.Screen name="Register" component={RegisterScreen} />
+            <AuthStack.Screen
+              name="RegistrationCompletionDashboard"
+              component={RegistrationCompletionDashboardScreen}
+              options={{ ...sharedHeaderOptions, headerShown: true, title: 'Complete Registration' }}
+            />
+          </AuthStack.Navigator>
+        ) : normalizedRole === 'PROVIDER' ? (
+          <ProviderStackNavigator />
+        ) : normalizedRole === 'LAB' ? (
+          <LabStackNavigator />
+        ) : normalizedRole === 'LAB_EMPLOYEE' ? (
+          <LabEmployeeStackNavigator />
+        ) : (
+          <CustomerStackNavigator />
+        )}
+      </NavigationContainer>
+    </View>
   );
 };

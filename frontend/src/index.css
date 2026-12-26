@@ -475,14 +475,18 @@ input, select, textarea {
     display: flex !important;
   }
 
-  /* In mobile app mode, hide the 4-column desktop footer */
-  footer {
+  /* Keep compact mobile legal links visible above bottom nav */
+  .footer-grid-desktop {
     display: none !important;
   }
 
+  footer {
+    padding: var(--space-4) 0 calc(84px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+
   .main-content {
-    padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)) !important;
-    min-height: calc(100vh - 56px);
+    padding-bottom: var(--space-4) !important;
+    min-height: calc(100vh - 64px);
   }
 
   /* Compact native mobile containers */

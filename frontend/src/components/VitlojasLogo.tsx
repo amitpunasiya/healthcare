@@ -16,18 +16,25 @@ export const VitlojasLogo: React.FC<VitlojasLogoProps> = ({
   className = '',
 }) => {
   const iconDimensions = {
-    sm: { box: 28, radius: 7, text: '1rem', sub: '0.6rem' },
-    md: { box: 38, radius: 9, text: '1.25rem', sub: '0.72rem' },
-    lg: { box: 48, radius: 12, text: '1.65rem', sub: '0.82rem' },
-    xl: { box: 64, radius: 16, text: '2.1rem', sub: '0.95rem' },
+    sm: { box: 28, radius: 6, text: 'var(--text-base)', sub: 'var(--text-xs)' },
+    md: { box: 36, radius: 8, text: 'var(--text-lg)', sub: 'var(--text-xs)' },
+    lg: { box: 44, radius: 12, text: 'var(--text-xl)', sub: 'var(--text-xs)' },
+    xl: { box: 56, radius: 16, text: 'var(--text-2xl)', sub: 'var(--text-sm)' },
   }[size];
 
-  const textColor = theme === 'dark' ? '#ffffff' : '#0f172a';
-  const taglineColor = theme === 'dark' ? '#38bdf8' : '#0284c7';
+  const textColor = theme === 'dark' ? 'var(--color-text-inverse)' : 'var(--color-text)';
+  const taglineColor = theme === 'dark' ? 'var(--color-brand-accent-on-dark)' : 'var(--color-primary)';
 
   return (
-    <div className={`inline-flex items-center gap-3 select-none ${className}`}>
-      {/* Official Vitlojas App Icon */}
+    <div
+      className={className}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 'var(--space-3)',
+        userSelect: 'none',
+      }}
+    >
       <div
         style={{
           width: iconDimensions.box,
@@ -37,9 +44,9 @@ export const VitlojasLogo: React.FC<VitlojasLogoProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          boxShadow: '0 4px 14px rgba(0, 0, 0, 0.35)',
           flexShrink: 0,
-          backgroundColor: '#151517',
+          backgroundColor: 'var(--color-brand-obsidian)',
+          border: '1px solid var(--color-border-strong)',
         }}
       >
         <img
@@ -54,13 +61,12 @@ export const VitlojasLogo: React.FC<VitlojasLogoProps> = ({
         />
       </div>
 
-      {/* Wordmark */}
       {variant === 'full' && (
-        <div className="flex flex-col leading-none">
+        <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.1 }}>
           <div
             style={{
               fontSize: iconDimensions.text,
-              fontWeight: 900,
+              fontWeight: 800,
               letterSpacing: '0.02em',
               color: textColor,
               display: 'flex',
@@ -74,10 +80,9 @@ export const VitlojasLogo: React.FC<VitlojasLogoProps> = ({
             <span
               style={{
                 fontSize: iconDimensions.sub,
-                fontWeight: 700,
-                letterSpacing: '0.01em',
+                fontWeight: 600,
                 color: taglineColor,
-                marginTop: '3px',
+                marginTop: '2px',
               }}
             >
               {tagline}

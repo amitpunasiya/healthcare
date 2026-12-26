@@ -24,7 +24,6 @@ export const MobileBottomNav: React.FC = () => {
     return location.pathname.startsWith(path);
   };
 
-  // Customer navigation items
   const customerTabs = [
     {
       label: 'Home',
@@ -42,17 +41,31 @@ export const MobileBottomNav: React.FC = () => {
       label: 'Bookings',
       path: user ? '/customer/bookings/current' : '/auth/login?redirect=/customer/bookings/current',
       icon: Calendar,
-      active: isActive('/customer/bookings') || isActive('/bookings') || isActive('/booking-live') || isActive('/booking-success'),
+      active:
+        isActive('/customer/bookings') ||
+        isActive('/bookings') ||
+        isActive('/booking-live') ||
+        isActive('/booking-success'),
     },
     {
       label: 'Profile',
       path: user ? '/customer/menu' : '/auth/login',
       icon: User,
-      active: isActive('/customer/menu') || isActive('/settings') || isActive('/customer/profile') || isActive('/customer/ratings') || isActive('/refer-earn') || isActive('/customer/dashboard') || isActive('/auth') || isActive('/safety') || isActive('/complaints') || isActive('/notifications') || isActive('/help-support'),
+      active:
+        isActive('/customer/menu') ||
+        isActive('/settings') ||
+        isActive('/customer/profile') ||
+        isActive('/customer/ratings') ||
+        isActive('/refer-earn') ||
+        isActive('/customer/dashboard') ||
+        isActive('/auth') ||
+        isActive('/safety') ||
+        isActive('/complaints') ||
+        isActive('/notifications') ||
+        isActive('/help-support'),
     },
   ];
 
-  // Provider navigation items
   const providerTabs = [
     {
       label: 'Dashboard',
@@ -76,7 +89,11 @@ export const MobileBottomNav: React.FC = () => {
       label: 'Profile',
       path: '/provider/menu',
       icon: User,
-      active: isActive('/provider/menu') || isActive('/provider/profile') || isActive('/provider/ratings') || isActive('/provider/settings'),
+      active:
+        isActive('/provider/menu') ||
+        isActive('/provider/profile') ||
+        isActive('/provider/ratings') ||
+        isActive('/provider/settings'),
     },
   ];
 
@@ -91,11 +108,9 @@ export const MobileBottomNav: React.FC = () => {
         bottom: 0,
         left: 0,
         right: 0,
-        backgroundColor: 'rgba(255, 255, 255, 0.96)',
-        backdropFilter: 'blur(16px)',
-        WebkitBackdropFilter: 'blur(16px)',
-        borderTop: '1px solid rgba(226, 232, 240, 0.9)',
-        boxShadow: '0 -4px 20px rgba(15, 23, 42, 0.06)',
+        backgroundColor: 'var(--color-surface)',
+        borderTop: '1px solid var(--color-border)',
+        boxShadow: 'var(--shadow-md)',
         zIndex: 999,
         paddingBottom: 'env(safe-area-inset-bottom, 0px)',
         height: 'calc(64px + env(safe-area-inset-bottom, 0px))',
@@ -112,63 +127,40 @@ export const MobileBottomNav: React.FC = () => {
           <Link
             key={tab.label}
             to={tab.path}
+            aria-current={isCurrent ? 'page' : undefined}
             className={`mobile-nav-tab ${isCurrent ? 'active' : ''}`}
             style={{
               flex: 1,
+              minHeight: 'var(--touch-min)',
               height: '100%',
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
+              gap: 'var(--space-1)',
               textDecoration: 'none',
-              color: isCurrent ? '#0284c7' : '#64748b',
+              color: isCurrent ? 'var(--color-primary)' : 'var(--color-text-muted)',
+              fontSize: 'var(--text-xs)',
+              fontWeight: isCurrent ? 700 : 600,
               position: 'relative',
-              transition: 'all 0.18s ease-in-out',
-              WebkitTapHighlightColor: 'transparent',
-              touchAction: 'manipulation',
+              transition: 'color var(--transition-fast)',
             }}
           >
-            {/* Active Pill Indicator */}
-            <div
-              style={{
-                width: isCurrent ? '40px' : '0px',
-                height: '3px',
-                backgroundColor: isCurrent ? '#0284c7' : 'transparent',
-                borderRadius: '999px',
-                position: 'absolute',
-                top: 0,
-                transition: 'width 0.2s ease',
-              }}
-            />
-
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: '34px',
-                height: '28px',
-                borderRadius: '10px',
-                backgroundColor: isCurrent ? '#e0f2fe' : 'transparent',
-                transition: 'background-color 0.2s ease, transform 0.15s ease',
-                transform: isCurrent ? 'scale(1.08)' : 'scale(1)',
-                marginBottom: '2px',
-              }}
-            >
-              <IconComponent size={20} strokeWidth={isCurrent ? 2.5 : 2} color={isCurrent ? '#0284c7' : '#64748b'} />
-            </div>
-
-            <span
-              style={{
-                fontSize: '0.72rem',
-                fontWeight: isCurrent ? 800 : 600,
-                letterSpacing: '-0.01em',
-                lineHeight: 1,
-                color: isCurrent ? '#0284c7' : '#64748b',
-              }}
-            >
-              {tab.label}
-            </span>
+            {isCurrent && (
+              <span
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  width: '28px',
+                  height: '3px',
+                  backgroundColor: 'var(--color-primary)',
+                  borderRadius: '0 0 4px 4px',
+                }}
+              />
+            )}
+            <IconComponent size={20} strokeWidth={2} aria-hidden="true" />
+            <span>{tab.label}</span>
           </Link>
         );
       })}

@@ -1,42 +1,44 @@
-import { BookingStatus, VerificationStatus, BookingSource, PaymentStatus } from '../types';
+import React from 'react';
+import { BookingSource, BookingStatus, PaymentStatus, VerificationStatus } from '../types';
+import { Badge, BadgeVariant } from './ui';
 
 interface StatusBadgeProps {
   status: BookingStatus | VerificationStatus | BookingSource | PaymentStatus | string;
 }
 
-export const StatusBadge: React.FC<StatusBadgeProps> = ({ status }) => {
-  const getBadgeClass = (s: string) => {
-    switch (s) {
-      case 'REQUESTED':
-      case 'SEARCHING':
-      case 'PENDING':
-      case 'PENDING_VERIFICATION':
-      case 'PROCESSING':
-        return 'badge-pending';
-      case 'ACCEPTED':
-      case 'VERIFIED':
-      case 'PAID':
-        return 'badge-accepted';
-      case 'REJECTED':
-      case 'CANCELLED':
-      case 'FAILED':
-      case 'REFUNDED':
-      case 'NO_PROVIDER_FOUND':
-        return 'badge-rejected';
-      case 'IN_PROGRESS':
-      case 'PAYMENT_PENDING':
-      case 'PARTIALLY_REFUNDED':
-        return 'badge-in_progress';
-      case 'COMPLETED':
-        return 'badge-completed';
-      case 'MANUAL':
-        return 'badge-manual';
-      case 'ONLINE':
-        return 'badge-online';
-      default:
-        return 'badge-pending';
-    }
-  };
+const STATUS_VARIANT_MAP: Record<string, BadgeVariant> = {
+  REQUESTED: 'warning',
+  SEARCHING: 'warning',
+  PENDING: 'warning',
+  PENDING_VERIFICATION: 'warning',
+  PROCESSING: 'warning',
+  UNDER_REVIEW: 'warning',
 
-  return <span className={`badge ${getBadgeClass(status)}`}>{String(status || 'PENDING').replace(/_/g, ' ')}</span>;
+  ACCEPTED: 'success',
+  VERIFIED: 'success',
+  PAID: 'success',
+  COMPLETED: 'success',
+  ACTIVE: 'success',
+
+  REJECTED: 'danger',
+  CANCELLED: 'danger',
+  FAILED: 'danger',
+  REFUNDED: 'danger',
+  NO_PROVIDER_FOUND: 'danger',
+  SUSPENDED: 'danger',
+
+  IN_PROGRESS: 'info',
+  PAYMENT_PENDING: 'info',
+  PARTIALLY_REFUNDED: 'info',
+  ONLINE: 'info',
+
+  MANUAL: 'neutral',
+};
+
+export const StatusBadge: React.FC<StatusBadgeProps> = ({ status }) => {
+  const normalized = String(status || 'PENDING').toUpperCase().trim();
+  const variant = STATUS_VARIANT_MAP[normalized] ?? 'warning';
+  const label = normalized.replace(/_/g, ' ');
+
+  return <Badge variant={variant}>{label}</Badge>;
 };

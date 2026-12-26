@@ -399,21 +399,6 @@ export const ProviderDashboard: React.FC = () => {
     }
   };
 
-  const handleMarkArrived = async (bookingId: string) => {
-    setProcessingId(bookingId);
-    try {
-      const res = await api.patch(`/bookings/${bookingId}/arrived`);
-      if (res.data?.success) {
-        toast.success('Arrival status shared with patient.');
-        await fetchBookings();
-      }
-    } catch (err: any) {
-      toast.error(err?.response?.data?.message || 'Could not mark arrival.');
-    } finally {
-      setProcessingId(null);
-    }
-  };
-
   const handleRejectRequest = async (bookingId: string) => {
     setProcessingId(bookingId);
     try {
@@ -1332,19 +1317,6 @@ export const ProviderDashboard: React.FC = () => {
                       >
                         Details
                       </Button>
-
-                      {isAccepted && !(b as any).providerArrivedAt && (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          loading={processingId === b._id}
-                          onClick={() => handleMarkArrived(b._id)}
-                          leftIcon={<MapPin size={14} aria-hidden="true" />}
-                        >
-                          Mark arrived
-                        </Button>
-                      )}
 
                       {isAccepted && (b as any).providerArrivedAt && (
                         <Badge variant="success">Arrived at location</Badge>

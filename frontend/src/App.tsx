@@ -54,6 +54,7 @@ import { MyRatingsPage } from './pages/MyRatingsPage';
 import { ReferEarnPage } from './pages/ReferEarnPage';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { OfflineBanner, ToastProvider } from './components/ui';
 import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
 import { PoliciesPage } from './pages/PoliciesPage';
@@ -100,10 +101,12 @@ const RoleSettingsRedirect: React.FC = () => {
 
 export const App: React.FC = () => {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <div className="app-container">
-          <Navbar />
+    <ToastProvider>
+      <AuthProvider>
+        <BrowserRouter>
+          <div className="app-container">
+            <OfflineBanner />
+            <Navbar />
           <PWAInstallBanner />
           <main className="main-content">
             <Routes>
@@ -630,6 +633,7 @@ export const App: React.FC = () => {
         </div>
       </BrowserRouter>
     </AuthProvider>
+    </ToastProvider>
   );
 };
 

@@ -21,6 +21,7 @@ import { SmartPricingPage } from './pages/SmartPricingPage';
 import { DiagnosticBookingsPage } from './pages/DiagnosticBookingsPage';
 import { PolicyManagementPage } from './pages/PolicyManagementPage';
 import { VitlojasLogo } from './components/VitlojasLogo';
+import { OfflineBanner, ToastProvider } from './components/ui';
 
 import {
   LayoutDashboard,
@@ -171,12 +172,18 @@ export const App: React.FC = () => {
   };
 
   if (!isAuthenticated) {
-    return <AdminLoginPage onLoginSuccess={handleLoginSuccess} />;
+    return (
+      <ToastProvider>
+        <OfflineBanner />
+        <AdminLoginPage onLoginSuccess={handleLoginSuccess} />
+      </ToastProvider>
+    );
   }
 
   return (
-    <BrowserRouter>
-      <div className="admin-layout">
+    <ToastProvider>
+      <BrowserRouter>
+        <div className="admin-layout">
         {/* Mobile Header Bar */}
         <header className="admin-mobile-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
@@ -234,6 +241,7 @@ export const App: React.FC = () => {
         </aside>
 
         <main className="admin-main">
+          <OfflineBanner />
           <Routes>
             <Route path="/" element={<AdminDashboard />} />
             <Route path="/search-users" element={<GlobalUserSearchPage />} />
@@ -300,6 +308,7 @@ export const App: React.FC = () => {
         </main>
       </div>
     </BrowserRouter>
+    </ToastProvider>
   );
 };
 

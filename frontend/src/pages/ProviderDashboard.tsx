@@ -1744,12 +1744,16 @@ export const ProviderDashboard: React.FC = () => {
 
       {/* Real-time Incoming Request Popup */}
       <NewBookingRequestPopup
-        request={activePopupRequest}
+        request={selectedBookingModal ? null : activePopupRequest}
         queueCount={popupQueue.length}
         onAccept={handleAcceptRequest}
         onReject={handleRejectRequest}
         onClose={dismissActiveRequest}
-        onViewDetails={(req) => setSelectedBookingModal(req)}
+        onViewDetails={(req) => {
+          setNewRequestNotification(req);
+          dismissActiveRequest();
+          setSelectedBookingModal(req);
+        }}
       />
 
       {/* Persistent Notification Bar when Popup Closed */}

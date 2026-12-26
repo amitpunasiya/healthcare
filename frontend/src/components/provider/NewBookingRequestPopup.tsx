@@ -179,8 +179,11 @@ export const NewBookingRequestPopup: React.FC<NewBookingRequestPopupProps> = ({
     <>
       <div
         className="modal-overlay"
+        onClick={() => {
+          if (!isProcessing && !showRejectConfirm) onClose();
+        }}
         style={{
-          zIndex: 9999,
+          zIndex: 1800,
           backgroundColor: 'rgba(15, 23, 42, 0.65)',
           padding: tokens.spacing[4],
         }}
@@ -189,6 +192,7 @@ export const NewBookingRequestPopup: React.FC<NewBookingRequestPopupProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="new-booking-request-title"
+          onClick={(e) => e.stopPropagation()}
           style={{
             width: '100%',
             maxWidth: '480px',
@@ -449,7 +453,7 @@ export const NewBookingRequestPopup: React.FC<NewBookingRequestPopupProps> = ({
             </Card>
 
             {/* Distance & Schedule */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: tokens.spacing[2], marginBottom: tokens.spacing[3] }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: tokens.spacing[2], marginBottom: tokens.spacing[3] }}>
               <Card padding="sm" style={{ backgroundColor: tokens.colors.surfaceSubtle }}>
                 <div className="vit-eyebrow">Distance</div>
                 <div

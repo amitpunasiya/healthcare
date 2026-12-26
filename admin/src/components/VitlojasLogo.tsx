@@ -1,4 +1,5 @@
 import React from 'react';
+import { tokens } from '../theme/tokens';
 
 interface VitlojasLogoProps {
   size?: 'sm' | 'md' | 'lg' | 'xl';
@@ -14,19 +15,26 @@ export const VitlojasLogo: React.FC<VitlojasLogoProps> = ({
   className = '',
 }) => {
   const iconDimensions = {
-    sm: { box: 28, radius: 7, text: '1rem', sub: '0.55rem' },
-    md: { box: 38, radius: 9, text: '1.25rem', sub: '0.65rem' },
-    lg: { box: 48, radius: 12, text: '1.65rem', sub: '0.75rem' },
-    xl: { box: 64, radius: 16, text: '2.1rem', sub: '0.85rem' },
+    sm: { box: 28, radius: 6, text: tokens.fontSize.base, sub: tokens.fontSize.xs },
+    md: { box: 36, radius: 8, text: tokens.fontSize.lg, sub: tokens.fontSize.xs },
+    lg: { box: 44, radius: 10, text: tokens.fontSize.xl, sub: tokens.fontSize.xs },
+    xl: { box: 56, radius: 12, text: tokens.fontSize['2xl'], sub: tokens.fontSize.xs },
   }[size];
 
-  const textColor = theme === 'dark' ? '#ffffff' : '#0f172a';
-  const accentColor = '#ccff00';
-  const subtextColor = theme === 'dark' ? '#94a3b8' : '#64748b';
+  const textColor = theme === 'dark' ? tokens.colors.textInverse : tokens.colors.text;
+  const accentColor = theme === 'dark' ? tokens.colors.brandAccentOnDark : tokens.colors.primary;
+  const subtextColor = theme === 'dark' ? tokens.colors.sidebarText : tokens.colors.textMuted;
 
   return (
-    <div className={`inline-flex items-center gap-3 select-none ${className}`}>
-      {/* Official Vitlojas App Icon */}
+    <div
+      className={className}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: tokens.spacing[3],
+        userSelect: 'none',
+      }}
+    >
       <div
         style={{
           width: iconDimensions.box,
@@ -36,9 +44,9 @@ export const VitlojasLogo: React.FC<VitlojasLogoProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          boxShadow: '0 4px 14px rgba(0, 0, 0, 0.35)',
+          border: `1px solid ${theme === 'dark' ? 'rgba(255, 255, 255, 0.16)' : tokens.colors.border}`,
           flexShrink: 0,
-          backgroundColor: '#151517',
+          backgroundColor: tokens.colors.sidebarBg,
         }}
       >
         <img
@@ -53,13 +61,12 @@ export const VitlojasLogo: React.FC<VitlojasLogoProps> = ({
         />
       </div>
 
-      {/* Wordmark */}
       {variant === 'full' && (
-        <div className="flex flex-col leading-none">
+        <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.1 }}>
           <div
             style={{
               fontSize: iconDimensions.text,
-              fontWeight: 900,
+              fontWeight: 800,
               letterSpacing: '-0.01em',
               color: textColor,
               display: 'flex',
@@ -67,17 +74,15 @@ export const VitlojasLogo: React.FC<VitlojasLogoProps> = ({
             }}
           >
             <span>Vitl</span>
-            <span style={{ color: '#EFF76E', textShadow: '0 0 14px rgba(239, 247, 110, 0.4)' }}>
-              ojas
-            </span>
+            <span style={{ color: accentColor }}>ojas</span>
           </div>
           <span
             style={{
               fontSize: iconDimensions.sub,
-              fontWeight: 700,
-              letterSpacing: '0.18em',
+              fontWeight: 600,
+              letterSpacing: '0.06em',
               color: subtextColor,
-              marginTop: '3px',
+              marginTop: '2px',
               textTransform: 'uppercase',
             }}
           >
@@ -88,4 +93,3 @@ export const VitlojasLogo: React.FC<VitlojasLogoProps> = ({
     </div>
   );
 };
-

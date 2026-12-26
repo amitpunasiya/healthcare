@@ -1,22 +1,52 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import adminApi from '../api/adminClient';
 import { Lock, Mail, AlertCircle } from 'lucide-react';
 import { VitlojasLogo } from '../components/VitlojasLogo';
+import { Button, Card, Input, PasswordInput, focusFirstInvalidField } from '../components/ui';
+import { tokens } from '../theme/tokens';
 
 interface AdminLoginPageProps {
   onLoginSuccess: (token: string, user: any) => void;
 }
 
 export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onLoginSuccess }) => {
-  const [email, setEmail] = useState('admin@vitlojas.com');
+  const formRef = useRef<HTMLFormElement>(null);
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [emailError, setEmailError] = useState('');
+  const [passwordError, setPasswordError] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  const validateEmail = (value: string) => {
+    const trimmed = value.trim();
+    if (!trimmed) return 'Enter your administrator email address.';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return 'Enter a valid email address.';
+    return '';
+  };
+
+  const validatePassword = (value: string) => {
+    if (!value) return 'Enter your password.';
+    return '';
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
     setErrorMsg('');
+
+    const eErr = validateEmail(email);
+    const pErr = validatePassword(password);
+    setEmailError(eErr);
+    setPasswordError(pErr);
+
+    if (eErr || pErr) {
+      window.setTimeout(() => {
+        focusFirstInvalidField(formRef.current, ['email', 'password']);
+      }, 0);
+      return;
+    }
+
+    setLoading(true);
 
     try {
       const res = await adminApi.post('/auth/login', {
@@ -26,14 +56,14 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onLoginSuccess }
 
       if (res.data.success && res.data.token) {
         if (res.data.user?.role !== 'ADMIN') {
-          setErrorMsg('Access denied. Only system Administrators can access this portal.');
+          setErrorMsg('Access denied. Only system administrators can sign in to this portal.');
           return;
         }
 
         localStorage.setItem('admin_token', res.data.token);
         onLoginSuccess(res.data.token, res.data.user);
       } else {
-        setErrorMsg('Authentication failed');
+        setErrorMsg('Authentication failed. Check your credentials and try again.');
       }
     } catch (err: any) {
       setErrorMsg(err.response?.data?.message || 'Invalid email or password. Please try again.');
@@ -43,132 +73,117 @@ export const AdminLoginPage: React.FC<AdminLoginPageProps> = ({ onLoginSuccess }
   };
 
   return (
-    <div style={{
-      minHeight: '100vh',
-      backgroundColor: '#0f172a',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      padding: '1.5rem',
-      fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
-    }}>
-      <div style={{
-        backgroundColor: '#1e293b',
-        borderRadius: '16px',
-        padding: '2.5rem',
-        width: '100%',
-        maxWidth: '420px',
-        border: '1px solid #334155',
-        boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)'
-      }}>
-        {/* Header */}
-        <div style={{ textAlign: 'center', marginBottom: '2rem' }}>
-          <div style={{ display: 'inline-block', marginBottom: '1.25rem' }}>
-            <VitlojasLogo size="lg" theme="dark" variant="icon" />
-          </div>
-          <h1 style={{ color: 'white', fontSize: '1.65rem', fontWeight: 900, margin: 0, letterSpacing: '-0.01em' }}>
-            Vitl<span style={{ color: '#EFF76E' }}>ojas</span> <span style={{ color: '#94a3b8', fontWeight: 600 }}>Admin</span>
-          </h1>
-          <p style={{ color: '#94a3b8', fontSize: '0.875rem', marginTop: '0.5rem' }}>
-            System Command Center Authentication
-          </p>
-        </div>
-
-        {/* Error Notification */}
-        {errorMsg && (
-          <div style={{
-            backgroundColor: 'rgba(239, 68, 68, 0.1)',
-            border: '1px solid #ef4444',
-            color: '#f87171',
-            padding: '0.75rem 1rem',
-            borderRadius: '8px',
-            marginBottom: '1.5rem',
-            fontSize: '0.875rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.5rem'
-          }}>
-            <AlertCircle size={18} style={{ flexShrink: 0 }} />
-            <span>{errorMsg}</span>
-          </div>
-        )}
-
-        {/* Login Form */}
-        <form onSubmit={handleSubmit}>
-          <div style={{ marginBottom: '1.25rem' }}>
-            <label style={{ display: 'block', color: '#cbd5e1', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.5rem' }}>
-              Admin Email
-            </label>
-            <div style={{ position: 'relative' }}>
-              <Mail size={18} color="#64748b" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@vitlojas.com"
-                style={{
-                  width: '100%',
-                  padding: '0.75rem 0.75rem 0.75rem 2.5rem',
-                  backgroundColor: '#0f172a',
-                  border: '1px solid #334155',
-                  borderRadius: '8px',
-                  color: 'white',
-                  fontSize: '0.95rem',
-                  boxSizing: 'border-box'
-                }}
-              />
+    <main
+      style={{
+        minHeight: '100vh',
+        backgroundColor: tokens.colors.bg,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: tokens.spacing[4],
+      }}
+    >
+      <div style={{ width: '100%', maxWidth: '420px' }}>
+        <Card padding="lg">
+          <div style={{ textAlign: 'center', marginBottom: tokens.spacing[6] }}>
+            <div style={{ display: 'inline-block', marginBottom: tokens.spacing[3] }}>
+              <VitlojasLogo size="lg" theme="light" variant="full" />
             </div>
+            <h1
+              style={{
+                color: tokens.colors.text,
+                fontSize: tokens.fontSize.xl,
+                fontWeight: 700,
+                margin: 0,
+                lineHeight: 1.25,
+              }}
+            >
+              Sign in to Admin Portal
+            </h1>
+            <p
+              style={{
+                color: tokens.colors.textMuted,
+                fontSize: tokens.fontSize.sm,
+                marginTop: tokens.spacing[1],
+              }}
+            >
+              Enter your administrator credentials to continue.
+            </p>
           </div>
 
-          <div style={{ marginBottom: '1.75rem' }}>
-            <label style={{ display: 'block', color: '#cbd5e1', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.5rem' }}>
-              Password
-            </label>
-            <div style={{ position: 'relative' }}>
-              <Lock size={18} color="#64748b" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                style={{
-                  width: '100%',
-                  padding: '0.75rem 0.75rem 0.75rem 2.5rem',
-                  backgroundColor: '#0f172a',
-                  border: '1px solid #334155',
-                  borderRadius: '8px',
-                  color: 'white',
-                  fontSize: '0.95rem',
-                  boxSizing: 'border-box'
-                }}
-              />
+          {errorMsg ? (
+            <div
+              role="alert"
+              style={{
+                backgroundColor: tokens.colors.dangerBg,
+                border: `1px solid ${tokens.colors.dangerBorder}`,
+                color: tokens.colors.dangerText,
+                padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`,
+                borderRadius: tokens.radius.sm,
+                marginBottom: tokens.spacing[4],
+                fontSize: tokens.fontSize.sm,
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: tokens.spacing[2],
+              }}
+            >
+              <AlertCircle size={18} strokeWidth={2} style={{ flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
+              <span>{errorMsg}</span>
             </div>
-          </div>
+          ) : null}
 
-          <button
-            type="submit"
-            disabled={loading}
-            style={{
-              width: '100%',
-              padding: '0.85rem',
-              backgroundColor: '#EFF76E',
-              color: '#0f172a',
-              border: 'none',
-              borderRadius: '8px',
-              fontWeight: 800,
-              fontSize: '0.95rem',
-              cursor: loading ? 'not-allowed' : 'pointer',
-              opacity: loading ? 0.7 : 1,
-              transition: 'all 0.2s ease',
-              boxShadow: '0 4px 14px rgba(239, 247, 110, 0.3)'
-            }}
+          <form
+            ref={formRef}
+            onSubmit={handleSubmit}
+            noValidate
+            style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}
           >
-            {loading ? 'Authenticating...' : 'Sign In to Admin Portal'}
-          </button>
-        </form>
+            <Input
+              name="email"
+              label="Administrator Email"
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (emailError) setEmailError(validateEmail(e.target.value));
+              }}
+              onBlur={() => setEmailError(validateEmail(email))}
+              error={emailError}
+              placeholder="admin@vitlojas.com"
+              leftAdornment={<Mail size={18} strokeWidth={2} aria-hidden="true" />}
+            />
+
+            <PasswordInput
+              name="password"
+              label="Password"
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (passwordError) setPasswordError(validatePassword(e.target.value));
+              }}
+              onBlur={() => setPasswordError(validatePassword(password))}
+              error={passwordError}
+              placeholder="Enter password"
+              leftAdornment={<Lock size={18} strokeWidth={2} aria-hidden="true" />}
+            />
+
+            <Button
+              type="submit"
+              variant="primary"
+              size="lg"
+              fullWidth
+              loading={loading}
+              loadingText="Signing in..."
+            >
+              Sign in to Admin Portal
+            </Button>
+          </form>
+        </Card>
       </div>
-    </div>
+    </main>
   );
 };

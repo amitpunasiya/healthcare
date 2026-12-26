@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { BrowserRouter, Routes, Route, Link, useLocation } from 'react-router-dom';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { VerificationQueuePage } from './pages/VerificationQueuePage';
@@ -46,7 +46,90 @@ import {
   LogOut,
   Menu,
   X,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
+
+interface NavGroup {
+  id: string;
+  label: string;
+  items: {
+    to: string;
+    label: string;
+    icon: React.ReactNode;
+    aliases?: string[];
+  }[];
+}
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    id: 'overview',
+    label: 'Overview',
+    items: [
+      { to: '/', label: 'Dashboard', icon: <LayoutDashboard size={18} strokeWidth={2} aria-hidden="true" /> },
+      {
+        to: '/search-users',
+        label: 'Search Users',
+        icon: <Search size={18} strokeWidth={2} aria-hidden="true" />,
+        aliases: ['/user-search'],
+      },
+      { to: '/verifications', label: 'Verification Queue', icon: <ShieldCheck size={18} strokeWidth={2} aria-hidden="true" /> },
+    ],
+  },
+  {
+    id: 'users-partners',
+    label: 'Users & Partners',
+    items: [
+      { to: '/customers', label: 'Customers', icon: <Users size={18} strokeWidth={2} aria-hidden="true" /> },
+      { to: '/providers', label: 'Providers', icon: <Stethoscope size={18} strokeWidth={2} aria-hidden="true" /> },
+      { to: '/labs', label: 'Labs', icon: <FlaskConical size={18} strokeWidth={2} aria-hidden="true" /> },
+      { to: '/lab-employees', label: 'Lab Employees', icon: <UserCheck size={18} strokeWidth={2} aria-hidden="true" /> },
+      { to: '/physiotherapy', label: 'Physiotherapy', icon: <Activity size={18} strokeWidth={2} aria-hidden="true" /> },
+      { to: '/occupational-therapy', label: 'Occupational Therapy', icon: <HeartHandshake size={18} strokeWidth={2} aria-hidden="true" /> },
+      {
+        to: '/elder-care',
+        label: 'Elder Care',
+        icon: <UserCheck size={18} strokeWidth={2} aria-hidden="true" />,
+        aliases: ['/adult-care'],
+      },
+    ],
+  },
+  {
+    id: 'catalog-pricing',
+    label: 'Services & Pricing',
+    items: [
+      { to: '/services', label: 'Services & Revenue', icon: <Sliders size={18} strokeWidth={2} aria-hidden="true" /> },
+      { to: '/smart-pricing', label: 'Smart Pricing', icon: <DollarSign size={18} strokeWidth={2} aria-hidden="true" /> },
+      { to: '/policies', label: 'Policy Management', icon: <FileText size={18} strokeWidth={2} aria-hidden="true" /> },
+    ],
+  },
+  {
+    id: 'bookings-ops',
+    label: 'Bookings & Dispatch',
+    items: [
+      { to: '/diagnostic-bookings', label: 'Diagnostic Orders', icon: <FlaskConical size={18} strokeWidth={2} aria-hidden="true" /> },
+      { to: '/bookings', label: 'Master Ledger', icon: <CalendarCheck size={18} strokeWidth={2} aria-hidden="true" /> },
+      { to: '/manual-booking', label: 'Manual Booking Desk', icon: <PlusCircle size={18} strokeWidth={2} aria-hidden="true" /> },
+    ],
+  },
+  {
+    id: 'finance',
+    label: 'Finance',
+    items: [
+      { to: '/payments', label: 'Payment Ledger', icon: <CreditCard size={18} strokeWidth={2} aria-hidden="true" /> },
+      { to: '/refunds', label: 'Refund Console', icon: <RotateCcw size={18} strokeWidth={2} aria-hidden="true" /> },
+      { to: '/settlements', label: 'Partner Settlements', icon: <Landmark size={18} strokeWidth={2} aria-hidden="true" /> },
+    ],
+  },
+  {
+    id: 'support-alerts',
+    label: 'Support & Alerts',
+    items: [
+      { to: '/notifications', label: 'Notifications', icon: <Bell size={18} strokeWidth={2} aria-hidden="true" /> },
+      { to: '/complaints-support', label: 'Complaints & Support', icon: <LifeBuoy size={18} strokeWidth={2} aria-hidden="true" /> },
+    ],
+  },
+];
 
 interface SidebarLinksProps {
   onLogout: () => void;
@@ -55,93 +138,83 @@ interface SidebarLinksProps {
 
 const SidebarLinks: React.FC<SidebarLinksProps> = ({ onLogout, onNavigate }) => {
   const location = useLocation();
-  const isActive = (path: string) => location.pathname === path;
+  const isItemActive = (to: string, aliases?: string[]) =>
+    location.pathname === to || Boolean(aliases?.includes(location.pathname));
 
-  const handleLinkClick = () => {
-    if (onNavigate) onNavigate();
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    NAV_GROUPS.forEach((group) => {
+      initial[group.id] = true;
+    });
+    return initial;
+  });
+
+  useEffect(() => {
+    const activeGroup = NAV_GROUPS.find((g) =>
+      g.items.some((item) => isItemActive(item.to, item.aliases))
+    );
+    if (activeGroup) {
+      setExpandedGroups((prev) => (prev[activeGroup.id] ? prev : { ...prev, [activeGroup.id]: true }));
+    }
+  }, [location.pathname]);
+
+  const toggleGroup = (id: string) => {
+    setExpandedGroups((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', marginTop: '1.25rem', height: 'calc(100% - 60px)', justifyContent: 'space-between', overflowY: 'auto' }}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-        <Link to="/" onClick={handleLinkClick} className={`sidebar-link ${isActive('/') ? 'active' : ''}`}>
-          <LayoutDashboard size={18} /> Dashboard
-        </Link>
-        <Link to="/search-users" onClick={handleLinkClick} className={`sidebar-link ${isActive('/search-users') ? 'active' : ''}`}>
-          <Search size={18} /> Search Users (ID/Name)
-        </Link>
-        <Link to="/verifications" onClick={handleLinkClick} className={`sidebar-link ${isActive('/verifications') ? 'active' : ''}`}>
-          <ShieldCheck size={18} /> Verification Queue
-        </Link>
-        <Link to="/customers" onClick={handleLinkClick} className={`sidebar-link ${isActive('/customers') ? 'active' : ''}`}>
-          <Users size={18} /> Customers
-        </Link>
-        <Link to="/providers" onClick={handleLinkClick} className={`sidebar-link ${isActive('/providers') ? 'active' : ''}`}>
-          <Stethoscope size={18} /> Providers
-        </Link>
-        <Link to="/labs" onClick={handleLinkClick} className={`sidebar-link ${isActive('/labs') ? 'active' : ''}`}>
-          <FlaskConical size={18} /> Labs
-        </Link>
-        <Link to="/lab-employees" onClick={handleLinkClick} className={`sidebar-link ${isActive('/lab-employees') ? 'active' : ''}`}>
-          <UserCheck size={18} /> Lab Employees
-        </Link>
+    <>
+      <nav aria-label="Admin Portal Navigation" className="admin-sidebar__nav">
+        {NAV_GROUPS.map((group) => {
+          const isOpen = expandedGroups[group.id] ?? true;
+          const groupPanelId = `nav-group-${group.id}`;
+          return (
+            <div key={group.id} className="sidebar-section">
+              <button
+                type="button"
+                className="sidebar-section-btn"
+                aria-expanded={isOpen}
+                aria-controls={groupPanelId}
+                onClick={() => toggleGroup(group.id)}
+              >
+                <span>{group.label}</span>
+                {isOpen ? (
+                  <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
+                ) : (
+                  <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
+                )}
+              </button>
+              {isOpen ? (
+                <div id={groupPanelId} className="sidebar-section-links">
+                  {group.items.map((item) => {
+                    const active = isItemActive(item.to, item.aliases);
+                    return (
+                      <Link
+                        key={item.to}
+                        to={item.to}
+                        onClick={onNavigate}
+                        aria-current={active ? 'page' : undefined}
+                        className={`sidebar-link ${active ? 'active' : ''}`}
+                      >
+                        {item.icon}
+                        <span>{item.label}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </nav>
 
-        {/* Specialized Service Providers */}
-        <Link to="/physiotherapy" onClick={handleLinkClick} className={`sidebar-link ${isActive('/physiotherapy') ? 'active' : ''}`}>
-          <Activity size={18} /> Physiotherapy
-        </Link>
-        <Link to="/occupational-therapy" onClick={handleLinkClick} className={`sidebar-link ${isActive('/occupational-therapy') ? 'active' : ''}`}>
-          <HeartHandshake size={18} /> Occupational Therapy
-        </Link>
-        <Link to="/elder-care" onClick={handleLinkClick} className={`sidebar-link ${isActive('/elder-care') || isActive('/adult-care') ? 'active' : ''}`}>
-          <UserCheck size={18} /> Elder Care
-        </Link>
-
-        <Link to="/services" onClick={handleLinkClick} className={`sidebar-link ${isActive('/services') ? 'active' : ''}`}>
-          <Sliders size={18} /> Service & Revenue Management
-        </Link>
-        <Link to="/smart-pricing" onClick={handleLinkClick} className={`sidebar-link ${isActive('/smart-pricing') ? 'active' : ''}`}>
-          <DollarSign size={18} /> Smart Pricing & Calculator
-        </Link>
-        <Link to="/policies" onClick={handleLinkClick} className={`sidebar-link ${isActive('/policies') ? 'active' : ''}`}>
-          <FileText size={18} /> Policy Management
-        </Link>
-        <Link to="/diagnostic-bookings" onClick={handleLinkClick} className={`sidebar-link ${isActive('/diagnostic-bookings') ? 'active' : ''}`}>
-          <FlaskConical size={18} /> Diagnostic Orders & Reports
-        </Link>
-        <Link to="/bookings" onClick={handleLinkClick} className={`sidebar-link ${isActive('/bookings') ? 'active' : ''}`}>
-          <CalendarCheck size={18} /> Master Ledger
-        </Link>
-        <Link to="/manual-booking" onClick={handleLinkClick} className={`sidebar-link ${isActive('/manual-booking') ? 'active' : ''}`}>
-          <PlusCircle size={18} /> Manual Booking Desk
-        </Link>
-        <Link to="/payments" onClick={handleLinkClick} className={`sidebar-link ${isActive('/payments') ? 'active' : ''}`}>
-          <CreditCard size={18} /> Payment Ledger
-        </Link>
-        <Link to="/refunds" onClick={handleLinkClick} className={`sidebar-link ${isActive('/refunds') ? 'active' : ''}`}>
-          <RotateCcw size={18} /> Refund Console
-        </Link>
-        <Link to="/settlements" onClick={handleLinkClick} className={`sidebar-link ${isActive('/settlements') ? 'active' : ''}`}>
-          <Landmark size={18} /> Partner Settlements
-        </Link>
-        <Link to="/notifications" onClick={handleLinkClick} className={`sidebar-link ${isActive('/notifications') ? 'active' : ''}`}>
-          <Bell size={18} /> Notifications
-        </Link>
-        <Link to="/complaints-support" onClick={handleLinkClick} className={`sidebar-link ${isActive('/complaints-support') ? 'active' : ''}`}>
-          <LifeBuoy size={18} /> Complaints & Support
-        </Link>
-      </div>
-
-      <div style={{ marginTop: 'auto', paddingTop: '1rem', borderTop: '1px solid #334155' }}>
-        <button
-          onClick={onLogout}
-          className="sidebar-link"
-          style={{ width: '100%', background: 'transparent', border: 'none', color: '#f87171', cursor: 'pointer', textAlign: 'left', display: 'flex', alignItems: 'center', gap: '0.5rem' }}
-        >
-          <LogOut size={18} /> Sign Out
+      <div className="admin-sidebar__footer">
+        <button type="button" onClick={onLogout} className="sidebar-logout-btn">
+          <LogOut size={18} strokeWidth={2} aria-hidden="true" />
+          <span>Sign Out</span>
         </button>
       </div>
-    </div>
+    </>
   );
 };
 
@@ -150,6 +223,9 @@ export const App: React.FC = () => {
     return !!localStorage.getItem('admin_token');
   });
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const toggleBtnRef = useRef<HTMLButtonElement>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
     const handleUnauthorized = () => {
@@ -161,6 +237,30 @@ export const App: React.FC = () => {
       window.removeEventListener('admin_unauthorized', handleUnauthorized);
     };
   }, []);
+
+  useEffect(() => {
+    if (!mobileDrawerOpen) {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false;
+        toggleBtnRef.current?.focus();
+      }
+      return;
+    }
+
+    wasOpenRef.current = true;
+    const focusTimer = window.setTimeout(() => closeBtnRef.current?.focus(), 0);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobileDrawerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [mobileDrawerOpen]);
 
   const handleLoginSuccess = () => {
     setIsAuthenticated(true);
@@ -184,130 +284,119 @@ export const App: React.FC = () => {
     <ToastProvider>
       <BrowserRouter>
         <div className="admin-layout">
-        {/* Mobile Header Bar */}
-        <header className="admin-mobile-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-            <button
-              type="button"
-              onClick={() => setMobileDrawerOpen(!mobileDrawerOpen)}
-              className="admin-menu-toggle-btn"
-              aria-label="Toggle Navigation Drawer"
-            >
-              {mobileDrawerOpen ? <X size={22} /> : <Menu size={22} />}
-            </button>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <VitlojasLogo size="sm" variant="icon" theme="light" />
-              <div style={{ display: 'flex', alignItems: 'baseline', fontSize: '1rem', fontWeight: 900 }}>
-                <span style={{ color: '#0f172a' }}>VITL</span>
-                <span style={{ color: '#ca8a04' }}>OJAS</span>
-                <span style={{ fontSize: '0.7rem', color: '#64748b', marginLeft: '4px', fontWeight: 700 }}>ADMIN</span>
-              </div>
+          <header className="admin-mobile-header">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+              <button
+                ref={toggleBtnRef}
+                type="button"
+                onClick={() => setMobileDrawerOpen((prev) => !prev)}
+                className="admin-menu-toggle-btn"
+                aria-label="Toggle Navigation Drawer"
+                aria-expanded={mobileDrawerOpen}
+                aria-controls="admin-sidebar-nav"
+              >
+                {mobileDrawerOpen ? <X size={20} strokeWidth={2} /> : <Menu size={20} strokeWidth={2} />}
+              </button>
+              <VitlojasLogo size="sm" variant="full" theme="light" />
             </div>
-          </div>
-        </header>
+          </header>
 
-        {/* Backdrop for Mobile Drawer */}
-        {mobileDrawerOpen && (
-          <div
-            className="admin-drawer-backdrop"
-            onClick={() => setMobileDrawerOpen(false)}
-          />
-        )}
-
-        {/* Sidebar (Desktop fixed, Mobile sliding drawer) */}
-        <aside className={`admin-sidebar ${mobileDrawerOpen ? 'mobile-open' : ''}`}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: 'white' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-              <VitlojasLogo size="sm" variant="icon" theme="dark" />
-              <div>
-                <div style={{ display: 'flex', alignItems: 'baseline', fontSize: '1.1rem', fontWeight: 900 }}>
-                  <span style={{ color: '#ffffff' }}>VITL</span>
-                  <span style={{ color: '#EFF76E', textShadow: '0 0 10px rgba(239, 247, 110, 0.4)' }}>OJAS</span>
-                </div>
-                <span style={{ fontSize: '0.65rem', display: 'block', color: '#ccff00', fontWeight: 800, letterSpacing: '0.1em' }}>ADMIN COMMAND CENTER</span>
-              </div>
-            </div>
-            <button
-              type="button"
+          {mobileDrawerOpen ? (
+            <div
+              className="admin-drawer-backdrop"
+              aria-hidden="true"
               onClick={() => setMobileDrawerOpen(false)}
-              className="admin-drawer-close-btn"
-              aria-label="Close Drawer"
-            >
-              <X size={20} />
-            </button>
-          </div>
-
-          <SidebarLinks onLogout={handleLogout} onNavigate={() => setMobileDrawerOpen(false)} />
-        </aside>
-
-        <main className="admin-main">
-          <OfflineBanner />
-          <Routes>
-            <Route path="/" element={<AdminDashboard />} />
-            <Route path="/search-users" element={<GlobalUserSearchPage />} />
-            <Route path="/user-search" element={<GlobalUserSearchPage />} />
-            <Route path="/verifications" element={<VerificationQueuePage />} />
-            <Route path="/customers" element={<CustomerManagementPage />} />
-            <Route path="/providers" element={<ProviderManagementPage />} />
-            <Route path="/labs" element={<LabManagementPage />} />
-            <Route path="/lab-employees" element={<LabEmployeeManagementPage />} />
-
-            <Route
-              path="/physiotherapy"
-              element={
-                <ServiceProvidersPage
-                  categorySlug="physiotherapy"
-                  title="Physiotherapy Specialists"
-                  subtitle="Manage registered physiotherapists, orthopedic rehab specialists, and home-visit therapists"
-                />
-              }
             />
-            <Route
-              path="/occupational-therapy"
-              element={
-                <ServiceProvidersPage
-                  categorySlug="occupational-therapy"
-                  title="Occupational Therapy Specialists"
-                  subtitle="Manage pediatric and adult occupational therapists for functional recovery and independence"
-                />
-              }
-            />
-            <Route
-              path="/elder-care"
-              element={
-                <ServiceProvidersPage
-                  categorySlug="elder-care"
-                  title="Elder Care Specialists"
-                  subtitle="Manage senior companions, geriatric nurses, and daily living assistance providers"
-                />
-              }
-            />
-            <Route
-              path="/adult-care"
-              element={
-                <ServiceProvidersPage
-                  categorySlug="elder-care"
-                  title="Elder Care Specialists"
-                  subtitle="Manage senior companions, geriatric nurses, and daily living assistance providers"
-                />
-              }
-            />
+          ) : null}
 
-            <Route path="/services" element={<ServiceManagementPage />} />
-            <Route path="/smart-pricing" element={<SmartPricingPage />} />
-            <Route path="/policies" element={<PolicyManagementPage />} />
-            <Route path="/diagnostic-bookings" element={<DiagnosticBookingsPage />} />
-            <Route path="/bookings" element={<BookingLedgerPage />} />
-            <Route path="/manual-booking" element={<ManualBookingDeskPage />} />
-            <Route path="/payments" element={<AdminPaymentLedgerPage />} />
-            <Route path="/refunds" element={<AdminRefundManagementPage />} />
-            <Route path="/settlements" element={<AdminSettlementManagementPage />} />
-            <Route path="/complaints-support" element={<ComplaintsSupportPage />} />
-            <Route path="/notifications" element={<NotificationManagementPage />} />
-          </Routes>
-        </main>
-      </div>
-    </BrowserRouter>
+          <aside
+            id="admin-sidebar-nav"
+            className={`admin-sidebar ${mobileDrawerOpen ? 'mobile-open' : ''}`}
+          >
+            <div className="admin-sidebar__brand">
+              <VitlojasLogo size="sm" variant="full" theme="dark" />
+              <button
+                ref={closeBtnRef}
+                type="button"
+                onClick={() => setMobileDrawerOpen(false)}
+                className="admin-drawer-close-btn"
+                aria-label="Close navigation menu"
+              >
+                <X size={20} strokeWidth={2} />
+              </button>
+            </div>
+
+            <SidebarLinks onLogout={handleLogout} onNavigate={() => setMobileDrawerOpen(false)} />
+          </aside>
+
+          <main className="admin-main">
+            <OfflineBanner />
+            <Routes>
+              <Route path="/" element={<AdminDashboard />} />
+              <Route path="/search-users" element={<GlobalUserSearchPage />} />
+              <Route path="/user-search" element={<GlobalUserSearchPage />} />
+              <Route path="/verifications" element={<VerificationQueuePage />} />
+              <Route path="/customers" element={<CustomerManagementPage />} />
+              <Route path="/providers" element={<ProviderManagementPage />} />
+              <Route path="/labs" element={<LabManagementPage />} />
+              <Route path="/lab-employees" element={<LabEmployeeManagementPage />} />
+
+              <Route
+                path="/physiotherapy"
+                element={
+                  <ServiceProvidersPage
+                    categorySlug="physiotherapy"
+                    title="Physiotherapy Specialists"
+                    subtitle="Manage registered physiotherapists, orthopedic rehab specialists, and home-visit therapists"
+                  />
+                }
+              />
+              <Route
+                path="/occupational-therapy"
+                element={
+                  <ServiceProvidersPage
+                    categorySlug="occupational-therapy"
+                    title="Occupational Therapy Specialists"
+                    subtitle="Manage pediatric and adult occupational therapists for functional recovery and independence"
+                  />
+                }
+              />
+              <Route
+                path="/elder-care"
+                element={
+                  <ServiceProvidersPage
+                    categorySlug="elder-care"
+                    title="Elder Care Specialists"
+                    subtitle="Manage senior companions, geriatric nurses, and daily living assistance providers"
+                  />
+                }
+              />
+              <Route
+                path="/adult-care"
+                element={
+                  <ServiceProvidersPage
+                    categorySlug="elder-care"
+                    title="Elder Care Specialists"
+                    subtitle="Manage senior companions, geriatric nurses, and daily living assistance providers"
+                  />
+                }
+              />
+
+              <Route path="/services" element={<ServiceManagementPage />} />
+              <Route path="/smart-pricing" element={<SmartPricingPage />} />
+              <Route path="/policies" element={<PolicyManagementPage />} />
+              <Route path="/diagnostic-bookings" element={<DiagnosticBookingsPage />} />
+              <Route path="/bookings" element={<BookingLedgerPage />} />
+              <Route path="/manual-booking" element={<ManualBookingDeskPage />} />
+              <Route path="/payments" element={<AdminPaymentLedgerPage />} />
+              <Route path="/refunds" element={<AdminRefundManagementPage />} />
+              <Route path="/settlements" element={<AdminSettlementManagementPage />} />
+              <Route path="/complaints-support" element={<ComplaintsSupportPage />} />
+              <Route path="/notifications" element={<NotificationManagementPage />} />
+            </Routes>
+          </main>
+        </div>
+      </BrowserRouter>
     </ToastProvider>
   );
 };

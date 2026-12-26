@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useId, useRef } from 'react';
 import adminApi, { getAdminApiBaseUrl } from '../api/adminClient';
 import {
   X,
@@ -8,11 +8,13 @@ import {
   Download,
   ExternalLink,
   RefreshCw,
-  CheckCircle,
+  CheckCircle2,
   XCircle,
   FileText,
   AlertTriangle,
 } from 'lucide-react';
+import { Button, Input, useToast } from './ui';
+import { tokens } from '../theme/tokens';
 
 export interface DocumentViewerModalProps {
   docId: string;
@@ -31,6 +33,12 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   onVerify,
   onReject,
 }) => {
+  const toast = useToast();
+  const titleId = useId();
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const rejectInputRef = useRef<HTMLInputElement>(null);
+  const previousActiveRef = useRef<HTMLElement | null>(null);
+
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
@@ -38,6 +46,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   const [zoom, setZoom] = useState<number>(1);
   const [rotation, setRotation] = useState<number>(0);
   const [rejectReason, setRejectReason] = useState<string>('');
+  const [rejectError, setRejectError] = useState<string>('');
   const [isRejecting, setIsRejecting] = useState<boolean>(false);
   const [actionLoading, setActionLoading] = useState<boolean>(false);
   const blobUrlRef = useRef<string | null>(null);
@@ -84,7 +93,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       if (err.response?.status === 401) {
         message = 'Unauthorized: Admin authentication token missing or expired.';
       } else if (err.response?.status === 403) {
-        message = 'Access Denied: You do not have permission to view this document.';
+        message = 'Access denied: You do not have permission to view this document.';
       } else if (err.response?.status === 404) {
         message = 'Document file not found on server.';
       } else if (err.message) {
@@ -102,6 +111,28 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       revokeCurrentBlob();
     };
   }, [docId]);
+
+  useEffect(() => {
+    previousActiveRef.current = document.activeElement as HTMLElement | null;
+    const focusTimer = window.setTimeout(() => closeButtonRef.current?.focus(), 0);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !actionLoading) {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+      previousActiveRef.current?.focus?.();
+    };
+  }, [onClose, actionLoading]);
 
   const handleZoomIn = () => setZoom((prev) => Math.min(prev + 0.25, 3.0));
   const handleZoomOut = () => setZoom((prev) => Math.max(prev - 0.25, 0.5));
@@ -123,14 +154,13 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
 
   const handleOpenInNewTab = () => {
     if (blobUrl) {
-      window.open(blobUrl, '_blank');
+      window.open(blobUrl, '_blank', 'noopener,noreferrer');
       return;
     }
-    // Fallback: Open with token query parameter
     const token = localStorage.getItem('admin_token') || '';
     const baseUrl = getAdminApiBaseUrl();
     const url = `${baseUrl}/documents/view/${docId}?token=${encodeURIComponent(token)}`;
-    window.open(url, '_blank');
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const handleConfirmVerify = async () => {
@@ -139,8 +169,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     try {
       await onVerify(docId);
       onClose();
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to verify document.');
     } finally {
       setActionLoading(false);
     }
@@ -148,16 +178,19 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
 
   const handleConfirmReject = async () => {
     if (!onReject) return;
-    if (!rejectReason.trim()) {
-      alert('Please specify a rejection reason for this document.');
+    const trimmed = rejectReason.trim();
+    if (!trimmed) {
+      setRejectError('Enter a clear rejection reason before confirming.');
+      window.setTimeout(() => rejectInputRef.current?.focus(), 0);
       return;
     }
+    setRejectError('');
     setActionLoading(true);
     try {
-      await onReject(docId, rejectReason.trim());
+      await onReject(docId, trimmed);
       onClose();
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to reject document.');
     } finally {
       setActionLoading(false);
     }
@@ -167,124 +200,132 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
       style={{
         position: 'fixed',
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
+        inset: 0,
         backgroundColor: 'rgba(15, 23, 42, 0.85)',
         zIndex: 2000,
         display: 'flex',
         flexDirection: 'column',
-        backdropFilter: 'blur(4px)',
       }}
     >
-      {/* Top Navigation & Toolbar Bar */}
       <div
         style={{
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          padding: '0.85rem 1.5rem',
-          backgroundColor: '#0f172a',
-          color: '#ffffff',
-          borderBottom: '1px solid #334155',
+          padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`,
+          backgroundColor: tokens.colors.sidebarBg,
+          color: tokens.colors.textInverse,
+          borderBottom: '1px solid rgba(255, 255, 255, 0.14)',
           flexWrap: 'wrap',
-          gap: '0.75rem',
+          gap: tokens.spacing[3],
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <FileText size={20} color="#38bdf8" />
-          <div>
-            <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 800 }}>
-              {docType}: <span style={{ color: '#94a3b8', fontWeight: 500 }}>{originalName}</span>
-            </h3>
-            <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
-              ID: {docId} • {isPdf ? 'PDF Document' : 'Image File'}
+        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3], minWidth: 0 }}>
+          <FileText size={20} strokeWidth={2} color={tokens.colors.brandAccentOnDark} aria-hidden="true" />
+          <div style={{ minWidth: 0 }}>
+            <h2
+              id={titleId}
+              style={{
+                margin: 0,
+                fontSize: tokens.fontSize.base,
+                fontWeight: 700,
+                color: tokens.colors.textInverse,
+              }}
+            >
+              {docType}: <span style={{ color: tokens.colors.sidebarText, fontWeight: 500 }}>{originalName}</span>
+            </h2>
+            <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.sidebarText }}>
+              ID: {docId} &middot; {isPdf ? 'PDF Document' : 'Image File'}
             </span>
           </div>
         </div>
 
-        {/* Action Controls Toolbar */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-          {!isPdf && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+          {!isPdf ? (
             <>
-              <button
+              <Button
                 type="button"
+                variant="secondary"
+                size="sm"
                 onClick={handleZoomOut}
                 disabled={zoom <= 0.5}
-                title="Zoom Out"
-                className="btn btn-outline btn-sm"
-                style={{ color: '#f8fafc', borderColor: '#475569', display: 'flex', alignItems: 'center', gap: '4px' }}
+                leftIcon={<ZoomOut size={14} strokeWidth={2} />}
+                aria-label="Zoom out"
               >
-                <ZoomOut size={14} /> Zoom -
-              </button>
-              <button
+                Zoom Out
+              </Button>
+              <Button
                 type="button"
+                variant="secondary"
+                size="sm"
                 onClick={handleResetZoom}
-                title="Reset Zoom"
-                className="btn btn-outline btn-sm"
-                style={{ color: '#f8fafc', borderColor: '#475569' }}
+                aria-label="Reset zoom"
               >
                 {Math.round(zoom * 100)}%
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
+                variant="secondary"
+                size="sm"
                 onClick={handleZoomIn}
                 disabled={zoom >= 3.0}
-                title="Zoom In"
-                className="btn btn-outline btn-sm"
-                style={{ color: '#f8fafc', borderColor: '#475569', display: 'flex', alignItems: 'center', gap: '4px' }}
+                leftIcon={<ZoomIn size={14} strokeWidth={2} />}
+                aria-label="Zoom in"
               >
-                <ZoomIn size={14} /> Zoom +
-              </button>
-              <button
+                Zoom In
+              </Button>
+              <Button
                 type="button"
+                variant="secondary"
+                size="sm"
                 onClick={handleRotate}
-                title="Rotate 90 degrees"
-                className="btn btn-outline btn-sm"
-                style={{ color: '#f8fafc', borderColor: '#475569', display: 'flex', alignItems: 'center', gap: '4px' }}
+                leftIcon={<RotateCw size={14} strokeWidth={2} />}
               >
-                <RotateCw size={14} /> Rotate
-              </button>
+                Rotate
+              </Button>
             </>
-          )}
+          ) : null}
 
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="sm"
             onClick={handleDownload}
             disabled={!blobUrl}
-            title="Download Document"
-            className="btn btn-outline btn-sm"
-            style={{ color: '#f8fafc', borderColor: '#475569', display: 'flex', alignItems: 'center', gap: '4px' }}
+            leftIcon={<Download size={14} strokeWidth={2} />}
           >
-            <Download size={14} /> Download
-          </button>
+            Download
+          </Button>
 
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="sm"
             onClick={handleOpenInNewTab}
-            title="Open in Full Tab"
-            className="btn btn-outline btn-sm"
-            style={{ color: '#f8fafc', borderColor: '#475569', display: 'flex', alignItems: 'center', gap: '4px' }}
+            leftIcon={<ExternalLink size={14} strokeWidth={2} />}
           >
-            <ExternalLink size={14} /> Open in New Tab
-          </button>
+            Open in New Tab
+          </Button>
 
-          <button
+          <Button
+            ref={closeButtonRef}
             type="button"
+            variant="danger"
+            size="sm"
             onClick={onClose}
-            title="Close Viewer"
-            className="btn btn-sm"
-            style={{ backgroundColor: '#dc2626', color: 'white', border: 'none', marginLeft: '0.5rem' }}
+            leftIcon={<X size={16} strokeWidth={2} />}
+            aria-label="Close viewer"
           >
-            <X size={16} /> Close
-          </button>
+            Close
+          </Button>
         </div>
       </div>
 
-      {/* Main Document Display Area (Clean light canvas prevents blank black screen) */}
       <div
         style={{
           flex: 1,
@@ -292,62 +333,78 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           alignItems: 'center',
           justifyContent: 'center',
           overflow: 'auto',
-          padding: '1.25rem',
-          backgroundColor: '#e2e8f0',
+          padding: tokens.spacing[4],
+          backgroundColor: tokens.colors.surfaceSubtle,
           position: 'relative',
-          minHeight: '68vh',
+          minHeight: '60vh',
         }}
       >
-        {loading && (
-          <div style={{ textAlign: 'center', color: '#94a3b8' }}>
+        {loading ? (
+          <div style={{ textAlign: 'center', color: tokens.colors.textMuted }} role="status">
             <div
               style={{
                 width: '40px',
                 height: '40px',
-                border: '3px solid #334155',
-                borderTopColor: '#38bdf8',
-                borderRadius: '50%',
-                animation: 'spin 1s linear infinite',
-                margin: '0 auto 1rem',
+                border: `3px solid ${tokens.colors.border}`,
+                borderTopColor: tokens.colors.primary,
+                borderRadius: tokens.radius.full,
+                animation: 'spin 0.9s linear infinite',
+                margin: `0 auto ${tokens.spacing[3]}`,
               }}
             />
-            <p style={{ fontWeight: 600 }}>Loading secure document preview...</p>
-            <span style={{ fontSize: '0.8rem', color: '#64748b' }}>Authenticating access credentials</span>
+            <p style={{ fontWeight: 600, fontSize: tokens.fontSize.base, color: tokens.colors.text }}>
+              Loading secure document preview...
+            </p>
+            <span style={{ fontSize: tokens.fontSize.sm, color: tokens.colors.textMuted }}>
+              Verifying administrator access credentials
+            </span>
           </div>
-        )}
+        ) : null}
 
-        {error && (
+        {error ? (
           <div
+            role="alert"
             style={{
-              backgroundColor: '#1e293b',
-              border: '1px solid #ef4444',
-              borderRadius: '12px',
-              padding: '2rem',
+              backgroundColor: tokens.colors.surface,
+              border: `1px solid ${tokens.colors.dangerBorder}`,
+              borderRadius: tokens.radius.md,
+              padding: tokens.spacing[6],
               maxWidth: '480px',
               textAlign: 'center',
-              color: '#f8fafc',
+              color: tokens.colors.text,
             }}
           >
-            <AlertTriangle size={36} color="#ef4444" style={{ margin: '0 auto 1rem' }} />
-            <h4 style={{ fontSize: '1.1rem', fontWeight: 800, marginBottom: '0.5rem' }}>Failed to Load Document</h4>
-            <p style={{ fontSize: '0.9rem', color: '#cbd5e1', marginBottom: '1.5rem' }}>{error}</p>
-            <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem' }}>
-              <button
+            <AlertTriangle size={36} strokeWidth={2} color={tokens.colors.danger} style={{ margin: `0 auto ${tokens.spacing[3]}` }} aria-hidden="true" />
+            <h3 style={{ fontSize: tokens.fontSize.lg, fontWeight: 700, marginBottom: tokens.spacing[2] }}>
+              Failed to Load Document
+            </h3>
+            <p style={{ fontSize: tokens.fontSize.sm, color: tokens.colors.textSecondary, marginBottom: tokens.spacing[4] }}>
+              {error}
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: tokens.spacing[3], flexWrap: 'wrap' }}>
+              <Button
                 type="button"
+                variant="primary"
+                size="sm"
                 onClick={fetchDocumentBlob}
-                className="btn btn-primary btn-sm"
-                style={{ display: 'flex', alignItems: 'center', gap: '4px' }}
+                leftIcon={<RefreshCw size={14} strokeWidth={2} />}
               >
-                <RefreshCw size={14} /> Retry
-              </button>
-              <button type="button" onClick={handleOpenInNewTab} className="btn btn-outline btn-sm">
-                <ExternalLink size={14} /> Try Direct Link
-              </button>
+                Retry
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={handleOpenInNewTab}
+                leftIcon={<ExternalLink size={14} strokeWidth={2} />}
+              >
+                Try Direct Link
+              </Button>
             </div>
           </div>
-        )}
+        ) : null}
 
-        {!loading && !error && blobUrl && (
+        {!loading && !error && blobUrl ? (
           <div
             style={{
               width: '100%',
@@ -366,9 +423,9 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                   width: '100%',
                   height: '100%',
                   minHeight: '72vh',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '8px',
-                  backgroundColor: '#ffffff',
+                  border: `1px solid ${tokens.colors.border}`,
+                  borderRadius: tokens.radius.sm,
+                  backgroundColor: tokens.colors.surface,
                 }}
               />
             ) : (
@@ -390,95 +447,117 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                     objectFit: 'contain',
                     transform: `scale(${zoom}) rotate(${rotation}deg)`,
                     transition: 'transform 0.2s ease-in-out',
-                    borderRadius: '8px',
-                    boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.5)',
+                    borderRadius: tokens.radius.sm,
+                    boxShadow: tokens.shadow.md,
                   }}
                 />
               </div>
             )}
           </div>
-        )}
+        ) : null}
       </div>
 
-      {/* Bottom Admin Decision Bar (If verify/reject callbacks provided) */}
-      {(onVerify || onReject) && (
+      {onVerify || onReject ? (
         <div
           style={{
-            padding: '1rem 1.5rem',
-            backgroundColor: '#0f172a',
-            borderTop: '1px solid #334155',
+            padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`,
+            backgroundColor: tokens.colors.surface,
+            borderTop: `1px solid ${tokens.colors.border}`,
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
             flexWrap: 'wrap',
-            gap: '1rem',
+            gap: tokens.spacing[3],
           }}
         >
-          <div style={{ color: '#94a3b8', fontSize: '0.85rem' }}>
-            <span>Verification Status Decision for: </span>
-            <strong style={{ color: '#f8fafc' }}>{docType}</strong>
+          <div style={{ color: tokens.colors.textSecondary, fontSize: tokens.fontSize.sm }}>
+            <span>Verification decision for: </span>
+            <strong style={{ color: tokens.colors.text }}>{docType}</strong>
           </div>
 
           {!isRejecting ? (
-            <div style={{ display: 'flex', gap: '0.75rem' }}>
-              {onReject && (
-                <button
+            <div style={{ display: 'flex', gap: tokens.spacing[3], flexWrap: 'wrap' }}>
+              {onReject ? (
+                <Button
                   type="button"
-                  onClick={() => setIsRejecting(true)}
+                  variant="danger"
+                  size="sm"
+                  onClick={() => {
+                    setIsRejecting(true);
+                    window.setTimeout(() => rejectInputRef.current?.focus(), 0);
+                  }}
                   disabled={actionLoading}
-                  className="btn btn-sm"
-                  style={{ backgroundColor: '#ef4444', color: 'white', fontWeight: 700 }}
+                  leftIcon={<XCircle size={14} strokeWidth={2} />}
                 >
-                  <XCircle size={14} /> Reject Document & Request Re-upload
-                </button>
-              )}
-              {onVerify && (
-                <button
+                  Reject Document & Request Re-upload
+                </Button>
+              ) : null}
+              {onVerify ? (
+                <Button
                   type="button"
+                  variant="primary"
+                  size="sm"
                   onClick={handleConfirmVerify}
-                  disabled={actionLoading}
-                  className="btn btn-sm"
-                  style={{ backgroundColor: '#10b981', color: 'white', fontWeight: 700 }}
+                  loading={actionLoading}
+                  leftIcon={<CheckCircle2 size={14} strokeWidth={2} />}
                 >
-                  <CheckCircle size={14} /> Approve & Mark VERIFIED
-                </button>
-              )}
+                  Approve & Mark VERIFIED
+                </Button>
+              ) : null}
             </div>
           ) : (
-            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', width: '100%', maxWidth: '640px' }}>
-              <input
-                type="text"
-                value={rejectReason}
-                onChange={(e) => setRejectReason(e.target.value)}
-                placeholder="Reason (e.g. Document image is blurry or expired. Please upload a clear original copy)"
-                className="form-input"
-                style={{ flex: 1, fontSize: '0.85rem' }}
-                autoFocus
-              />
-              <button
-                type="button"
-                onClick={handleConfirmReject}
-                disabled={actionLoading || !rejectReason.trim()}
-                className="btn btn-danger btn-sm"
-                style={{ fontWeight: 700 }}
-              >
-                Confirm Rejection
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsRejecting(false);
-                  setRejectReason('');
-                }}
-                className="btn btn-outline btn-sm"
-                style={{ color: '#94a3b8' }}
-              >
-                Cancel
-              </button>
+            <div
+              style={{
+                display: 'flex',
+                gap: tokens.spacing[3],
+                alignItems: 'flex-start',
+                flexWrap: 'wrap',
+                width: '100%',
+                maxWidth: '720px',
+              }}
+            >
+              <div style={{ flex: 1, minWidth: '240px' }}>
+                <Input
+                  ref={rejectInputRef}
+                  label="Rejection Reason"
+                  required
+                  value={rejectReason}
+                  onChange={(e) => {
+                    setRejectReason(e.target.value);
+                    if (rejectError && e.target.value.trim()) setRejectError('');
+                  }}
+                  error={rejectError}
+                  placeholder="e.g., Image is blurry or document has expired"
+                />
+              </div>
+              <div style={{ display: 'flex', gap: tokens.spacing[2], paddingTop: '24px' }}>
+                <Button
+                  type="button"
+                  variant="danger"
+                  size="sm"
+                  onClick={handleConfirmReject}
+                  loading={actionLoading}
+                >
+                  Confirm Rejection
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={actionLoading}
+                  onClick={() => {
+                    setIsRejecting(false);
+                    setRejectReason('');
+                    setRejectError('');
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
             </div>
           )}
         </div>
-      )}
+      ) : null}
     </div>
   );
 };

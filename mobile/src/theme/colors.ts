@@ -1,31 +1,72 @@
-export const Colors = {
-  // Vitlojas Brand Identity Palette
-  brandObsidian: '#0b0f17',
-  brandNeon: '#ccff00',
-  brandWhite: '#ffffff',
-  brandNeonDark: '#99cc00',
+import { Palette } from './tokens';
 
-  primary: '#0284c7',
-  primaryHover: '#0369a1',
-  primaryLight: '#e0f2fe',
-  primaryDark: '#075985',
-  secondary: '#0d9488',
-  secondaryLight: '#ccfbf1',
-  accent: '#6366f1',
-  background: '#f8fafc',
-  surface: '#ffffff',
-  text: '#0f172a',
-  textMain: '#0f172a',
-  textMuted: '#64748b',
-  textLight: '#94a3b8',
-  border: '#e2e8f0',
-  borderLight: '#f1f5f9',
-  cardBg: '#ffffff',
-  success: '#10b981',
-  successLight: '#dcfce7',
-  warning: '#f59e0b',
-  warningLight: '#fef3c7',
-  danger: '#ef4444',
-  dangerLight: '#fee2e2',
-  shadow: '#0f172a',
+export const Colors: Record<
+  | 'brandObsidian'
+  | 'brandNeon'
+  | 'brandWhite'
+  | 'brandNeonDark'
+  | 'primary'
+  | 'primaryHover'
+  | 'primaryLight'
+  | 'primaryDark'
+  | 'secondary'
+  | 'secondaryLight'
+  | 'accent'
+  | 'background'
+  | 'surface'
+  | 'surfaceSubtle'
+  | 'text'
+  | 'textMain'
+  | 'textSecondary'
+  | 'textMuted'
+  | 'textLight'
+  | 'border'
+  | 'borderStrong'
+  | 'borderLight'
+  | 'cardBg'
+  | 'success'
+  | 'successLight'
+  | 'warning'
+  | 'warningLight'
+  | 'danger'
+  | 'dangerLight'
+  | 'info'
+  | 'infoLight'
+  | 'shadow',
+  string
+> = {
+  // Vitlojas Brand Identity Palette
+  brandObsidian: Palette.brandObsidian,
+  brandNeon: Palette.brandNeon,
+  brandWhite: Palette.brandWhite,
+  brandNeonDark: Palette.brandNeonDark,
+
+  primary: Palette.primary,
+  primaryHover: Palette.primaryHover,
+  primaryLight: Palette.primaryLight,
+  primaryDark: Palette.primaryHover,
+  secondary: Palette.secondary,
+  secondaryLight: Palette.secondaryLight,
+  accent: Palette.primary,
+  background: Palette.bg,
+  surface: Palette.surface,
+  surfaceSubtle: Palette.surfaceSubtle,
+  text: Palette.text,
+  textMain: Palette.text,
+  textSecondary: Palette.textSecondary,
+  textMuted: Palette.textMuted,
+  textLight: Palette.textSubtle,
+  border: Palette.border,
+  borderStrong: Palette.borderStrong,
+  borderLight: Palette.surfaceSubtle,
+  cardBg: Palette.surface,
+  success: Palette.success,
+  successLight: Palette.successBg,
+  warning: Palette.warning,
+  warningLight: Palette.warningBg,
+  danger: Palette.danger,
+  dangerLight: Palette.dangerBg,
+  info: Palette.info,
+  infoLight: Palette.infoBg,
+  shadow: Palette.brandDark,
 };

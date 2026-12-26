@@ -1,0 +1,91 @@
+/* ============================================================================
+   Vitlojas Design System Tokens — Admin Portal (Single Source of Truth)
+   WCAG AA contrast >= 4.5:1 for all text, badges, and interactive controls.
+   ============================================================================ */
+
+:root {
+  /* Brand & Semantic Interactive Colors */
+  --color-primary: #0369a1;
+  --color-primary-hover: #075985;
+  --color-primary-light: #e0f2fe;
+  --color-primary-border: #7dd3fc;
+
+  --color-secondary: #0f766e;
+  --color-secondary-hover: #115e59;
+  --color-secondary-light: #ccfbf1;
+
+  --color-sidebar-bg: #0f172a;
+  --color-sidebar-text: #cbd5e1;
+  --color-brand-accent-on-dark: #eff76e;
+
+  /* Neutrals */
+  --color-bg: #f8fafc;
+  --color-surface: #ffffff;
+  --color-surface-subtle: #f1f5f9;
+  --color-text: #0f172a;
+  --color-text-secondary: #334155;
+  --color-text-muted: #475569;
+  --color-text-subtle: #64748b;
+  --color-text-inverse: #ffffff;
+
+  --color-border: #e2e8f0;
+  --color-border-strong: #cbd5e1;
+
+  /* Status Semantics (WCAG AA pairs) */
+  --color-success: #15803d;
+  --color-success-hover: #166534;
+  --color-success-text: #166534;
+  --color-success-bg: #dcfce7;
+  --color-success-border: #86efac;
+
+  --color-warning: #b45309;
+  --color-warning-hover: #92400e;
+  --color-warning-text: #92400e;
+  --color-warning-bg: #fef3c7;
+  --color-warning-border: #fcd34d;
+
+  --color-danger: #b91c1c;
+  --color-danger-hover: #991b1b;
+  --color-danger-text: #991b1b;
+  --color-danger-bg: #fee2e2;
+  --color-danger-border: #fca5a5;
+
+  --color-info: #0369a1;
+  --color-info-text: #075985;
+  --color-info-bg: #e0f2fe;
+  --color-info-border: #7dd3fc;
+
+  /* Typography — Single Font Family + Exact Scale (12/14/16/20/24/32) */
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --text-xs: 0.75rem;   /* 12px */
+  --text-sm: 0.875rem;  /* 14px */
+  --text-base: 1rem;    /* 16px */
+  --text-lg: 1.25rem;   /* 20px */
+  --text-xl: 1.5rem;    /* 24px */
+  --text-2xl: 2rem;     /* 32px */
+
+  /* Spacing Scale — 4 / 8 / 12 / 16 / 24 / 32 / 48 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* Single Radius Scale */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-full: 9999px;
+
+  /* Minimal Shadows */
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 6px 16px rgba(15, 23, 42, 0.1);
+
+  --focus-ring: 0 0 0 3px rgba(3, 105, 161, 0.25);
+  --touch-min: 44px;
+  --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+}

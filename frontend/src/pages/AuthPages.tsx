@@ -1,11 +1,36 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams, Link, useParams } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { UserRole, ServiceCategory } from '../types';
-import { showValidationAlert } from '../utils/formValidationAlert';
+import { ServiceCategory } from '../types';
 import { getAdminPortalUrl } from '../utils/adminUrl';
+import { FileUploadComponent } from '../components/FileUploadComponent';
+import {
+  Badge,
+  Button,
+  Card,
+  Input,
+  PasswordInput,
+  Select,
+  focusFirstInvalidField,
+  useToast,
+} from '../components/ui';
+import { colors, fontSize, radius, spacing } from '../theme/tokens';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  KeyRound,
+  Mail,
+  Shield,
+  Smartphone,
+  User as UserIcon,
+} from 'lucide-react';
 
+/* ============================================================================
+   1. LOGIN PAGE (Phone OTP + Role Selection + Multi-Account Picker)
+   ============================================================================ */
 export const LoginPage: React.FC = () => {
   const [selectedAccountType, setSelectedAccountType] = useState<'ALL' | 'CUSTOMER' | 'PROVIDER' | 'LAB' | 'LAB_EMPLOYEE'>('ALL');
   const [phone, setPhone] = useState('');
@@ -15,6 +40,8 @@ export const LoginPage: React.FC = () => {
   const [countdown, setCountdown] = useState(0);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [phoneFieldError, setPhoneFieldError] = useState('');
+  const [otpFieldError, setOtpFieldError] = useState('');
   const [emailWarning, setEmailWarning] = useState('');
   const [accounts, setAccounts] = useState<any[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState<string>('');
@@ -24,6 +51,8 @@ export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirectPath = searchParams.get('redirect') || '/';
+  const sendFormRef = useRef<HTMLFormElement>(null);
+  const verifyFormRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
     let timer: any;
@@ -64,7 +93,6 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  // Redirect already authenticated users away from /auth/login directly to their role homepage
   useEffect(() => {
     if (!authLoading && token && user?.role) {
       navigateAfterAuth(user.role);
@@ -74,29 +102,48 @@ export const LoginPage: React.FC = () => {
   const handlePhoneChange = (val: string) => {
     setErrorMsg('');
     if (val.includes('@')) {
-      setEmailWarning('Gmail ID / Email cannot be used for login. Vitlojas login is strictly permitted via registered mobile number OTP.');
+      setEmailWarning(
+        'Email cannot be used for login. Vitlojas login requires your registered 10-digit mobile number OTP.'
+      );
     } else {
       setEmailWarning('');
     }
-    // Keep only numbers and plus prefix
     const cleaned = val.replace(/[^\d+]/g, '');
     setPhone(cleaned);
+    if (phoneFieldError && cleaned.replace(/\D/g, '').length === 10) {
+      setPhoneFieldError('');
+    }
+  };
+
+  const validatePhoneOnBlur = () => {
+    if (emailWarning) return;
+    const digits = phone.replace(/\D/g, '');
+    if (phone.length > 0 && digits.length !== 10) {
+      setPhoneFieldError('Enter a valid 10-digit Indian mobile number.');
+    } else {
+      setPhoneFieldError('');
+    }
   };
 
   const handleSendOtp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (phone.includes('@') || emailWarning) {
-      setErrorMsg('Gmail ID / Email cannot be used for login. Vitlojas login is strictly permitted via registered mobile number OTP.');
+      setErrorMsg(
+        'Email cannot be used for login. Vitlojas login requires your registered mobile number OTP.'
+      );
+      window.setTimeout(() => focusFirstInvalidField(sendFormRef.current, ['phone']), 0);
       return;
     }
 
     const digitsOnly = phone.replace(/\D/g, '');
     const cleanNumber = digitsOnly.length > 10 ? digitsOnly.slice(-10) : digitsOnly;
     if (cleanNumber.length !== 10) {
-      setErrorMsg('Please enter a valid 10-digit registered Indian mobile number.');
+      setPhoneFieldError('Please enter a valid 10-digit registered Indian mobile number.');
+      window.setTimeout(() => focusFirstInvalidField(sendFormRef.current, ['phone']), 0);
       return;
     }
 
+    setPhoneFieldError('');
     setLoading(true);
     setErrorMsg('');
     setDevOtp(null);
@@ -114,7 +161,7 @@ export const LoginPage: React.FC = () => {
         }
       }
     } catch (err: any) {
-      setErrorMsg(err.response?.data?.message || 'Failed to send OTP. Please ensure this number is registered.');
+      setErrorMsg(err.response?.data?.message || 'Failed to send OTP. Ensure this number is registered.');
     } finally {
       setLoading(false);
     }
@@ -141,10 +188,12 @@ export const LoginPage: React.FC = () => {
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!accountSelectionToken && (!otp || otp.trim().length < 4)) {
-      setErrorMsg('Please enter the 6-digit verification code sent to your phone.');
+      setOtpFieldError('Enter the verification code sent to your mobile number.');
+      window.setTimeout(() => focusFirstInvalidField(verifyFormRef.current, ['otp']), 0);
       return;
     }
 
+    setOtpFieldError('');
     const digitsOnly = phone.replace(/\D/g, '');
     const cleanNumber = digitsOnly.length > 10 ? digitsOnly.slice(-10) : digitsOnly;
 
@@ -165,7 +214,7 @@ export const LoginPage: React.FC = () => {
         if (res.accountSelectionToken) {
           setAccountSelectionToken(res.accountSelectionToken);
         }
-        setErrorMsg('Multiple profiles found for this mobile number. Click on the profile you wish to sign into:');
+        setErrorMsg('Multiple profiles found for this mobile number. Select the profile to sign in:');
         return;
       }
 
@@ -180,35 +229,38 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="container" style={{ padding: '4rem 1.5rem', maxWidth: '480px' }}>
-      <div className="card" style={{ padding: '2.5rem', borderRadius: '18px', boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.01)' }}>
-        <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
-          <div style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: '56px',
-            height: '56px',
-            borderRadius: '16px',
-            backgroundColor: '#eff6ff',
-            color: 'var(--primary)',
-            marginBottom: '1rem',
-            fontSize: '1.5rem'
-          }}>
-            📱
+    <div className="vit-page vit-page--narrow" style={{ maxWidth: '500px' }}>
+      <Card padding="lg">
+        <div style={{ textAlign: 'center', marginBottom: spacing[6] }}>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: '52px',
+              height: '52px',
+              borderRadius: radius.md,
+              backgroundColor: colors.primaryLight,
+              color: colors.primary,
+              marginBottom: spacing[3],
+            }}
+          >
+            <Smartphone size={24} strokeWidth={2} aria-hidden="true" />
           </div>
-          <h2 style={{ fontSize: '1.75rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.4rem' }}>
-            Vitlojas Secure Login
-          </h2>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem' }}>
-            Select your account type and sign in via Phone OTP
+          <h1 className="vit-h1" style={{ fontSize: fontSize.xl, marginBottom: spacing[1] }}>
+            Vitlojas Sign In
+          </h1>
+          <p style={{ color: colors.textMuted, fontSize: fontSize.sm, margin: 0 }}>
+            Select your account type and sign in via Mobile OTP
           </p>
         </div>
 
-        {/* Account Type Selector (Patient, Healthcare Provider, Lab Owner, Lab Employee) */}
+        {/* Account Type Selector */}
         <div
           data-testid="login-account-type-selector"
-          style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.45rem', marginBottom: '1.15rem' }}
+          role="group"
+          aria-label="Account role preference"
+          style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: spacing[2], marginBottom: spacing[4] }}
         >
           {(
             [
@@ -223,19 +275,21 @@ export const LoginPage: React.FC = () => {
               <button
                 key={opt.id}
                 type="button"
+                aria-pressed={active}
                 data-testid={`login-role-${opt.id.toLowerCase()}`}
                 onClick={() => {
                   setSelectedAccountType(active ? 'ALL' : opt.id);
                   setErrorMsg('');
                 }}
                 style={{
-                  padding: '0.55rem 0.6rem',
-                  borderRadius: '10px',
-                  border: active ? '1.5px solid #0284c7' : '1px solid #e2e8f0',
-                  backgroundColor: active ? '#e0f2fe' : '#f8fafc',
-                  color: active ? '#0369a1' : '#334155',
-                  fontSize: '0.8rem',
-                  fontWeight: 800,
+                  minHeight: '44px',
+                  padding: `${spacing[2]} ${spacing[3]}`,
+                  borderRadius: radius.sm,
+                  border: active ? `2px solid ${colors.primary}` : `1px solid ${colors.border}`,
+                  backgroundColor: active ? colors.primaryLight : colors.surfaceSubtle,
+                  color: active ? colors.primary : colors.textSecondary,
+                  fontSize: fontSize.xs,
+                  fontWeight: 700,
                   cursor: 'pointer',
                 }}
               >
@@ -245,216 +299,318 @@ export const LoginPage: React.FC = () => {
           })}
         </div>
 
-        {emailWarning && (
-          <div style={{ backgroundColor: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', padding: '0.85rem 1rem', borderRadius: '10px', marginBottom: '1.25rem', fontSize: '0.85rem', lineHeight: '1.4' }}>
-            🚫 <strong>Gmail ID Disabled for Login:</strong> {emailWarning}
+        {emailWarning ? (
+          <div
+            role="alert"
+            style={{
+              backgroundColor: colors.dangerBg,
+              border: `1px solid ${colors.dangerBorder}`,
+              color: colors.dangerText,
+              padding: `${spacing[3]} ${spacing[4]}`,
+              borderRadius: radius.sm,
+              marginBottom: spacing[4],
+              fontSize: fontSize.sm,
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: spacing[2],
+            }}
+          >
+            <AlertCircle size={18} strokeWidth={2} aria-hidden="true" style={{ flexShrink: 0, marginTop: '2px' }} />
+            <span>{emailWarning}</span>
           </div>
-        )}
+        ) : null}
 
-        {errorMsg && (
-          <div style={{ backgroundColor: '#fee2e2', color: '#991b1b', padding: '0.75rem 1rem', borderRadius: '10px', marginBottom: '1.25rem', fontSize: '0.875rem' }}>
-            ⚠️ {errorMsg}
+        {errorMsg ? (
+          <div
+            role="alert"
+            style={{
+              backgroundColor: colors.dangerBg,
+              border: `1px solid ${colors.dangerBorder}`,
+              color: colors.dangerText,
+              padding: `${spacing[3]} ${spacing[4]}`,
+              borderRadius: radius.sm,
+              marginBottom: spacing[4],
+              fontSize: fontSize.sm,
+              fontWeight: 600,
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: spacing[2],
+            }}
+          >
+            <AlertCircle size={18} strokeWidth={2} aria-hidden="true" style={{ flexShrink: 0, marginTop: '2px' }} />
+            <span>{errorMsg}</span>
           </div>
-        )}
+        ) : null}
 
-        {devOtp && (
-          <div style={{ backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', padding: '0.75rem 1rem', borderRadius: '10px', marginBottom: '1.25rem', fontSize: '0.85rem' }}>
-            🔑 <strong>Test OTP Code:</strong> <span style={{ fontFamily: 'monospace', fontSize: '1.1rem', fontWeight: 700, letterSpacing: '2px', marginLeft: '6px' }}>{devOtp}</span>
+        {devOtp ? (
+          <div
+            role="status"
+            style={{
+              backgroundColor: colors.successBg,
+              border: `1px solid ${colors.successBorder}`,
+              color: colors.successText,
+              padding: `${spacing[3]} ${spacing[4]}`,
+              borderRadius: radius.sm,
+              marginBottom: spacing[4],
+              fontSize: fontSize.sm,
+              display: 'flex',
+              alignItems: 'center',
+              gap: spacing[2],
+            }}
+          >
+            <KeyRound size={16} strokeWidth={2} aria-hidden="true" />
+            <span>
+              <strong>Test OTP Code:</strong>{' '}
+              <span style={{ fontFamily: 'monospace', fontSize: fontSize.base, fontWeight: 800, letterSpacing: '2px', marginLeft: spacing[1] }}>
+                {devOtp}
+              </span>
+            </span>
           </div>
-        )}
+        ) : null}
 
         {accounts.length > 0 ? (
-          <div style={{ marginBottom: '1.5rem' }}>
-            <div style={{ backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '10px', padding: '0.85rem 1rem', marginBottom: '1rem', fontSize: '0.85rem', color: '#1e40af' }}>
-              👤 <strong>Multiple profiles found:</strong> Please select which profile you want to sign into with this mobile number.
+          <div style={{ marginBottom: spacing[4] }}>
+            <div
+              style={{
+                backgroundColor: colors.infoBg,
+                border: `1px solid ${colors.infoBorder}`,
+                borderRadius: radius.sm,
+                padding: `${spacing[3]} ${spacing[4]}`,
+                marginBottom: spacing[3],
+                fontSize: fontSize.sm,
+                color: colors.infoText,
+                display: 'flex',
+                alignItems: 'center',
+                gap: spacing[2],
+              }}
+            >
+              <UserIcon size={16} strokeWidth={2} aria-hidden="true" />
+              <span>Multiple profiles found. Choose which profile to sign into:</span>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[3] }}>
               {accounts.map((acc) => (
-                <div
+                <Card
                   key={acc.id}
+                  padding="sm"
                   onClick={() => !loading && handleSelectAccountLogin(acc.id)}
-                  style={{
-                    padding: '0.85rem 1rem',
-                    borderRadius: '12px',
-                    border: '1px solid #cbd5e1',
-                    backgroundColor: '#ffffff',
-                    cursor: loading ? 'not-allowed' : 'pointer',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    boxShadow: '0 1px 3px 0 rgba(0, 0, 0, 0.05)',
-                    transition: 'all 0.15s ease'
-                  }}
-                  onMouseEnter={(e) => (e.currentTarget.style.borderColor = 'var(--primary)')}
-                  onMouseLeave={(e) => (e.currentTarget.style.borderColor = '#cbd5e1')}
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: spacing[3], flexWrap: 'wrap' }}
                 >
                   <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.2rem' }}>
-                      <strong style={{ fontSize: '0.95rem', color: '#0f172a' }}>{acc.fullName}</strong>
-                      <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '0.15rem 0.45rem', borderRadius: '4px', backgroundColor: '#e0f2fe', color: '#0369a1' }}>
-                        {acc.role}
-                      </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2], marginBottom: spacing[1] }}>
+                      <strong style={{ fontSize: fontSize.sm, color: colors.text }}>{acc.fullName}</strong>
+                      <Badge variant="info">{acc.role}</Badge>
                     </div>
-                    <div style={{ fontSize: '0.8rem', color: '#64748b' }}>
+                    <div style={{ fontSize: fontSize.xs, color: colors.textMuted }}>
                       ID: <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{acc.carePulseId}</span> • {acc.email}
                     </div>
                   </div>
-                  <button
+                  <Button
                     type="button"
-                    disabled={loading}
-                    className="btn btn-primary"
-                    style={{ fontSize: '0.8rem', padding: '0.4rem 0.8rem', borderRadius: '8px' }}
+                    variant="primary"
+                    size="sm"
+                    loading={loading && selectedAccountId === acc.id}
+                    loadingText="Signing In..."
+                    rightIcon={<ArrowRight size={14} strokeWidth={2} />}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (!loading) void handleSelectAccountLogin(acc.id);
+                    }}
                   >
-                    {loading && selectedAccountId === acc.id ? 'Signing In...' : 'Sign In →'}
-                  </button>
-                </div>
+                    Sign In
+                  </Button>
+                </Card>
               ))}
             </div>
-            <div style={{ textAlign: 'center', marginTop: '1.25rem' }}>
-              <button
+            <div style={{ textAlign: 'center', marginTop: spacing[4] }}>
+              <Button
                 type="button"
-                onClick={() => { setAccounts([]); setOtpSent(false); setOtp(''); setAccountSelectionToken(''); }}
-                style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '0.85rem', cursor: 'pointer', textDecoration: 'underline' }}
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setAccounts([]);
+                  setOtpSent(false);
+                  setOtp('');
+                  setAccountSelectionToken('');
+                }}
               >
                 Use a different mobile number
-              </button>
+              </Button>
             </div>
           </div>
         ) : !otpSent ? (
-          <form onSubmit={handleSendOtp}>
-            <div className="form-group" style={{ marginBottom: '1.25rem' }}>
-              <label className="form-label" style={{ fontWeight: 600, fontSize: '0.875rem' }}>
-                Registered Mobile Number
-              </label>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <span style={{
-                  padding: '0.65rem 0.85rem',
-                  backgroundColor: '#f1f5f9',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '8px',
-                  fontWeight: 700,
-                  fontSize: '0.9rem',
-                  color: '#334155'
-                }}>
-                  +91
-                </span>
-                <input
-                  type="tel"
-                  required
-                  autoFocus
-                  maxLength={10}
-                  value={phone}
-                  onChange={(e) => handlePhoneChange(e.target.value)}
-                  className="form-input"
-                  style={{ flex: 1, letterSpacing: '0.5px' }}
-                  placeholder="9876543210"
-                />
-              </div>
-              <small style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '0.35rem', display: 'block' }}>
-                Enter your 10-digit registered Indian phone number.
-              </small>
+          <form ref={sendFormRef} onSubmit={handleSendOtp} noValidate>
+            <div style={{ marginBottom: spacing[4] }}>
+              <Input
+                name="phone"
+                label="Registered Mobile Number (+91)"
+                type="tel"
+                inputMode="numeric"
+                autoComplete="tel-national"
+                required
+                autoFocus
+                maxLength={10}
+                value={phone}
+                error={phoneFieldError}
+                helperText="Enter your 10-digit registered Indian phone number."
+                placeholder="9876543210"
+                onChange={(e) => handlePhoneChange(e.target.value)}
+                onBlur={validatePhoneOnBlur}
+              />
             </div>
 
-            <button
+            <Button
               type="submit"
-              disabled={loading || Boolean(emailWarning)}
-              className="btn btn-primary"
-              style={{ width: '100%', padding: '0.75rem', fontWeight: 700, borderRadius: '10px' }}
+              variant="primary"
+              size="lg"
+              fullWidth
+              loading={loading}
+              loadingText="Sending OTP..."
+              disabled={Boolean(emailWarning)}
             >
-              {loading ? 'Sending OTP...' : 'Send Login OTP'}
-            </button>
+              Send Login OTP
+            </Button>
           </form>
         ) : (
-          <form onSubmit={handleVerifyOtp}>
-            <div style={{ backgroundColor: '#f8fafc', padding: '0.75rem 1rem', borderRadius: '10px', marginBottom: '1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: '0.85rem', color: '#475569' }}>
+          <form ref={verifyFormRef} onSubmit={handleVerifyOtp} noValidate>
+            <div
+              style={{
+                backgroundColor: colors.surfaceSubtle,
+                padding: `${spacing[3]} ${spacing[4]}`,
+                borderRadius: radius.sm,
+                border: `1px solid ${colors.border}`,
+                marginBottom: spacing[4],
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: spacing[2],
+              }}
+            >
+              <span style={{ fontSize: fontSize.sm, color: colors.textSecondary }}>
                 OTP sent to <strong>+91 {phone}</strong>
               </span>
-              <button
+              <Button
                 type="button"
-                onClick={() => { setOtpSent(false); setOtp(''); setDevOtp(null); }}
-                style={{ background: 'none', border: 'none', color: 'var(--primary)', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer' }}
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setOtpSent(false);
+                  setOtp('');
+                  setDevOtp(null);
+                  setOtpFieldError('');
+                }}
               >
                 Change
-              </button>
+              </Button>
             </div>
 
-            <div className="form-group" style={{ marginBottom: '1.25rem' }}>
-              <label className="form-label" style={{ fontWeight: 600, fontSize: '0.875rem' }}>
-                Enter 6-Digit OTP
-              </label>
-              <input
+            <div style={{ marginBottom: spacing[4] }}>
+              <Input
+                name="otp"
+                label="Enter 6-Digit OTP"
                 type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
                 required
                 autoFocus
                 maxLength={6}
                 value={otp}
-                onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
-                className="form-input"
-                style={{ textAlign: 'center', fontSize: '1.5rem', letterSpacing: '8px', fontWeight: 700 }}
+                error={otpFieldError}
                 placeholder="••••••"
+                onChange={(e) => {
+                  const clean = e.target.value.replace(/\D/g, '');
+                  setOtp(clean);
+                  if (otpFieldError && clean.length >= 4) setOtpFieldError('');
+                }}
+                style={{ textAlign: 'center', fontSize: fontSize.xl, letterSpacing: '8px', fontWeight: 700 }}
               />
             </div>
 
-            <button
+            <Button
               type="submit"
-              disabled={loading || otp.length < 4}
-              className="btn btn-primary"
-              style={{ width: '100%', padding: '0.75rem', fontWeight: 700, borderRadius: '10px', marginBottom: '1rem' }}
+              variant="primary"
+              size="lg"
+              fullWidth
+              loading={loading}
+              loadingText="Verifying OTP..."
+              style={{ marginBottom: spacing[3] }}
             >
-              {loading ? 'Verifying OTP...' : 'Verify OTP & Log In'}
-            </button>
+              Verify OTP &amp; Log In
+            </Button>
 
             <div style={{ textAlign: 'center' }}>
               {countdown > 0 ? (
-                <span style={{ fontSize: '0.825rem', color: '#64748b' }}>
+                <span style={{ fontSize: fontSize.sm, color: colors.textMuted }}>
                   Resend OTP in <strong>{countdown}s</strong>
                 </span>
               ) : (
-                <button
-                  type="button"
-                  onClick={handleSendOtp}
-                  disabled={loading}
-                  style={{ background: 'none', border: 'none', color: 'var(--primary)', fontSize: '0.825rem', fontWeight: 700, cursor: 'pointer' }}
-                >
+                <Button type="button" variant="ghost" size="sm" disabled={loading} onClick={() => void handleSendOtp()}>
                   Resend OTP
-                </button>
+                </Button>
               )}
             </div>
           </form>
         )}
 
-        <div style={{ textAlign: 'center', marginTop: '1.75rem', fontSize: '0.875rem', color: 'var(--text-muted)', paddingTop: '1.25rem', borderTop: '1px solid #f1f5f9' }}>
-          Don't have an account?{' '}
-          <Link to="/auth/register" style={{ color: 'var(--primary)', fontWeight: 700, textDecoration: 'none' }}>
+        <div
+          style={{
+            textAlign: 'center',
+            marginTop: spacing[6],
+            fontSize: fontSize.sm,
+            color: colors.textMuted,
+            paddingTop: spacing[4],
+            borderTop: `1px solid ${colors.border}`,
+          }}
+        >
+          Don&apos;t have an account?{' '}
+          <Link to="/auth/register" style={{ color: colors.primary, fontWeight: 700, textDecoration: 'none' }}>
             Register Now
           </Link>
         </div>
-      </div>
+      </Card>
     </div>
   );
 };
 
+/* ============================================================================
+   2. FORGOT PASSWORD PAGE (Passwordless Phone OTP Notice)
+   ============================================================================ */
 export const ForgotPasswordPage: React.FC = () => {
   const navigate = useNavigate();
   return (
-    <div className="container" style={{ padding: '4rem 1.5rem', maxWidth: '480px' }}>
-      <div className="card" style={{ padding: '2.5rem', borderRadius: '16px', textAlign: 'center' }}>
-        <div style={{ fontSize: '2rem', marginBottom: '0.75rem' }}>📱</div>
-        <h2 style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.5rem' }}>
+    <div className="vit-page vit-page--narrow" style={{ maxWidth: '480px' }}>
+      <Card padding="lg" style={{ textAlign: 'center' }}>
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            width: '52px',
+            height: '52px',
+            borderRadius: radius.md,
+            backgroundColor: colors.primaryLight,
+            color: colors.primary,
+            marginBottom: spacing[3],
+          }}
+        >
+          <Smartphone size={24} strokeWidth={2} aria-hidden="true" />
+        </div>
+        <h1 className="vit-h1" style={{ fontSize: fontSize.xl, marginBottom: spacing[2] }}>
           Passwordless Authentication
-        </h2>
-        <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', lineHeight: '1.5', marginBottom: '1.5rem' }}>
-          Vitlojas uses secure, instant phone number OTP for all logins. Passwords and password resets are no longer needed.
+        </h1>
+        <p style={{ color: colors.textMuted, fontSize: fontSize.sm, lineHeight: 1.55, marginBottom: spacing[6] }}>
+          Vitlojas uses mobile phone OTP verification for all logins. Passwords and password resets are not required.
         </p>
-        <button onClick={() => navigate('/auth/login')} className="btn btn-primary" style={{ width: '100%', fontWeight: 700 }}>
+        <Button variant="primary" size="lg" fullWidth onClick={() => navigate('/auth/login')}>
           Go to Phone Login
-        </button>
-      </div>
+        </Button>
+      </Card>
     </div>
   );
 };
 
+/* ============================================================================
+   3. RESET PASSWORD PAGE (with PasswordInput show/hide & inline validation)
+   ============================================================================ */
 export const ResetPasswordPage: React.FC = () => {
   const { token: urlToken } = useParams<{ token: string }>();
   const [searchParams] = useSearchParams();
@@ -465,7 +621,15 @@ export const ResetPasswordPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const navigate = useNavigate();
+  const formRef = useRef<HTMLFormElement>(null);
+
+  const validateField = (field: 'newPassword' | 'confirmPassword', val: string) => {
+    if (field === 'newPassword' && val.length < 6) return 'New password must be at least 6 characters.';
+    if (field === 'confirmPassword' && val !== newPassword) return 'Passwords do not match.';
+    return '';
+  };
 
   const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -477,26 +641,23 @@ export const ResetPasswordPage: React.FC = () => {
       return;
     }
 
-    if (newPassword.length < 6) {
-      setErrorMsg('New password must be at least 6 characters long.');
-      return;
-    }
+    const nextErrors: Record<string, string> = {};
+    const e1 = validateField('newPassword', newPassword);
+    if (e1) nextErrors.newPassword = e1;
+    const e2 = validateField('confirmPassword', confirmPassword);
+    if (e2) nextErrors.confirmPassword = e2;
+    setFieldErrors(nextErrors);
 
-    if (newPassword !== confirmPassword) {
-      setErrorMsg('Passwords do not match.');
+    if (Object.keys(nextErrors).length > 0) {
+      window.setTimeout(() => focusFirstInvalidField(formRef.current, ['newPassword', 'confirmPassword']), 0);
       return;
     }
 
     setLoading(true);
-
     try {
-      const res = await api.post('/auth/reset-password', {
-        token,
-        newPassword,
-      });
-
+      const res = await api.post('/auth/reset-password', { token, newPassword });
       if (res.data.success) {
-        setSuccessMsg('Your password has been reset successfully! You can now log in with your new password.');
+        setSuccessMsg('Your password has been reset successfully. You can now sign in with your new password.');
       }
     } catch (err: any) {
       setErrorMsg(err.response?.data?.message || 'Failed to reset password. Token may be invalid or expired.');
@@ -506,82 +667,134 @@ export const ResetPasswordPage: React.FC = () => {
   };
 
   return (
-    <div className="container" style={{ padding: '4rem 1.5rem', maxWidth: '480px' }}>
-      <div className="card" style={{ padding: '2.5rem', borderRadius: '16px' }}>
-        <h2 style={{ fontSize: '1.75rem', fontWeight: 800, textAlign: 'center', marginBottom: '0.5rem', color: 'var(--text-main)' }}>
-          Reset Password
-        </h2>
-        <p style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.9rem', marginBottom: '2rem' }}>
-          Create a strong new password for your account.
-        </p>
+    <div className="vit-page vit-page--narrow" style={{ maxWidth: '480px' }}>
+      <Card padding="lg">
+        <div style={{ textAlign: 'center', marginBottom: spacing[6] }}>
+          <h1 className="vit-h1" style={{ fontSize: fontSize.xl, marginBottom: spacing[1] }}>Reset Password</h1>
+          <p style={{ color: colors.textMuted, fontSize: fontSize.sm, margin: 0 }}>
+            Create a strong new password for your account.
+          </p>
+        </div>
 
         {successMsg ? (
           <div>
-            <div style={{ backgroundColor: '#dcfce7', color: '#166534', padding: '1rem', borderRadius: '10px', marginBottom: '1.5rem', fontSize: '0.875rem', border: '1px solid #bbf7d0', textAlign: 'center' }}>
-              ✅ {successMsg}
-            </div>
-            <button
-              type="button"
-              onClick={() => navigate('/auth/login')}
-              className="btn btn-primary"
-              style={{ width: '100%', fontWeight: 700 }}
+            <div
+              role="status"
+              style={{
+                backgroundColor: colors.successBg,
+                color: colors.successText,
+                padding: spacing[4],
+                borderRadius: radius.sm,
+                marginBottom: spacing[4],
+                fontSize: fontSize.sm,
+                border: `1px solid ${colors.successBorder}`,
+                display: 'flex',
+                alignItems: 'center',
+                gap: spacing[2],
+              }}
             >
+              <CheckCircle2 size={18} strokeWidth={2} aria-hidden="true" />
+              <span>{successMsg}</span>
+            </div>
+            <Button variant="primary" size="lg" fullWidth onClick={() => navigate('/auth/login')}>
               Proceed to Login
-            </button>
+            </Button>
           </div>
         ) : (
-          <form onSubmit={handleReset}>
-            {errorMsg && (
-              <div style={{ backgroundColor: '#fee2e2', color: '#991b1b', padding: '0.75rem 1rem', borderRadius: '10px', marginBottom: '1.5rem', fontSize: '0.875rem' }}>
-                ⚠️ {errorMsg}
+          <form ref={formRef} onSubmit={handleReset} noValidate>
+            {errorMsg ? (
+              <div
+                role="alert"
+                style={{
+                  backgroundColor: colors.dangerBg,
+                  border: `1px solid ${colors.dangerBorder}`,
+                  color: colors.dangerText,
+                  padding: spacing[3],
+                  borderRadius: radius.sm,
+                  marginBottom: spacing[4],
+                  fontSize: fontSize.sm,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: spacing[2],
+                }}
+              >
+                <AlertCircle size={16} strokeWidth={2} aria-hidden="true" />
+                <span>{errorMsg}</span>
               </div>
-            )}
+            ) : null}
 
-            <div className="form-group">
-              <label className="form-label">New Password</label>
-              <input
-                type="password"
+            <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[4] }}>
+              <PasswordInput
+                name="newPassword"
+                label="New Password"
                 required
+                autoComplete="new-password"
                 value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                className="form-input"
-                placeholder="••••••••"
-                minLength={6}
+                error={fieldErrors.newPassword}
+                placeholder="Minimum 6 characters"
+                onChange={(e) => {
+                  setNewPassword(e.target.value);
+                  if (fieldErrors.newPassword) {
+                    setFieldErrors((p) => ({ ...p, newPassword: validateField('newPassword', e.target.value) }));
+                  }
+                }}
+                onBlur={(e) => setFieldErrors((p) => ({ ...p, newPassword: validateField('newPassword', e.target.value) }))}
               />
-            </div>
 
-            <div className="form-group">
-              <label className="form-label">Confirm New Password</label>
-              <input
-                type="password"
+              <PasswordInput
+                name="confirmPassword"
+                label="Confirm New Password"
                 required
+                autoComplete="new-password"
                 value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="form-input"
-                placeholder="••••••••"
-                minLength={6}
+                error={fieldErrors.confirmPassword}
+                placeholder="Re-enter new password"
+                onChange={(e) => {
+                  setConfirmPassword(e.target.value);
+                  if (fieldErrors.confirmPassword) {
+                    setFieldErrors((p) => ({ ...p, confirmPassword: validateField('confirmPassword', e.target.value) }));
+                  }
+                }}
+                onBlur={(e) => setFieldErrors((p) => ({ ...p, confirmPassword: validateField('confirmPassword', e.target.value) }))}
               />
-            </div>
 
-            <button type="submit" disabled={loading} className="btn btn-primary" style={{ width: '100%', marginTop: '1.25rem', fontWeight: 700 }}>
-              {loading ? 'Resetting Password...' : 'Reset Password'}
-            </button>
+              <Button type="submit" variant="primary" size="lg" fullWidth loading={loading} loadingText="Resetting Password...">
+                Reset Password
+              </Button>
+            </div>
           </form>
         )}
 
-        <div style={{ textAlign: 'center', marginTop: '1.75rem', fontSize: '0.9rem', paddingTop: '1.25rem', borderTop: '1px solid #f1f5f9' }}>
-          <Link to="/auth/login" style={{ color: 'var(--text-muted)', textDecoration: 'none', fontWeight: 600 }}>
-            ← Back to Sign In
+        <div
+          style={{
+            textAlign: 'center',
+            marginTop: spacing[6],
+            fontSize: fontSize.sm,
+            paddingTop: spacing[4],
+            borderTop: `1px solid ${colors.border}`,
+          }}
+        >
+          <Link to="/auth/login" style={{ color: colors.textMuted, textDecoration: 'none', fontWeight: 600 }}>
+            Back to Sign In
           </Link>
         </div>
-      </div>
+      </Card>
     </div>
   );
 };
 
-import { FileUploadComponent } from '../components/FileUploadComponent';
-
+/* ============================================================================
+   4. REGISTER PAGE (Patient + Partner Verticals + Dual Phone Verification)
+   ============================================================================ */
 export type RegistrationType = 'PATIENT' | 'PHYSIOTHERAPY' | 'OCCUPATIONAL_THERAPY' | 'LAB_TEST' | 'ELDER_CARE';
+
+const ACCOUNT_TYPES: Array<{ id: RegistrationType; label: string }> = [
+  { id: 'PATIENT', label: 'Patient' },
+  { id: 'PHYSIOTHERAPY', label: 'Physiotherapy' },
+  { id: 'OCCUPATIONAL_THERAPY', label: 'Occupational Therapy' },
+  { id: 'LAB_TEST', label: 'Laboratory Test' },
+  { id: 'ELDER_CARE', label: 'Elder Care' },
+];
 
 export const RegisterPage: React.FC = () => {
   const [selectedType, setSelectedType] = useState<RegistrationType>('PATIENT');
@@ -589,8 +802,6 @@ export const RegisterPage: React.FC = () => {
   const [phone, setPhone] = useState('');
   const [fullName, setFullName] = useState('');
   const [providerGender, setProviderGender] = useState<'MALE' | 'FEMALE' | 'UNDISCLOSED'>('UNDISCLOSED');
-
-  // Categories fetched from backend for mapping provider categories
   const [categories, setCategories] = useState<ServiceCategory[]>([]);
 
   // Education Details
@@ -646,12 +857,10 @@ export const RegisterPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const {
-    login,
-    sendRegisterPhoneOtp,
-    verifyRegisterPhoneOtp,
-  } = useAuth();
+  const { login, sendRegisterPhoneOtp, verifyRegisterPhoneOtp } = useAuth();
   const navigate = useNavigate();
+  const toast = useToast();
+  const formRef = useRef<HTMLFormElement>(null);
 
   // SMS Phone OTP Verification State
   const [phoneOtp, setPhoneOtp] = useState('');
@@ -674,9 +883,7 @@ export const RegisterPage: React.FC = () => {
     const digitsOnly = phone.replace(/\D/g, '');
     const cleanNumber = digitsOnly.length > 10 ? digitsOnly.slice(-10) : digitsOnly;
     if (cleanNumber.length !== 10) {
-      const msg = 'Please enter a valid 10-digit Indian mobile number.';
-      setPhoneError(msg);
-      showValidationAlert([msg]);
+      setPhoneError('Please enter a valid 10-digit Indian mobile number.');
       return;
     }
 
@@ -688,11 +895,10 @@ export const RegisterPage: React.FC = () => {
         setPhoneOtpSent(true);
         setPhoneCountdown(30);
         if (res.devOtp) setPhoneDevOtp(res.devOtp);
+        toast.info('Verification OTP sent to your mobile number.');
       }
     } catch (err: any) {
-      const msg = err.response?.data?.message || 'Failed to send phone OTP. This number might already be registered.';
-      setPhoneError(msg);
-      showValidationAlert([msg]);
+      setPhoneError(err.response?.data?.message || 'Failed to send phone OTP. This number might already be registered.');
     } finally {
       setPhoneLoading(false);
     }
@@ -701,9 +907,7 @@ export const RegisterPage: React.FC = () => {
   const handleVerifyPhoneOtp = async () => {
     setPhoneError('');
     if (!phoneOtp || phoneOtp.trim().length < 4) {
-      const msg = 'Enter the 6-digit OTP sent to your mobile number.';
-      setPhoneError(msg);
-      showValidationAlert([msg]);
+      setPhoneError('Enter the 6-digit OTP sent to your mobile number.');
       return;
     }
 
@@ -715,18 +919,16 @@ export const RegisterPage: React.FC = () => {
       if (res.success) {
         setPhoneVerified(true);
         setPhoneVerificationToken(res.phoneVerificationToken);
+        clearFieldError('phone');
+        toast.success('Mobile number verified.');
       }
     } catch (err: any) {
-      const msg = err.response?.data?.message || 'Invalid or expired phone OTP.';
-      setPhoneError(msg);
-      showValidationAlert([msg]);
+      setPhoneError(err.response?.data?.message || 'Invalid or expired phone OTP.');
     } finally {
       setPhoneLoading(false);
     }
   };
 
-
-  // Load Categories on mount
   useEffect(() => {
     const fetchCategories = async () => {
       try {
@@ -738,7 +940,7 @@ export const RegisterPage: React.FC = () => {
         console.error('Failed to load categories', err);
       }
     };
-    fetchCategories();
+    void fetchCategories();
   }, []);
 
   const resetFormFields = (newType: RegistrationType) => {
@@ -779,7 +981,6 @@ export const RegisterPage: React.FC = () => {
     setErrorMsg('');
     setFieldErrors({});
 
-    // Reset OTP verification
     setPhoneOtp('');
     setPhoneOtpSent(false);
     setPhoneVerified(false);
@@ -807,6 +1008,44 @@ export const RegisterPage: React.FC = () => {
     }
   };
 
+  const validateSingleField = (field: string, val: string) => {
+    let err = '';
+    if (field === 'fullName' && !val.trim()) {
+      err = selectedType === 'LAB_TEST' ? 'Contact Person Name is required.' : 'Full Name is required.';
+    } else if (field === 'email') {
+      const gmailRegex = /^[a-zA-Z0-9._%+-]+@(gmail|googlemail)\.com$/i;
+      if (!val.trim() || !gmailRegex.test(val.trim())) {
+        err = 'Gmail ID is mandatory. Only @gmail.com addresses are accepted.';
+      }
+    } else if (field === 'collegeName' && !val.trim()) {
+      err = 'College / University Name is required.';
+    } else if (field === 'nursingQualification' && selectedType === 'ELDER_CARE' && isNurse && !val.trim()) {
+      err = 'Nursing Qualification is required.';
+    } else if (field === 'labName' && !val.trim()) {
+      err = 'Laboratory Name is required.';
+    } else if (field === 'addressLine1' && !val.trim()) {
+      err = 'Laboratory Address is required.';
+    } else if (field === 'city' && !val.trim()) {
+      err = 'City is required.';
+    } else if (field === 'state' && !val.trim()) {
+      err = 'State is required.';
+    } else if (field === 'pincode') {
+      if (!/^[1-9][0-9]{5}$/.test(val.trim())) {
+        err = 'Enter a valid 6-digit Indian PIN code.';
+      }
+    } else if (field === 'ownerFullName' && !val.trim()) {
+      err = 'Owner Full Name is required.';
+    }
+
+    setFieldErrors((prev) => {
+      if (!err && !prev[field]) return prev;
+      const next = { ...prev };
+      if (err) next[field] = err;
+      else delete next[field];
+      return next;
+    });
+  };
+
   const addWorkplaceRow = () => {
     setWorkplaces((prev) => [...prev, { facilityName: '', fromYear: 2022, toYear: 2024 }]);
   };
@@ -827,62 +1066,76 @@ export const RegisterPage: React.FC = () => {
     const errors: Record<string, string> = {};
 
     if (!fullName || !fullName.trim()) {
-      errors.fullName = selectedType === 'LAB_TEST' ? 'Contact Person Name is required' : 'Full Name is required';
+      errors.fullName = selectedType === 'LAB_TEST' ? 'Contact Person Name is required.' : 'Full Name is required.';
     }
 
     const gmailRegex = /^[a-zA-Z0-9._%+-]+@(gmail|googlemail)\.com$/i;
     if (!email || !email.trim() || !gmailRegex.test(email.trim())) {
-      errors.email = 'Gmail ID is mandatory. Only valid Gmail addresses (@gmail.com) are accepted';
+      errors.email = 'Gmail ID is mandatory. Only valid Gmail addresses (@gmail.com) are accepted.';
     }
 
     const indianPhoneRegex = /^[6-9]\d{9}$/;
     const digitsOnly = phone.replace(/\D/g, '');
     const cleanNumber = digitsOnly.length > 10 ? digitsOnly.slice(-10) : digitsOnly;
     if (!cleanNumber || !indianPhoneRegex.test(cleanNumber)) {
-      errors.phone = 'Please enter a valid 10-digit Indian mobile number';
+      errors.phone = 'Please enter a valid 10-digit Indian mobile number.';
     } else if (!phoneVerified) {
-      errors.phone = 'Mobile number must be verified via Phone OTP before registration';
+      errors.phone = 'Mobile number must be verified via Phone OTP before registration.';
     }
 
     if (selectedType === 'PHYSIOTHERAPY' || selectedType === 'OCCUPATIONAL_THERAPY' || selectedType === 'ELDER_CARE') {
-      if (!collegeName.trim()) errors.collegeName = 'College / University Name is required';
+      if (!collegeName.trim()) errors.collegeName = 'College / University Name is required.';
 
       if (courseStatus === 'COMPLETED' && !degreeDocId) {
-        errors.degreeDocId = 'Physiotherapy/Degree Document upload is required for completed status';
+        errors.degreeDocId = 'Degree Certificate document upload is required for completed status.';
       }
       if (courseStatus === 'CURRENTLY_STUDYING' && !studentIdDocId) {
-        errors.degreeDocId = 'College / Student ID Document upload is required for currently studying status';
+        errors.degreeDocId = 'College / Student ID document upload is required for currently studying status.';
       }
 
-      if (!aadhaarDocId) errors.aadhaarDocId = 'Aadhaar Card document upload is required';
-      if (!panDocId) errors.panDocId = 'PAN Card document upload is required';
+      if (!aadhaarDocId) errors.aadhaarDocId = 'Aadhaar Card document upload is required.';
+      if (!panDocId) errors.panDocId = 'PAN Card document upload is required.';
 
       if (selectedType === 'ELDER_CARE' && isNurse) {
-        if (!nursingQualification.trim()) errors.nursingQualification = 'Nursing Qualification is required';
-        if (!nursingDegreeDocId) errors.nursingDegreeDocId = 'Nursing Degree/Diploma document upload is required';
+        if (!nursingQualification.trim()) errors.nursingQualification = 'Nursing Qualification is required.';
+        if (!nursingDegreeDocId) errors.nursingDegreeDocId = 'Nursing Degree/Diploma document upload is required.';
       }
     } else if (selectedType === 'LAB_TEST') {
-      if (!labName.trim()) errors.labName = 'Laboratory Name is required';
-      if (!addressLine1.trim()) errors.addressLine1 = 'Laboratory Address is required';
-      if (!city.trim()) errors.city = 'City is required';
-      if (!state.trim()) errors.state = 'State is required';
+      if (!labName.trim()) errors.labName = 'Laboratory Name is required.';
+      if (!addressLine1.trim()) errors.addressLine1 = 'Laboratory Address is required.';
+      if (!city.trim()) errors.city = 'City is required.';
+      if (!state.trim()) errors.state = 'State is required.';
 
       const indianPincodeRegex = /^[1-9][0-9]{5}$/;
       if (!pincode.trim() || !indianPincodeRegex.test(pincode.trim())) {
-        errors.pincode = 'Please enter a valid 6-digit Indian PIN code';
+        errors.pincode = 'Please enter a valid 6-digit Indian PIN code.';
       }
 
-      if (!ownerFullName.trim()) errors.ownerFullName = 'Owner Full Name is required';
-      if (!ownerAadhaarDocId) errors.ownerAadhaarDocId = 'Owner Aadhaar Card document upload is required';
-      if (!ownerPanDocId) errors.ownerPanDocId = 'Owner PAN Card document upload is required';
-      if (!dmltCertDocId) errors.dmltCertDocId = 'DMLT Qualification Certificate document upload is required';
+      if (!ownerFullName.trim()) errors.ownerFullName = 'Owner Full Name is required.';
+      if (!ownerAadhaarDocId) errors.ownerAadhaarDocId = 'Owner Aadhaar Card document upload is required.';
+      if (!ownerPanDocId) errors.ownerPanDocId = 'Owner PAN Card document upload is required.';
+      if (!dmltCertDocId) errors.dmltCertDocId = 'DMLT Qualification Certificate document upload is required.';
     }
 
     setFieldErrors(errors);
     const messages = Object.values(errors);
     if (messages.length > 0) {
       setErrorMsg(messages[0]);
-      showValidationAlert(messages);
+      window.setTimeout(() => {
+        focusFirstInvalidField(formRef.current, [
+          'fullName',
+          'phone',
+          'email',
+          'collegeName',
+          'nursingQualification',
+          'labName',
+          'addressLine1',
+          'city',
+          'state',
+          'pincode',
+          'ownerFullName',
+        ]);
+      }, 0);
       return false;
     }
     return true;
@@ -892,17 +1145,9 @@ export const RegisterPage: React.FC = () => {
     e.preventDefault();
     setErrorMsg('');
 
-    if (!phoneVerified) {
-      const msg = 'Mobile number must be verified via Phone SMS OTP before registration.';
-      setErrorMsg(msg);
-      showValidationAlert([msg]);
-      return;
-    }
-
     if (!validateForm()) return;
 
     setLoading(true);
-
     const digitsOnly = phone.replace(/\D/g, '');
     const cleanNumber = digitsOnly.length > 10 ? digitsOnly.slice(-10) : digitsOnly;
     const cleanEmail = email.trim().toLowerCase();
@@ -935,7 +1180,7 @@ export const RegisterPage: React.FC = () => {
               setCategories(catList);
             }
           } catch {
-            // Best-effort category lookup fallback handled on directory sync
+            // handled on server directory sync
           }
         }
 
@@ -1019,6 +1264,7 @@ export const RegisterPage: React.FC = () => {
 
       const res = await api.post(endpoint, payload);
       if (res.data.success) {
+        toast.success('Account created successfully.');
         login(res.data.token, res.data.user);
         if (selectedType === 'PATIENT') {
           navigate('/');
@@ -1029,9 +1275,9 @@ export const RegisterPage: React.FC = () => {
         }
       }
     } catch (err: any) {
-      const msg = err.response?.data?.message || 'Registration failed. Please check mandatory fields and try again.';
+      const msg = err.response?.data?.message || 'Registration failed. Check all required fields and try again.';
       setErrorMsg(msg);
-      showValidationAlert([msg]);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -1040,330 +1286,458 @@ export const RegisterPage: React.FC = () => {
   const renderFieldError = (fieldKey: string) => {
     if (!fieldErrors[fieldKey]) return null;
     return (
-      <span style={{ color: '#dc2626', fontSize: '0.8rem', marginTop: '0.25rem', display: 'block', fontWeight: 600 }}>
-        ⚠️ {fieldErrors[fieldKey]}
-      </span>
+      <div role="alert" className="ui-field__error">
+        <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+        <span>{fieldErrors[fieldKey]}</span>
+      </div>
     );
   };
 
   return (
-    <div className="container" style={{ padding: '3rem 1.25rem', maxWidth: '720px' }}>
-      <div className="card" style={{ padding: '2.25rem 2rem', borderRadius: '20px' }}>
-        <h2 style={{ fontSize: '1.75rem', fontWeight: 800, textAlign: 'center', marginBottom: '0.4rem', color: 'var(--text-main)' }}>
-          Create Healthcare Account
-        </h2>
-        <p style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.875rem', marginBottom: '1.5rem' }}>
-          Select category to register on Vitlojas Marketplace
-        </p>
-
-        {/* Category Tabs */}
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(115px, 1fr))',
-          gap: '0.35rem',
-          marginBottom: '1.75rem',
-          backgroundColor: '#f1f5f9',
-          padding: '0.35rem',
-          borderRadius: '14px',
-        }}>
-          <button type="button" onClick={() => handleTypeChange('PATIENT')} style={{ padding: '0.6rem 0.35rem', borderRadius: '10px', fontWeight: 700, fontSize: '0.785rem', backgroundColor: selectedType === 'PATIENT' ? 'white' : 'transparent', color: selectedType === 'PATIENT' ? 'var(--primary)' : 'var(--text-muted)', border: 'none', cursor: 'pointer' }}>
-            Patient
-          </button>
-          <button type="button" onClick={() => handleTypeChange('PHYSIOTHERAPY')} style={{ padding: '0.6rem 0.35rem', borderRadius: '10px', fontWeight: 700, fontSize: '0.785rem', backgroundColor: selectedType === 'PHYSIOTHERAPY' ? 'white' : 'transparent', color: selectedType === 'PHYSIOTHERAPY' ? 'var(--primary)' : 'var(--text-muted)', border: 'none', cursor: 'pointer' }}>
-            Physiotherapy
-          </button>
-          <button type="button" onClick={() => handleTypeChange('OCCUPATIONAL_THERAPY')} style={{ padding: '0.6rem 0.35rem', borderRadius: '10px', fontWeight: 700, fontSize: '0.785rem', backgroundColor: selectedType === 'OCCUPATIONAL_THERAPY' ? 'white' : 'transparent', color: selectedType === 'OCCUPATIONAL_THERAPY' ? 'var(--primary)' : 'var(--text-muted)', border: 'none', cursor: 'pointer' }}>
-            Occupational Therapy
-          </button>
-          <button type="button" onClick={() => handleTypeChange('LAB_TEST')} style={{ padding: '0.6rem 0.35rem', borderRadius: '10px', fontWeight: 700, fontSize: '0.785rem', backgroundColor: selectedType === 'LAB_TEST' ? 'white' : 'transparent', color: selectedType === 'LAB_TEST' ? 'var(--primary)' : 'var(--text-muted)', border: 'none', cursor: 'pointer' }}>
-            Laboratory Test
-          </button>
-          <button type="button" onClick={() => handleTypeChange('ELDER_CARE')} style={{ padding: '0.6rem 0.35rem', borderRadius: '10px', fontWeight: 700, fontSize: '0.785rem', backgroundColor: selectedType === 'ELDER_CARE' ? 'white' : 'transparent', color: selectedType === 'ELDER_CARE' ? 'var(--primary)' : 'var(--text-muted)', border: 'none', cursor: 'pointer' }}>
-            Elder Care
-          </button>
+    <div className="vit-page vit-page--narrow" style={{ maxWidth: '760px' }}>
+      <Card padding="lg">
+        <div className="vit-page-header vit-page-header--center" style={{ marginBottom: spacing[4] }}>
+          <h1 className="vit-h1" style={{ fontSize: fontSize.xl }}>Create Healthcare Account</h1>
+          <p className="vit-subtitle" style={{ fontSize: fontSize.sm }}>
+            Select an account category to register on Vitlojas
+          </p>
         </div>
 
-        {selectedType !== 'PATIENT' && (
-          <div style={{ backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', padding: '0.75rem 1rem', borderRadius: '12px', fontSize: '0.85rem', color: '#1e40af', marginBottom: '1.5rem' }}>
-            <strong>Mandatory Document Verification:</strong> Your account will be assigned <strong>PENDING VERIFICATION</strong> status until Admin verifies your attached certificates and credentials.
-          </div>
-        )}
+        {/* Category Tabs */}
+        <div
+          role="group"
+          aria-label="Registration account category"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 125px), 1fr))',
+            gap: spacing[1],
+            marginBottom: spacing[6],
+            backgroundColor: colors.surfaceSubtle,
+            padding: spacing[1],
+            borderRadius: radius.md,
+            border: `1px solid ${colors.border}`,
+          }}
+        >
+          {ACCOUNT_TYPES.map((tab) => {
+            const active = selectedType === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => handleTypeChange(tab.id)}
+                style={{
+                  minHeight: '44px',
+                  padding: `${spacing[2]} ${spacing[2]}`,
+                  borderRadius: radius.sm,
+                  fontWeight: 700,
+                  fontSize: fontSize.xs,
+                  backgroundColor: active ? colors.surface : 'transparent',
+                  color: active ? colors.primary : colors.textSecondary,
+                  border: active ? `1px solid ${colors.primaryBorder}` : '1px solid transparent',
+                  cursor: 'pointer',
+                }}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
 
-        {errorMsg && (
-          <div style={{ backgroundColor: '#fee2e2', color: '#991b1b', padding: '0.75rem 1rem', borderRadius: '10px', marginBottom: '1.5rem', fontSize: '0.875rem' }}>
-            ⚠️ {errorMsg}
+        {selectedType !== 'PATIENT' ? (
+          <div
+            style={{
+              backgroundColor: colors.infoBg,
+              border: `1px solid ${colors.infoBorder}`,
+              padding: `${spacing[3]} ${spacing[4]}`,
+              borderRadius: radius.md,
+              fontSize: fontSize.sm,
+              color: colors.infoText,
+              marginBottom: spacing[4],
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: spacing[2],
+            }}
+          >
+            <Shield size={18} strokeWidth={2} aria-hidden="true" style={{ flexShrink: 0, marginTop: '2px' }} />
+            <span>
+              <strong>Document Verification Required:</strong> Partner accounts remain in{' '}
+              <strong>PENDING VERIFICATION</strong> until our team reviews attached certificates and identity records.
+            </span>
           </div>
-        )}
+        ) : null}
 
-        <form key={selectedType} noValidate onSubmit={handleRegister}>
-          {/* MANDATORY DUAL-VERIFIED ACCOUNT CREATION FIELDS */}
-          <div style={{ backgroundColor: '#f8fafc', padding: '1.5rem', borderRadius: '16px', marginBottom: '1.5rem', border: '1px solid #e2e8f0' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', borderBottom: '1px solid #e2e8f0', paddingBottom: '0.75rem' }}>
-              <div>
-                <h4 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f172a', margin: 0 }}>
-                  Mandatory Account Credentials
-                </h4>
-                <p style={{ fontSize: '0.8rem', color: '#64748b', margin: '0.2rem 0 0 0' }}>
-                  Mobile number and Gmail ID are both required, verified via OTP, and unique across Vitlojas.
-                </p>
-              </div>
+        {errorMsg ? (
+          <div
+            role="alert"
+            style={{
+              backgroundColor: colors.dangerBg,
+              border: `1px solid ${colors.dangerBorder}`,
+              color: colors.dangerText,
+              padding: `${spacing[3]} ${spacing[4]}`,
+              borderRadius: radius.sm,
+              marginBottom: spacing[4],
+              fontSize: fontSize.sm,
+              fontWeight: 600,
+              display: 'flex',
+              alignItems: 'center',
+              gap: spacing[2],
+            }}
+          >
+            <AlertCircle size={18} strokeWidth={2} aria-hidden="true" style={{ flexShrink: 0 }} />
+            <span>{errorMsg}</span>
+          </div>
+        ) : null}
+
+        <form ref={formRef} key={selectedType} noValidate onSubmit={handleRegister}>
+          {/* Account Credentials */}
+          <Card padding="md" variant="subtle" style={{ marginBottom: spacing[4] }}>
+            <div style={{ borderBottom: `1px solid ${colors.border}`, paddingBottom: spacing[3], marginBottom: spacing[4] }}>
+              <h2 className="vit-h2" style={{ fontSize: fontSize.base, margin: 0 }}>
+                Account Credentials
+              </h2>
+              <p style={{ fontSize: fontSize.xs, color: colors.textMuted, margin: `${spacing[1]} 0 0 0` }}>
+                Mobile number and Gmail ID are required and unique across Vitlojas.
+              </p>
             </div>
 
-            <div className="form-group" style={{ marginBottom: '1.25rem' }}>
-              <label className="form-label" style={{ fontWeight: 700 }}>
-                {selectedType === 'LAB_TEST' ? 'Contact Person Name' : 'Full Name'} *
-              </label>
-              <input
+            <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[4] }}>
+              <Input
+                name="fullName"
+                label={selectedType === 'LAB_TEST' ? 'Contact Person Name' : 'Full Legal Name'}
                 type="text"
+                required
+                autoComplete="name"
                 value={fullName}
-                onChange={(e) => { setFullName(e.target.value); clearFieldError('fullName'); }}
-                className="form-input"
-                placeholder="Full Legal Name"
+                error={fieldErrors.fullName}
+                placeholder="Enter full name"
+                onChange={(e) => {
+                  setFullName(e.target.value);
+                  clearFieldError('fullName');
+                }}
+                onBlur={(e) => validateSingleField('fullName', e.target.value)}
               />
-              {renderFieldError('fullName')}
-            </div>
 
-            {/* FIELD 1: MANDATORY MOBILE NUMBER & OTP VERIFICATION */}
-            <div style={{
-              backgroundColor: phoneVerified ? '#f0fdf4' : '#ffffff',
-              border: phoneVerified ? '1px solid #86efac' : '1px solid #cbd5e1',
-              borderRadius: '12px',
-              padding: '1.1rem',
-              marginBottom: '1.25rem'
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
-                <label className="form-label" style={{ fontWeight: 700, margin: 0, color: '#0f172a' }}>
-                  📱 Mobile Number (Mandatory) *
-                </label>
-                {phoneVerified && (
-                  <span style={{ backgroundColor: '#dcfce7', color: '#15803d', fontSize: '0.75rem', fontWeight: 800, padding: '0.25rem 0.6rem', borderRadius: '20px', border: '1px solid #bbf7d0' }}>
-                    ✓ Mobile Verified
+              {/* Phone & OTP Verification */}
+              <div
+                style={{
+                  backgroundColor: phoneVerified ? colors.successBg : colors.surface,
+                  border: `1px solid ${phoneVerified ? colors.successBorder : colors.borderStrong}`,
+                  borderRadius: radius.md,
+                  padding: spacing[4],
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: spacing[2],
+                    marginBottom: spacing[2],
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <span style={{ fontSize: fontSize.sm, fontWeight: 700, color: colors.text, display: 'inline-flex', alignItems: 'center', gap: spacing[1] }}>
+                    <Smartphone size={15} strokeWidth={2} aria-hidden="true" />
+                    Mobile Number (+91) <span style={{ color: colors.dangerText }}>*</span>
                   </span>
-                )}
-              </div>
+                  {phoneVerified ? <Badge variant="success">Verified</Badge> : null}
+                </div>
 
-              {!phoneVerified ? (
-                <>
-                  <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                    <span style={{ padding: '0.65rem 0.85rem', backgroundColor: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: '8px', fontWeight: 700, fontSize: '0.9rem', color: '#334155' }}>
-                      +91
-                    </span>
-                    <input
-                      type="tel"
-                      maxLength={10}
-                      value={phone}
-                      disabled={phoneLoading || phoneOtpSent}
-                      onChange={(e) => {
-                        const cleaned = e.target.value.replace(/\D/g, '');
-                        setPhone(cleaned);
-                        clearFieldError('phone');
-                      }}
-                      className="form-input"
-                      placeholder="9876543210"
-                      style={{ flex: 1 }}
-                    />
-                    {!phoneOtpSent ? (
-                      <button
-                        type="button"
-                        onClick={handleSendPhoneOtp}
-                        disabled={phoneLoading || phone.length !== 10}
-                        className="btn btn-secondary"
-                        style={{ padding: '0.65rem 1rem', fontSize: '0.85rem', fontWeight: 700, whiteSpace: 'nowrap' }}
-                      >
-                        {phoneLoading ? 'Sending...' : 'Send OTP'}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => { setPhoneOtpSent(false); setPhoneOtp(''); setPhoneDevOtp(null); }}
-                        style={{ background: 'none', border: 'none', color: 'var(--primary)', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}
-                      >
-                        Change
-                      </button>
-                    )}
-                  </div>
-                  {renderFieldError('phone')}
-                  {phoneError && (
-                    <div style={{ color: '#dc2626', fontSize: '0.8rem', marginTop: '0.4rem', fontWeight: 600 }}>
-                      ⚠️ {phoneError}
-                    </div>
-                  )}
-
-                  {phoneDevOtp && (
-                    <div style={{ backgroundColor: '#ecfdf5', color: '#065f46', padding: '0.4rem 0.75rem', borderRadius: '6px', fontSize: '0.8rem', marginTop: '0.5rem' }}>
-                      🔑 Test Phone OTP: <strong>{phoneDevOtp}</strong>
-                    </div>
-                  )}
-
-                  {phoneOtpSent && (
-                    <div style={{ marginTop: '0.75rem', padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-                      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                        <input
-                          type="text"
-                          maxLength={6}
-                          value={phoneOtp}
-                          onChange={(e) => setPhoneOtp(e.target.value.replace(/\D/g, ''))}
-                          placeholder="Enter 6-digit Phone OTP"
-                          className="form-input"
-                          style={{ flex: 1, letterSpacing: '4px', fontWeight: 700, textAlign: 'center' }}
+                {!phoneVerified ? (
+                  <>
+                    <div style={{ display: 'flex', gap: spacing[2], alignItems: 'flex-start', flexWrap: 'wrap' }}>
+                      <div style={{ flex: 1, minWidth: '180px' }}>
+                        <Input
+                          name="phone"
+                          label="10-Digit Mobile Number"
+                          type="tel"
+                          inputMode="numeric"
+                          autoComplete="tel-national"
+                          maxLength={10}
+                          value={phone}
+                          error={fieldErrors.phone}
+                          disabled={phoneLoading || phoneOtpSent}
+                          placeholder="9876543210"
+                          onChange={(e) => {
+                            const cleaned = e.target.value.replace(/\D/g, '');
+                            setPhone(cleaned);
+                            clearFieldError('phone');
+                          }}
                         />
-                        <button
-                          type="button"
-                          onClick={handleVerifyPhoneOtp}
-                          disabled={phoneLoading || phoneOtp.length < 4}
-                          className="btn btn-primary"
-                          style={{ padding: '0.65rem 1.1rem', fontSize: '0.85rem', fontWeight: 700 }}
-                        >
-                          {phoneLoading ? 'Verifying...' : 'Verify Phone'}
-                        </button>
                       </div>
-                      <div style={{ marginTop: '0.4rem', fontSize: '0.75rem', color: '#64748b' }}>
-                        {phoneCountdown > 0 ? (
-                          <span>Resend in {phoneCountdown}s</span>
-                        ) : (
-                          <button
+
+                      <div style={{ paddingTop: '24px' }}>
+                        {!phoneOtpSent ? (
+                          <Button
                             type="button"
-                            onClick={handleSendPhoneOtp}
-                            style={{ background: 'none', border: 'none', color: 'var(--primary)', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                            variant="secondary"
+                            size="md"
+                            loading={phoneLoading}
+                            loadingText="Sending..."
+                            disabled={phone.length !== 10}
+                            onClick={() => void handleSendPhoneOtp()}
                           >
-                            Resend Phone OTP
-                          </button>
+                            Send OTP
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="md"
+                            onClick={() => {
+                              setPhoneOtpSent(false);
+                              setPhoneOtp('');
+                              setPhoneDevOtp(null);
+                            }}
+                          >
+                            Change Number
+                          </Button>
                         )}
                       </div>
                     </div>
-                  )}
-                </>
-              ) : (
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.95rem', fontWeight: 700, color: '#166534' }}>
-                    +91 {phone}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => { setPhoneVerified(false); setPhoneOtpSent(false); setPhoneVerificationToken(''); }}
-                    style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '0.8rem', textDecoration: 'underline', cursor: 'pointer' }}
-                  >
-                    Change Number
-                  </button>
-                </div>
-              )}
-            </div>
 
-            {/* FIELD 2: MANDATORY GMAIL ADDRESS (COLLECTED & STORED, NO OTP) */}
-            <div className="form-group" style={{ marginBottom: '1.25rem' }}>
-              <label className="form-label" style={{ fontWeight: 700, marginBottom: '0.4rem', color: '#0f172a' }}>
-                ✉️ Gmail Address (Mandatory) <span style={{ color: '#ef4444' }}>*</span>
-              </label>
-              <input
+                    {phoneError ? (
+                      <div role="alert" className="ui-field__error" style={{ marginTop: spacing[2] }}>
+                        <AlertCircle size={14} strokeWidth={2} aria-hidden="true" />
+                        <span>{phoneError}</span>
+                      </div>
+                    ) : null}
+
+                    {phoneDevOtp ? (
+                      <div
+                        role="status"
+                        style={{
+                          backgroundColor: colors.successBg,
+                          border: `1px solid ${colors.successBorder}`,
+                          color: colors.successText,
+                          padding: `${spacing[2]} ${spacing[3]}`,
+                          borderRadius: radius.xs,
+                          fontSize: fontSize.xs,
+                          marginTop: spacing[2],
+                        }}
+                      >
+                        Test Phone OTP: <strong>{phoneDevOtp}</strong>
+                      </div>
+                    ) : null}
+
+                    {phoneOtpSent ? (
+                      <div
+                        style={{
+                          marginTop: spacing[3],
+                          padding: spacing[3],
+                          backgroundColor: colors.surfaceSubtle,
+                          borderRadius: radius.sm,
+                          border: `1px solid ${colors.border}`,
+                        }}
+                      >
+                        <div style={{ display: 'flex', gap: spacing[2], alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                          <div style={{ flex: 1, minWidth: '160px' }}>
+                            <Input
+                              label="6-Digit Mobile OTP"
+                              type="text"
+                              inputMode="numeric"
+                              autoComplete="one-time-code"
+                              maxLength={6}
+                              value={phoneOtp}
+                              onChange={(e) => setPhoneOtp(e.target.value.replace(/\D/g, ''))}
+                              placeholder="123456"
+                              style={{ textAlign: 'center', letterSpacing: '4px', fontWeight: 700 }}
+                            />
+                          </div>
+                          <Button
+                            type="button"
+                            variant="primary"
+                            size="md"
+                            loading={phoneLoading}
+                            loadingText="Verifying..."
+                            disabled={phoneOtp.length < 4}
+                            onClick={() => void handleVerifyPhoneOtp()}
+                          >
+                            Verify Phone
+                          </Button>
+                        </div>
+                        <div style={{ marginTop: spacing[2], fontSize: fontSize.xs, color: colors.textMuted }}>
+                          {phoneCountdown > 0 ? (
+                            <span>Resend in {phoneCountdown}s</span>
+                          ) : (
+                            <Button type="button" variant="ghost" size="sm" onClick={() => void handleSendPhoneOtp()}>
+                              Resend Phone OTP
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: spacing[2] }}>
+                    <span style={{ fontSize: fontSize.sm, fontWeight: 700, color: colors.successText }}>
+                      +91 {phone}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setPhoneVerified(false);
+                        setPhoneOtpSent(false);
+                        setPhoneVerificationToken('');
+                      }}
+                    >
+                      Change Number
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              <Input
+                name="email"
+                label="Gmail Address"
                 type="email"
+                autoComplete="email"
+                required
                 value={email}
+                error={fieldErrors.email}
+                leftAdornment={<Mail size={16} strokeWidth={2} aria-hidden="true" />}
+                helperText="Only @gmail.com addresses are accepted for profile updates."
+                placeholder="yourname@gmail.com"
                 onChange={(e) => {
                   setEmail(e.target.value);
                   clearFieldError('email');
                 }}
-                className="form-input"
-                placeholder="yourname@gmail.com"
-                required
+                onBlur={(e) => validateSingleField('email', e.target.value)}
               />
-              <small style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '0.25rem', display: 'block' }}>
-                Only valid personal Google Gmail addresses (@gmail.com) are accepted. Stored in your profile for booking updates — verification OTP is never sent to email.
-              </small>
-              {renderFieldError('email')}
             </div>
+          </Card>
 
-
-          </div>
-
-          {/* 1, 2, 4. HEALTHCARE PROVIDER FORM (Physiotherapy, Occupational Therapy, Elder Care) */}
-          {(selectedType === 'PHYSIOTHERAPY' || selectedType === 'OCCUPATIONAL_THERAPY' || selectedType === 'ELDER_CARE') && (
+          {/* Provider Forms (Physio / OT / Elder Care) */}
+          {(selectedType === 'PHYSIOTHERAPY' || selectedType === 'OCCUPATIONAL_THERAPY' || selectedType === 'ELDER_CARE') ? (
             <>
-              {/* SECTION: GENDER SELECTION FOR SAFE MATCHING */}
-              <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '14px', marginBottom: '1.5rem', border: '1px solid #e2e8f0' }}>
-                <h4 style={{ fontSize: '1rem', fontWeight: 800, marginBottom: '0.4rem', color: '#0f172a' }}>
-                  👤 Provider Gender
-                </h4>
-                <p style={{ fontSize: '0.825rem', color: '#64748b', marginBottom: '1rem' }}>
-                  Used for safe patient-provider matching during home visit bookings. Only explicitly disclosed genders are eligible for same-gender requests.
+              <Card padding="md" style={{ marginBottom: spacing[4] }}>
+                <h2 className="vit-h2" style={{ fontSize: fontSize.base, marginBottom: spacing[1] }}>
+                  Provider Gender
+                </h2>
+                <p style={{ fontSize: fontSize.xs, color: colors.textMuted, margin: `0 0 ${spacing[3]} 0` }}>
+                  Used for safe patient-provider matching during home visit bookings.
                 </p>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '0.75rem' }}>
-                  {[
-                    { id: 'MALE', label: 'Male', icon: '👨‍⚕️' },
-                    { id: 'FEMALE', label: 'Female', icon: '👩‍⚕️' },
-                    { id: 'UNDISCLOSED', label: 'Prefer not to disclose', icon: '🛡️' },
-                  ].map((opt) => (
-                    <label
-                      key={opt.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.6rem',
-                        padding: '0.75rem 1rem',
-                        borderRadius: '10px',
-                        border: providerGender === opt.id ? '2px solid #0284c7' : '1px solid #cbd5e1',
-                        backgroundColor: providerGender === opt.id ? '#f0f9ff' : '#ffffff',
-                        cursor: 'pointer',
-                        fontWeight: providerGender === opt.id ? 700 : 500,
-                        fontSize: '0.875rem',
-                        color: providerGender === opt.id ? '#0369a1' : '#334155',
-                        transition: 'all 0.15s ease',
-                      }}
-                    >
+                <div
+                  role="radiogroup"
+                  aria-label="Provider gender"
+                  style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 160px), 1fr))', gap: spacing[2] }}
+                >
+                  {(
+                    [
+                      { id: 'MALE', label: 'Male' },
+                      { id: 'FEMALE', label: 'Female' },
+                      { id: 'UNDISCLOSED', label: 'Prefer not to disclose' },
+                    ] as const
+                  ).map((opt) => {
+                    const checked = providerGender === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={checked}
+                        onClick={() => setProviderGender(opt.id)}
+                        style={{
+                          minHeight: '44px',
+                          padding: `${spacing[2]} ${spacing[3]}`,
+                          borderRadius: radius.sm,
+                          border: checked ? `2px solid ${colors.primary}` : `1px solid ${colors.borderStrong}`,
+                          backgroundColor: checked ? colors.primaryLight : colors.surface,
+                          fontWeight: checked ? 700 : 500,
+                          fontSize: fontSize.sm,
+                          color: checked ? colors.primary : colors.textSecondary,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </Card>
+
+              <Card padding="md" style={{ marginBottom: spacing[4] }}>
+                <h2 className="vit-h2" style={{ fontSize: fontSize.base, marginBottom: spacing[4] }}>
+                  Education &amp; Degree Information
+                </h2>
+
+                <div className="vit-grid--2" style={{ marginBottom: spacing[4] }}>
+                  <Input
+                    name="collegeName"
+                    label="College / University Name"
+                    type="text"
+                    required
+                    value={collegeName}
+                    error={fieldErrors.collegeName}
+                    placeholder="e.g. AIIMS / City Medical College"
+                    onChange={(e) => {
+                      setCollegeName(e.target.value);
+                      clearFieldError('collegeName');
+                    }}
+                    onBlur={(e) => validateSingleField('collegeName', e.target.value)}
+                  />
+                  <Input
+                    name="studentIdNumber"
+                    label="College / Student ID Number"
+                    type="text"
+                    value={studentIdNumber}
+                    placeholder="e.g. STU-2021-88"
+                    onChange={(e) => setStudentIdNumber(e.target.value)}
+                  />
+                </div>
+
+                <div className="vit-grid" style={{ marginBottom: spacing[4] }}>
+                  <Input
+                    label="Course Name"
+                    type="text"
+                    value={courseName}
+                    placeholder="e.g. B.P.T / M.P.T / Nursing Diploma"
+                    onChange={(e) => setCourseName(e.target.value)}
+                  />
+                  <Input
+                    label="Start Year"
+                    type="number"
+                    inputMode="numeric"
+                    value={startYear}
+                    onChange={(e) => setStartYear(Number(e.target.value))}
+                  />
+                  <Input
+                    label="Completion Year"
+                    type="number"
+                    inputMode="numeric"
+                    value={completionYear}
+                    onChange={(e) => setCompletionYear(Number(e.target.value))}
+                  />
+                </div>
+
+                <div style={{ marginBottom: spacing[4] }}>
+                  <div style={{ fontSize: fontSize.sm, fontWeight: 600, color: colors.text, marginBottom: spacing[2] }}>
+                    Course Status <span style={{ color: colors.dangerText }}>*</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: spacing[4], flexWrap: 'wrap' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: spacing[2], minHeight: '44px', cursor: 'pointer', fontSize: fontSize.sm, fontWeight: 600 }}>
                       <input
                         type="radio"
-                        name="providerGender"
-                        value={opt.id}
-                        checked={providerGender === opt.id}
-                        onChange={() => setProviderGender(opt.id as any)}
-                        style={{ display: 'none' }}
+                        name="courseStatus"
+                        value="COMPLETED"
+                        checked={courseStatus === 'COMPLETED'}
+                        onChange={() => setCourseStatus('COMPLETED')}
+                        style={{ accentColor: colors.primary }}
                       />
-                      <span>{opt.icon}</span>
-                      <span>{opt.label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              {/* SECTION: EDUCATION */}
-              <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '14px', marginBottom: '1.5rem', border: '1px solid #e2e8f0' }}>
-                <h4 style={{ fontSize: '1rem', fontWeight: 800, marginBottom: '1rem', color: '#0f172a' }}>
-                  🎓 Education & Degree Information
-                </h4>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
-                  <div className="form-group">
-                    <label className="form-label">College / University Name *</label>
-                    <input type="text" value={collegeName} onChange={(e) => setCollegeName(e.target.value)} className="form-input" placeholder="e.g. AIIMS / City Medical College" />
-                    {renderFieldError('collegeName')}
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">College ID / Student ID Number</label>
-                    <input type="text" value={studentIdNumber} onChange={(e) => setStudentIdNumber(e.target.value)} className="form-input" placeholder="e.g. STU-2021-88" />
-                  </div>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1rem' }}>
-                  <div className="form-group">
-                    <label className="form-label">Course Name *</label>
-                    <input type="text" value={courseName} onChange={(e) => setCourseName(e.target.value)} className="form-input" placeholder="e.g. B.P.T / M.P.T / Nursing Diploma" />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Start Year</label>
-                    <input type="number" value={startYear} onChange={(e) => setStartYear(Number(e.target.value))} className="form-input" />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Completion Year</label>
-                    <input type="number" value={completionYear} onChange={(e) => setCompletionYear(Number(e.target.value))} className="form-input" />
-                  </div>
-                </div>
-
-                <div className="form-group" style={{ marginTop: '0.5rem' }}>
-                  <label className="form-label">Course Status *</label>
-                  <div style={{ display: 'flex', gap: '1rem' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', fontWeight: 600 }}>
-                      <input type="radio" name="courseStatus" value="COMPLETED" checked={courseStatus === 'COMPLETED'} onChange={() => setCourseStatus('COMPLETED')} />
                       Completed
                     </label>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', fontWeight: 600 }}>
-                      <input type="radio" name="courseStatus" value="CURRENTLY_STUDYING" checked={courseStatus === 'CURRENTLY_STUDYING'} onChange={() => setCourseStatus('CURRENTLY_STUDYING')} />
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: spacing[2], minHeight: '44px', cursor: 'pointer', fontSize: fontSize.sm, fontWeight: 600 }}>
+                      <input
+                        type="radio"
+                        name="courseStatus"
+                        value="CURRENTLY_STUDYING"
+                        checked={courseStatus === 'CURRENTLY_STUDYING'}
+                        onChange={() => setCourseStatus('CURRENTLY_STUDYING')}
+                        style={{ accentColor: colors.primary }}
+                      />
                       Currently Studying
                     </label>
                   </div>
@@ -1375,7 +1749,10 @@ export const RegisterPage: React.FC = () => {
                     documentType="DEGREE"
                     required
                     currentDocId={degreeDocId}
-                    onUploadSuccess={(docId) => setDegreeDocId(docId)}
+                    onUploadSuccess={(docId) => {
+                      setDegreeDocId(docId);
+                      clearFieldError('degreeDocId');
+                    }}
                   />
                 ) : (
                   <FileUploadComponent
@@ -1383,113 +1760,159 @@ export const RegisterPage: React.FC = () => {
                     documentType="STUDENT_ID"
                     required
                     currentDocId={studentIdDocId}
-                    onUploadSuccess={(docId) => setStudentIdDocId(docId)}
+                    onUploadSuccess={(docId) => {
+                      setStudentIdDocId(docId);
+                      clearFieldError('degreeDocId');
+                    }}
                   />
                 )}
                 {renderFieldError('degreeDocId')}
-              </div>
+              </Card>
 
-              {/* SECTION: EXPERIENCE */}
-              <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '14px', marginBottom: '1.5rem', border: '1px solid #e2e8f0' }}>
-                <h4 style={{ fontSize: '1rem', fontWeight: 800, marginBottom: '1rem', color: '#0f172a' }}>
-                  💼 Professional Healthcare Experience
-                </h4>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1rem' }}>
-                  <div className="form-group">
-                    <label className="form-label">Experience Type</label>
-                    <select value={experienceType} onChange={(e) => setExperienceType(e.target.value as any)} className="form-select">
-                      <option value="FRESHER">Fresher / No Experience</option>
-                      <option value="MONTHS">Experience in Months</option>
-                      <option value="YEARS">Experience in Years</option>
-                    </select>
-                  </div>
-
-                  {experienceType !== 'FRESHER' && (
-                    <div className="form-group">
-                      <label className="form-label">Exact Experience ({experienceType})</label>
-                      <input type="number" min={1} value={experienceValue} onChange={(e) => setExperienceValue(Number(e.target.value))} className="form-input" />
-                    </div>
-                  )}
+              <Card padding="md" style={{ marginBottom: spacing[4] }}>
+                <h2 className="vit-h2" style={{ fontSize: fontSize.base, marginBottom: spacing[4] }}>
+                  Professional Experience
+                </h2>
+                <div className="vit-grid--2" style={{ marginBottom: spacing[4] }}>
+                  <Select
+                    label="Experience Type"
+                    value={experienceType}
+                    onChange={(e) => setExperienceType(e.target.value as any)}
+                    options={[
+                      { value: 'FRESHER', label: 'Fresher / No Experience' },
+                      { value: 'MONTHS', label: 'Experience in Months' },
+                      { value: 'YEARS', label: 'Experience in Years' },
+                    ]}
+                  />
+                  {experienceType !== 'FRESHER' ? (
+                    <Input
+                      label={`Exact Experience (${experienceType})`}
+                      type="number"
+                      min={1}
+                      value={experienceValue}
+                      onChange={(e) => setExperienceValue(Number(e.target.value))}
+                    />
+                  ) : null}
                 </div>
 
-                {experienceType !== 'FRESHER' && (
-                  <div style={{ marginTop: '1rem' }}>
-                    <label className="form-label" style={{ marginBottom: '0.5rem' }}>Workplace Experience History (Clinic / Hospital Name)</label>
+                {experienceType !== 'FRESHER' ? (
+                  <div>
+                    <div style={{ fontSize: fontSize.sm, fontWeight: 600, color: colors.text, marginBottom: spacing[2] }}>
+                      Workplace History (Clinic / Hospital Name)
+                    </div>
                     {workplaces.map((wp, idx) => (
-                      <div key={idx} style={{ padding: '1rem', backgroundColor: '#f8fafc', borderRadius: '12px', marginBottom: '0.75rem', border: '1px solid #cbd5e1' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                          <span style={{ fontWeight: 700, fontSize: '0.85rem' }}>Workplace #{idx + 1}</span>
-                          {workplaces.length > 1 && (
-                            <button type="button" onClick={() => removeWorkplaceRow(idx)} style={{ color: '#ef4444', fontWeight: 700, fontSize: '0.8rem' }}>
+                      <Card key={idx} padding="sm" variant="subtle" style={{ marginBottom: spacing[3] }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing[2] }}>
+                          <span style={{ fontWeight: 700, fontSize: fontSize.sm }}>Workplace #{idx + 1}</span>
+                          {workplaces.length > 1 ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => removeWorkplaceRow(idx)}
+                              style={{ color: colors.dangerText }}
+                            >
                               Remove
-                            </button>
-                          )}
+                            </Button>
+                          ) : null}
                         </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '0.75rem' }}>
-                          <input type="text" placeholder="Clinic / Hospital Name" value={wp.facilityName} onChange={(e) => updateWorkplace(idx, 'facilityName', e.target.value)} className="form-input" style={{ fontSize: '0.85rem' }} />
-                          <input type="number" placeholder="From Year (e.g. 2021)" value={wp.fromYear} onChange={(e) => updateWorkplace(idx, 'fromYear', Number(e.target.value))} className="form-input" style={{ fontSize: '0.85rem' }} />
-                          <input type="number" placeholder="To Year (e.g. 2024)" value={wp.toYear} onChange={(e) => updateWorkplace(idx, 'toYear', Number(e.target.value))} className="form-input" style={{ fontSize: '0.85rem' }} />
-                        </div>
-                        <div style={{ marginTop: '0.75rem' }}>
-                          <FileUploadComponent
-                            label="Experience Certificate Document"
-                            documentType="EXPERIENCE_CERT"
-                            currentDocId={wp.certificateDocId}
-                            onUploadSuccess={(docId) => updateWorkplace(idx, 'certificateDocId', docId)}
+                        <div className="vit-grid" style={{ marginBottom: spacing[3] }}>
+                          <Input
+                            label="Facility Name"
+                            type="text"
+                            placeholder="Clinic / Hospital Name"
+                            value={wp.facilityName}
+                            onChange={(e) => updateWorkplace(idx, 'facilityName', e.target.value)}
+                          />
+                          <Input
+                            label="From Year"
+                            type="number"
+                            placeholder="2021"
+                            value={wp.fromYear}
+                            onChange={(e) => updateWorkplace(idx, 'fromYear', Number(e.target.value))}
+                          />
+                          <Input
+                            label="To Year"
+                            type="number"
+                            placeholder="2024"
+                            value={wp.toYear}
+                            onChange={(e) => updateWorkplace(idx, 'toYear', Number(e.target.value))}
                           />
                         </div>
-                      </div>
+                        <FileUploadComponent
+                          label="Experience Certificate Document"
+                          documentType="EXPERIENCE_CERT"
+                          currentDocId={wp.certificateDocId}
+                          onUploadSuccess={(docId) => updateWorkplace(idx, 'certificateDocId', docId)}
+                        />
+                      </Card>
                     ))}
-
-                    <button type="button" onClick={addWorkplaceRow} className="btn btn-outline btn-sm" style={{ fontWeight: 700, marginTop: '0.25rem' }}>
+                    <Button type="button" variant="secondary" size="sm" onClick={addWorkplaceRow}>
                       + Add Experience Workplace
-                    </button>
+                    </Button>
                   </div>
-                )}
-              </div>
+                ) : null}
+              </Card>
 
-              {/* SECTION: ELDER CARE NURSE LOGIC */}
-              {selectedType === 'ELDER_CARE' && (
-                <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '14px', marginBottom: '1.5rem', border: '1px solid #e2e8f0' }}>
-                  <h4 style={{ fontSize: '1rem', fontWeight: 800, marginBottom: '0.75rem', color: '#0f172a' }}>
-                    🩺 Nursing Qualification Details
-                  </h4>
-                  <div className="form-group">
-                    <label className="form-label">Are you a Nurse?</label>
-                    <div style={{ display: 'flex', gap: '1.5rem' }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', fontWeight: 700 }}>
-                        <input type="radio" name="isNurse" value="yes" checked={isNurse} onChange={() => setIsNurse(true)} />
+              {selectedType === 'ELDER_CARE' ? (
+                <Card padding="md" style={{ marginBottom: spacing[4] }}>
+                  <h2 className="vit-h2" style={{ fontSize: fontSize.base, marginBottom: spacing[2] }}>
+                    Nursing Qualification Details
+                  </h2>
+                  <div style={{ marginBottom: spacing[3] }}>
+                    <div style={{ fontSize: fontSize.sm, fontWeight: 600, marginBottom: spacing[2] }}>Are you a Nurse?</div>
+                    <div style={{ display: 'flex', gap: spacing[4], flexWrap: 'wrap' }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: spacing[2], minHeight: '44px', cursor: 'pointer', fontSize: fontSize.sm, fontWeight: 600 }}>
+                        <input type="radio" name="isNurse" value="yes" checked={isNurse} onChange={() => setIsNurse(true)} style={{ accentColor: colors.primary }} />
                         Yes (Certified Nurse)
                       </label>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', fontWeight: 700 }}>
-                        <input type="radio" name="isNurse" value="no" checked={!isNurse} onChange={() => setIsNurse(false)} />
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: spacing[2], minHeight: '44px', cursor: 'pointer', fontSize: fontSize.sm, fontWeight: 600 }}>
+                        <input type="radio" name="isNurse" value="no" checked={!isNurse} onChange={() => setIsNurse(false)} style={{ accentColor: colors.primary }} />
                         No (Caregiver / Elder Care Assistant)
                       </label>
                     </div>
                   </div>
 
-                  {isNurse && (
-                    <div style={{ padding: '1rem', backgroundColor: '#f0fdf4', borderRadius: '12px', border: '1px solid #bbf7d0', marginTop: '0.75rem' }}>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
-                        <div className="form-group">
-                          <label className="form-label">Nursing Qualification *</label>
-                          <input type="text" placeholder="e.g. GNM / B.Sc Nursing" value={nursingQualification} onChange={(e) => setNursingQualification(e.target.value)} className="form-input" />
-                          {renderFieldError('nursingQualification')}
-                        </div>
-                        <div className="form-group">
-                          <label className="form-label">Nursing Registration Number</label>
-                          <input type="text" placeholder="e.g. NURS-2022-9988" value={nursingRegistrationNumber} onChange={(e) => setNursingRegistrationNumber(e.target.value)} className="form-input" />
-                        </div>
+                  {isNurse ? (
+                    <Card padding="md" variant="subtle" style={{ backgroundColor: colors.successBg, borderColor: colors.successBorder }}>
+                      <div className="vit-grid--2" style={{ marginBottom: spacing[4] }}>
+                        <Input
+                          name="nursingQualification"
+                          label="Nursing Qualification"
+                          type="text"
+                          required
+                          placeholder="e.g. GNM / B.Sc Nursing"
+                          value={nursingQualification}
+                          error={fieldErrors.nursingQualification}
+                          onChange={(e) => {
+                            setNursingQualification(e.target.value);
+                            clearFieldError('nursingQualification');
+                          }}
+                          onBlur={(e) => validateSingleField('nursingQualification', e.target.value)}
+                        />
+                        <Input
+                          label="Nursing Registration Number"
+                          type="text"
+                          placeholder="e.g. NURS-2022-9988"
+                          value={nursingRegistrationNumber}
+                          onChange={(e) => setNursingRegistrationNumber(e.target.value)}
+                        />
                       </div>
 
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
-                        <FileUploadComponent
-                          label="Nursing Degree / Diploma Document"
-                          documentType="NURSING_DEGREE"
-                          required
-                          currentDocId={nursingDegreeDocId}
-                          onUploadSuccess={(docId) => setNursingDegreeDocId(docId)}
-                        />
+                      <div className="vit-grid--2">
+                        <div>
+                          <FileUploadComponent
+                            label="Nursing Degree / Diploma Document"
+                            documentType="NURSING_DEGREE"
+                            required
+                            currentDocId={nursingDegreeDocId}
+                            onUploadSuccess={(docId) => {
+                              setNursingDegreeDocId(docId);
+                              clearFieldError('nursingDegreeDocId');
+                            }}
+                          />
+                          {renderFieldError('nursingDegreeDocId')}
+                        </div>
                         <FileUploadComponent
                           label="Nursing Registration Certificate Document"
                           documentType="NURSING_REG"
@@ -1497,24 +1920,26 @@ export const RegisterPage: React.FC = () => {
                           onUploadSuccess={(docId) => setNursingRegDocId(docId)}
                         />
                       </div>
-                    </div>
-                  )}
-                </div>
-              )}
+                    </Card>
+                  ) : null}
+                </Card>
+              ) : null}
 
-              {/* SECTION: IDENTITY & FINANCIAL DOCUMENTS */}
-              <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '14px', marginBottom: '1.5rem', border: '1px solid #e2e8f0' }}>
-                <h4 style={{ fontSize: '1rem', fontWeight: 800, marginBottom: '1rem', color: '#0f172a' }}>
-                  🆔 Identity & Financial Documents
-                </h4>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
+              <Card padding="md" style={{ marginBottom: spacing[4] }}>
+                <h2 className="vit-h2" style={{ fontSize: fontSize.base, marginBottom: spacing[4] }}>
+                  Identity &amp; Financial Documents
+                </h2>
+                <div className="vit-grid--2">
                   <div>
                     <FileUploadComponent
                       label="Aadhaar Card Document"
                       documentType="AADHAAR"
                       required
                       currentDocId={aadhaarDocId}
-                      onUploadSuccess={(docId) => setAadhaarDocId(docId)}
+                      onUploadSuccess={(docId) => {
+                        setAadhaarDocId(docId);
+                        clearFieldError('aadhaarDocId');
+                      }}
                     />
                     {renderFieldError('aadhaarDocId')}
                   </div>
@@ -1524,105 +1949,178 @@ export const RegisterPage: React.FC = () => {
                       documentType="PAN"
                       required
                       currentDocId={panDocId}
-                      onUploadSuccess={(docId) => setPanDocId(docId)}
+                      onUploadSuccess={(docId) => {
+                        setPanDocId(docId);
+                        clearFieldError('panDocId');
+                      }}
                     />
                     {renderFieldError('panDocId')}
                   </div>
                 </div>
-              </div>
+              </Card>
             </>
-          )}
+          ) : null}
 
-          {/* 3. LAB TEST / LABORATORY FORM */}
-          {selectedType === 'LAB_TEST' && (
+          {/* Lab Form */}
+          {selectedType === 'LAB_TEST' ? (
             <>
-              {/* SECTION: LAB DETAILS */}
-              <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '14px', marginBottom: '1.5rem', border: '1px solid #e2e8f0' }}>
-                <h4 style={{ fontSize: '1rem', fontWeight: 800, marginBottom: '1rem', color: '#0f172a' }}>
-                  🧪 Laboratory Center Information
-                </h4>
-                <div className="form-group">
-                  <label className="form-label">Laboratory Name *</label>
-                  <input type="text" value={labName} onChange={(e) => setLabName(e.target.value)} className="form-input" placeholder="e.g. Apex Diagnostic & Pathology Lab" />
-                  {renderFieldError('labName')}
-                </div>
+              <Card padding="md" style={{ marginBottom: spacing[4] }}>
+                <h2 className="vit-h2" style={{ fontSize: fontSize.base, marginBottom: spacing[4] }}>
+                  Laboratory Center Information
+                </h2>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
-                  <div className="form-group">
-                    <label className="form-label">Laboratory Registration / License Number</label>
-                    <input type="text" value={labCertNumber} onChange={(e) => setLabCertNumber(e.target.value)} className="form-input" placeholder="e.g. LAB-REG-2023-889" />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[4] }}>
+                  <Input
+                    name="labName"
+                    label="Laboratory Name"
+                    type="text"
+                    required
+                    value={labName}
+                    error={fieldErrors.labName}
+                    placeholder="e.g. Apex Diagnostic & Pathology Lab"
+                    onChange={(e) => {
+                      setLabName(e.target.value);
+                      clearFieldError('labName');
+                    }}
+                    onBlur={(e) => validateSingleField('labName', e.target.value)}
+                  />
+
+                  <div className="vit-grid--2">
+                    <Input
+                      label="Laboratory Registration / License Number"
+                      type="text"
+                      value={labCertNumber}
+                      placeholder="e.g. LAB-REG-2023-889"
+                      onChange={(e) => setLabCertNumber(e.target.value)}
+                    />
+                    <FileUploadComponent
+                      label="Laboratory Registration Certificate"
+                      documentType="LAB_CERT"
+                      currentDocId={labCertDocId}
+                      onUploadSuccess={(docId) => setLabCertDocId(docId)}
+                    />
                   </div>
-                  <FileUploadComponent
-                    label="Laboratory Registration Certificate"
-                    documentType="LAB_CERT"
-                    currentDocId={labCertDocId}
-                    onUploadSuccess={(docId) => setLabCertDocId(docId)}
+
+                  <Input
+                    name="addressLine1"
+                    label="Complete Laboratory Address"
+                    type="text"
+                    required
+                    autoComplete="street-address"
+                    value={addressLine1}
+                    error={fieldErrors.addressLine1}
+                    placeholder="Plot No, Street Name, Landmark"
+                    onChange={(e) => {
+                      setAddressLine1(e.target.value);
+                      clearFieldError('addressLine1');
+                    }}
+                    onBlur={(e) => validateSingleField('addressLine1', e.target.value)}
+                  />
+
+                  <div className="vit-grid--2">
+                    <Input
+                      name="city"
+                      label="City"
+                      type="text"
+                      required
+                      value={city}
+                      error={fieldErrors.city}
+                      placeholder="e.g. Indore"
+                      onChange={(e) => {
+                        setCity(e.target.value);
+                        clearFieldError('city');
+                      }}
+                      onBlur={(e) => validateSingleField('city', e.target.value)}
+                    />
+                    <Input
+                      label="District"
+                      type="text"
+                      value={district}
+                      placeholder="e.g. Indore District"
+                      onChange={(e) => setDistrict(e.target.value)}
+                    />
+                    <Input
+                      name="state"
+                      label="State"
+                      type="text"
+                      required
+                      value={state}
+                      error={fieldErrors.state}
+                      placeholder="e.g. Madhya Pradesh"
+                      onChange={(e) => {
+                        setState(e.target.value);
+                        clearFieldError('state');
+                      }}
+                      onBlur={(e) => validateSingleField('state', e.target.value)}
+                    />
+                    <Input
+                      name="pincode"
+                      label="Pincode"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="postal-code"
+                      required
+                      maxLength={6}
+                      value={pincode}
+                      error={fieldErrors.pincode}
+                      placeholder="452001"
+                      onChange={(e) => {
+                        const clean = e.target.value.replace(/\D/g, '').slice(0, 6);
+                        setPincode(clean);
+                        clearFieldError('pincode');
+                      }}
+                      onBlur={(e) => validateSingleField('pincode', e.target.value)}
+                    />
+                  </div>
+                </div>
+              </Card>
+
+              <Card padding="md" style={{ marginBottom: spacing[4] }}>
+                <h2 className="vit-h2" style={{ fontSize: fontSize.base, marginBottom: spacing[4] }}>
+                  Laboratory Owner Identity Details
+                </h2>
+
+                <div className="vit-grid--2" style={{ marginBottom: spacing[4] }}>
+                  <Input
+                    name="ownerFullName"
+                    label="Owner Full Name"
+                    type="text"
+                    required
+                    value={ownerFullName}
+                    error={fieldErrors.ownerFullName}
+                    placeholder="Lab Owner Name"
+                    onChange={(e) => {
+                      setOwnerFullName(e.target.value);
+                      clearFieldError('ownerFullName');
+                    }}
+                    onBlur={(e) => validateSingleField('ownerFullName', e.target.value)}
+                  />
+                  <Input
+                    label="Owner Date of Birth (Optional)"
+                    type="date"
+                    value={ownerDob}
+                    onChange={(e) => setOwnerDob(e.target.value)}
                   />
                 </div>
 
-                <div className="form-group">
-                  <label className="form-label">Complete Laboratory Address *</label>
-                  <input type="text" value={addressLine1} onChange={(e) => setAddressLine1(e.target.value)} className="form-input" placeholder="Plot No, Street Name, Landmark" />
-                  {renderFieldError('addressLine1')}
-                </div>
+                <FileUploadComponent
+                  label="Owner Profile Photograph"
+                  documentType="PROFILE_PHOTO"
+                  currentDocId={ownerPhotoDocId}
+                  onUploadSuccess={(docId) => setOwnerPhotoDocId(docId)}
+                />
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '1rem' }}>
-                  <div className="form-group">
-                    <label className="form-label">City *</label>
-                    <input type="text" value={city} onChange={(e) => setCity(e.target.value)} className="form-input" placeholder="e.g. Indore" />
-                    {renderFieldError('city')}
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">District</label>
-                    <input type="text" value={district} onChange={(e) => setDistrict(e.target.value)} className="form-input" placeholder="e.g. Indore District" />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">State *</label>
-                    <input type="text" value={state} onChange={(e) => setState(e.target.value)} className="form-input" placeholder="e.g. Madhya Pradesh" />
-                    {renderFieldError('state')}
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Pincode *</label>
-                    <input type="text" value={pincode} onChange={(e) => setPincode(e.target.value)} className="form-input" placeholder="452001" maxLength={6} />
-                    {renderFieldError('pincode')}
-                  </div>
-                </div>
-              </div>
-
-              {/* SECTION: OWNER DETAILS */}
-              <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '14px', marginBottom: '1.5rem', border: '1px solid #e2e8f0' }}>
-                <h4 style={{ fontSize: '1rem', fontWeight: 800, marginBottom: '1rem', color: '#0f172a' }}>
-                  👤 Laboratory Owner Identity Details
-                </h4>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label">Owner Full Name *</label>
-                    <input type="text" value={ownerFullName} onChange={(e) => setOwnerFullName(e.target.value)} className="form-input" placeholder="Lab Owner Name" />
-                    {renderFieldError('ownerFullName')}
-                  </div>
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label">Owner Date of Birth (Optional)</label>
-                    <input type="date" value={ownerDob} onChange={(e) => setOwnerDob(e.target.value)} className="form-input" />
-                  </div>
-                </div>
-
-                <div style={{ marginBottom: '1rem' }}>
-                  <FileUploadComponent
-                    label="Owner Real Profile Photograph (Automatically linked to your Lab Profile)"
-                    documentType="PROFILE_PHOTO"
-                    currentDocId={ownerPhotoDocId}
-                    onUploadSuccess={(docId) => setOwnerPhotoDocId(docId)}
-                  />
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
+                <div className="vit-grid--2">
                   <div>
                     <FileUploadComponent
                       label="Owner Aadhaar Card Document"
                       documentType="OWNER_AADHAAR"
                       required
                       currentDocId={ownerAadhaarDocId}
-                      onUploadSuccess={(docId) => setOwnerAadhaarDocId(docId)}
+                      onUploadSuccess={(docId) => {
+                        setOwnerAadhaarDocId(docId);
+                        clearFieldError('ownerAadhaarDocId');
+                      }}
                     />
                     {renderFieldError('ownerAadhaarDocId')}
                   </div>
@@ -1632,27 +2130,35 @@ export const RegisterPage: React.FC = () => {
                       documentType="OWNER_PAN"
                       required
                       currentDocId={ownerPanDocId}
-                      onUploadSuccess={(docId) => setOwnerPanDocId(docId)}
+                      onUploadSuccess={(docId) => {
+                        setOwnerPanDocId(docId);
+                        clearFieldError('ownerPanDocId');
+                      }}
                     />
                     {renderFieldError('ownerPanDocId')}
                   </div>
                 </div>
-              </div>
+              </Card>
 
-              {/* SECTION: QUALIFICATION */}
-              <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '14px', marginBottom: '1.5rem', border: '1px solid #e2e8f0' }}>
-                <h4 style={{ fontSize: '1rem', fontWeight: 800, marginBottom: '1rem', color: '#0f172a' }}>
-                  🔬 DMLT Technician / Director Qualification
-                </h4>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1rem' }}>
-                  <div className="form-group">
-                    <label className="form-label">DMLT Qualification / Degree</label>
-                    <input type="text" value={dmltQualification} onChange={(e) => setDmltQualification(e.target.value)} className="form-input" placeholder="e.g. DMLT / B.Sc MLT" />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">DMLT Certificate Number</label>
-                    <input type="text" value={dmltCertNumber} onChange={(e) => setDmltCertNumber(e.target.value)} className="form-input" placeholder="e.g. DMLT-IND-8877" />
-                  </div>
+              <Card padding="md" style={{ marginBottom: spacing[4] }}>
+                <h2 className="vit-h2" style={{ fontSize: fontSize.base, marginBottom: spacing[4] }}>
+                  DMLT Technician / Director Qualification
+                </h2>
+                <div className="vit-grid--2" style={{ marginBottom: spacing[4] }}>
+                  <Input
+                    label="DMLT Qualification / Degree"
+                    type="text"
+                    value={dmltQualification}
+                    placeholder="e.g. DMLT / B.Sc MLT"
+                    onChange={(e) => setDmltQualification(e.target.value)}
+                  />
+                  <Input
+                    label="DMLT Certificate Number"
+                    type="text"
+                    value={dmltCertNumber}
+                    placeholder="e.g. DMLT-IND-8877"
+                    onChange={(e) => setDmltCertNumber(e.target.value)}
+                  />
                 </div>
 
                 <FileUploadComponent
@@ -1660,36 +2166,59 @@ export const RegisterPage: React.FC = () => {
                   documentType="DMLT_CERT"
                   required
                   currentDocId={dmltCertDocId}
-                  onUploadSuccess={(docId) => setDmltCertDocId(docId)}
+                  onUploadSuccess={(docId) => {
+                    setDmltCertDocId(docId);
+                    clearFieldError('dmltCertDocId');
+                  }}
                 />
                 {renderFieldError('dmltCertDocId')}
-              </div>
+              </Card>
             </>
-          )}
+          ) : null}
 
-          {errorMsg && (
-            <div style={{ backgroundColor: '#fee2e2', color: '#991b1b', padding: '0.75rem 1rem', borderRadius: '10px', marginTop: '1rem', fontSize: '0.875rem', fontWeight: 600 }}>
-              ⚠️ {errorMsg}
+          {errorMsg ? (
+            <div
+              role="alert"
+              style={{
+                backgroundColor: colors.dangerBg,
+                border: `1px solid ${colors.dangerBorder}`,
+                color: colors.dangerText,
+                padding: `${spacing[3]} ${spacing[4]}`,
+                borderRadius: radius.sm,
+                marginBottom: spacing[4],
+                fontSize: fontSize.sm,
+                fontWeight: 600,
+              }}
+            >
+              {errorMsg}
             </div>
-          )}
+          ) : null}
 
-          <button
+          <Button
             type="submit"
-            disabled={loading}
-            className="btn btn-primary btn-lg"
-            style={{ width: '100%', marginTop: '1.5rem', fontWeight: 800 }}
+            variant="primary"
+            size="lg"
+            fullWidth
+            loading={loading}
+            loadingText="Creating Account..."
           >
-            {loading ? 'Creating Account...' : selectedType === 'PATIENT' ? 'Create Patient Account' : `Register as ${selectedType.replace(/_/g, ' ')} Specialist`}
-          </button>
+            {selectedType === 'PATIENT'
+              ? 'Create Patient Account'
+              : `Register as ${selectedType.replace(/_/g, ' ')} Specialist`}
+          </Button>
         </form>
-      </div>
+      </Card>
     </div>
   );
 };
 
+/* ============================================================================
+   5. CHANGE PASSWORD PAGE (with PasswordInput show/hide & inline validation)
+   ============================================================================ */
 export const ChangePasswordPage: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const formRef = useRef<HTMLFormElement>(null);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -1697,29 +2226,37 @@ export const ChangePasswordPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  const validateField = (field: 'currentPassword' | 'newPassword' | 'confirmPassword', val: string): string => {
+    if (field === 'currentPassword' && !val) return 'Current Password is required.';
+    if (field === 'newPassword' && val.length < 6) return 'New Password must be at least 6 characters.';
+    if (field === 'confirmPassword' && val !== newPassword) return 'Passwords do not match.';
+    return '';
+  };
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     setSuccessMsg('');
 
-    if (!currentPassword) {
-      setErrorMsg('Current Password is required.');
-      return;
-    }
+    const nextErrors: Record<string, string> = {};
+    const eCurr = validateField('currentPassword', currentPassword);
+    if (eCurr) nextErrors.currentPassword = eCurr;
+    const eNew = validateField('newPassword', newPassword);
+    if (eNew) nextErrors.newPassword = eNew;
+    const eConf = validateField('confirmPassword', confirmPassword);
+    if (eConf) nextErrors.confirmPassword = eConf;
+    setFieldErrors(nextErrors);
 
-    if (newPassword.length < 6) {
-      setErrorMsg('New Password must be at least 6 characters long.');
-      return;
-    }
-
-    if (newPassword !== confirmPassword) {
-      setErrorMsg('New Password and Confirm New Password do not match.');
+    if (Object.keys(nextErrors).length > 0) {
+      window.setTimeout(() => {
+        focusFirstInvalidField(formRef.current, ['currentPassword', 'newPassword', 'confirmPassword']);
+      }, 0);
       return;
     }
 
     setLoading(true);
-
     try {
       const res = await api.post('/auth/change-password', {
         currentPassword,
@@ -1727,13 +2264,13 @@ export const ChangePasswordPage: React.FC = () => {
       });
 
       if (res.data.success) {
-        setSuccessMsg(res.data.message || 'Password changed successfully!');
+        setSuccessMsg(res.data.message || 'Password changed successfully.');
         setCurrentPassword('');
         setNewPassword('');
         setConfirmPassword('');
       }
     } catch (err: any) {
-      setErrorMsg(err.response?.data?.message || 'Failed to change password. Please check your current password.');
+      setErrorMsg(err.response?.data?.message || 'Failed to change password. Check your current password.');
     } finally {
       setLoading(false);
     }
@@ -1741,106 +2278,148 @@ export const ChangePasswordPage: React.FC = () => {
 
   if (!user) {
     return (
-      <div className="container" style={{ padding: '4rem 1.5rem', maxWidth: '480px' }}>
-        <div className="card" style={{ padding: '2.5rem', textAlign: 'center' }}>
-          <h3 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '1rem' }}>Authentication Required</h3>
-          <p style={{ color: 'var(--text-muted)', marginBottom: '1.5rem' }}>Please log in to change your account password.</p>
-          <button onClick={() => navigate('/auth/login')} className="btn btn-primary">
+      <div className="vit-page vit-page--narrow" style={{ maxWidth: '480px' }}>
+        <Card padding="lg" style={{ textAlign: 'center' }}>
+          <h1 className="vit-h1" style={{ fontSize: fontSize.xl, marginBottom: spacing[2] }}>
+            Authentication Required
+          </h1>
+          <p style={{ color: colors.textMuted, fontSize: fontSize.sm, marginBottom: spacing[4] }}>
+            Please sign in to change your account password.
+          </p>
+          <Button variant="primary" onClick={() => navigate('/auth/login')}>
             Go to Login
-          </button>
-        </div>
+          </Button>
+        </Card>
       </div>
     );
   }
 
   return (
-    <div className="container" style={{ padding: '4rem 1.5rem', maxWidth: '480px' }}>
-      <div className="card" style={{ padding: '2.5rem', borderRadius: '16px' }}>
-        <h2 style={{ fontSize: '1.75rem', fontWeight: 800, textAlign: 'center', marginBottom: '0.5rem', color: 'var(--text-main)' }}>
-          Change Password
-        </h2>
-        <p style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.9rem', marginBottom: '2rem' }}>
-          Update security credentials for <strong>{user.email}</strong>
-        </p>
+    <div className="vit-page vit-page--narrow" style={{ maxWidth: '480px' }}>
+      <Card padding="lg">
+        <div style={{ textAlign: 'center', marginBottom: spacing[6] }}>
+          <h1 className="vit-h1" style={{ fontSize: fontSize.xl, marginBottom: spacing[1] }}>
+            Change Password
+          </h1>
+          <p style={{ color: colors.textMuted, fontSize: fontSize.sm, margin: 0 }}>
+            Update credentials for <strong>{user.email}</strong>
+          </p>
+        </div>
 
-        {successMsg && (
-          <div style={{ backgroundColor: '#dcfce7', color: '#166534', padding: '1rem', borderRadius: '10px', marginBottom: '1.5rem', fontSize: '0.875rem', border: '1px solid #bbf7d0' }}>
-            ✅ {successMsg}
-          </div>
-        )}
-
-        {errorMsg && (
-          <div style={{ backgroundColor: '#fee2e2', color: '#991b1b', padding: '0.75rem 1rem', borderRadius: '10px', marginBottom: '1.5rem', fontSize: '0.875rem' }}>
-            ⚠️ {errorMsg}
-          </div>
-        )}
-
-        <form onSubmit={handleChangePassword}>
-          <div className="form-group">
-            <label className="form-label">Current Password</label>
-            <input
-              type="password"
-              required
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              className="form-input"
-              placeholder="Enter current password"
-            />
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">New Password</label>
-            <input
-              type="password"
-              required
-              minLength={6}
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="form-input"
-              placeholder="Minimum 6 characters"
-            />
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Confirm New Password</label>
-            <input
-              type="password"
-              required
-              minLength={6}
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              className="form-input"
-              placeholder="Re-enter new password"
-            />
-          </div>
-
-          {errorMsg && (
-            <div style={{ backgroundColor: '#fee2e2', color: '#991b1b', padding: '0.75rem 1rem', borderRadius: '10px', marginTop: '1rem', fontSize: '0.875rem', fontWeight: 600 }}>
-              ⚠️ {errorMsg}
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="btn btn-primary"
-            style={{ width: '100%', marginTop: '1.25rem', fontWeight: 700 }}
+        {successMsg ? (
+          <div
+            role="status"
+            style={{
+              backgroundColor: colors.successBg,
+              color: colors.successText,
+              padding: spacing[4],
+              borderRadius: radius.sm,
+              marginBottom: spacing[4],
+              fontSize: fontSize.sm,
+              border: `1px solid ${colors.successBorder}`,
+              display: 'flex',
+              alignItems: 'center',
+              gap: spacing[2],
+            }}
           >
-            {loading ? 'Updating Password...' : 'Update Password'}
-          </button>
+            <CheckCircle2 size={18} strokeWidth={2} aria-hidden="true" />
+            <span>{successMsg}</span>
+          </div>
+        ) : null}
+
+        {errorMsg ? (
+          <div
+            role="alert"
+            style={{
+              backgroundColor: colors.dangerBg,
+              border: `1px solid ${colors.dangerBorder}`,
+              color: colors.dangerText,
+              padding: `${spacing[3]} ${spacing[4]}`,
+              borderRadius: radius.sm,
+              marginBottom: spacing[4],
+              fontSize: fontSize.sm,
+              display: 'flex',
+              alignItems: 'center',
+              gap: spacing[2],
+            }}
+          >
+            <AlertCircle size={16} strokeWidth={2} aria-hidden="true" />
+            <span>{errorMsg}</span>
+          </div>
+        ) : null}
+
+        <form ref={formRef} onSubmit={handleChangePassword} noValidate>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[4] }}>
+            <PasswordInput
+              name="currentPassword"
+              label="Current Password"
+              required
+              autoComplete="current-password"
+              value={currentPassword}
+              error={fieldErrors.currentPassword}
+              placeholder="Enter current password"
+              onChange={(e) => {
+                setCurrentPassword(e.target.value);
+                if (fieldErrors.currentPassword) {
+                  setFieldErrors((p) => ({ ...p, currentPassword: validateField('currentPassword', e.target.value) }));
+                }
+              }}
+              onBlur={(e) => setFieldErrors((p) => ({ ...p, currentPassword: validateField('currentPassword', e.target.value) }))}
+            />
+
+            <PasswordInput
+              name="newPassword"
+              label="New Password"
+              required
+              autoComplete="new-password"
+              value={newPassword}
+              error={fieldErrors.newPassword}
+              placeholder="Minimum 6 characters"
+              onChange={(e) => {
+                setNewPassword(e.target.value);
+                if (fieldErrors.newPassword) {
+                  setFieldErrors((p) => ({ ...p, newPassword: validateField('newPassword', e.target.value) }));
+                }
+              }}
+              onBlur={(e) => setFieldErrors((p) => ({ ...p, newPassword: validateField('newPassword', e.target.value) }))}
+            />
+
+            <PasswordInput
+              name="confirmPassword"
+              label="Confirm New Password"
+              required
+              autoComplete="new-password"
+              value={confirmPassword}
+              error={fieldErrors.confirmPassword}
+              placeholder="Re-enter new password"
+              onChange={(e) => {
+                setConfirmPassword(e.target.value);
+                if (fieldErrors.confirmPassword) {
+                  setFieldErrors((p) => ({ ...p, confirmPassword: validateField('confirmPassword', e.target.value) }));
+                }
+              }}
+              onBlur={(e) => setFieldErrors((p) => ({ ...p, confirmPassword: validateField('confirmPassword', e.target.value) }))}
+            />
+
+            <Button type="submit" variant="primary" size="lg" fullWidth loading={loading} loadingText="Updating Password...">
+              Update Password
+            </Button>
+          </div>
         </form>
 
-        <div style={{ textAlign: 'center', marginTop: '1.75rem', fontSize: '0.9rem', paddingTop: '1.25rem', borderTop: '1px solid #f1f5f9' }}>
-          <button
-            type="button"
-            onClick={() => navigate(-1)}
-            style={{ background: 'none', border: 'none', color: 'var(--text-muted)', fontWeight: 600, cursor: 'pointer' }}
-          >
-            ← Back
-          </button>
+        <div
+          style={{
+            textAlign: 'center',
+            marginTop: spacing[6],
+            paddingTop: spacing[4],
+            borderTop: `1px solid ${colors.border}`,
+          }}
+        >
+          <Button type="button" variant="ghost" size="sm" leftIcon={<ArrowLeft size={15} strokeWidth={2} />} onClick={() => navigate(-1)}>
+            Back
+          </Button>
         </div>
-      </div>
+      </Card>
     </div>
   );
 };
-

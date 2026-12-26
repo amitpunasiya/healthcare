@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import api from '../api/client';
-import { showValidationAlert } from '../utils/formValidationAlert';
-import { Upload, FileText, CheckCircle, AlertCircle, RefreshCw, X, Eye } from 'lucide-react';
+import { Badge, Button, useToast } from './ui';
+import { colors, fontSize, radius, spacing } from '../theme/tokens';
+import { Upload, FileText, CheckCircle, AlertCircle, X, Eye } from 'lucide-react';
 
 interface FileUploadProps {
   label: string;
@@ -26,6 +27,7 @@ export const FileUploadComponent: React.FC<FileUploadProps> = ({
   onRemove,
   acceptedFormatsText = 'Supported formats: PDF, JPG, JPEG, PNG (Max 10MB)',
 }) => {
+  const toast = useToast();
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState<number>(0);
   const [error, setError] = useState<string>('');
@@ -33,12 +35,13 @@ export const FileUploadComponent: React.FC<FileUploadProps> = ({
   const [uploadedFileName, setUploadedFileName] = useState<string>('');
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
   const localPreviewRef = useRef<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (currentDocId && currentDocId !== uploadedDocId) {
       setUploadedDocId(currentDocId);
     }
-  }, [currentDocId]);
+  }, [currentDocId, uploadedDocId]);
 
   useEffect(() => {
     return () => {
@@ -52,24 +55,25 @@ export const FileUploadComponent: React.FC<FileUploadProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
 
-    // Validate size (max 10MB)
     if (file.size > 10 * 1024 * 1024) {
       const msg = `${label}: File size exceeds maximum allowed limit of 10 MB.`;
       setError(msg);
-      showValidationAlert([msg]);
+      toast.error(msg);
       e.target.value = '';
       return;
     }
 
-    // Validate file extension / mime-type (supports mobile browsers omitting MIME type)
     const allowedMimeTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
     const lowerName = (file.name || '').toLowerCase();
     const hasAllowedExt = /\.(pdf|jpe?g|png|webp)$/i.test(lowerName);
     const declaredMime = String(file.type || '').trim().toLowerCase();
-    if (!hasAllowedExt || (declaredMime && declaredMime !== 'application/octet-stream' && !allowedMimeTypes.includes(declaredMime))) {
+    if (
+      !hasAllowedExt ||
+      (declaredMime && declaredMime !== 'application/octet-stream' && !allowedMimeTypes.includes(declaredMime))
+    ) {
       const msg = `${label}: Invalid file format. Please upload PDF, JPG, JPEG, PNG, or WEBP.`;
       setError(msg);
-      showValidationAlert([msg]);
+      toast.error(msg);
       e.target.value = '';
       return;
     }
@@ -99,15 +103,16 @@ export const FileUploadComponent: React.FC<FileUploadProps> = ({
         setUploadedDocId(resolvedId);
         setUploadedFileName(doc.originalName || file.name);
         onUploadSuccess(resolvedId, doc.originalName || file.name);
+        toast.success(`${label} uploaded.`);
       } else {
         const msg = res.data?.message || `${label}: Upload completed without a valid document ID. Please try again.`;
         setError(msg);
-        showValidationAlert([msg]);
+        toast.error(msg);
       }
     } catch (err: any) {
       const msg = err.response?.data?.message || `${label}: Document upload failed. Please try again.`;
       setError(msg);
-      showValidationAlert([msg]);
+      toast.error(msg);
     } finally {
       setUploading(false);
       e.target.value = '';
@@ -127,10 +132,11 @@ export const FileUploadComponent: React.FC<FileUploadProps> = ({
       window.open(blobUrl, '_blank', 'noopener,noreferrer');
       setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
     } catch (err: any) {
-      const msg = err?.response?.status === 401
-        ? 'Preview of previously uploaded files requires signing in first. Your file is already attached.'
-        : (err?.response?.data?.message || 'Unable to preview document.');
-      showValidationAlert([msg]);
+      const msg =
+        err?.response?.status === 401
+          ? 'Preview of previously uploaded files requires signing in first. Your file is already attached.'
+          : err?.response?.data?.message || 'Unable to preview document.';
+      toast.error(msg);
     }
   };
 
@@ -151,51 +157,76 @@ export const FileUploadComponent: React.FC<FileUploadProps> = ({
   const effectiveDocId = uploadedDocId || currentDocId;
 
   return (
-    <div className="form-group" style={{ marginBottom: '1.25rem' }}>
-      <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span>
-          {label} {required && <span style={{ color: '#ef4444' }}>*</span>}
+    <div style={{ marginBottom: spacing[4] }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: spacing[2],
+          marginBottom: spacing[2],
+          flexWrap: 'wrap',
+        }}
+      >
+        <span style={{ fontSize: fontSize.sm, fontWeight: 600, color: colors.text }}>
+          {label}{' '}
+          {required ? (
+            <span style={{ color: colors.dangerText }} aria-hidden="true">
+              *
+            </span>
+          ) : null}
         </span>
-        {effectiveDocId && (
-          <span
-            className={`badge ${
-              isVerified ? 'badge-verified' : isRejected ? 'badge-danger' : 'badge-manual'
-            }`}
-            style={{ fontSize: '0.7rem' }}
-          >
-            {isVerified ? 'VERIFIED' : isRejected ? 'REJECTED' : 'UPLOADED / UNDER REVIEW'}
-          </span>
-        )}
-      </label>
+        {effectiveDocId ? (
+          <Badge variant={isVerified ? 'success' : isRejected ? 'danger' : 'info'}>
+            {isVerified ? 'Verified' : isRejected ? 'Rejected' : 'Uploaded'}
+          </Badge>
+        ) : null}
+      </div>
 
-      {/* Rejection Alert Box */}
-      {isRejected && (
+      {isRejected ? (
         <div
+          role="alert"
           style={{
-            backgroundColor: '#fef2f2',
-            border: '1px solid #fca5a5',
-            color: '#991b1b',
-            borderRadius: '10px',
-            padding: '0.75rem 1rem',
-            marginBottom: '0.75rem',
-            fontSize: '0.85rem',
+            backgroundColor: colors.dangerBg,
+            border: `1px solid ${colors.dangerBorder}`,
+            color: colors.dangerText,
+            borderRadius: radius.sm,
+            padding: `${spacing[3]} ${spacing[4]}`,
+            marginBottom: spacing[3],
+            fontSize: fontSize.xs,
           }}
         >
-          <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-            <AlertCircle size={16} color="#dc2626" /> Document Rejected by Admin
+          <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: spacing[1] }}>
+            <AlertCircle size={15} strokeWidth={2} aria-hidden="true" />
+            <span>Document rejected by admin</span>
           </div>
-          <div style={{ marginTop: '0.2rem' }}>Reason: "{rejectionReason || 'Please upload a clearer copy'}"</div>
-          <div style={{ marginTop: '0.35rem', fontWeight: 600, color: '#991b1b' }}>
-            Please select and upload a new clear document below:
+          <div style={{ marginTop: spacing[1] }}>
+            Reason: &ldquo;{rejectionReason || 'Please upload a clearer copy'}&rdquo;
           </div>
         </div>
-      )}
+      ) : null}
 
-      {error && (
-        <div style={{ backgroundColor: '#fee2e2', color: '#991b1b', padding: '0.5rem 0.75rem', borderRadius: '8px', fontSize: '0.8rem', marginBottom: '0.5rem' }}>
-          ⚠️ {error}
+      {error ? (
+        <div
+          role="alert"
+          style={{
+            backgroundColor: colors.dangerBg,
+            border: `1px solid ${colors.dangerBorder}`,
+            color: colors.dangerText,
+            padding: `${spacing[2]} ${spacing[3]}`,
+            borderRadius: radius.sm,
+            fontSize: fontSize.xs,
+            fontWeight: 600,
+            marginBottom: spacing[2],
+            display: 'flex',
+            alignItems: 'center',
+            gap: spacing[1],
+          }}
+        >
+          <AlertCircle size={14} strokeWidth={2} aria-hidden="true" style={{ flexShrink: 0 }} />
+          <span>{error}</span>
         </div>
-      )}
+      ) : null}
 
       {effectiveDocId ? (
         <div
@@ -203,85 +234,117 @@ export const FileUploadComponent: React.FC<FileUploadProps> = ({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: '0.75rem 1rem',
-            backgroundColor: isRejected ? '#fff5f5' : '#f8fafc',
-            border: `1.5px solid ${isRejected ? '#fca5a5' : '#cbd5e1'}`,
-            borderRadius: '12px',
+            flexWrap: 'wrap',
+            gap: spacing[3],
+            padding: spacing[3],
+            backgroundColor: isRejected ? colors.dangerBg : colors.surfaceSubtle,
+            border: `1px solid ${isRejected ? colors.dangerBorder : colors.borderStrong}`,
+            borderRadius: radius.md,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', overflow: 'hidden' }}>
-            <FileText size={20} color={isVerified ? '#16a34a' : 'var(--primary)'} />
-            <div>
-              <div style={{ fontWeight: 700, fontSize: '0.85rem', color: '#0f172a', whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden', maxWidth: '220px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2], minWidth: 0 }}>
+            <FileText size={20} strokeWidth={2} color={isVerified ? colors.success : colors.primary} aria-hidden="true" />
+            <div style={{ minWidth: 0 }}>
+              <div
+                style={{
+                  fontWeight: 700,
+                  fontSize: fontSize.sm,
+                  color: colors.text,
+                  whiteSpace: 'nowrap',
+                  textOverflow: 'ellipsis',
+                  overflow: 'hidden',
+                  maxWidth: '220px',
+                }}
+              >
                 {uploadedFileName || `${documentType} Attached`}
               </div>
-              <span style={{ fontSize: '0.75rem', color: '#16a34a', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.2rem' }}>
-                <CheckCircle size={12} /> Document Securely Attached
+              <span
+                style={{
+                  fontSize: fontSize.xs,
+                  color: colors.successText,
+                  fontWeight: 600,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: spacing[1],
+                }}
+              >
+                <CheckCircle size={12} strokeWidth={2} aria-hidden="true" />
+                Document securely attached
               </span>
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-            <button
+          <div style={{ display: 'flex', gap: spacing[2], alignItems: 'center' }}>
+            <Button
               type="button"
-              onClick={handlePreview}
-              className="btn btn-outline btn-sm"
-              style={{ fontSize: '0.75rem', padding: '4px 8px', borderRadius: '6px' }}
+              variant="secondary"
+              size="sm"
+              leftIcon={<Eye size={14} strokeWidth={2} />}
+              onClick={() => void handlePreview()}
             >
-              <Eye size={14} /> Preview
-            </button>
-            <button
+              Preview
+            </Button>
+            <Button
               type="button"
+              variant="danger"
+              size="sm"
+              leftIcon={<X size={14} strokeWidth={2} />}
               onClick={handleRemove}
-              className="btn btn-danger btn-sm"
-              style={{ fontSize: '0.75rem', padding: '4px 8px', borderRadius: '6px' }}
             >
-              <X size={14} /> Replace
-            </button>
+              Replace
+            </Button>
           </div>
         </div>
       ) : (
         <div>
-          <label
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".pdf,.jpg,.jpeg,.png,.webp"
+            onChange={handleFileChange}
+            disabled={uploading}
+            style={{ position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0 0 0 0)' }}
+            tabIndex={-1}
+          />
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => fileInputRef.current?.click()}
             style={{
+              width: '100%',
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
-              padding: '1.25rem',
-              backgroundColor: '#f8fafc',
-              border: '2px dashed #cbd5e1',
-              borderRadius: '12px',
+              gap: spacing[1],
+              minHeight: '96px',
+              padding: spacing[4],
+              backgroundColor: colors.surfaceSubtle,
+              border: `2px dashed ${colors.borderStrong}`,
+              borderRadius: radius.md,
               cursor: uploading ? 'wait' : 'pointer',
-              transition: 'all 0.2s ease',
+              textAlign: 'center',
             }}
           >
-            <input
-              type="file"
-              accept=".pdf,.jpg,.jpeg,.png,.webp"
-              onChange={handleFileChange}
-              disabled={uploading}
-              style={{ display: 'none' }}
-            />
             {uploading ? (
-              <div style={{ textAlign: 'center', width: '100%' }}>
-                <RefreshCw size={24} className="spin" color="var(--primary)" style={{ margin: '0 auto 0.5rem' }} />
-                <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--primary)' }}>
-                  Uploading & Validating Document... {progress}%
-                </div>
-              </div>
+              <>
+                <span className="ui-spinner" aria-hidden="true" style={{ width: '22px', height: '22px', color: colors.primary }} />
+                <span style={{ fontSize: fontSize.sm, fontWeight: 700, color: colors.primary }}>
+                  Uploading document... {progress}%
+                </span>
+              </>
             ) : (
               <>
-                <Upload size={24} color="var(--primary)" style={{ marginBottom: '0.35rem' }} />
-                <span style={{ fontSize: '0.875rem', fontWeight: 700, color: '#334155' }}>
-                  Click to Upload {label}
+                <Upload size={22} strokeWidth={2} color={colors.primary} aria-hidden="true" />
+                <span style={{ fontSize: fontSize.sm, fontWeight: 700, color: colors.text }}>
+                  Upload {label}
                 </span>
-                <span style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.2rem' }}>
+                <span style={{ fontSize: fontSize.xs, color: colors.textMuted }}>
                   {acceptedFormatsText}
                 </span>
               </>
             )}
-          </label>
+          </button>
         </div>
       )}
     </div>

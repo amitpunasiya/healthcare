@@ -26,15 +26,106 @@ const normalizeUserRole = (raw: any): User => ({
   role: String(raw?.role || '').toUpperCase().trim() as User['role'],
 });
 
-export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(() => {
-    try {
-      const stored = localStorage.getItem('user');
-      return stored ? normalizeUserRole(JSON.parse(stored)) : null;
-    } catch {
-      return null;
+const readStoredUser = (): User | null => {
+  try {
+    const stored = localStorage.getItem('user');
+    return stored ? normalizeUserRole(JSON.parse(stored)) : null;
+  } catch {
+    return null;
+  }
+};
+
+const pickUsefulName = (...values: unknown[]): string | undefined => {
+  for (const val of values) {
+    if (typeof val !== 'string') continue;
+    const trimmed = val.trim();
+    if (!trimmed) continue;
+    if (trimmed.toLowerCase() === 'customer' || trimmed.toLowerCase() === 'user') continue;
+    return trimmed;
+  }
+  return undefined;
+};
+
+async function hydrateUserProfile(baseUser: User): Promise<User> {
+  const role = String(baseUser.role || '').toUpperCase().trim();
+  try {
+    if (role === 'CUSTOMER') {
+      const res = await api.get('/auth/customer-profile');
+      const profile = res.data?.profile;
+      const fetchedName = pickUsefulName(
+        profile?.fullName,
+        profile ? res.data?.user?.fullName : undefined,
+        baseUser.fullName
+      );
+      const fetchedPhoto = profile?.photo || res.data?.user?.photo || baseUser.photo;
+      return {
+        ...baseUser,
+        ...(fetchedName ? { fullName: fetchedName } : {}),
+        ...(fetchedPhoto ? { photo: fetchedPhoto } : {}),
+        ...(profile ? { profile: { ...(baseUser.profile || {}), ...profile } } : {}),
+      };
     }
-  });
+
+    if (role === 'PROVIDER') {
+      const res = await api.get('/providers/me');
+      const profile = res.data?.profile;
+      const fetchedName = pickUsefulName(profile?.fullName, baseUser.fullName);
+      const fetchedPhoto =
+        profile?.photo ||
+        (profile?.profilePhotoDocId
+          ? `/api/v1/documents/profile-photo/${profile.profilePhotoDocId}`
+          : undefined) ||
+        baseUser.photo;
+      return {
+        ...baseUser,
+        ...(fetchedName ? { fullName: fetchedName } : {}),
+        ...(fetchedPhoto ? { photo: fetchedPhoto } : {}),
+        ...(profile ? { profile: { ...(baseUser.profile || {}), ...profile } } : {}),
+      };
+    }
+
+    if (role === 'LAB') {
+      const res = await api.get('/owner/profile');
+      const lab = res.data?.lab;
+      const personal = res.data?.personalInfo;
+      const fetchedName = pickUsefulName(
+        personal?.ownerFullName,
+        lab?.ownerFullName,
+        lab?.contactPerson,
+        lab?.labName,
+        baseUser.fullName
+      );
+      const fetchedPhoto = personal?.ownerPhoto || lab?.ownerPhoto || baseUser.photo;
+      return {
+        ...baseUser,
+        ...(fetchedName ? { fullName: fetchedName } : {}),
+        ...(lab?.labName ? { labName: lab.labName } : {}),
+        ...(fetchedPhoto ? { photo: fetchedPhoto } : {}),
+        ...(lab ? { profile: { ...(baseUser.profile || {}), ...lab, ownerPhoto: fetchedPhoto } } : {}),
+      };
+    }
+
+    if (role === 'LAB_EMPLOYEE') {
+      const res = await api.get('/employee/profile');
+      const employee = res.data?.employee;
+      const personal = res.data?.personalInfo;
+      const fetchedName = pickUsefulName(personal?.fullName, employee?.fullName, baseUser.fullName);
+      const fetchedPhoto = personal?.photo || employee?.photo || baseUser.photo;
+      return {
+        ...baseUser,
+        ...(fetchedName ? { fullName: fetchedName } : {}),
+        ...(fetchedPhoto ? { photo: fetchedPhoto } : {}),
+        ...(employee ? { profile: { ...(baseUser.profile || {}), ...employee, photo: fetchedPhoto } } : {}),
+      };
+    }
+  } catch {
+    // Non-blocking: keep base identity user if directory profile is not yet available
+  }
+  return baseUser;
+}
+
+export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [user, setUser] = useState<User | null>(() => readStoredUser());
   const [token, setToken] = useState<string | null>(() => localStorage.getItem('token'));
   const [loading, setLoading] = useState<boolean>(true);
 
@@ -50,8 +141,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const res = await api.get('/auth/me');
       if (res.data.success && res.data.user) {
         const cleanUser = normalizeUserRole(res.data.user);
-        setUser(cleanUser);
-        localStorage.setItem('user', JSON.stringify(cleanUser));
+        const cached = readStoredUser();
+        const preservedUser: User =
+          cached && cached.id === cleanUser.id
+            ? {
+                ...cleanUser,
+                fullName: pickUsefulName(cleanUser.fullName, cached.fullName),
+                photo: cleanUser.photo || cached.photo,
+                labName: cleanUser.labName || cached.labName,
+                clinicName: cleanUser.clinicName || cached.clinicName,
+                profile: cleanUser.profile || cached.profile,
+              }
+            : cleanUser;
+
+        const enriched = await hydrateUserProfile(preservedUser);
+        if (localStorage.getItem('token') === currentToken) {
+          setUser(enriched);
+          localStorage.setItem('user', JSON.stringify(enriched));
+        }
       }
     } catch (err: any) {
       if (err?.response?.status === 401 || err?.response?.status === 403) {
@@ -127,6 +234,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem('user', JSON.stringify(cleanUser));
     setToken(newToken);
     setUser(cleanUser);
+
+    void hydrateUserProfile(cleanUser).then((enriched) => {
+      if (localStorage.getItem('token') === newToken) {
+        setUser((prev) => {
+          const merged: User = {
+            ...(prev && prev.id === enriched.id ? prev : enriched),
+            ...enriched,
+            fullName: pickUsefulName(enriched.fullName, prev?.fullName, cleanUser.fullName),
+            photo: enriched.photo || prev?.photo || cleanUser.photo,
+            profile: enriched.profile || prev?.profile || cleanUser.profile,
+          };
+          localStorage.setItem('user', JSON.stringify(merged));
+          return merged;
+        });
+      }
+    });
   };
 
   const logout = async () => {

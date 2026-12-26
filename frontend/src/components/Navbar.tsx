@@ -16,6 +16,7 @@ import { NotificationBell } from './NotificationBell';
 import { VitlojasLogo } from './VitlojasLogo';
 import { Button, ConfirmDialog } from './ui';
 import { getAdminPortalUrl } from '../utils/adminUrl';
+import { getUserAvatarPhoto, getUserDisplayName, getUserInitial } from '../utils/userDisplay';
 
 export const Navbar: React.FC = () => {
   const { user, logout } = useAuth();
@@ -34,10 +35,6 @@ export const Navbar: React.FC = () => {
   useEffect(() => {
     setPortalMenuOpen(false);
   }, [location.pathname]);
-
-  useEffect(() => {
-    setPhotoFailed(false);
-  }, [user?.profile?.photo, user?.photo]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -124,8 +121,14 @@ export const Navbar: React.FC = () => {
     (normalizedRole === 'LAB_EMPLOYEE' && location.pathname === '/employee/menu') ||
     portalMenuOpen;
 
-  const userPhoto = user?.profile?.photo || user?.photo;
-  const userInitial = (user?.fullName || user?.profile?.fullName || user?.phone || 'V')[0].toUpperCase();
+  const userPhoto = getUserAvatarPhoto(user);
+  const userDisplayName = getUserDisplayName(user);
+  const userInitial = getUserInitial(user);
+  const showInitialAvatar = Boolean(user && (!userPhoto || photoFailed));
+
+  useEffect(() => {
+    setPhotoFailed(false);
+  }, [userPhoto]);
 
   const navLinkStyle = (active: boolean): React.CSSProperties => ({
     fontWeight: active ? 700 : 600,
@@ -272,6 +275,8 @@ export const Navbar: React.FC = () => {
                 title={
                   !user
                     ? 'Sign in to Vitlojas'
+                    : userDisplayName
+                    ? `${userDisplayName} — Account Menu`
                     : normalizedRole === 'PROVIDER'
                     ? 'Open Provider Profile Menu'
                     : normalizedRole === 'CUSTOMER'
@@ -281,6 +286,8 @@ export const Navbar: React.FC = () => {
                 aria-label={
                   !user
                     ? 'Sign In'
+                    : userDisplayName
+                    ? `${userDisplayName} account menu`
                     : normalizedRole === 'PROVIDER'
                     ? 'Provider Profile Menu'
                     : 'Customer Profile Menu'
@@ -292,9 +299,22 @@ export const Navbar: React.FC = () => {
                   width: 'var(--touch-min)',
                   height: 'var(--touch-min)',
                   borderRadius: 'var(--radius-full)',
-                  backgroundColor: isProfileMenuActive ? 'var(--color-primary-light)' : 'var(--color-surface-subtle)',
-                  border: isProfileMenuActive ? '2px solid var(--color-primary)' : '1px solid var(--color-border-strong)',
-                  color: 'var(--color-primary)',
+                  backgroundColor: showInitialAvatar
+                    ? isProfileMenuActive
+                      ? 'var(--color-primary-hover)'
+                      : 'var(--color-primary)'
+                    : isProfileMenuActive
+                    ? 'var(--color-primary-light)'
+                    : 'var(--color-surface-subtle)',
+                  border: showInitialAvatar
+                    ? isProfileMenuActive
+                      ? '2px solid var(--color-primary-border)'
+                      : '2px solid var(--color-surface)'
+                    : isProfileMenuActive
+                    ? '2px solid var(--color-primary)'
+                    : '1px solid var(--color-border-strong)',
+                  boxShadow: showInitialAvatar && isProfileMenuActive ? 'var(--focus-ring)' : undefined,
+                  color: showInitialAvatar ? 'var(--color-text-inverse)' : 'var(--color-primary)',
                   cursor: 'pointer',
                   padding: 0,
                   overflow: 'hidden',
@@ -305,12 +325,21 @@ export const Navbar: React.FC = () => {
                   userPhoto && !photoFailed ? (
                     <img
                       src={userPhoto}
-                      alt={user.fullName || 'Account profile'}
+                      alt={userDisplayName || 'Account profile'}
                       style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                       onError={() => setPhotoFailed(true)}
                     />
                   ) : (
-                    <span style={{ fontWeight: 700, fontSize: 'var(--text-base)' }}>{userInitial}</span>
+                    <span
+                      style={{
+                        fontWeight: 700,
+                        fontSize: 'var(--text-base)',
+                        lineHeight: 1,
+                        letterSpacing: 0,
+                      }}
+                    >
+                      {userInitial}
+                    </span>
                   )
                 ) : (
                   <UserIcon size={20} strokeWidth={2} color="var(--color-text-secondary)" aria-hidden="true" />
@@ -342,7 +371,7 @@ export const Navbar: React.FC = () => {
                     }}
                   >
                     <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--color-text)' }}>
-                      {user.fullName || normalizedRole}
+                      {userDisplayName || normalizedRole}
                     </div>
                     <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginTop: '2px' }}>
                       {user.phone ? `+91 ${user.phone}` : user.email}

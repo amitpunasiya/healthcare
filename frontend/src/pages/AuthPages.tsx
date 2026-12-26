@@ -1265,7 +1265,13 @@ export const RegisterPage: React.FC = () => {
       const res = await api.post(endpoint, payload);
       if (res.data.success) {
         toast.success('Account created successfully.');
-        login(res.data.token, res.data.user);
+        const registrationName =
+          selectedType === 'LAB_TEST' ? ownerFullName.trim() || fullName.trim() : fullName.trim();
+        login(res.data.token, {
+          ...res.data.user,
+          ...(registrationName ? { fullName: registrationName } : {}),
+          ...(selectedType === 'LAB_TEST' && labName.trim() ? { labName: labName.trim() } : {}),
+        });
         if (selectedType === 'PATIENT') {
           navigate('/');
         } else if (selectedType === 'LAB_TEST') {

@@ -16,6 +16,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
 import { ProfileMenuLayout, ProfileMenuItem } from '../components/profile/ProfileMenuLayout';
+import { getUserAvatarPhoto, getUserDisplayName } from '../utils/userDisplay';
 import { colors } from '../theme/tokens';
 
 export const CustomerProfileMenuPage: React.FC = () => {
@@ -168,9 +169,9 @@ export const CustomerProfileMenuPage: React.FC = () => {
     <ProfileMenuLayout
       pageTitle="Customer Menu"
       backPath="/"
-      name={user?.fullName || user?.profile?.fullName || 'Vitlojas Customer'}
+      name={getUserDisplayName(user) || 'Vitlojas Customer'}
       phone={user?.phone ? `+91 ${user.phone}` : user?.email || 'Verified Patient'}
-      photo={user?.profile?.photo || user?.photo}
+      photo={getUserAvatarPhoto(user)}
       statusBadge={{
         label: 'Verified Patient',
         color: colors.successText,

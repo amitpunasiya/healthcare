@@ -14,6 +14,7 @@ import {
   User,
 } from 'lucide-react';
 import api from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import { getProviderPhotoUrl } from '../utils/photoUtils';
 import { DocumentViewerModal } from '../components/DocumentViewerModal';
 import { tokens } from '../theme/tokens';
@@ -29,6 +30,7 @@ import {
 } from '../components/ui';
 
 export const EmployeeProfilePage: React.FC = () => {
+  const { refreshUser } = useAuth();
   const navigate = useNavigate();
   const toast = useToast();
   const formRef = useRef<HTMLFormElement>(null);
@@ -108,6 +110,7 @@ export const EmployeeProfilePage: React.FC = () => {
       if (res.data?.success) {
         toast.success('Personal details updated.');
         await loadProfile();
+        void refreshUser();
       }
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to update profile.');

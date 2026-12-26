@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Modal } from '../ui';
 import { colors, fontSize, radius, spacing } from '../../theme/tokens';
 import { ArrowLeft, ChevronRight, LogOut } from 'lucide-react';
+import { getUserAvatarPhoto, getUserInitial } from '../../utils/userDisplay';
 
 export interface ProfileMenuItem {
   id: string;
@@ -49,10 +50,15 @@ export const ProfileMenuLayout: React.FC<ProfileMenuLayoutProps> = ({
   onLogout,
 }) => {
   const navigate = useNavigate();
-  const initial = (name || phone || 'V').charAt(0).toUpperCase();
+  const initial = getUserInitial(name);
+  const cleanPhoto = getUserAvatarPhoto({ photo: photo ?? undefined });
   const [photoFailed, setPhotoFailed] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+
+  useEffect(() => {
+    setPhotoFailed(false);
+  }, [cleanPhoto]);
 
   const handleConfirmLogout = async () => {
     if (loggingOut) return;
@@ -140,9 +146,9 @@ export const ProfileMenuLayout: React.FC<ProfileMenuLayoutProps> = ({
                 flexShrink: 0,
               }}
             >
-              {photo && !photoFailed ? (
+              {cleanPhoto && !photoFailed ? (
                 <img
-                  src={photo}
+                  src={cleanPhoto}
                   alt={name}
                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                   onError={() => setPhotoFailed(true)}

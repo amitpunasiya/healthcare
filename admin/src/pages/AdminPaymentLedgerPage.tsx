@@ -1,21 +1,43 @@
 import React, { useEffect, useState } from 'react';
 import adminApi from '../api/adminClient';
+import { CreditCard, Search } from 'lucide-react';
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmDialog,
+  EmptyState,
+  Input,
+  Select,
+  Table,
+  TableColumn,
+  useToast,
+} from '../components/ui';
+import type { BadgeVariant } from '../components/ui';
+import { tokens } from '../theme/tokens';
 
 export const AdminPaymentLedgerPage: React.FC = () => {
+  const toast = useToast();
   const [payments, setPayments] = useState<any[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [sourceFilter, setSourceFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmPaidBookingId, setConfirmPaidBookingId] = useState<string | null>(null);
+  const [markingPaid, setMarkingPaid] = useState(false);
 
   const fetchPayments = async () => {
+    setLoading(true);
+    setError(null);
     try {
       const res = await adminApi.get('/payments');
       if (res.data.success) {
-        setPayments(res.data.payments);
+        setPayments(res.data.payments || []);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load payment ledger', err);
+      setError(err.response?.data?.message || 'Failed to load payment ledger.');
     } finally {
       setLoading(false);
     }
@@ -25,17 +47,23 @@ export const AdminPaymentLedgerPage: React.FC = () => {
     fetchPayments();
   }, []);
 
-  const handleMarkManualPaid = async (bookingId: string) => {
+  const handleConfirmMarkPaid = async () => {
+    if (!confirmPaidBookingId) return;
+    setMarkingPaid(true);
     try {
-      const res = await adminApi.patch(`/payments/manual/${bookingId}`, {
+      const res = await adminApi.patch(`/payments/manual/${confirmPaidBookingId}`, {
         paymentStatus: 'PAID',
         notes: 'Marked PAID by Admin offline desk',
       });
       if (res.data.success) {
+        toast.success('Manual payment marked as PAID.');
+        setConfirmPaidBookingId(null);
         fetchPayments();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to update payment status');
+      toast.error(err.response?.data?.message || 'Failed to update payment status.');
+    } finally {
+      setMarkingPaid(false);
     }
   };
 
@@ -52,90 +80,144 @@ export const AdminPaymentLedgerPage: React.FC = () => {
     return true;
   });
 
+  const getStatusVariant = (status: string): BadgeVariant => {
+    if (status === 'PAID') return 'success';
+    if (status === 'FAILED') return 'danger';
+    if (status === 'REFUNDED') return 'info';
+    return 'warning';
+  };
+
+  const columns: TableColumn<any>[] = [
+    {
+      key: 'booking',
+      header: 'Booking #',
+      render: (p) => <strong>#{typeof p.bookingId === 'object' ? p.bookingId.bookingNumber : 'N/A'}</strong>,
+    },
+    {
+      key: 'source',
+      header: 'Source',
+      render: (p) => (
+        <Badge variant={p.paymentSource === 'MANUAL' ? 'neutral' : 'info'}>{p.paymentSource}</Badge>
+      ),
+    },
+    { key: 'method', header: 'Method', render: (p) => p.paymentMethod },
+    {
+      key: 'gateway',
+      header: 'Gateway Payment ID',
+      hideOnMobile: true,
+      render: (p) => (
+        <span style={{ fontFamily: 'monospace', fontSize: tokens.fontSize.xs }}>{p.gatewayPaymentId || 'N/A'}</span>
+      ),
+    },
+    { key: 'amount', header: 'Amount', render: (p) => <strong>₹{p.amount}</strong> },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (p) => <Badge variant={getStatusVariant(p.status)}>{p.status}</Badge>,
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      render: (p) =>
+        p.paymentSource === 'MANUAL' && p.status === 'PENDING' ? (
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => setConfirmPaidBookingId(typeof p.bookingId === 'object' ? p.bookingId._id : p.bookingId)}
+          >
+            Mark Paid
+          </Button>
+        ) : null,
+    },
+  ];
+
   return (
-    <div>
-      <div style={{ marginBottom: '2rem' }}>
-        <h1 style={{ fontSize: '1.75rem', fontWeight: 800 }}>Master Payment Ledger</h1>
-        <p style={{ color: '#64748b' }}>Audit ledger of all online gateway & offline manual payments</p>
-      </div>
-
-      <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '1.5rem', backgroundColor: 'white', padding: '1.25rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-        <div style={{ flex: 1, minWidth: '220px' }}>
-          <input
-            type="text"
-            placeholder="Search Order ID, Payment ID, Booking #..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="form-input"
-          />
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Source:</span>
-          <select value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)} className="form-select" style={{ width: '130px' }}>
-            <option value="ALL">All Sources</option>
-            <option value="ONLINE">ONLINE</option>
-            <option value="MANUAL">MANUAL</option>
-          </select>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Status:</span>
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="form-select" style={{ width: '150px' }}>
-            <option value="ALL">All Statuses</option>
-            <option value="PAID">PAID</option>
-            <option value="PENDING">PENDING</option>
-            <option value="FAILED">FAILED</option>
-            <option value="REFUNDED">REFUNDED</option>
-          </select>
+    <div className="admin-page-container">
+      <div className="admin-page-header">
+        <div>
+          <h1 className="admin-page-title">Master Payment Ledger</h1>
+          <p className="admin-page-subtitle">Audit ledger of online gateway and offline manual payments.</p>
         </div>
       </div>
 
-      {loading ? (
-        <div style={{ padding: '3rem', textAlign: 'center' }}>Loading payment ledger...</div>
+      <Card>
+        <div className="admin-toolbar">
+          <div style={{ flex: 1, minWidth: '220px' }}>
+            <Input
+              label="Search payments"
+              type="text"
+              placeholder="Order ID, Payment ID, or Booking #"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              leftAdornment={<Search size={18} strokeWidth={2} aria-hidden="true" />}
+            />
+          </div>
+
+          <div style={{ minWidth: '150px' }}>
+            <Select
+              label="Source"
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value)}
+              options={[
+                { value: 'ALL', label: 'All Sources' },
+                { value: 'ONLINE', label: 'ONLINE' },
+                { value: 'MANUAL', label: 'MANUAL' },
+              ]}
+            />
+          </div>
+
+          <div style={{ minWidth: '160px' }}>
+            <Select
+              label="Status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              options={[
+                { value: 'ALL', label: 'All Statuses' },
+                { value: 'PAID', label: 'PAID' },
+                { value: 'PENDING', label: 'PENDING' },
+                { value: 'FAILED', label: 'FAILED' },
+                { value: 'REFUNDED', label: 'REFUNDED' },
+              ]}
+            />
+          </div>
+        </div>
+      </Card>
+
+      {error ? (
+        <EmptyState
+          variant="error"
+          title="Unable to load payments"
+          description={error}
+          actionLabel="Retry"
+          onAction={fetchPayments}
+        />
       ) : (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Booking #</th>
-              <th>Source</th>
-              <th>Method</th>
-              <th>Gateway Payment ID</th>
-              <th>Amount</th>
-              <th>Status</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filteredPayments.map((p) => (
-              <tr key={p._id}>
-                <td style={{ fontWeight: 700 }}>#{typeof p.bookingId === 'object' ? p.bookingId.bookingNumber : 'N/A'}</td>
-                <td>
-                  <span className={`badge ${p.paymentSource === 'MANUAL' ? 'badge-manual' : 'badge-online'}`}>
-                    {p.paymentSource}
-                  </span>
-                </td>
-                <td>{p.paymentMethod}</td>
-                <td style={{ fontFamily: 'monospace', fontSize: '0.825rem' }}>{p.gatewayPaymentId || 'N/A'}</td>
-                <td style={{ fontWeight: 800 }}>₹{p.amount}</td>
-                <td>
-                  <span className={`badge badge-${p.status.toLowerCase()}`}>{p.status}</span>
-                </td>
-                <td>
-                  {p.paymentSource === 'MANUAL' && p.status === 'PENDING' && (
-                    <button
-                      onClick={() => handleMarkManualPaid(typeof p.bookingId === 'object' ? p.bookingId._id : p.bookingId)}
-                      className="btn btn-primary btn-sm"
-                    >
-                      Mark Paid
-                    </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <Table
+          caption="Master payment ledger"
+          columns={columns}
+          data={filteredPayments}
+          rowKey={(p) => p._id}
+          loading={loading}
+          emptyState={
+            <EmptyState
+              icon={<CreditCard size={24} strokeWidth={2} />}
+              title="No payments found"
+              description="No payment records match your search and filter criteria."
+            />
+          }
+        />
       )}
+
+      <ConfirmDialog
+        open={Boolean(confirmPaidBookingId)}
+        onClose={() => setConfirmPaidBookingId(null)}
+        onConfirm={handleConfirmMarkPaid}
+        loading={markingPaid}
+        confirmVariant="primary"
+        confirmLabel="Mark as Paid"
+        title="Mark manual booking as PAID?"
+        message="This records an offline payment as collected and updates the booking settlement status."
+      />
     </div>
   );
 };

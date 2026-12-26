@@ -1,10 +1,28 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import adminApi from '../api/adminClient';
+import { Banknote, Landmark } from 'lucide-react';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  Modal,
+  Select,
+  Table,
+  TableColumn,
+  useToast,
+} from '../components/ui';
+import type { BadgeVariant } from '../components/ui';
+import { tokens } from '../theme/tokens';
 
 export const AdminSettlementManagementPage: React.FC = () => {
+  const toast = useToast();
   const [searchParams] = useSearchParams();
   const initialStatus = searchParams.get('status') || 'ALL';
+  const payoutRefInput = useRef<HTMLInputElement>(null);
+  const cashTxnInput = useRef<HTMLInputElement>(null);
 
   const [activeTab, setActiveTab] = useState<'PAYOUTS' | 'CASH_PAYABLES'>('PAYOUTS');
   const [settlements, setSettlements] = useState<any[]>([]);
@@ -12,13 +30,24 @@ export const AdminSettlementManagementPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState(initialStatus);
   const [roleFilter, setRoleFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  // Cash payables state
   const [cashSettlements, setCashSettlements] = useState<any[]>([]);
   const [cashSummary, setCashSummary] = useState<any>(null);
   const [cashStatusFilter, setCashStatusFilter] = useState('ALL');
 
+  const [payoutTarget, setPayoutTarget] = useState<any | null>(null);
+  const [payoutRef, setPayoutRef] = useState('');
+  const [payoutRefError, setPayoutRefError] = useState('');
+  const [submittingAction, setSubmittingAction] = useState(false);
+
+  const [cashTarget, setCashTarget] = useState<any | null>(null);
+  const [cashNextStatus, setCashNextStatus] = useState('PAID');
+  const [cashTxnRef, setCashTxnRef] = useState('');
+
   const fetchSettlements = async () => {
+    setLoading(true);
+    setError(null);
     try {
       let query = '';
       if (statusFilter !== 'ALL') query += `status=${statusFilter}&`;
@@ -29,16 +58,18 @@ export const AdminSettlementManagementPage: React.FC = () => {
         setSettlements(res.data.settlements || []);
         setSummary(res.data.summary);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load settlements ledger', err);
+      setError(err.response?.data?.message || 'Failed to load settlements ledger.');
     } finally {
       setLoading(false);
     }
   };
 
   const fetchCashPayables = async () => {
+    setLoading(true);
+    setError(null);
     try {
-      setLoading(true);
       let query = '';
       if (cashStatusFilter !== 'ALL') query += `status=${cashStatusFilter}&`;
 
@@ -47,8 +78,9 @@ export const AdminSettlementManagementPage: React.FC = () => {
         setCashSettlements(res.data.settlements || []);
         setCashSummary(res.data.summary);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load cash payables ledger', err);
+      setError(err.response?.data?.message || 'Failed to load cash payables ledger.');
     } finally {
       setLoading(false);
     }
@@ -68,424 +100,546 @@ export const AdminSettlementManagementPage: React.FC = () => {
     }
   }, [searchParams]);
 
-  const handleProcessSettlement = async (settlementId: string) => {
-    const ref = window.prompt('Enter Bank Payout / Transaction Reference ID:', `TXN-SETTLE-${Date.now()}`);
-    if (!ref) return;
+  const handleOpenPayoutModal = (s: any) => {
+    setPayoutTarget(s);
+    setPayoutRef(`TXN-SETTLE-${Date.now()}`);
+    setPayoutRefError('');
+  };
 
+  const handleConfirmPayout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payoutTarget) return;
+    if (!payoutRef.trim()) {
+      setPayoutRefError('Enter a bank payout or transaction reference ID.');
+      window.setTimeout(() => payoutRefInput.current?.focus(), 0);
+      return;
+    }
+    setPayoutRefError('');
+    setSubmittingAction(true);
     try {
-      const res = await adminApi.post(`/settlements/process/${settlementId}`, {
-        settlementReference: ref,
+      const res = await adminApi.post(`/settlements/process/${payoutTarget._id}`, {
+        settlementReference: payoutRef.trim(),
         notes: 'Payout processed by Admin',
       });
-
       if (res.data.success) {
-        alert('Settlement payout processed successfully!');
+        toast.success('Settlement payout processed successfully.');
+        setPayoutTarget(null);
         fetchSettlements();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Settlement processing failed');
+      toast.error(err.response?.data?.message || 'Settlement processing failed.');
+    } finally {
+      setSubmittingAction(false);
     }
   };
 
-  const handleVerifyCashSettlement = async (settlementId: string, currentStatus: string) => {
-    const newStatus = window.prompt(
-      `Update Platform Payable Status for #${settlementId.substring(0, 8)}:\nOptions: VERIFIED, PAID, DISPUTED, DUE`,
-      currentStatus === 'SUBMITTED' ? 'PAID' : 'PAID'
-    );
-    if (!newStatus) return;
+  const handleOpenCashVerifyModal = (s: any) => {
+    setCashTarget(s);
+    setCashNextStatus('PAID');
+    setCashTxnRef(`VERIFY-ADMIN-${Date.now()}`);
+  };
 
-    const upperStatus = newStatus.trim().toUpperCase();
-    if (!['DUE', 'SUBMITTED', 'VERIFIED', 'PAID', 'DISPUTED'].includes(upperStatus)) {
-      alert('Invalid status. Choose from: DUE, SUBMITTED, VERIFIED, PAID, DISPUTED');
-      return;
-    }
-
-    const txnRef = window.prompt('Enter Bank/Payment Transaction ID (Optional):', `VERIFY-ADMIN-${Date.now()}`);
-
+  const handleConfirmCashVerify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cashTarget) return;
+    const upperStatus = cashNextStatus.trim().toUpperCase();
+    setSubmittingAction(true);
     try {
-      const res = await adminApi.post(`/settlements/admin-verify-cash/${settlementId}`, {
+      const res = await adminApi.post(`/settlements/admin-verify-cash/${cashTarget._id}`, {
         status: upperStatus,
-        txnReference: txnRef || undefined,
+        txnReference: cashTxnRef.trim() || undefined,
         notes: `Admin manually updated status to ${upperStatus}`,
       });
-
       if (res.data.success) {
-        alert(`Cash settlement updated to ${upperStatus} successfully!`);
+        toast.success(`Cash settlement updated to ${upperStatus}.`);
+        setCashTarget(null);
         fetchCashPayables();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to update cash settlement status');
+      toast.error(err.response?.data?.message || 'Failed to update cash settlement status.');
+    } finally {
+      setSubmittingAction(false);
     }
   };
 
-  return (
-    <div>
-      <div style={{ marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+  const payoutColumns: TableColumn<any>[] = [
+    {
+      key: 'id',
+      header: 'Settlement / Booking',
+      render: (s) => (
         <div>
-          <h1 style={{ fontSize: '1.75rem', fontWeight: 800 }}>Settlement & Platform Fee Ledger</h1>
-          <p style={{ color: '#64748b', marginTop: '0.25rem' }}>Manage partner payouts and cash payment platform dues</p>
+          <strong>#{s.settlementId}</strong>
+          <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+            Booking: {s.bookingId?.bookingNumber || 'N/A'}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'partner',
+      header: 'Partner Entity',
+      render: (s) => (
+        <div>
+          <div style={{ fontWeight: 600 }}>
+            {typeof s.entityUserId === 'object' ? s.entityUserId?.fullName || s.entityUserId?.email : 'Partner'}
+          </div>
+          <div style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.xs }}>
+            {typeof s.entityUserId === 'object' ? s.entityUserId?.phone : 'N/A'}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'category',
+      header: 'Category & Plan',
+      hideOnMobile: true,
+      render: (s) => {
+        const catName = s.categoryName || s.bookingId?.serviceCategoryId?.name || s.bookingId?.serviceId?.name || 'Healthcare';
+        const effectivePlan = s.bookingPlan || s.bookingId?.bookingPlan || 'SINGLE';
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <Badge variant="neutral" hideIcon>{catName}</Badge>
+            <Badge variant={effectivePlan === 'WEEKLY' ? 'info' : effectivePlan === 'MONTHLY' ? 'warning' : 'neutral'} hideIcon>
+              {effectivePlan}
+            </Badge>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'method',
+      header: 'Method',
+      hideOnMobile: true,
+      render: (s) => {
+        const pMethod = s.paymentMethod || 'RAZORPAY';
+        return <Badge variant={pMethod.includes('CASH') ? 'neutral' : 'success'}>{pMethod}</Badge>;
+      },
+    },
+    { key: 'gross', header: 'Gross', render: (s) => <strong>₹{s.grossAmount}</strong> },
+    {
+      key: 'comm',
+      header: 'Platform Fee',
+      render: (s) => {
+        const effectivePlan = s.bookingPlan || s.bookingId?.bookingPlan || 'SINGLE';
+        const commRuleLabel =
+          effectivePlan === 'WEEKLY'
+            ? 'Weekly Rate'
+            : effectivePlan === 'MONTHLY'
+            ? 'Monthly Rate'
+            : s.commissionType === 'FIXED'
+            ? '₹50 Fixed'
+            : '20%';
+        return (
+          <div>
+            <strong style={{ color: tokens.colors.warningText }}>-₹{s.platformCommission || s.platformFee}</strong>
+            <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>({commRuleLabel})</div>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'earning',
+      header: 'Provider Share',
+      render: (s) => <strong style={{ color: tokens.colors.successText }}>₹{s.providerAmount || s.netEarning}</strong>,
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (s) => <Badge variant={s.status === 'SETTLED' ? 'success' : 'warning'}>{s.status}</Badge>,
+    },
+    {
+      key: 'action',
+      header: 'Action',
+      render: (s) =>
+        s.status === 'PENDING' ? (
+          <Button variant="primary" size="sm" onClick={() => handleOpenPayoutModal(s)}>
+            Process Payout
+          </Button>
+        ) : null,
+    },
+  ];
+
+  const getCashBadgeVariant = (status?: string): BadgeVariant => {
+    if (status === 'VERIFIED' || status === 'PAID') return 'success';
+    if (status === 'OVERDUE' || status === 'DISPUTED') return 'danger';
+    if (status === 'SUBMITTED') return 'info';
+    return 'warning';
+  };
+
+  const cashColumns: TableColumn<any>[] = [
+    {
+      key: 'id',
+      header: 'Settlement / Booking',
+      render: (s) => (
+        <div>
+          <strong>#{s.settlementId}</strong>
+          <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+            Booking #{s.bookingId?.bookingNumber || 'N/A'}
+          </div>
+          <div style={{ marginTop: '4px' }}>
+            <Badge variant="neutral" hideIcon>CASH</Badge>
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'provider',
+      header: 'Provider & Vitlojas ID',
+      render: (s) => {
+        const pUser = typeof s.entityUserId === 'object' ? s.entityUserId : null;
+        return (
+          <div>
+            <div style={{ fontWeight: 700 }}>{pUser?.fullName || 'Provider'}</div>
+            <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.primary, fontWeight: 600 }}>
+              ID: {pUser?.carePulseId || 'CP-PROV'}
+            </div>
+            <div style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.xs }}>{pUser?.phone || 'N/A'}</div>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'service',
+      header: 'Category & Service',
+      hideOnMobile: true,
+      render: (s) => {
+        const catName = s.categoryName || s.bookingId?.serviceCategoryId?.name || s.bookingId?.serviceId?.name || 'Healthcare';
+        return (
+          <div>
+            <div style={{ fontWeight: 600 }}>{s.bookingId?.serviceId?.name || catName}</div>
+            <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>{catName}</div>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'collected',
+      header: 'Cash Collected',
+      render: (s) => (
+        <div>
+          <div style={{ fontSize: tokens.fontSize.xs }}>
+            {new Date(s.cashRecordedAt || s.createdAt).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' })}
+          </div>
+          <strong style={{ color: tokens.colors.successText, fontSize: tokens.fontSize.xs }}>
+            ₹{s.cashCollectedByProvider || s.grossAmount} Collected
+          </strong>
+        </div>
+      ),
+    },
+    {
+      key: 'deadline',
+      header: '24-Hr Deadline',
+      hideOnMobile: true,
+      render: (s) => {
+        if (!s.paymentDeadline) return <span style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.xs }}>N/A</span>;
+        const isPastDeadline = new Date(s.paymentDeadline).getTime() < Date.now();
+        return (
+          <div>
+            <div style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: isPastDeadline ? tokens.colors.dangerText : tokens.colors.warningText }}>
+              {new Date(s.paymentDeadline).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' })}
+            </div>
+            <span style={{ fontSize: tokens.fontSize.xs, color: isPastDeadline ? tokens.colors.dangerText : tokens.colors.warningText }}>
+              {isPastDeadline ? 'Expired (Overdue)' : 'Active (24h)'}
+            </span>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'due',
+      header: 'Platform Due',
+      render: (s) => (
+        <div>
+          <strong style={{ color: tokens.colors.warningText }}>₹{s.platformPayableAmount || s.platformFee}</strong>
+          <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+            ({s.commissionType === 'FIXED' ? '₹50 Fixed' : '20%'})
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Settlement Status',
+      render: (s) => <Badge variant={getCashBadgeVariant(s.platformSettlementStatus)}>{s.platformSettlementStatus}</Badge>,
+    },
+    {
+      key: 'eligibility',
+      header: 'Eligibility',
+      hideOnMobile: true,
+      render: (s) => {
+        const isRestricted = s.isProviderRestricted || s.platformSettlementStatus === 'OVERDUE';
+        return <Badge variant={isRestricted ? 'danger' : 'success'}>{isRestricted ? 'RESTRICTED' : 'ELIGIBLE'}</Badge>;
+      },
+    },
+    {
+      key: 'txn',
+      header: 'TXN Reference',
+      hideOnMobile: true,
+      render: (s) =>
+        s.platformPaymentTxnId ? (
+          <div style={{ fontSize: tokens.fontSize.xs }}>
+            <strong style={{ color: tokens.colors.successText }}>Ref: {s.platformPaymentTxnId}</strong>
+            {s.paidToPlatformAt ? <div style={{ color: tokens.colors.textMuted }}>{new Date(s.paidToPlatformAt).toLocaleDateString('en-IN')}</div> : null}
+          </div>
+        ) : (
+          <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>Unpaid</span>
+        ),
+    },
+    {
+      key: 'action',
+      header: 'Action',
+      render: (s) => (
+        <Button variant="secondary" size="sm" onClick={() => handleOpenCashVerifyModal(s)}>
+          Verify / Status
+        </Button>
+      ),
+    },
+  ];
+
+  return (
+    <div className="admin-page-container">
+      <div className="admin-page-header">
+        <div>
+          <h1 className="admin-page-title">Settlement &amp; Platform Fee Ledger</h1>
+          <p className="admin-page-subtitle">Manage partner payouts and cash payment platform dues.</p>
         </div>
 
-        {/* Tab switcher */}
-        <div style={{ display: 'flex', gap: '0.5rem', backgroundColor: '#f1f5f9', padding: '0.25rem', borderRadius: '8px' }}>
+        <div role="tablist" aria-label="Settlement ledger views" className="admin-tabs">
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'PAYOUTS'}
             onClick={() => setActiveTab('PAYOUTS')}
-            style={{
-              padding: '0.5rem 1.25rem',
-              borderRadius: '6px',
-              fontWeight: 700,
-              fontSize: '0.9rem',
-              border: 'none',
-              cursor: 'pointer',
-              backgroundColor: activeTab === 'PAYOUTS' ? '#0284c7' : 'transparent',
-              color: activeTab === 'PAYOUTS' ? 'white' : '#64748b',
-              transition: 'all 0.2s ease',
-            }}
+            className={`admin-tab ${activeTab === 'PAYOUTS' ? 'admin-tab--active' : ''}`}
           >
-            💳 Partner Payouts (Online)
+            <Landmark size={16} strokeWidth={2} aria-hidden="true" />
+            Partner Payouts (Online)
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'CASH_PAYABLES'}
             onClick={() => setActiveTab('CASH_PAYABLES')}
-            style={{
-              padding: '0.5rem 1.25rem',
-              borderRadius: '6px',
-              fontWeight: 700,
-              fontSize: '0.9rem',
-              border: 'none',
-              cursor: 'pointer',
-              backgroundColor: activeTab === 'CASH_PAYABLES' ? '#059669' : 'transparent',
-              color: activeTab === 'CASH_PAYABLES' ? 'white' : '#64748b',
-              transition: 'all 0.2s ease',
-            }}
+            className={`admin-tab ${activeTab === 'CASH_PAYABLES' ? 'admin-tab--active' : ''}`}
           >
-            💰 Platform Payables (Cash Collections)
+            <Banknote size={16} strokeWidth={2} aria-hidden="true" />
+            Platform Payables (Cash Collections)
           </button>
         </div>
       </div>
 
       {activeTab === 'PAYOUTS' ? (
         <>
-          {/* Payouts KPI Cards */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1.25rem', marginBottom: '2rem' }}>
-            <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '12px', border: '1px solid #e2e8f0', borderLeft: '4px solid #0284c7' }}>
-              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#64748b' }}>TOTAL GROSS VOLUME</span>
-              <h2 style={{ fontSize: '1.6rem', fontWeight: 800, marginTop: '0.25rem' }}>₹{summary?.totalGross || 0}</h2>
-            </div>
-
-            <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '12px', border: '1px solid #e2e8f0', borderLeft: '4px solid #d97706' }}>
-              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#64748b' }}>PLATFORM REVENUE (FEES)</span>
-              <h2 style={{ fontSize: '1.6rem', fontWeight: 800, marginTop: '0.25rem', color: '#d97706' }}>₹{summary?.totalPlatformFees || 0}</h2>
-            </div>
-
-            <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '12px', border: '1px solid #e2e8f0', borderLeft: '4px solid #dc2626' }}>
-              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#64748b' }}>PENDING PAYOUTS</span>
-              <h2 style={{ fontSize: '1.6rem', fontWeight: 800, marginTop: '0.25rem', color: '#dc2626' }}>₹{summary?.pendingPayable || 0}</h2>
-            </div>
-
-            <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '12px', border: '1px solid #e2e8f0', borderLeft: '4px solid #16a34a' }}>
-              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#64748b' }}>SETTLED PAYOUTS</span>
-              <h2 style={{ fontSize: '1.6rem', fontWeight: 800, marginTop: '0.25rem', color: '#16a34a' }}>₹{summary?.settledTotal || 0}</h2>
-            </div>
+          <div className="kpi-grid">
+            <Card padding="md" style={{ borderLeft: `4px solid ${tokens.colors.primary}` }}>
+              <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>TOTAL GROSS VOLUME</span>
+              <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, marginTop: tokens.spacing[1] }}>
+                ₹{summary?.totalGross || 0}
+              </div>
+            </Card>
+            <Card padding="md" style={{ borderLeft: `4px solid ${tokens.colors.warning}` }}>
+              <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>PLATFORM REVENUE (FEES)</span>
+              <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, marginTop: tokens.spacing[1], color: tokens.colors.warning }}>
+                ₹{summary?.totalPlatformFees || 0}
+              </div>
+            </Card>
+            <Card padding="md" style={{ borderLeft: `4px solid ${tokens.colors.danger}` }}>
+              <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>PENDING PAYOUTS</span>
+              <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, marginTop: tokens.spacing[1], color: tokens.colors.danger }}>
+                ₹{summary?.pendingPayable || 0}
+              </div>
+            </Card>
+            <Card padding="md" style={{ borderLeft: `4px solid ${tokens.colors.success}` }}>
+              <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>SETTLED PAYOUTS</span>
+              <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, marginTop: tokens.spacing[1], color: tokens.colors.success }}>
+                ₹{summary?.settledTotal || 0}
+              </div>
+            </Card>
           </div>
 
-          {/* Filters Bar */}
-          <div style={{ display: 'flex', gap: '1rem', marginBottom: '1.5rem', backgroundColor: 'white', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Role:</span>
-              <select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} className="form-select" style={{ width: '150px' }}>
-                <option value="ALL">All Roles</option>
-                <option value="PROVIDER">PROVIDER</option>
-                <option value="CLINIC">CLINIC</option>
-                <option value="LAB">LAB</option>
-              </select>
-            </div>
+          <Card>
+            <div className="admin-toolbar">
+              <div style={{ minWidth: '170px' }}>
+                <Select
+                  label="Role"
+                  value={roleFilter}
+                  onChange={(e) => setRoleFilter(e.target.value)}
+                  options={[
+                    { value: 'ALL', label: 'All Roles' },
+                    { value: 'PROVIDER', label: 'PROVIDER' },
+                    { value: 'CLINIC', label: 'CLINIC' },
+                    { value: 'LAB', label: 'LAB' },
+                  ]}
+                />
+              </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Settlement Status:</span>
-              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="form-select" style={{ width: '150px' }}>
-                <option value="ALL">All Statuses</option>
-                <option value="PENDING">PENDING</option>
-                <option value="SETTLED">SETTLED</option>
-              </select>
+              <div style={{ minWidth: '180px' }}>
+                <Select
+                  label="Settlement Status"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  options={[
+                    { value: 'ALL', label: 'All Statuses' },
+                    { value: 'PENDING', label: 'PENDING' },
+                    { value: 'SETTLED', label: 'SETTLED' },
+                  ]}
+                />
+              </div>
             </div>
-          </div>
+          </Card>
 
-          {loading ? (
-            <div style={{ padding: '3rem', textAlign: 'center' }}>Loading settlement ledger...</div>
-          ) : settlements.length === 0 ? (
-            <div className="card" style={{ padding: '3rem', textAlign: 'center', color: '#64748b', background: 'white', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-              No settlement records found for the selected status.
-            </div>
+          {error ? (
+            <EmptyState variant="error" title="Unable to load settlements" description={error} actionLabel="Retry" onAction={fetchSettlements} />
           ) : (
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Settlement # / Booking ID</th>
-                  <th>Partner Entity</th>
-                  <th>Category</th>
-                  <th>Plan</th>
-                  <th>Payment Method</th>
-                  <th>Gross Amount</th>
-                  <th>Platform Commission</th>
-                  <th>Provider Earning</th>
-                  <th>Status</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {settlements.map((s) => {
-                  const catName = s.categoryName || s.bookingId?.serviceCategoryId?.name || s.bookingId?.serviceId?.name || 'Healthcare';
-                  const bookingNumber = s.bookingId?.bookingNumber || 'N/A';
-                  const effectivePlan = s.bookingPlan || s.bookingId?.bookingPlan || 'SINGLE';
-                  const commRuleLabel = effectivePlan === 'WEEKLY' ? 'Weekly Rate' : effectivePlan === 'MONTHLY' ? 'Monthly Rate' : (s.commissionType === 'FIXED' ? '₹50 Fixed' : '20%');
-                  const pMethod = s.paymentMethod || 'RAZORPAY';
-
-                  return (
-                    <tr key={s._id}>
-                      <td>
-                        <div style={{ fontWeight: 700 }}>#{s.settlementId}</div>
-                        <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Booking: {bookingNumber}</div>
-                      </td>
-                      <td>
-                        <div style={{ fontWeight: 600 }}>{typeof s.entityUserId === 'object' ? (s.entityUserId?.fullName || s.entityUserId?.email) : 'Partner'}</div>
-                        <div style={{ color: '#64748b', fontSize: '0.8rem' }}>{typeof s.entityUserId === 'object' ? s.entityUserId?.phone : 'N/A'}</div>
-                      </td>
-                      <td>
-                        <span className="badge" style={{ backgroundColor: '#f1f5f9', color: '#334155', fontWeight: 600 }}>
-                          {catName}
-                        </span>
-                      </td>
-                      <td>
-                        <span
-                          className="badge"
-                          style={{
-                            backgroundColor: effectivePlan === 'WEEKLY' ? '#e0f2fe' : effectivePlan === 'MONTHLY' ? '#f3e8ff' : '#f1f5f9',
-                            color: effectivePlan === 'WEEKLY' ? '#0369a1' : effectivePlan === 'MONTHLY' ? '#7c3aed' : '#475569',
-                            fontWeight: 800,
-                          }}
-                        >
-                          {effectivePlan}
-                        </span>
-                      </td>
-                      <td>
-                        <span className={`badge ${pMethod.includes('CASH') ? 'badge-manual' : 'badge-verified'}`}>
-                          {pMethod}
-                        </span>
-                      </td>
-                      <td style={{ fontWeight: 700 }}>₹{s.grossAmount}</td>
-                      <td>
-                        <span style={{ color: '#d97706', fontWeight: 700 }}>-₹{s.platformCommission || s.platformFee}</span>
-                        <span style={{ display: 'block', fontSize: '0.7rem', color: '#b45309' }}>({commRuleLabel})</span>
-                      </td>
-                      <td style={{ fontWeight: 800, color: '#16a34a' }}>₹{s.providerAmount || s.netEarning}</td>
-                      <td>
-                        <span className={`badge ${s.status === 'SETTLED' ? 'badge-verified' : 'badge-pending'}`}>
-                          {s.status}
-                        </span>
-                      </td>
-                      <td>
-                        {s.status === 'PENDING' && (
-                          <button onClick={() => handleProcessSettlement(s._id)} className="btn btn-primary btn-sm">
-                            Process Payout
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <Table
+              caption="Online partner payouts"
+              columns={payoutColumns}
+              data={settlements}
+              rowKey={(s) => s._id}
+              loading={loading}
+              emptyState={<EmptyState title="No settlement records" description="No settlement records match the selected status." />}
+            />
           )}
         </>
       ) : (
         <>
-          {/* Cash Payables KPI Cards */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1.25rem', marginBottom: '2rem' }}>
-            <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '12px', border: '1px solid #e2e8f0', borderLeft: '4px solid #059669' }}>
-              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#64748b' }}>TOTAL CASH COLLECTED</span>
-              <h2 style={{ fontSize: '1.6rem', fontWeight: 800, marginTop: '0.25rem', color: '#059669' }}>₹{cashSummary?.totalCashCollected || 0}</h2>
-            </div>
-
-            <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '12px', border: '1px solid #e2e8f0', borderLeft: '4px solid #d97706' }}>
-              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#64748b' }}>PLATFORM FEE DUE (VITLOJAS)</span>
-              <h2 style={{ fontSize: '1.6rem', fontWeight: 800, marginTop: '0.25rem', color: '#d97706' }}>₹{cashSummary?.totalPlatformFeeDue || 0}</h2>
-            </div>
-
-            <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '12px', border: '1px solid #e2e8f0', borderLeft: '4px solid #16a34a' }}>
-              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#64748b' }}>PLATFORM FEE PAID/VERIFIED</span>
-              <h2 style={{ fontSize: '1.6rem', fontWeight: 800, marginTop: '0.25rem', color: '#16a34a' }}>₹{cashSummary?.totalPlatformFeePaid || 0}</h2>
-            </div>
-
-            <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '12px', border: '1px solid #e2e8f0', borderLeft: '4px solid #0284c7' }}>
-              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#64748b' }}>CASH BOOKINGS COUNT</span>
-              <h2 style={{ fontSize: '1.6rem', fontWeight: 800, marginTop: '0.25rem', color: '#0284c7' }}>{cashSummary?.count || 0}</h2>
-            </div>
+          <div className="kpi-grid">
+            <Card padding="md" style={{ borderLeft: `4px solid ${tokens.colors.success}` }}>
+              <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>TOTAL CASH COLLECTED</span>
+              <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, marginTop: tokens.spacing[1], color: tokens.colors.success }}>
+                ₹{cashSummary?.totalCashCollected || 0}
+              </div>
+            </Card>
+            <Card padding="md" style={{ borderLeft: `4px solid ${tokens.colors.warning}` }}>
+              <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>PLATFORM FEE DUE</span>
+              <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, marginTop: tokens.spacing[1], color: tokens.colors.warning }}>
+                ₹{cashSummary?.totalPlatformFeeDue || 0}
+              </div>
+            </Card>
+            <Card padding="md" style={{ borderLeft: `4px solid ${tokens.colors.success}` }}>
+              <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>PLATFORM FEE PAID</span>
+              <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, marginTop: tokens.spacing[1], color: tokens.colors.successText }}>
+                ₹{cashSummary?.totalPlatformFeePaid || 0}
+              </div>
+            </Card>
+            <Card padding="md" style={{ borderLeft: `4px solid ${tokens.colors.primary}` }}>
+              <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>CASH BOOKINGS COUNT</span>
+              <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, marginTop: tokens.spacing[1], color: tokens.colors.primary }}>
+                {cashSummary?.count || 0}
+              </div>
+            </Card>
           </div>
 
-          {/* Filters Bar */}
-          <div style={{ display: 'flex', gap: '1rem', marginBottom: '1.5rem', backgroundColor: 'white', padding: '1rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Platform Settlement Status:</span>
-              <select value={cashStatusFilter} onChange={(e) => setCashStatusFilter(e.target.value)} className="form-select" style={{ width: '180px' }}>
-                <option value="ALL">All Statuses</option>
-                <option value="DUE">DUE</option>
-                <option value="OVERDUE">OVERDUE</option>
-                <option value="SUBMITTED">SUBMITTED</option>
-                <option value="VERIFIED">VERIFIED</option>
-                <option value="PAID">PAID</option>
-                <option value="DISPUTED">DISPUTED</option>
-              </select>
+          <Card>
+            <div className="admin-toolbar">
+              <div style={{ minWidth: '210px' }}>
+                <Select
+                  label="Platform Settlement Status"
+                  value={cashStatusFilter}
+                  onChange={(e) => setCashStatusFilter(e.target.value)}
+                  options={[
+                    { value: 'ALL', label: 'All Statuses' },
+                    { value: 'DUE', label: 'DUE' },
+                    { value: 'OVERDUE', label: 'OVERDUE' },
+                    { value: 'SUBMITTED', label: 'SUBMITTED' },
+                    { value: 'VERIFIED', label: 'VERIFIED' },
+                    { value: 'PAID', label: 'PAID' },
+                    { value: 'DISPUTED', label: 'DISPUTED' },
+                  ]}
+                />
+              </div>
             </div>
-          </div>
+          </Card>
 
-          {loading ? (
-            <div style={{ padding: '3rem', textAlign: 'center' }}>Loading provider cash platform payables...</div>
-          ) : cashSettlements.length === 0 ? (
-            <div className="card" style={{ padding: '3rem', textAlign: 'center', color: '#64748b', background: 'white', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-              No cash platform payables found for the selected status.
-            </div>
+          {error ? (
+            <EmptyState variant="error" title="Unable to load cash payables" description={error} actionLabel="Retry" onAction={fetchCashPayables} />
           ) : (
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Settlement # / Booking</th>
-                  <th>Provider & Vitlojas ID</th>
-                  <th>Category & Service</th>
-                  <th>Cash Collected At</th>
-                  <th>24-Hr Deadline</th>
-                  <th>Platform Due</th>
-                  <th>Settlement Status</th>
-                  <th>Booking Eligibility</th>
-                  <th>Settlement History</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {cashSettlements.map((s) => {
-                  const statusColors: Record<string, { bg: string; color: string }> = {
-                    DUE: { bg: '#fff7ed', color: '#c2410c' },
-                    OVERDUE: { bg: '#fef2f2', color: '#dc2626' },
-                    SUBMITTED: { bg: '#eff6ff', color: '#1d4ed8' },
-                    VERIFIED: { bg: '#f0fdf4', color: '#15803d' },
-                    PAID: { bg: '#f0fdf4', color: '#16a34a' },
-                    DISPUTED: { bg: '#fef2f2', color: '#b91c1c' },
-                  };
-                  const st = statusColors[s.platformSettlementStatus] || { bg: '#f1f5f9', color: '#475569' };
-                  const catName = s.categoryName || s.bookingId?.serviceCategoryId?.name || s.bookingId?.serviceId?.name || 'Healthcare';
-                  const bookingNumber = s.bookingId?.bookingNumber || 'N/A';
-                  const commRuleLabel = s.commissionType === 'FIXED' ? '₹50 Fixed' : '20%';
-                  const pUser = typeof s.entityUserId === 'object' ? s.entityUserId : null;
-                  const cpId = pUser?.carePulseId || 'CP-PROV';
-                  const isRestricted = s.isProviderRestricted || s.platformSettlementStatus === 'OVERDUE';
-                  const isPastDeadline = s.paymentDeadline && new Date(s.paymentDeadline).getTime() < Date.now();
-
-                  return (
-                    <tr key={s._id}>
-                      <td>
-                        <div style={{ fontWeight: 700 }}>#{s.settlementId}</div>
-                        <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Booking #{bookingNumber}</div>
-                        <span className="badge badge-manual" style={{ fontSize: '0.65rem', marginTop: '2px' }}>CASH</span>
-                      </td>
-                      <td>
-                        <div style={{ fontWeight: 700, color: '#0f172a' }}>{pUser?.fullName || 'Provider'}</div>
-                        <div style={{ fontSize: '0.75rem', color: '#0284c7', fontWeight: 600 }}>ID: {cpId}</div>
-                        <div style={{ color: '#64748b', fontSize: '0.75rem' }}>{pUser?.phone || 'N/A'}</div>
-                      </td>
-                      <td>
-                        <div style={{ fontWeight: 600 }}>{s.bookingId?.serviceId?.name || catName}</div>
-                        <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{catName}</div>
-                      </td>
-                      <td>
-                        <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                          {s.cashRecordedAt ? new Date(s.cashRecordedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : new Date(s.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
-                        </div>
-                        <div style={{ fontSize: '0.75rem', color: '#16a34a', fontWeight: 700 }}>₹{s.cashCollectedByProvider || s.grossAmount} Collected</div>
-                      </td>
-                      <td>
-                        {s.paymentDeadline ? (
-                          <div>
-                            <div style={{ fontSize: '0.8rem', fontWeight: 700, color: isPastDeadline ? '#dc2626' : '#d97706' }}>
-                              {new Date(s.paymentDeadline).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
-                            </div>
-                            <span
-                              style={{
-                                fontSize: '0.68rem',
-                                fontWeight: 700,
-                                color: isPastDeadline ? '#991b1b' : '#b45309',
-                              }}
-                            >
-                              {isPastDeadline ? 'Expired (Overdue)' : 'Active (24h)'}
-                            </span>
-                          </div>
-                        ) : (
-                          <span style={{ color: '#94a3b8', fontSize: '0.75rem' }}>N/A</span>
-                        )}
-                      </td>
-                      <td>
-                        <span style={{ fontWeight: 800, color: '#d97706', fontSize: '0.9rem' }}>₹{s.platformPayableAmount || s.platformFee}</span>
-                        <span style={{ display: 'block', fontSize: '0.7rem', color: '#b45309' }}>({commRuleLabel})</span>
-                      </td>
-                      <td>
-                        <span
-                          style={{
-                            padding: '4px 10px',
-                            borderRadius: '12px',
-                            fontSize: '0.75rem',
-                            fontWeight: 800,
-                            backgroundColor: st.bg,
-                            color: st.color,
-                            display: 'inline-block',
-                          }}
-                        >
-                          {s.platformSettlementStatus}
-                        </span>
-                      </td>
-                      <td>
-                        <span
-                          style={{
-                            padding: '4px 8px',
-                            borderRadius: '6px',
-                            fontSize: '0.72rem',
-                            fontWeight: 800,
-                            backgroundColor: isRestricted ? '#fee2e2' : '#dcfce7',
-                            color: isRestricted ? '#b91c1c' : '#15803d',
-                            display: 'inline-block',
-                          }}
-                        >
-                          {isRestricted ? 'RESTRICTED' : 'ELIGIBLE'}
-                        </span>
-                      </td>
-                      <td>
-                        {s.platformPaymentTxnId ? (
-                          <div style={{ fontSize: '0.75rem' }}>
-                            <div style={{ fontWeight: 600, color: '#16a34a' }}>Ref: {s.platformPaymentTxnId}</div>
-                            {s.paidToPlatformAt && (
-                              <div style={{ color: '#64748b' }}>
-                                {new Date(s.paidToPlatformAt).toLocaleDateString()}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Unpaid</span>
-                        )}
-                      </td>
-                      <td>
-                        <button
-                          onClick={() => handleVerifyCashSettlement(s._id, s.platformSettlementStatus)}
-                          className="btn btn-secondary btn-sm"
-                          style={{ fontSize: '0.75rem', padding: '4px 8px' }}
-                        >
-                          Verify / Status
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <Table
+              caption="Cash collection platform payables"
+              columns={cashColumns}
+              data={cashSettlements}
+              rowKey={(s) => s._id}
+              loading={loading}
+              emptyState={<EmptyState title="No cash platform payables" description="No cash payables match the selected status." />}
+            />
           )}
         </>
       )}
+
+      <Modal
+        open={Boolean(payoutTarget)}
+        onClose={() => {
+          if (!submittingAction) setPayoutTarget(null);
+        }}
+        title="Process Partner Payout"
+        description={payoutTarget ? `Settlement #${payoutTarget.settlementId}` : undefined}
+        size="sm"
+        initialFocusRef={payoutRefInput}
+      >
+        <form onSubmit={handleConfirmPayout} noValidate style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+          <Input
+            ref={payoutRefInput}
+            label="Bank Payout / Transaction Reference ID"
+            required
+            value={payoutRef}
+            onChange={(e) => {
+              setPayoutRef(e.target.value);
+              if (payoutRefError && e.target.value.trim()) setPayoutRefError('');
+            }}
+            error={payoutRefError}
+            placeholder="TXN-SETTLE-..."
+          />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[3] }}>
+            <Button type="button" variant="secondary" disabled={submittingAction} onClick={() => setPayoutTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={submittingAction} loadingText="Processing...">
+              Confirm Payout
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(cashTarget)}
+        onClose={() => {
+          if (!submittingAction) setCashTarget(null);
+        }}
+        title="Update Cash Settlement Status"
+        description={cashTarget ? `Settlement #${cashTarget.settlementId}` : undefined}
+        size="sm"
+        initialFocusRef={cashTxnInput}
+      >
+        <form onSubmit={handleConfirmCashVerify} noValidate style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+          <Select
+            label="New Platform Payable Status"
+            required
+            value={cashNextStatus}
+            onChange={(e) => setCashNextStatus(e.target.value)}
+            options={[
+              { value: 'PAID', label: 'PAID' },
+              { value: 'VERIFIED', label: 'VERIFIED' },
+              { value: 'DUE', label: 'DUE' },
+              { value: 'DISPUTED', label: 'DISPUTED' },
+            ]}
+          />
+          <Input
+            ref={cashTxnInput}
+            label="Bank / Payment Transaction ID (Optional)"
+            value={cashTxnRef}
+            onChange={(e) => setCashTxnRef(e.target.value)}
+            placeholder="VERIFY-ADMIN-..."
+          />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[3] }}>
+            <Button type="button" variant="secondary" disabled={submittingAction} onClick={() => setCashTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={submittingAction} loadingText="Updating...">
+              Save Status
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };

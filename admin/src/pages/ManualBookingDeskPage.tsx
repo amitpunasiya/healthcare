@@ -1,13 +1,24 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import adminApi from '../api/adminClient';
-import { Building, User, Calendar, DollarSign, CheckCircle } from 'lucide-react';
+import { CheckCircle2 } from 'lucide-react';
+import {
+  Button,
+  Card,
+  Input,
+  Select,
+  focusFirstInvalidField,
+  useToast,
+} from '../components/ui';
+import { tokens } from '../theme/tokens';
 
 export const ManualBookingDeskPage: React.FC = () => {
+  const toast = useToast();
+  const formRef = useRef<HTMLFormElement>(null);
+
   const [categories, setCategories] = useState<any[]>([]);
   const [services, setServices] = useState<any[]>([]);
-  const [providers, setProviders] = useState<any[]>([]);
+  const [, setProviders] = useState<any[]>([]);
 
-  // Form
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
@@ -16,164 +27,362 @@ export const ManualBookingDeskPage: React.FC = () => {
   const [serviceMode, setServiceMode] = useState('HOME_VISIT');
   const [bookingDate, setBookingDate] = useState(new Date().toISOString().slice(0, 10));
   const [startTime, setStartTime] = useState('10:00');
-  const [endTime, setEndTime] = useState('11:00');
-  const [priceOverride, setPriceOverride] = useState(900);
+  const [endTime] = useState('11:00');
+  const [priceOverride, setPriceOverride] = useState<string>('900');
   const [notes, setNotes] = useState('');
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
 
   useEffect(() => {
     const fetchData = async () => {
-      const cRes = await adminApi.get('/services/categories');
-      const sRes = await adminApi.get('/services');
-      const pRes = await adminApi.get('/providers');
+      try {
+        const [cRes, sRes, pRes] = await Promise.all([
+          adminApi.get('/services/categories'),
+          adminApi.get('/services'),
+          adminApi.get('/providers'),
+        ]);
 
-      if (cRes.data.success) {
-        setCategories(cRes.data.categories);
-        if (cRes.data.categories.length > 0) setSelectedCatId(cRes.data.categories[0]._id);
+        if (cRes.data.success) {
+          setCategories(cRes.data.categories || []);
+          if (cRes.data.categories?.length > 0) setSelectedCatId(cRes.data.categories[0]._id);
+        }
+        if (sRes.data.success) {
+          setServices(sRes.data.services || []);
+          if (sRes.data.services?.length > 0) setSelectedServiceId(sRes.data.services[0]._id);
+        }
+        if (pRes.data.success) setProviders(pRes.data.providers || []);
+      } catch (err) {
+        console.error(err);
+        toast.error('Failed to load categories or services.');
       }
-      if (sRes.data.success) {
-        setServices(sRes.data.services);
-        if (sRes.data.services.length > 0) setSelectedServiceId(sRes.data.services[0]._id);
-      }
-      if (pRes.data.success) setProviders(pRes.data.providers);
     };
     fetchData();
   }, []);
 
+  const validateField = (field: string, value: string): string => {
+    if (field === 'customerName') {
+      if (!value.trim()) return 'Enter customer full name.';
+    }
+    if (field === 'customerPhone') {
+      if (!value.trim()) return 'Enter customer phone number.';
+    }
+    if (field === 'customerEmail' && value.trim()) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())) return 'Enter a valid email address.';
+    }
+    if (field === 'bookingDate') {
+      if (!value) return 'Select booking date.';
+    }
+    if (field === 'startTime') {
+      if (!value) return 'Select start time.';
+    }
+    if (field === 'priceOverride') {
+      if (value === '' || !Number.isFinite(Number(value)) || Number(value) < 0) {
+        return 'Enter a valid price amount (0 or higher).';
+      }
+    }
+    return '';
+  };
+
+  const handleBlurField = (field: string, value: string) => {
+    const err = validateField(field, value);
+    setErrors((prev) => ({ ...prev, [field]: err }));
+  };
+
   const handleCreateManualBooking = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmitting(true);
     setSuccessMsg('');
 
+    const nextErrors: Record<string, string> = {
+      customerName: validateField('customerName', customerName),
+      customerPhone: validateField('customerPhone', customerPhone),
+      customerEmail: validateField('customerEmail', customerEmail),
+      bookingDate: validateField('bookingDate', bookingDate),
+      startTime: validateField('startTime', startTime),
+      priceOverride: validateField('priceOverride', priceOverride),
+    };
+    setErrors(nextErrors);
+
+    const hasErrors = Object.values(nextErrors).some(Boolean);
+    if (hasErrors) {
+      window.setTimeout(() => {
+        focusFirstInvalidField(formRef.current, [
+          'customerName',
+          'customerPhone',
+          'customerEmail',
+          'bookingDate',
+          'startTime',
+          'priceOverride',
+        ]);
+      }, 0);
+      return;
+    }
+
+    setSubmitting(true);
     try {
       const res = await adminApi.post('/bookings/manual', {
-        customerName,
-        customerPhone,
-        customerEmail,
+        customerName: customerName.trim(),
+        customerPhone: customerPhone.trim(),
+        customerEmail: customerEmail.trim(),
         serviceCategoryId: selectedCatId,
         serviceId: selectedServiceId,
         serviceMode,
         bookingDate,
         timeSlot: { startTime, endTime },
         customPrice: Number(priceOverride),
-        notes,
+        notes: notes.trim(),
       });
 
       if (res.data.success) {
-        setSuccessMsg(`Manual Booking Created Successfully! Booking Number: #${res.data.booking.bookingNumber}`);
+        const msg = `Manual Booking #${res.data.booking.bookingNumber} created.`;
+        setSuccessMsg(msg);
+        toast.success(msg);
         setCustomerName('');
         setCustomerPhone('');
         setCustomerEmail('');
         setNotes('');
+        setErrors({});
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Manual booking creation failed');
+      toast.error(err.response?.data?.message || 'Manual booking creation failed.');
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div style={{ maxWidth: '800px' }}>
-      <div style={{ marginBottom: '2rem' }}>
-        <h1 style={{ fontSize: '1.75rem', fontWeight: 800 }}>Manual Booking Desk</h1>
-        <p style={{ color: '#64748b' }}>Create bookings manually for phone calls, walk-in patients, or offline requests</p>
-      </div>
-
-      {successMsg && (
-        <div style={{ backgroundColor: '#dcfce7', color: '#15803d', padding: '1rem 1.25rem', borderRadius: '12px', marginBottom: '2rem', display: 'flex', alignItems: 'center', gap: '0.75rem', fontWeight: 600 }}>
-          <CheckCircle size={24} /> {successMsg}
+    <div className="admin-page-container" style={{ maxWidth: '840px' }}>
+      <div className="admin-page-header">
+        <div>
+          <h1 className="admin-page-title">Manual Booking Desk</h1>
+          <p className="admin-page-subtitle">
+            Create bookings for phone calls, walk-in patients, or offline assistance requests.
+          </p>
         </div>
-      )}
-
-      <div style={{ backgroundColor: 'white', padding: '2rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-        <form onSubmit={handleCreateManualBooking}>
-          <h3 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '1rem', borderBottom: '1px solid #e2e8f0', paddingBottom: '0.5rem' }}>
-            1. Patient Details
-          </h3>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-            <div className="form-group">
-              <label className="form-label">Customer Name</label>
-              <input type="text" required value={customerName} onChange={(e) => setCustomerName(e.target.value)} className="form-input" placeholder="Patient Full Name" />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Phone Number</label>
-              <input type="tel" required value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} className="form-input" placeholder="+1 555-0199" />
-            </div>
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Email Address (Optional)</label>
-            <input type="email" value={customerEmail} onChange={(e) => setCustomerEmail(e.target.value)} className="form-input" placeholder="patient@example.com" />
-          </div>
-
-          <h3 style={{ fontSize: '1.1rem', fontWeight: 700, margin: '1.5rem 0 1rem', borderBottom: '1px solid #e2e8f0', paddingBottom: '0.5rem' }}>
-            2. Service & Delivery Mode
-          </h3>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-            <div className="form-group">
-              <label className="form-label">Category</label>
-              <select value={selectedCatId} onChange={(e) => setSelectedCatId(e.target.value)} className="form-select">
-                {categories.map((c) => (
-                  <option key={c._id} value={c._id}>{c.name}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Sub-Service</label>
-              <select value={selectedServiceId} onChange={(e) => setSelectedServiceId(e.target.value)} className="form-select">
-                {services.map((s) => (
-                  <option key={s._id} value={s._id}>{s.name} (Base ₹{s.basePrice})</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Service Mode</label>
-            <select value={serviceMode} onChange={(e) => setServiceMode(e.target.value)} className="form-select">
-              <option value="HOME_VISIT">Home Visit</option>
-              <option value="CLINIC_VISIT">Clinic Visit</option>
-              <option value="LAB_VISIT">Lab Visit</option>
-            </select>
-          </div>
-
-          <h3 style={{ fontSize: '1.1rem', fontWeight: 700, margin: '1.5rem 0 1rem', borderBottom: '1px solid #e2e8f0', paddingBottom: '0.5rem' }}>
-            3. Date, Time & Pricing Override
-          </h3>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem' }}>
-            <div className="form-group">
-              <label className="form-label">Booking Date</label>
-              <input type="date" required value={bookingDate} onChange={(e) => setBookingDate(e.target.value)} className="form-input" />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Start Time</label>
-              <input type="time" required value={startTime} onChange={(e) => setStartTime(e.target.value)} className="form-input" />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Price Override (₹)</label>
-              <input type="number" required value={priceOverride} onChange={(e) => setPriceOverride(Number(e.target.value))} className="form-input" />
-            </div>
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Staff Notes / Instructions</label>
-            <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} className="form-textarea" placeholder="Manual booking notes..." />
-          </div>
-
-          <button type="submit" disabled={submitting} className="btn btn-primary" style={{ width: '100%', padding: '0.85rem', marginTop: '1rem' }}>
-            {submitting ? 'Processing Manual Booking...' : 'Save Manual Booking'}
-          </button>
-        </form>
       </div>
+
+      {successMsg ? (
+        <div
+          role="status"
+          style={{
+            backgroundColor: tokens.colors.successBg,
+            color: tokens.colors.successText,
+            border: `1px solid ${tokens.colors.successBorder}`,
+            padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`,
+            borderRadius: tokens.radius.md,
+            display: 'flex',
+            alignItems: 'center',
+            gap: tokens.spacing[2],
+            fontWeight: 600,
+          }}
+        >
+          <CheckCircle2 size={20} strokeWidth={2} aria-hidden="true" />
+          <span>{successMsg}</span>
+        </div>
+      ) : null}
+
+      <Card padding="lg">
+        <form
+          ref={formRef}
+          onSubmit={handleCreateManualBooking}
+          noValidate
+          style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[6] }}
+        >
+          <section>
+            <h2
+              style={{
+                fontSize: tokens.fontSize.base,
+                fontWeight: 700,
+                marginBottom: tokens.spacing[3],
+                paddingBottom: tokens.spacing[2],
+                borderBottom: `1px solid ${tokens.colors.border}`,
+              }}
+            >
+              1. Patient Details
+            </h2>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: tokens.spacing[4] }}>
+              <Input
+                name="customerName"
+                label="Customer Name"
+                type="text"
+                autoComplete="name"
+                required
+                value={customerName}
+                onChange={(e) => {
+                  setCustomerName(e.target.value);
+                  if (errors.customerName) handleBlurField('customerName', e.target.value);
+                }}
+                onBlur={() => handleBlurField('customerName', customerName)}
+                error={errors.customerName}
+                placeholder="Patient full name"
+              />
+
+              <Input
+                name="customerPhone"
+                label="Phone Number"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                required
+                value={customerPhone}
+                onChange={(e) => {
+                  setCustomerPhone(e.target.value);
+                  if (errors.customerPhone) handleBlurField('customerPhone', e.target.value);
+                }}
+                onBlur={() => handleBlurField('customerPhone', customerPhone)}
+                error={errors.customerPhone}
+                placeholder="+91 9876543210"
+              />
+            </div>
+
+            <div style={{ marginTop: tokens.spacing[4] }}>
+              <Input
+                name="customerEmail"
+                label="Email Address (Optional)"
+                type="email"
+                autoComplete="email"
+                value={customerEmail}
+                onChange={(e) => {
+                  setCustomerEmail(e.target.value);
+                  if (errors.customerEmail) handleBlurField('customerEmail', e.target.value);
+                }}
+                onBlur={() => handleBlurField('customerEmail', customerEmail)}
+                error={errors.customerEmail}
+                placeholder="patient@example.com"
+              />
+            </div>
+          </section>
+
+          <section>
+            <h2
+              style={{
+                fontSize: tokens.fontSize.base,
+                fontWeight: 700,
+                marginBottom: tokens.spacing[3],
+                paddingBottom: tokens.spacing[2],
+                borderBottom: `1px solid ${tokens.colors.border}`,
+              }}
+            >
+              2. Service &amp; Delivery Mode
+            </h2>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: tokens.spacing[4] }}>
+              <Select
+                label="Category"
+                value={selectedCatId}
+                onChange={(e) => setSelectedCatId(e.target.value)}
+                options={categories.map((c) => ({ value: c._id, label: c.name }))}
+              />
+
+              <Select
+                label="Sub-Service"
+                value={selectedServiceId}
+                onChange={(e) => setSelectedServiceId(e.target.value)}
+                options={services.map((s) => ({
+                  value: s._id,
+                  label: `${s.name} (Base ₹${s.basePrice})`,
+                }))}
+              />
+
+              <Select
+                label="Service Mode"
+                value={serviceMode}
+                onChange={(e) => setServiceMode(e.target.value)}
+                options={[
+                  { value: 'HOME_VISIT', label: 'Home Visit' },
+                  { value: 'CLINIC_VISIT', label: 'Clinic Visit' },
+                  { value: 'LAB_VISIT', label: 'Lab Visit' },
+                ]}
+              />
+            </div>
+          </section>
+
+          <section>
+            <h2
+              style={{
+                fontSize: tokens.fontSize.base,
+                fontWeight: 700,
+                marginBottom: tokens.spacing[3],
+                paddingBottom: tokens.spacing[2],
+                borderBottom: `1px solid ${tokens.colors.border}`,
+              }}
+            >
+              3. Date, Time &amp; Pricing Override
+            </h2>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: tokens.spacing[4] }}>
+              <Input
+                name="bookingDate"
+                label="Booking Date"
+                type="date"
+                required
+                value={bookingDate}
+                onChange={(e) => {
+                  setBookingDate(e.target.value);
+                  if (errors.bookingDate) handleBlurField('bookingDate', e.target.value);
+                }}
+                onBlur={() => handleBlurField('bookingDate', bookingDate)}
+                error={errors.bookingDate}
+              />
+
+              <Input
+                name="startTime"
+                label="Start Time"
+                type="time"
+                required
+                value={startTime}
+                onChange={(e) => {
+                  setStartTime(e.target.value);
+                  if (errors.startTime) handleBlurField('startTime', e.target.value);
+                }}
+                onBlur={() => handleBlurField('startTime', startTime)}
+                error={errors.startTime}
+              />
+
+              <Input
+                name="priceOverride"
+                label="Price Override (₹)"
+                type="number"
+                min={0}
+                required
+                value={priceOverride}
+                onChange={(e) => {
+                  setPriceOverride(e.target.value);
+                  if (errors.priceOverride) handleBlurField('priceOverride', e.target.value);
+                }}
+                onBlur={() => handleBlurField('priceOverride', priceOverride)}
+                error={errors.priceOverride}
+              />
+            </div>
+
+            <div style={{ marginTop: tokens.spacing[4] }}>
+              <label htmlFor="manualNotesInput" className="form-label">
+                Staff Notes / Instructions
+              </label>
+              <textarea
+                id="manualNotesInput"
+                rows={3}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                className="form-textarea"
+                placeholder="Manual booking notes or special dispatch instructions..."
+              />
+            </div>
+          </section>
+
+          <Button
+            type="submit"
+            variant="primary"
+            size="lg"
+            fullWidth
+            loading={submitting}
+            loadingText="Processing manual booking..."
+          >
+            Save Manual Booking
+          </Button>
+        </form>
+      </Card>
     </div>
   );
 };

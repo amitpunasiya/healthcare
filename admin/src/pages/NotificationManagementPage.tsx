@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import adminApi from '../api/adminClient';
 import {
   Bell,
@@ -6,27 +6,36 @@ import {
   Stethoscope,
   Send,
   Search,
-  CheckCircle,
-  XCircle,
+  CheckCircle2,
   AlertTriangle,
   RefreshCw,
   Eye,
-  X,
-  ExternalLink,
   Smartphone,
-  Radio,
   Clock,
   Layers,
-  Shield,
   Activity,
   HeartHandshake,
   UserCheck,
   FlaskConical,
   CheckSquare,
-  Square,
-  HelpCircle,
-  Info,
 } from 'lucide-react';
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmDialog,
+  EmptyState,
+  Input,
+  Modal,
+  Select,
+  SkeletonCard,
+  Table,
+  TableColumn,
+  focusFirstInvalidField,
+  useToast,
+} from '../components/ui';
+import type { BadgeVariant } from '../components/ui';
+import { tokens } from '../theme/tokens';
 
 interface Recipient {
   userId: string;
@@ -72,13 +81,11 @@ interface BroadcastHistoryItem {
 }
 
 export const NotificationManagementPage: React.FC = () => {
-  // Navigation Tabs: 'PATIENTS' | 'PROVIDERS' | 'HISTORY'
+  const toast = useToast();
+  const composerFormRef = useRef<HTMLFormElement>(null);
+
   const [activeTab, setActiveTab] = useState<'PATIENTS' | 'PROVIDERS' | 'HISTORY'>('PATIENTS');
 
-  // -------------------------------------------------------------
-  // RECIPIENT SELECTION STATE
-  // -------------------------------------------------------------
-  // For Patients Tab
   const [patientSelectionType, setPatientSelectionType] = useState<'ALL' | 'CUSTOM'>('ALL');
   const [patientSearch, setPatientSearch] = useState('');
   const [patients, setPatients] = useState<Recipient[]>([]);
@@ -86,7 +93,6 @@ export const NotificationManagementPage: React.FC = () => {
   const [selectedPatientIds, setSelectedPatientIds] = useState<Set<string>>(new Set());
   const [loadingPatients, setLoadingPatients] = useState(false);
 
-  // For Providers Tab
   const [providerSelectionType, setProviderSelectionType] = useState<'ALL' | 'CATEGORY' | 'CUSTOM'>('ALL');
   const [providerCategory, setProviderCategory] = useState<string>('all');
   const [providerSearch, setProviderSearch] = useState('');
@@ -95,34 +101,26 @@ export const NotificationManagementPage: React.FC = () => {
   const [selectedProviderIds, setSelectedProviderIds] = useState<Set<string>>(new Set());
   const [loadingProviders, setLoadingProviders] = useState(false);
 
-  // -------------------------------------------------------------
-  // MESSAGE COMPOSER STATE
-  // -------------------------------------------------------------
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
   const [actionLabel, setActionLabel] = useState('');
   const [actionUrl, setActionUrl] = useState('');
+  const [titleError, setTitleError] = useState('');
+  const [messageError, setMessageError] = useState('');
   const [sending, setSending] = useState(false);
   const [sendSuccessMessage, setSendSuccessMessage] = useState<string | null>(null);
   const [sendErrorMessage, setSendErrorMessage] = useState<string | null>(null);
 
-  // Confirmation Modal
   const [showConfirmModal, setShowConfirmModal] = useState(false);
 
-  // -------------------------------------------------------------
-  // NOTIFICATION HISTORY STATE
-  // -------------------------------------------------------------
   const [historyItems, setHistoryItems] = useState<BroadcastHistoryItem[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [historyAudienceFilter, setHistoryAudienceFilter] = useState<'ALL' | 'PATIENTS' | 'PROVIDERS'>('ALL');
   const [historyStatusFilter, setHistoryStatusFilter] = useState<string>('ALL');
-  const [historySearch, setHistorySearch] = useState('');
+  const [historySearch] = useState('');
   const [selectedHistoryItem, setSelectedHistoryItem] = useState<any | null>(null);
   const [loadingHistoryDetail, setLoadingHistoryDetail] = useState(false);
 
-  // -------------------------------------------------------------
-  // FETCH RECIPIENTS: PATIENTS
-  // -------------------------------------------------------------
   const fetchPatients = async () => {
     setLoadingPatients(true);
     try {
@@ -144,9 +142,6 @@ export const NotificationManagementPage: React.FC = () => {
     }
   };
 
-  // -------------------------------------------------------------
-  // FETCH RECIPIENTS: PROVIDERS
-  // -------------------------------------------------------------
   const fetchProviders = async () => {
     setLoadingProviders(true);
     try {
@@ -169,9 +164,6 @@ export const NotificationManagementPage: React.FC = () => {
     }
   };
 
-  // -------------------------------------------------------------
-  // FETCH NOTIFICATION HISTORY
-  // -------------------------------------------------------------
   const fetchHistory = async () => {
     setLoadingHistory(true);
     try {
@@ -193,7 +185,6 @@ export const NotificationManagementPage: React.FC = () => {
     }
   };
 
-  // Debounced search on patients
   useEffect(() => {
     if (activeTab === 'PATIENTS') {
       const timer = setTimeout(fetchPatients, 300);
@@ -201,7 +192,6 @@ export const NotificationManagementPage: React.FC = () => {
     }
   }, [activeTab, patientSearch]);
 
-  // Debounced search on providers
   useEffect(() => {
     if (activeTab === 'PROVIDERS') {
       const timer = setTimeout(fetchProviders, 300);
@@ -209,14 +199,12 @@ export const NotificationManagementPage: React.FC = () => {
     }
   }, [activeTab, providerSearch, providerSelectionType, providerCategory]);
 
-  // Fetch history when history tab or filters change
   useEffect(() => {
     if (activeTab === 'HISTORY') {
       fetchHistory();
     }
   }, [activeTab, historyAudienceFilter, historyStatusFilter]);
 
-  // Calculate actual recipient count for current selection
   const estimatedRecipientCount = useMemo(() => {
     if (activeTab === 'PATIENTS') {
       if (patientSelectionType === 'ALL') return totalPatientsCount;
@@ -237,15 +225,15 @@ export const NotificationManagementPage: React.FC = () => {
     selectedProviderIds,
   ]);
 
-  // Quick Preset Handlers
   const handleApplyPreset = (preset: { title: string; message: string; actionLabel?: string; actionUrl?: string }) => {
     setTitle(preset.title);
     setMessage(preset.message);
+    setTitleError('');
+    setMessageError('');
     if (preset.actionLabel) setActionLabel(preset.actionLabel);
     if (preset.actionUrl) setActionUrl(preset.actionUrl);
   };
 
-  // Select all currently visible patients
   const handleToggleSelectAllPatients = () => {
     if (selectedPatientIds.size === patients.length && patients.length > 0) {
       setSelectedPatientIds(new Set());
@@ -254,7 +242,6 @@ export const NotificationManagementPage: React.FC = () => {
     }
   };
 
-  // Select all currently visible providers
   const handleToggleSelectAllProviders = () => {
     if (selectedProviderIds.size === providers.length && providers.length > 0) {
       setSelectedProviderIds(new Set());
@@ -263,7 +250,6 @@ export const NotificationManagementPage: React.FC = () => {
     }
   };
 
-  // Toggle single patient selection
   const handleTogglePatient = (userId: string) => {
     setSelectedPatientIds((prev) => {
       const next = new Set(prev);
@@ -273,7 +259,6 @@ export const NotificationManagementPage: React.FC = () => {
     });
   };
 
-  // Toggle single provider selection
   const handleToggleProvider = (userId: string) => {
     setSelectedProviderIds((prev) => {
       const next = new Set(prev);
@@ -283,35 +268,30 @@ export const NotificationManagementPage: React.FC = () => {
     });
   };
 
-  // Initiate Send: Validation & Trigger Confirmation Modal
   const handleInitiateSend = (e: React.FormEvent) => {
     e.preventDefault();
     setSendErrorMessage(null);
     setSendSuccessMessage(null);
 
-    if (!title.trim()) {
-      const msg = 'Please enter a notification title.';
-      setSendErrorMessage(msg);
-      alert(msg);
-      return;
-    }
-    if (!message.trim()) {
-      const msg = 'Please enter notification message content.';
-      setSendErrorMessage(msg);
-      alert(msg);
+    const tErr = !title.trim() ? 'Enter a notification title.' : '';
+    const mErr = !message.trim() ? 'Enter notification message text.' : '';
+    setTitleError(tErr);
+    setMessageError(mErr);
+
+    if (tErr || mErr) {
+      window.setTimeout(() => focusFirstInvalidField(composerFormRef.current, ['notifTitle', 'notifMessage']), 0);
       return;
     }
     if (estimatedRecipientCount === 0) {
-      const msg = 'Please select at least one eligible recipient before sending.';
+      const msg = 'Select at least one eligible recipient before sending.';
       setSendErrorMessage(msg);
-      alert(msg);
+      toast.warning(msg);
       return;
     }
 
     setShowConfirmModal(true);
   };
 
-  // Execute Send Dispatch
   const handleConfirmSend = async () => {
     setShowConfirmModal(false);
     setSending(true);
@@ -347,8 +327,9 @@ export const NotificationManagementPage: React.FC = () => {
 
       const res = await adminApi.post('/admin/notifications/send', payload);
       if (res.data?.success) {
-        setSendSuccessMessage(res.data.message || 'Notification dispatched successfully!');
-        // Reset composer inputs
+        const msg = res.data.message || 'Notification dispatched successfully.';
+        setSendSuccessMessage(msg);
+        toast.success(msg);
         setTitle('');
         setMessage('');
         setActionLabel('');
@@ -360,15 +341,17 @@ export const NotificationManagementPage: React.FC = () => {
         throw new Error(res.data?.message || 'Failed to dispatch notification.');
       }
     } catch (err: any) {
-      setSendErrorMessage(err.response?.data?.message || err.message || 'Error sending notification.');
+      const errMsg = err.response?.data?.message || err.message || 'Error sending notification.';
+      setSendErrorMessage(errMsg);
+      toast.error(errMsg);
     } finally {
       setSending(false);
     }
   };
 
-  // Inspect History Detail Modal
   const handleOpenHistoryDetail = async (broadcastId: string) => {
     setLoadingHistoryDetail(true);
+    setSelectedHistoryItem({ _loading: true });
     try {
       const res = await adminApi.get(`/admin/notifications/history/${broadcastId}`);
       if (res.data?.success) {
@@ -376,228 +359,271 @@ export const NotificationManagementPage: React.FC = () => {
       }
     } catch (err) {
       console.error('Failed to load history details:', err);
+      toast.error('Failed to load broadcast delivery audit.');
+      setSelectedHistoryItem(null);
     } finally {
       setLoadingHistoryDetail(false);
     }
   };
 
-  return (
-    <div style={{ padding: '1.25rem', maxWidth: '1360px', margin: '0 auto' }}>
-      {/* 1. PAGE HEADER & STATS BAR */}
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'flex-start',
-          flexWrap: 'wrap',
-          gap: '1rem',
-          marginBottom: '1.25rem',
-        }}
-      >
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-            <div
-              style={{
-                width: '38px',
-                height: '38px',
-                borderRadius: '10px',
-                backgroundColor: '#0284c7',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: 'white',
-                boxShadow: '0 4px 10px rgba(2, 132, 199, 0.25)',
-              }}
-            >
-              <Bell size={22} />
-            </div>
-            <div>
-              <h1 style={{ fontSize: '1.5rem', fontWeight: 900, color: '#0f172a', margin: 0, letterSpacing: '-0.02em' }}>
-                Notification Management
-              </h1>
-              <p style={{ color: '#64748b', fontSize: '0.85rem', margin: '2px 0 0' }}>
-                Broadcast targeted alerts to patients and healthcare specialists across Web and Mobile
-              </p>
-            </div>
+  const getDeliveryBadgeVariant = (status: string): BadgeVariant => {
+    if (status === 'SENT') return 'success';
+    if (status === 'PARTIALLY_FAILED' || status === 'QUEUED') return 'warning';
+    return 'danger';
+  };
+
+  const historyColumns: TableColumn<BroadcastHistoryItem>[] = [
+    {
+      key: 'title',
+      header: 'Title & Message',
+      render: (item) => (
+        <div style={{ maxWidth: '280px' }}>
+          <div style={{ fontWeight: 700, color: tokens.colors.text }}>{item.title}</div>
+          <div
+            style={{
+              fontSize: tokens.fontSize.xs,
+              color: tokens.colors.textMuted,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+          >
+            {item.message}
           </div>
         </div>
-
-        {/* Tab Selector Buttons */}
-        <div
-          style={{
-            display: 'flex',
-            backgroundColor: '#e2e8f0',
-            borderRadius: '12px',
-            padding: '4px',
-            gap: '4px',
-          }}
+      ),
+    },
+    {
+      key: 'audience',
+      header: 'Audience',
+      render: (item) => (
+        <div>
+          <Badge variant={item.targetAudience === 'PATIENTS' ? 'info' : 'warning'} hideIcon>
+            {item.targetAudience}
+          </Badge>
+          {item.categoryName ? (
+            <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: '2px' }}>
+              ({item.categoryName})
+            </div>
+          ) : null}
+        </div>
+      ),
+    },
+    { key: 'recipients', header: 'Recipients', render: (item) => <strong>{item.recipientCount}</strong> },
+    {
+      key: 'status',
+      header: 'Delivery Status',
+      render: (item) => <Badge variant={getDeliveryBadgeVariant(item.deliveryStatus)}>{item.deliveryStatus}</Badge>,
+    },
+    {
+      key: 'channels',
+      header: 'Channel Breakdown',
+      hideOnMobile: true,
+      render: (item) => (
+        <div style={{ fontSize: tokens.fontSize.xs }}>
+          <div>
+            In-App: <strong style={{ color: tokens.colors.successText }}>{item.channels?.inApp?.sent || item.successfulSends}</strong>
+          </div>
+          <div style={{ color: tokens.colors.textMuted }}>
+            Socket: <strong>{item.channels?.socket?.sent || 0}</strong>
+          </div>
+          <div style={{ color: tokens.colors.textSubtle }}>
+            Push: {item.channels?.push?.sent ? <strong>{item.channels.push.sent}</strong> : 'Web/FCM ready'}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'sentAt',
+      header: 'Sent Date/Time',
+      hideOnMobile: true,
+      render: (item) => (
+        <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+          {new Date(item.createdAt).toLocaleString('en-IN')}
+        </span>
+      ),
+    },
+    {
+      key: 'by',
+      header: 'Created By',
+      hideOnMobile: true,
+      render: (item) => item.createdBy?.name || 'Admin',
+    },
+    {
+      key: 'details',
+      header: 'Details',
+      align: 'right',
+      render: (item) => (
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() => handleOpenHistoryDetail(item._id)}
+          aria-label={`Inspect ${item.title}`}
+          title="Inspect delivery summary"
         >
+          <Eye size={14} strokeWidth={2} />
+        </Button>
+      ),
+    },
+  ];
+
+  const categoryButtons = [
+    { id: 'all', label: 'All Categories', icon: <Layers size={14} strokeWidth={2} aria-hidden="true" /> },
+    { id: 'physiotherapy', label: 'Physiotherapy', icon: <Activity size={14} strokeWidth={2} aria-hidden="true" /> },
+    { id: 'occupational-therapy', label: 'Occupational Therapy', icon: <HeartHandshake size={14} strokeWidth={2} aria-hidden="true" /> },
+    { id: 'elder-care', label: 'Elder Care', icon: <UserCheck size={14} strokeWidth={2} aria-hidden="true" /> },
+    { id: 'lab-test', label: 'Laboratory Test', icon: <FlaskConical size={14} strokeWidth={2} aria-hidden="true" /> },
+  ];
+
+  return (
+    <div className="admin-page-container" style={{ maxWidth: '1360px' }}>
+      <div className="admin-page-header">
+        <div>
+          <h1 className="admin-page-title">Notification Management</h1>
+          <p className="admin-page-subtitle">
+            Broadcast targeted alerts to patients and healthcare specialists across Web and Mobile.
+          </p>
+        </div>
+
+        <div role="tablist" aria-label="Notification workspace tabs" className="admin-tabs">
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'PATIENTS'}
             onClick={() => {
               setActiveTab('PATIENTS');
               setSendErrorMessage(null);
               setSendSuccessMessage(null);
             }}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '8px 16px',
-              borderRadius: '8px',
-              fontSize: '0.85rem',
-              fontWeight: 800,
-              border: 'none',
-              cursor: 'pointer',
-              backgroundColor: activeTab === 'PATIENTS' ? '#ffffff' : 'transparent',
-              color: activeTab === 'PATIENTS' ? '#0284c7' : '#475569',
-              boxShadow: activeTab === 'PATIENTS' ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
-              transition: 'all 0.15s ease',
-            }}
+            className={`admin-tab ${activeTab === 'PATIENTS' ? 'admin-tab--active' : ''}`}
           >
-            <Users size={16} /> Patient Notifications
+            <Users size={16} strokeWidth={2} aria-hidden="true" />
+            Patient Notifications
           </button>
 
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'PROVIDERS'}
             onClick={() => {
               setActiveTab('PROVIDERS');
               setSendErrorMessage(null);
               setSendSuccessMessage(null);
             }}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '8px 16px',
-              borderRadius: '8px',
-              fontSize: '0.85rem',
-              fontWeight: 800,
-              border: 'none',
-              cursor: 'pointer',
-              backgroundColor: activeTab === 'PROVIDERS' ? '#ffffff' : 'transparent',
-              color: activeTab === 'PROVIDERS' ? '#0284c7' : '#475569',
-              boxShadow: activeTab === 'PROVIDERS' ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
-              transition: 'all 0.15s ease',
-            }}
+            className={`admin-tab ${activeTab === 'PROVIDERS' ? 'admin-tab--active' : ''}`}
           >
-            <Stethoscope size={16} /> Provider Notifications
+            <Stethoscope size={16} strokeWidth={2} aria-hidden="true" />
+            Provider Notifications
           </button>
 
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'HISTORY'}
             onClick={() => {
               setActiveTab('HISTORY');
               setSendErrorMessage(null);
               setSendSuccessMessage(null);
             }}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '8px 16px',
-              borderRadius: '8px',
-              fontSize: '0.85rem',
-              fontWeight: 800,
-              border: 'none',
-              cursor: 'pointer',
-              backgroundColor: activeTab === 'HISTORY' ? '#ffffff' : 'transparent',
-              color: activeTab === 'HISTORY' ? '#0284c7' : '#475569',
-              boxShadow: activeTab === 'HISTORY' ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
-              transition: 'all 0.15s ease',
-            }}
+            className={`admin-tab ${activeTab === 'HISTORY' ? 'admin-tab--active' : ''}`}
           >
-            <Clock size={16} /> History & Audits
+            <Clock size={16} strokeWidth={2} aria-hidden="true" />
+            History &amp; Audits
           </button>
         </div>
       </div>
 
-      {/* FEEDBACK BANNERS */}
-      {sendSuccessMessage && (
+      {sendSuccessMessage ? (
         <div
+          role="status"
           style={{
-            backgroundColor: '#f0fdf4',
-            border: '1px solid #bbf7d0',
-            color: '#15803d',
-            padding: '12px 16px',
-            borderRadius: '12px',
-            marginBottom: '1rem',
+            backgroundColor: tokens.colors.successBg,
+            border: `1px solid ${tokens.colors.successBorder}`,
+            color: tokens.colors.successText,
+            padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`,
+            borderRadius: tokens.radius.md,
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
-            fontSize: '0.85rem',
-            fontWeight: 700,
+            gap: tokens.spacing[2],
+            fontSize: tokens.fontSize.sm,
+            fontWeight: 600,
           }}
         >
-          <CheckCircle size={18} color="#16a34a" /> {sendSuccessMessage}
+          <CheckCircle2 size={18} strokeWidth={2} aria-hidden="true" />
+          <span>{sendSuccessMessage}</span>
         </div>
-      )}
+      ) : null}
 
-      {sendErrorMessage && (
+      {sendErrorMessage ? (
         <div
+          role="alert"
           style={{
-            backgroundColor: '#fef2f2',
-            border: '1px solid #fecdd3',
-            color: '#991b1b',
-            padding: '12px 16px',
-            borderRadius: '12px',
-            marginBottom: '1rem',
+            backgroundColor: tokens.colors.dangerBg,
+            border: `1px solid ${tokens.colors.dangerBorder}`,
+            color: tokens.colors.dangerText,
+            padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`,
+            borderRadius: tokens.radius.md,
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
-            fontSize: '0.85rem',
-            fontWeight: 700,
+            gap: tokens.spacing[2],
+            fontSize: tokens.fontSize.sm,
+            fontWeight: 600,
           }}
         >
-          <AlertTriangle size={18} color="#dc2626" /> {sendErrorMessage}
+          <AlertTriangle size={18} strokeWidth={2} aria-hidden="true" />
+          <span>{sendErrorMessage}</span>
         </div>
-      )}
+      ) : null}
 
-      {/* ==============================================================
-          TAB 1: PATIENT NOTIFICATIONS & TAB 2: PROVIDER NOTIFICATIONS
-          ============================================================== */}
-      {activeTab !== 'HISTORY' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '1.25rem', alignItems: 'start' }}>
-          {/* LEFT COLUMN: RECIPIENT SELECTION */}
-          <div className="card" style={{ padding: '1.25rem', borderRadius: '16px', backgroundColor: '#ffffff' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+      {activeTab !== 'HISTORY' ? (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+            gap: tokens.spacing[4],
+            alignItems: 'start',
+          }}
+        >
+          <Card padding="md">
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: tokens.spacing[2],
+                marginBottom: tokens.spacing[4],
+              }}
+            >
               <div>
-                <h2 style={{ fontSize: '1.1rem', fontWeight: 800, margin: 0, color: '#0f172a' }}>
+                <h2 style={{ fontSize: tokens.fontSize.lg, fontWeight: 700, margin: 0 }}>
                   Step 1: Select {activeTab === 'PATIENTS' ? 'Patients' : 'Providers'}
                 </h2>
-                <p style={{ fontSize: '0.75rem', color: '#64748b', margin: '2px 0 0' }}>
-                  Target eligible registered users in the database
+                <p style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, margin: '2px 0 0' }}>
+                  Target eligible registered users
                 </p>
               </div>
-              <span
-                style={{
-                  backgroundColor: '#e0f2fe',
-                  color: '#0369a1',
-                  padding: '4px 10px',
-                  borderRadius: '999px',
-                  fontSize: '0.75rem',
-                  fontWeight: 800,
-                }}
-              >
+              <Badge variant="info" hideIcon>
                 Targeting: {estimatedRecipientCount} {activeTab === 'PATIENTS' ? 'Patients' : 'Providers'}
-              </span>
+              </Badge>
             </div>
 
-            {/* SELECTION SCOPE RADIO BUTTONS */}
             {activeTab === 'PATIENTS' ? (
-              <div style={{ display: 'flex', gap: '0.8rem', marginBottom: '1rem' }}>
+              <div style={{ display: 'flex', gap: tokens.spacing[2], flexWrap: 'wrap', marginBottom: tokens.spacing[4] }}>
                 <label
                   style={{
-                    display: 'flex',
+                    display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '6px',
-                    fontSize: '0.85rem',
-                    fontWeight: 700,
+                    gap: tokens.spacing[2],
+                    fontSize: tokens.fontSize.sm,
+                    fontWeight: 600,
                     cursor: 'pointer',
-                    padding: '8px 12px',
-                    borderRadius: '8px',
-                    backgroundColor: patientSelectionType === 'ALL' ? '#f0f9ff' : '#f8fafc',
-                    border: patientSelectionType === 'ALL' ? '1.5px solid #0284c7' : '1px solid #e2e8f0',
+                    minHeight: '44px',
+                    padding: `${tokens.spacing[2]} ${tokens.spacing[3]}`,
+                    borderRadius: tokens.radius.sm,
+                    backgroundColor: patientSelectionType === 'ALL' ? tokens.colors.primaryLight : tokens.colors.surfaceSubtle,
+                    border: `1px solid ${patientSelectionType === 'ALL' ? tokens.colors.primaryBorder : tokens.colors.border}`,
                   }}
                 >
                   <input
@@ -611,16 +637,17 @@ export const NotificationManagementPage: React.FC = () => {
 
                 <label
                   style={{
-                    display: 'flex',
+                    display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '6px',
-                    fontSize: '0.85rem',
-                    fontWeight: 700,
+                    gap: tokens.spacing[2],
+                    fontSize: tokens.fontSize.sm,
+                    fontWeight: 600,
                     cursor: 'pointer',
-                    padding: '8px 12px',
-                    borderRadius: '8px',
-                    backgroundColor: patientSelectionType === 'CUSTOM' ? '#f0f9ff' : '#f8fafc',
-                    border: patientSelectionType === 'CUSTOM' ? '1.5px solid #0284c7' : '1px solid #e2e8f0',
+                    minHeight: '44px',
+                    padding: `${tokens.spacing[2]} ${tokens.spacing[3]}`,
+                    borderRadius: tokens.radius.sm,
+                    backgroundColor: patientSelectionType === 'CUSTOM' ? tokens.colors.primaryLight : tokens.colors.surfaceSubtle,
+                    border: `1px solid ${patientSelectionType === 'CUSTOM' ? tokens.colors.primaryBorder : tokens.colors.border}`,
                   }}
                 >
                   <input
@@ -629,933 +656,583 @@ export const NotificationManagementPage: React.FC = () => {
                     checked={patientSelectionType === 'CUSTOM'}
                     onChange={() => setPatientSelectionType('CUSTOM')}
                   />
-                  <span>Select Specific Patients ({selectedPatientIds.size})</span>
+                  <span>Specific Patients ({selectedPatientIds.size})</span>
                 </label>
               </div>
             ) : (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', marginBottom: '1rem' }}>
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    fontSize: '0.82rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    padding: '6px 10px',
-                    borderRadius: '8px',
-                    backgroundColor: providerSelectionType === 'ALL' ? '#f0f9ff' : '#f8fafc',
-                    border: providerSelectionType === 'ALL' ? '1.5px solid #0284c7' : '1px solid #e2e8f0',
-                  }}
-                >
-                  <input
-                    type="radio"
-                    name="providerScope"
-                    checked={providerSelectionType === 'ALL'}
-                    onChange={() => setProviderSelectionType('ALL')}
-                  />
-                  <span>All Active Providers ({totalProvidersCount})</span>
-                </label>
-
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    fontSize: '0.82rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    padding: '6px 10px',
-                    borderRadius: '8px',
-                    backgroundColor: providerSelectionType === 'CATEGORY' ? '#f0f9ff' : '#f8fafc',
-                    border: providerSelectionType === 'CATEGORY' ? '1.5px solid #0284c7' : '1px solid #e2e8f0',
-                  }}
-                >
-                  <input
-                    type="radio"
-                    name="providerScope"
-                    checked={providerSelectionType === 'CATEGORY'}
-                    onChange={() => setProviderSelectionType('CATEGORY')}
-                  />
-                  <span>Filter by Service Category</span>
-                </label>
-
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    fontSize: '0.82rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    padding: '6px 10px',
-                    borderRadius: '8px',
-                    backgroundColor: providerSelectionType === 'CUSTOM' ? '#f0f9ff' : '#f8fafc',
-                    border: providerSelectionType === 'CUSTOM' ? '1.5px solid #0284c7' : '1px solid #e2e8f0',
-                  }}
-                >
-                  <input
-                    type="radio"
-                    name="providerScope"
-                    checked={providerSelectionType === 'CUSTOM'}
-                    onChange={() => setProviderSelectionType('CUSTOM')}
-                  />
-                  <span>Select Specific Providers ({selectedProviderIds.size})</span>
-                </label>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: tokens.spacing[2], marginBottom: tokens.spacing[4] }}>
+                {[
+                  { key: 'ALL', label: `All Active (${totalProvidersCount})` },
+                  { key: 'CATEGORY', label: 'Filter by Category' },
+                  { key: 'CUSTOM', label: `Specific Providers (${selectedProviderIds.size})` },
+                ].map((opt) => (
+                  <label
+                    key={opt.key}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: tokens.spacing[2],
+                      fontSize: tokens.fontSize.sm,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      minHeight: '44px',
+                      padding: `${tokens.spacing[2]} ${tokens.spacing[3]}`,
+                      borderRadius: tokens.radius.sm,
+                      backgroundColor:
+                        providerSelectionType === opt.key ? tokens.colors.primaryLight : tokens.colors.surfaceSubtle,
+                      border: `1px solid ${
+                        providerSelectionType === opt.key ? tokens.colors.primaryBorder : tokens.colors.border
+                      }`,
+                    }}
+                  >
+                    <input
+                      type="radio"
+                      name="providerScope"
+                      checked={providerSelectionType === opt.key}
+                      onChange={() => setProviderSelectionType(opt.key as any)}
+                    />
+                    <span>{opt.label}</span>
+                  </label>
+                ))}
               </div>
             )}
 
-            {/* PROVIDER CATEGORY FILTER PILLS */}
-            {activeTab === 'PROVIDERS' && providerSelectionType === 'CATEGORY' && (
-              <div style={{ backgroundColor: '#f8fafc', padding: '10px', borderRadius: '10px', border: '1px solid #e2e8f0', marginBottom: '1rem' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#475569', display: 'block', marginBottom: '6px' }}>
+            {activeTab === 'PROVIDERS' && providerSelectionType === 'CATEGORY' ? (
+              <Card variant="subtle" padding="sm" style={{ marginBottom: tokens.spacing[4] }}>
+                <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted, display: 'block', marginBottom: tokens.spacing[2] }}>
                   Select Healthcare Category:
                 </span>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                  {[
-                    { id: 'all', label: 'All Categories', icon: <Layers size={13} /> },
-                    { id: 'physiotherapy', label: 'Physiotherapy', icon: <Activity size={13} /> },
-                    { id: 'occupational-therapy', label: 'Occupational Therapy', icon: <HeartHandshake size={13} /> },
-                    { id: 'elder-care', label: 'Elder Care', icon: <UserCheck size={13} /> },
-                    { id: 'lab-test', label: 'Laboratory Test', icon: <FlaskConical size={13} /> },
-                  ].map((cat) => (
-                    <button
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: tokens.spacing[2] }}>
+                  {categoryButtons.map((cat) => (
+                    <Button
                       key={cat.id}
                       type="button"
+                      size="sm"
+                      variant={providerCategory === cat.id ? 'primary' : 'secondary'}
+                      leftIcon={cat.icon}
                       onClick={() => setProviderCategory(cat.id)}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                        padding: '4px 10px',
-                        borderRadius: '999px',
-                        fontSize: '0.75rem',
-                        fontWeight: 700,
-                        border: providerCategory === cat.id ? '1.5px solid #0284c7' : '1px solid #cbd5e1',
-                        backgroundColor: providerCategory === cat.id ? '#e0f2fe' : '#ffffff',
-                        color: providerCategory === cat.id ? '#0369a1' : '#475569',
-                        cursor: 'pointer',
-                      }}
                     >
-                      {cat.icon} {cat.label}
-                    </button>
+                      {cat.label}
+                    </Button>
                   ))}
                 </div>
-              </div>
-            )}
+              </Card>
+            ) : null}
 
-            {/* SEARCH AND SELECT ALL HEADER */}
-            <div style={{ display: 'flex', gap: '8px', marginBottom: '10px', alignItems: 'center' }}>
-              <div style={{ position: 'relative', flex: 1 }}>
-                <Search size={15} color="#94a3b8" style={{ position: 'absolute', left: '10px', top: '10px' }} />
-                <input
+            <div style={{ display: 'flex', gap: tokens.spacing[2], marginBottom: tokens.spacing[3], alignItems: 'flex-end', flexWrap: 'wrap' }}>
+              <div style={{ flex: 1, minWidth: '200px' }}>
+                <Input
+                  label={activeTab === 'PATIENTS' ? 'Search patients' : 'Search providers'}
                   type="text"
                   placeholder={
                     activeTab === 'PATIENTS'
-                      ? 'Search patient name, Vitlojas ID, phone...'
-                      : 'Search provider name, Vitlojas ID, phone...'
+                      ? 'Patient name, Vitlojas ID, phone'
+                      : 'Provider name, Vitlojas ID, phone'
                   }
                   value={activeTab === 'PATIENTS' ? patientSearch : providerSearch}
-                  onChange={(e) => (activeTab === 'PATIENTS' ? setPatientSearch(e.target.value) : setProviderSearch(e.target.value))}
-                  className="form-input"
-                  style={{ paddingLeft: '32px', fontSize: '0.8rem', height: '34px', borderRadius: '8px' }}
+                  onChange={(e) =>
+                    activeTab === 'PATIENTS' ? setPatientSearch(e.target.value) : setProviderSearch(e.target.value)
+                  }
+                  leftAdornment={<Search size={16} strokeWidth={2} aria-hidden="true" />}
                 />
               </div>
 
-              {(activeTab === 'PATIENTS' ? patientSelectionType === 'CUSTOM' : providerSelectionType === 'CUSTOM') && (
-                <button
+              {(activeTab === 'PATIENTS' ? patientSelectionType === 'CUSTOM' : providerSelectionType === 'CUSTOM') ? (
+                <Button
                   type="button"
+                  variant="secondary"
+                  size="sm"
                   onClick={activeTab === 'PATIENTS' ? handleToggleSelectAllPatients : handleToggleSelectAllProviders}
-                  className="btn btn-outline btn-sm"
-                  style={{ height: '34px', fontSize: '0.75rem', fontWeight: 700, borderRadius: '8px', whiteSpace: 'nowrap' }}
+                  leftIcon={<CheckSquare size={14} strokeWidth={2} />}
                 >
-                  <CheckSquare size={13} /> Select All
-                </button>
-              )}
+                  Select All
+                </Button>
+              ) : null}
             </div>
 
-            {/* RECIPIENT TABLE / LIST */}
-            <div
-              style={{
-                border: '1px solid #e2e8f0',
-                borderRadius: '10px',
-                overflow: 'hidden',
-                maxHeight: '340px',
-                overflowY: 'auto',
-              }}
-            >
+            <div style={{ maxHeight: '360px', overflowY: 'auto' }}>
               {activeTab === 'PATIENTS' ? (
-                loadingPatients ? (
-                  <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>
-                    <RefreshCw size={20} className="spin" style={{ margin: '0 auto 6px' }} />
-                    <span style={{ fontSize: '0.8rem' }}>Loading active patients...</span>
-                  </div>
-                ) : patients.length === 0 ? (
-                  <div style={{ padding: '2rem', textAlign: 'center', color: '#94a3b8', fontSize: '0.8rem' }}>
-                    No matching patient records found.
-                  </div>
-                ) : (
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
-                    <thead>
-                      <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#64748b' }}>
-                        {patientSelectionType === 'CUSTOM' && <th style={{ padding: '8px 10px', width: '32px' }}></th>}
-                        <th style={{ padding: '8px 10px' }}>Patient Name</th>
-                        <th style={{ padding: '8px 10px' }}>Vitlojas ID</th>
-                        <th style={{ padding: '8px 10px' }}>Phone</th>
-                        <th style={{ padding: '8px 10px' }}>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {patients.map((p) => {
-                        const isSelected = selectedPatientIds.has(p.userId);
-                        return (
-                          <tr
-                            key={p.userId}
-                            onClick={() => patientSelectionType === 'CUSTOM' && handleTogglePatient(p.userId)}
-                            style={{
-                              borderBottom: '1px solid #f1f5f9',
-                              backgroundColor: isSelected && patientSelectionType === 'CUSTOM' ? '#f0f9ff' : 'transparent',
-                              cursor: patientSelectionType === 'CUSTOM' ? 'pointer' : 'default',
-                            }}
-                          >
-                            {patientSelectionType === 'CUSTOM' && (
-                              <td style={{ padding: '8px 10px' }}>
-                                <input
-                                  type="checkbox"
-                                  checked={isSelected}
-                                  onChange={() => handleTogglePatient(p.userId)}
-                                />
-                              </td>
-                            )}
-                            <td style={{ padding: '8px 10px', fontWeight: 700, color: '#0f172a' }}>{p.name}</td>
-                            <td style={{ padding: '8px 10px', color: '#0284c7', fontWeight: 600 }}>{p.carePulseId}</td>
-                            <td style={{ padding: '8px 10px', color: '#64748b' }}>{p.phone}</td>
-                            <td style={{ padding: '8px 10px' }}>
-                              <span
-                                style={{
-                                  backgroundColor: '#dcfce7',
-                                  color: '#15803d',
-                                  fontSize: '0.68rem',
-                                  fontWeight: 800,
-                                  padding: '2px 6px',
-                                  borderRadius: '999px',
+                <Table
+                  caption="Eligible patient recipients"
+                  loading={loadingPatients}
+                  data={patients}
+                  rowKey={(p) => p.userId}
+                  onRowClick={patientSelectionType === 'CUSTOM' ? (p) => handleTogglePatient(p.userId) : undefined}
+                  emptyState={<EmptyState title="No matching patient records" />}
+                  columns={[
+                    ...(patientSelectionType === 'CUSTOM'
+                      ? [
+                          {
+                            key: 'sel',
+                            header: 'Select',
+                            render: (p: Recipient) => (
+                              <input
+                                type="checkbox"
+                                aria-label={`Select ${p.name}`}
+                                checked={selectedPatientIds.has(p.userId)}
+                                onChange={(e) => {
+                                  e.stopPropagation();
+                                  handleTogglePatient(p.userId);
                                 }}
-                              >
-                                {p.status}
-                              </span>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                )
+                                style={{ width: '18px', height: '18px' }}
+                              />
+                            ),
+                          } as TableColumn<Recipient>,
+                        ]
+                      : []),
+                    { key: 'name', header: 'Patient Name', render: (p) => <strong>{p.name}</strong> },
+                    { key: 'id', header: 'Vitlojas ID', render: (p) => <span style={{ color: tokens.colors.primary, fontFamily: 'monospace' }}>{p.carePulseId}</span> },
+                    { key: 'phone', header: 'Phone', hideOnMobile: true, render: (p) => p.phone },
+                    { key: 'status', header: 'Status', render: (p) => <Badge variant="success">{p.status}</Badge> },
+                  ]}
+                />
               ) : (
-                /* PROVIDERS TABLE */
-                loadingProviders ? (
-                  <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>
-                    <RefreshCw size={20} className="spin" style={{ margin: '0 auto 6px' }} />
-                    <span style={{ fontSize: '0.8rem' }}>Loading active providers...</span>
-                  </div>
-                ) : providers.length === 0 ? (
-                  <div style={{ padding: '2rem', textAlign: 'center', color: '#94a3b8', fontSize: '0.8rem' }}>
-                    No matching provider records found.
-                  </div>
-                ) : (
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
-                    <thead>
-                      <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#64748b' }}>
-                        {providerSelectionType === 'CUSTOM' && <th style={{ padding: '8px 10px', width: '32px' }}></th>}
-                        <th style={{ padding: '8px 10px' }}>Provider Name</th>
-                        <th style={{ padding: '8px 10px' }}>Vitlojas ID</th>
-                        <th style={{ padding: '8px 10px' }}>Category</th>
-                        <th style={{ padding: '8px 10px' }}>Verification</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {providers.map((p) => {
-                        const isSelected = selectedProviderIds.has(p.userId);
-                        return (
-                          <tr
-                            key={p.userId}
-                            onClick={() => providerSelectionType === 'CUSTOM' && handleToggleProvider(p.userId)}
-                            style={{
-                              borderBottom: '1px solid #f1f5f9',
-                              backgroundColor: isSelected && providerSelectionType === 'CUSTOM' ? '#f0f9ff' : 'transparent',
-                              cursor: providerSelectionType === 'CUSTOM' ? 'pointer' : 'default',
-                            }}
-                          >
-                            {providerSelectionType === 'CUSTOM' && (
-                              <td style={{ padding: '8px 10px' }}>
-                                <input
-                                  type="checkbox"
-                                  checked={isSelected}
-                                  onChange={() => handleToggleProvider(p.userId)}
-                                />
-                              </td>
-                            )}
-                            <td style={{ padding: '8px 10px', fontWeight: 700, color: '#0f172a' }}>{p.name}</td>
-                            <td style={{ padding: '8px 10px', color: '#0284c7', fontWeight: 600 }}>{p.carePulseId}</td>
-                            <td style={{ padding: '8px 10px', color: '#475569' }}>{p.categoryName}</td>
-                            <td style={{ padding: '8px 10px' }}>
-                              <span
-                                style={{
-                                  backgroundColor: p.verificationStatus === 'VERIFIED' ? '#dcfce7' : '#fef3c7',
-                                  color: p.verificationStatus === 'VERIFIED' ? '#15803d' : '#b45309',
-                                  fontSize: '0.68rem',
-                                  fontWeight: 800,
-                                  padding: '2px 6px',
-                                  borderRadius: '999px',
+                <Table
+                  caption="Eligible provider recipients"
+                  loading={loadingProviders}
+                  data={providers}
+                  rowKey={(p) => p.userId}
+                  onRowClick={providerSelectionType === 'CUSTOM' ? (p) => handleToggleProvider(p.userId) : undefined}
+                  emptyState={<EmptyState title="No matching provider records" />}
+                  columns={[
+                    ...(providerSelectionType === 'CUSTOM'
+                      ? [
+                          {
+                            key: 'sel',
+                            header: 'Select',
+                            render: (p: Recipient) => (
+                              <input
+                                type="checkbox"
+                                aria-label={`Select ${p.name}`}
+                                checked={selectedProviderIds.has(p.userId)}
+                                onChange={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleProvider(p.userId);
                                 }}
-                              >
-                                {p.verificationStatus}
-                              </span>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                )
+                                style={{ width: '18px', height: '18px' }}
+                              />
+                            ),
+                          } as TableColumn<Recipient>,
+                        ]
+                      : []),
+                    { key: 'name', header: 'Provider Name', render: (p) => <strong>{p.name}</strong> },
+                    { key: 'id', header: 'Vitlojas ID', render: (p) => <span style={{ color: tokens.colors.primary, fontFamily: 'monospace' }}>{p.carePulseId}</span> },
+                    { key: 'cat', header: 'Category', hideOnMobile: true, render: (p) => p.categoryName },
+                    {
+                      key: 'ver',
+                      header: 'Verification',
+                      render: (p) => (
+                        <Badge variant={p.verificationStatus === 'VERIFIED' ? 'success' : 'warning'}>
+                          {p.verificationStatus}
+                        </Badge>
+                      ),
+                    },
+                  ]}
+                />
               )}
             </div>
-          </div>
+          </Card>
 
-          {/* RIGHT COLUMN: MESSAGE COMPOSER & LIVE PREVIEW */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-            {/* COMPOSER CARD */}
-            <div className="card" style={{ padding: '1.25rem', borderRadius: '16px', backgroundColor: '#ffffff' }}>
-              <div style={{ marginBottom: '1rem' }}>
-                <h2 style={{ fontSize: '1.1rem', fontWeight: 800, margin: 0, color: '#0f172a' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+            <Card padding="md">
+              <div style={{ marginBottom: tokens.spacing[3] }}>
+                <h2 style={{ fontSize: tokens.fontSize.lg, fontWeight: 700, margin: 0 }}>
                   Step 2: Compose Notification
                 </h2>
-                <p style={{ fontSize: '0.75rem', color: '#64748b', margin: '2px 0 0' }}>
-                  Compose announcement text, button label, and destination URL
+                <p style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, margin: '2px 0 0' }}>
+                  Enter announcement title, body copy, and optional deep link.
                 </p>
               </div>
 
-              {/* QUICK PRESETS */}
-              <div style={{ marginBottom: '1rem' }}>
-                <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', display: 'block', marginBottom: '4px' }}>
+              <div style={{ marginBottom: tokens.spacing[4] }}>
+                <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted, display: 'block', marginBottom: tokens.spacing[2] }}>
                   Quick Preset Templates:
                 </span>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: tokens.spacing[2] }}>
                   {activeTab === 'PATIENTS' ? (
                     <>
-                      <button
+                      <Button
                         type="button"
+                        variant="secondary"
+                        size="sm"
                         onClick={() =>
                           handleApplyPreset({
                             title: 'New Booking Feature Available',
-                            message: 'You can now book verified healthcare professionals for home visits through Vitlojas with zero advance payment.',
+                            message:
+                              'You can now book verified healthcare professionals for home visits through Vitlojas with zero advance payment.',
                             actionLabel: 'Book a Specialist',
                             actionUrl: '/services',
                           })
                         }
-                        style={{ padding: '4px 8px', borderRadius: '6px', fontSize: '0.7rem', backgroundColor: '#f1f5f9', border: '1px solid #cbd5e1', cursor: 'pointer' }}
                       >
                         Feature Launch
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type="button"
+                        variant="secondary"
+                        size="sm"
                         onClick={() =>
                           handleApplyPreset({
                             title: 'Health Check Reminder',
-                            message: 'Stay ahead of your health goals. Schedule your regular physiotherapy or senior wellness check today.',
+                            message:
+                              'Stay ahead of your health goals. Schedule your regular physiotherapy or senior wellness check today.',
                             actionLabel: 'View Services',
                             actionUrl: '/services',
                           })
                         }
-                        style={{ padding: '4px 8px', borderRadius: '6px', fontSize: '0.7rem', backgroundColor: '#f1f5f9', border: '1px solid #cbd5e1', cursor: 'pointer' }}
                       >
                         Health Reminder
-                      </button>
+                      </Button>
                     </>
                   ) : (
                     <>
-                      <button
+                      <Button
                         type="button"
+                        variant="secondary"
+                        size="sm"
                         onClick={() =>
                           handleApplyPreset({
                             title: 'High Demand for Home Visits',
-                            message: 'A surge in home healthcare visits has been detected in your area. Turn on "Ready to Work" to receive eligible requests.',
+                            message:
+                              'A surge in home healthcare visits has been detected in your area. Turn on "Ready to Work" to receive eligible requests.',
                             actionLabel: 'Open Dashboard',
                             actionUrl: '/provider/dashboard',
                           })
                         }
-                        style={{ padding: '4px 8px', borderRadius: '6px', fontSize: '0.7rem', backgroundColor: '#f1f5f9', border: '1px solid #cbd5e1', cursor: 'pointer' }}
                       >
                         Surge Demand Alert
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type="button"
+                        variant="secondary"
+                        size="sm"
                         onClick={() =>
                           handleApplyPreset({
                             title: 'Platform Payout Update',
-                            message: 'Weekly earnings settlement cycle has been initiated. Check your earnings summary in your Vitlojas dashboard.',
+                            message:
+                              'Weekly earnings settlement cycle has been initiated. Check your earnings summary in your Vitlojas dashboard.',
                             actionLabel: 'View Earnings',
                             actionUrl: '/provider/earnings',
                           })
                         }
-                        style={{ padding: '4px 8px', borderRadius: '6px', fontSize: '0.7rem', backgroundColor: '#f1f5f9', border: '1px solid #cbd5e1', cursor: 'pointer' }}
                       >
                         Payout Notice
-                      </button>
+                      </Button>
                     </>
                   )}
                 </div>
               </div>
 
-              <form onSubmit={handleInitiateSend}>
-                {/* TITLE INPUT */}
-                <div style={{ marginBottom: '10px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
-                    <label style={{ fontSize: '0.78rem', fontWeight: 800, color: '#334155' }}>
-                      Notification Title <span style={{ color: '#ef4444' }}>*</span>
-                    </label>
-                    <span style={{ fontSize: '0.7rem', color: title.length > 100 ? '#ef4444' : '#94a3b8' }}>
-                      {title.length} / 120
-                    </span>
-                  </div>
-                  <input
-                    type="text"
-                    required
-                    maxLength={120}
-                    placeholder="e.g. New Booking Feature Available"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    className="form-input"
-                    style={{ fontSize: '0.85rem', borderRadius: '8px' }}
-                  />
-                </div>
+              <form
+                ref={composerFormRef}
+                onSubmit={handleInitiateSend}
+                noValidate
+                style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}
+              >
+                <Input
+                  name="notifTitle"
+                  label="Notification Title"
+                  required
+                  maxLength={120}
+                  placeholder="e.g., New Booking Feature Available"
+                  value={title}
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    if (titleError && e.target.value.trim()) setTitleError('');
+                  }}
+                  onBlur={() => setTitleError(!title.trim() ? 'Enter a notification title.' : '')}
+                  error={titleError}
+                  helperText={`${title.length} / 120 characters`}
+                />
 
-                {/* MESSAGE TEXTAREA */}
-                <div style={{ marginBottom: '10px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
-                    <label style={{ fontSize: '0.78rem', fontWeight: 800, color: '#334155' }}>
-                      Message Body <span style={{ color: '#ef4444' }}>*</span>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: tokens.spacing[1] }}>
+                    <label htmlFor="notifMessageBody" className="form-label" style={{ marginBottom: 0 }}>
+                      Message Body <span style={{ color: tokens.colors.danger }}>*</span>
                     </label>
-                    <span style={{ fontSize: '0.7rem', color: message.length > 500 ? '#ef4444' : '#94a3b8' }}>
+                    <span style={{ fontSize: tokens.fontSize.xs, color: message.length > 500 ? tokens.colors.danger : tokens.colors.textMuted }}>
                       {message.length} / 600
                     </span>
                   </div>
                   <textarea
+                    id="notifMessageBody"
+                    name="notifMessage"
                     required
                     maxLength={600}
                     rows={4}
+                    aria-invalid={Boolean(messageError) || undefined}
                     placeholder="Enter the full notification message text..."
                     value={message}
-                    onChange={(e) => setMessage(e.target.value)}
-                    className="form-input"
-                    style={{ fontSize: '0.82rem', borderRadius: '8px', resize: 'vertical' }}
+                    onChange={(e) => {
+                      setMessage(e.target.value);
+                      if (messageError && e.target.value.trim()) setMessageError('');
+                    }}
+                    onBlur={() => setMessageError(!message.trim() ? 'Enter notification message text.' : '')}
+                    className="form-textarea"
+                  />
+                  {messageError ? <div role="alert" className="ui-field__error">{messageError}</div> : null}
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: tokens.spacing[3] }}>
+                  <Input
+                    label="Action Button Label (Optional)"
+                    type="text"
+                    maxLength={50}
+                    placeholder="e.g., Book Specialist"
+                    value={actionLabel}
+                    onChange={(e) => setActionLabel(e.target.value)}
+                  />
+                  <Input
+                    label="Destination Route (Optional)"
+                    type="text"
+                    maxLength={150}
+                    placeholder="e.g., /services"
+                    value={actionUrl}
+                    onChange={(e) => setActionUrl(e.target.value)}
                   />
                 </div>
 
-                {/* OPTIONAL ACTION BUTTON & URL ROW */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '14px' }}>
-                  <div>
-                    <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#475569', display: 'block', marginBottom: '3px' }}>
-                      Action Button Label (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={50}
-                      placeholder="e.g. Book Specialist"
-                      value={actionLabel}
-                      onChange={(e) => setActionLabel(e.target.value)}
-                      className="form-input"
-                      style={{ fontSize: '0.8rem', borderRadius: '8px' }}
-                    />
-                  </div>
-                  <div>
-                    <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#475569', display: 'block', marginBottom: '3px' }}>
-                      Destination Route (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={150}
-                      placeholder="e.g. /services"
-                      value={actionUrl}
-                      onChange={(e) => setActionUrl(e.target.value)}
-                      className="form-input"
-                      style={{ fontSize: '0.8rem', borderRadius: '8px' }}
-                    />
-                  </div>
-                </div>
-
-                {/* SEND BUTTON */}
-                <button
+                <Button
                   type="submit"
-                  disabled={sending || estimatedRecipientCount === 0}
-                  className="btn btn-primary"
-                  style={{
-                    width: '100%',
-                    justifyContent: 'center',
-                    fontWeight: 800,
-                    fontSize: '0.9rem',
-                    padding: '10px 16px',
-                    borderRadius: '10px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                  }}
+                  variant="primary"
+                  size="lg"
+                  fullWidth
+                  loading={sending}
+                  disabled={estimatedRecipientCount === 0}
+                  leftIcon={<Send size={16} strokeWidth={2} />}
                 >
-                  {sending ? (
-                    <>
-                      <RefreshCw size={16} className="spin" /> Sending Broadcast...
-                    </>
-                  ) : (
-                    <>
-                      <Send size={16} /> Broadcast to {estimatedRecipientCount} {activeTab === 'PATIENTS' ? 'Patients' : 'Providers'}
-                    </>
-                  )}
-                </button>
+                  Broadcast to {estimatedRecipientCount} {activeTab === 'PATIENTS' ? 'Patients' : 'Providers'}
+                </Button>
               </form>
-            </div>
+            </Card>
 
-            {/* LIVE PREVIEW CARD */}
-            <div className="card" style={{ padding: '1rem', borderRadius: '16px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '8px' }}>
-                <Smartphone size={16} color="#0284c7" />
-                <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#0f172a' }}>
+            <Card variant="subtle" padding="md">
+              <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], marginBottom: tokens.spacing[2] }}>
+                <Smartphone size={16} strokeWidth={2} color={tokens.colors.primary} aria-hidden="true" />
+                <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.text }}>
                   Live Notification Preview ({activeTab === 'PATIENTS' ? 'Patient Screen' : 'Provider Screen'})
                 </span>
               </div>
 
-              {/* Notification Box Mockup */}
-              <div
-                style={{
-                  backgroundColor: '#ffffff',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: '14px',
-                  padding: '12px',
-                  boxShadow: '0 4px 12px rgba(0,0,0,0.05)',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <Card padding="sm">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: tokens.spacing[2] }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
                     <div
                       style={{
                         width: '24px',
                         height: '24px',
-                        borderRadius: '6px',
-                        backgroundColor: '#0284c7',
+                        borderRadius: tokens.radius.xs,
+                        backgroundColor: tokens.colors.primary,
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        color: 'white',
+                        color: tokens.colors.textInverse,
                       }}
                     >
-                      <Bell size={13} />
+                      <Bell size={13} strokeWidth={2} aria-hidden="true" />
                     </div>
-                    <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#0284c7' }}>Vitlojas</span>
+                    <strong style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.primary }}>Vitlojas</strong>
                   </div>
-                  <span style={{ fontSize: '0.68rem', color: '#94a3b8' }}>Just now</span>
+                  <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textSubtle }}>Just now</span>
                 </div>
 
-                <div style={{ fontSize: '0.85rem', fontWeight: 800, color: '#0f172a', marginBottom: '3px' }}>
+                <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text, marginBottom: '4px' }}>
                   {title.trim() || 'Notification Title Preview'}
                 </div>
 
-                <div style={{ fontSize: '0.78rem', color: '#475569', lineHeight: 1.4, marginBottom: actionLabel.trim() ? '8px' : 0 }}>
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textSecondary, lineHeight: 1.5, marginBottom: actionLabel.trim() ? tokens.spacing[2] : 0 }}>
                   {message.trim() || 'Your composed message text will display here to users upon delivery.'}
                 </div>
 
-                {actionLabel.trim() && (
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', backgroundColor: '#e0f2fe', color: '#0369a1', padding: '4px 10px', borderRadius: '6px', fontSize: '0.72rem', fontWeight: 800 }}>
-                    {actionLabel} &rarr;
-                  </div>
-                )}
-              </div>
-            </div>
+                {actionLabel.trim() ? (
+                  <Badge variant="info" hideIcon>{actionLabel} &rarr;</Badge>
+                ) : null}
+              </Card>
+            </Card>
           </div>
         </div>
-      )}
-
-      {/* ==============================================================
-          TAB 3: NOTIFICATION HISTORY & AUDIT SECTION
-          ============================================================== */}
-      {activeTab === 'HISTORY' && (
-        <div className="card" style={{ padding: '1.25rem', borderRadius: '16px', backgroundColor: '#ffffff' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '1rem' }}>
+      ) : (
+        <Card padding="md">
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'flex-end',
+              flexWrap: 'wrap',
+              gap: tokens.spacing[3],
+              marginBottom: tokens.spacing[4],
+            }}
+          >
             <div>
-              <h2 style={{ fontSize: '1.2rem', fontWeight: 800, margin: 0, color: '#0f172a' }}>
-                Notification History & Delivery Logs
+              <h2 style={{ fontSize: tokens.fontSize.lg, fontWeight: 700, margin: 0 }}>
+                Notification History &amp; Delivery Logs
               </h2>
-              <p style={{ fontSize: '0.8rem', color: '#64748b', margin: '2px 0 0' }}>
-                Complete audit trail of all administrative broadcast alerts
+              <p style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, margin: '2px 0 0' }}>
+                Audit trail of administrative broadcast alerts
               </p>
             </div>
 
-            {/* Filter Row */}
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-              <select
-                value={historyAudienceFilter}
-                onChange={(e: any) => setHistoryAudienceFilter(e.target.value)}
-                className="form-input"
-                style={{ fontSize: '0.78rem', padding: '6px 10px', borderRadius: '8px' }}
-              >
-                <option value="ALL">All Audiences</option>
-                <option value="PATIENTS">Patients Only</option>
-                <option value="PROVIDERS">Providers Only</option>
-              </select>
+            <div style={{ display: 'flex', gap: tokens.spacing[3], flexWrap: 'wrap', alignItems: 'flex-end' }}>
+              <div style={{ minWidth: '170px' }}>
+                <Select
+                  label="Audience"
+                  value={historyAudienceFilter}
+                  onChange={(e: any) => setHistoryAudienceFilter(e.target.value)}
+                  options={[
+                    { value: 'ALL', label: 'All Audiences' },
+                    { value: 'PATIENTS', label: 'Patients Only' },
+                    { value: 'PROVIDERS', label: 'Providers Only' },
+                  ]}
+                />
+              </div>
 
-              <select
-                value={historyStatusFilter}
-                onChange={(e) => setHistoryStatusFilter(e.target.value)}
-                className="form-input"
-                style={{ fontSize: '0.78rem', padding: '6px 10px', borderRadius: '8px' }}
-              >
-                <option value="ALL">All Statuses</option>
-                <option value="SENT">Sent</option>
-                <option value="PARTIALLY_FAILED">Partially Failed</option>
-                <option value="FAILED">Failed</option>
-              </select>
+              <div style={{ minWidth: '170px' }}>
+                <Select
+                  label="Delivery Status"
+                  value={historyStatusFilter}
+                  onChange={(e) => setHistoryStatusFilter(e.target.value)}
+                  options={[
+                    { value: 'ALL', label: 'All Statuses' },
+                    { value: 'SENT', label: 'Sent' },
+                    { value: 'PARTIALLY_FAILED', label: 'Partially Failed' },
+                    { value: 'FAILED', label: 'Failed' },
+                  ]}
+                />
+              </div>
 
-              <button
+              <Button
                 type="button"
+                variant="secondary"
+                size="sm"
+                loading={loadingHistory}
                 onClick={fetchHistory}
-                className="btn btn-outline btn-sm"
-                style={{ borderRadius: '8px' }}
+                leftIcon={<RefreshCw size={14} strokeWidth={2} />}
               >
-                <RefreshCw size={13} className={loadingHistory ? 'spin' : ''} /> Refresh
-              </button>
+                Refresh
+              </Button>
             </div>
           </div>
 
-          {/* HISTORY TABLE */}
-          {loadingHistory ? (
-            <div style={{ padding: '3rem', textAlign: 'center', color: '#64748b' }}>
-              <RefreshCw size={24} className="spin" style={{ margin: '0 auto 8px' }} />
-              <span style={{ fontSize: '0.85rem' }}>Loading notification history...</span>
-            </div>
-          ) : historyItems.length === 0 ? (
-            <div style={{ padding: '3rem', textAlign: 'center', color: '#94a3b8', fontSize: '0.85rem' }}>
-              No notification broadcast logs found matching filters.
-            </div>
-          ) : (
-            <div style={{ overflowX: 'auto', border: '1px solid #e2e8f0', borderRadius: '12px' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
-                <thead>
-                  <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#64748b' }}>
-                    <th style={{ padding: '10px 14px' }}>Title & Message</th>
-                    <th style={{ padding: '10px 14px' }}>Audience</th>
-                    <th style={{ padding: '10px 14px' }}>Recipients</th>
-                    <th style={{ padding: '10px 14px' }}>Delivery Status</th>
-                    <th style={{ padding: '10px 14px' }}>Channel Breakdown</th>
-                    <th style={{ padding: '10px 14px' }}>Sent Date/Time</th>
-                    <th style={{ padding: '10px 14px' }}>Created By</th>
-                    <th style={{ padding: '10px 14px', textAlign: 'center' }}>Details</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {historyItems.map((item) => (
-                    <tr key={item._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                      <td style={{ padding: '10px 14px', maxWidth: '280px' }}>
-                        <div style={{ fontWeight: 800, color: '#0f172a' }}>{item.title}</div>
-                        <div style={{ fontSize: '0.72rem', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {item.message}
-                        </div>
-                      </td>
-                      <td style={{ padding: '10px 14px' }}>
-                        <span
-                          style={{
-                            fontSize: '0.68rem',
-                            fontWeight: 800,
-                            padding: '3px 8px',
-                            borderRadius: '999px',
-                            backgroundColor: item.targetAudience === 'PATIENTS' ? '#e0f2fe' : '#fef3c7',
-                            color: item.targetAudience === 'PATIENTS' ? '#0369a1' : '#b45309',
-                          }}
-                        >
-                          {item.targetAudience}
-                        </span>
-                        {item.categoryName && (
-                          <div style={{ fontSize: '0.65rem', color: '#64748b', marginTop: '2px' }}>
-                            ({item.categoryName})
-                          </div>
-                        )}
-                      </td>
-                      <td style={{ padding: '10px 14px', fontWeight: 800, color: '#0f172a' }}>
-                        {item.recipientCount}
-                      </td>
-                      <td style={{ padding: '10px 14px' }}>
-                        <span
-                          style={{
-                            fontSize: '0.68rem',
-                            fontWeight: 800,
-                            padding: '3px 8px',
-                            borderRadius: '999px',
-                            backgroundColor:
-                              item.deliveryStatus === 'SENT'
-                                ? '#dcfce7'
-                                : item.deliveryStatus === 'PARTIALLY_FAILED'
-                                ? '#fef3c7'
-                                : '#fee2e2',
-                            color:
-                              item.deliveryStatus === 'SENT'
-                                ? '#15803d'
-                                : item.deliveryStatus === 'PARTIALLY_FAILED'
-                                ? '#b45309'
-                                : '#b91c1c',
-                          }}
-                        >
-                          {item.deliveryStatus}
-                        </span>
-                      </td>
-                      <td style={{ padding: '10px 14px', fontSize: '0.72rem' }}>
-                        <div>In-App: <strong style={{ color: '#16a34a' }}>{item.channels?.inApp?.sent || item.successfulSends}</strong></div>
-                        <div style={{ color: '#64748b' }}>Socket: <strong>{item.channels?.socket?.sent || 0}</strong></div>
-                        <div style={{ color: '#94a3b8' }}>Push: <em>Unconfigured</em></div>
-                      </td>
-                      <td style={{ padding: '10px 14px', fontSize: '0.72rem', color: '#64748b' }}>
-                        {new Date(item.createdAt).toLocaleString()}
-                      </td>
-                      <td style={{ padding: '10px 14px', fontSize: '0.75rem', fontWeight: 600, color: '#334155' }}>
-                        {item.createdBy?.name || 'Admin'}
-                      </td>
-                      <td style={{ padding: '10px 14px', textAlign: 'center' }}>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenHistoryDetail(item._id)}
-                          className="btn btn-outline btn-sm"
-                          style={{ padding: '4px 8px', borderRadius: '6px' }}
-                          title="Inspect delivery summary"
-                        >
-                          <Eye size={14} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+          <Table
+            caption="Broadcast notification history"
+            columns={historyColumns}
+            data={historyItems}
+            rowKey={(item) => item._id}
+            loading={loadingHistory}
+            emptyState={
+              <EmptyState
+                icon={<Bell size={24} strokeWidth={2} />}
+                title="No broadcast logs found"
+                description="No notification broadcast logs match your selected filters."
+              />
+            }
+          />
+        </Card>
       )}
 
-      {/* ==============================================================
-          CONFIRMATION MODAL BEFORE SENDING
-          ============================================================== */}
-      {showConfirmModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 9999,
-            backgroundColor: 'rgba(15, 23, 42, 0.7)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-          }}
-        >
-          <div
-            style={{
-              backgroundColor: '#ffffff',
-              borderRadius: '20px',
-              maxWidth: '460px',
-              width: '100%',
-              padding: '24px',
-              boxShadow: '0 25px 50px -12px rgba(0,0,0,0.3)',
-            }}
-          >
-            <div style={{ textAlign: 'center', marginBottom: '16px' }}>
-              <div
-                style={{
-                  width: '52px',
-                  height: '52px',
-                  borderRadius: '26px',
-                  backgroundColor: '#e0f2fe',
-                  color: '#0284c7',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  margin: '0 auto 10px',
-                }}
-              >
-                <Send size={24} />
-              </div>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 900, color: '#0f172a', margin: '0 0 4px' }}>
-                Confirm Broadcast Notification
-              </h3>
-              <p style={{ fontSize: '0.85rem', color: '#64748b', margin: 0 }}>
-                Send this notification to{' '}
-                <strong style={{ color: '#0284c7' }}>
-                  {estimatedRecipientCount} {activeTab === 'PATIENTS' ? 'Patients' : 'Providers'}
-                </strong>
-                ?
-              </p>
-            </div>
-
-            <div style={{ backgroundColor: '#f8fafc', padding: '12px', borderRadius: '12px', border: '1px solid #e2e8f0', marginBottom: '16px', fontSize: '0.8rem' }}>
-              <div style={{ marginBottom: '6px' }}>
-                <span style={{ color: '#64748b' }}>Title: </span>
-                <strong style={{ color: '#0f172a' }}>{title}</strong>
-              </div>
-              <div style={{ marginBottom: '6px' }}>
-                <span style={{ color: '#64748b' }}>Audience: </span>
-                <strong style={{ color: '#0f172a' }}>{activeTab === 'PATIENTS' ? 'Patients / Customers' : 'Healthcare Specialists'}</strong>
-              </div>
-              {actionLabel && (
-                <div>
-                  <span style={{ color: '#64748b' }}>Action: </span>
-                  <strong style={{ color: '#0284c7' }}>{actionLabel} ({actionUrl || 'Default'})</strong>
-                </div>
-              )}
-            </div>
-
-            <div style={{ display: 'flex', gap: '10px' }}>
-              <button
-                type="button"
-                onClick={() => setShowConfirmModal(false)}
-                className="btn btn-outline"
-                style={{ flex: 1, justifyContent: 'center', borderRadius: '10px', fontWeight: 700 }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmSend}
-                className="btn btn-primary"
-                style={{ flex: 1, justifyContent: 'center', borderRadius: '10px', fontWeight: 800 }}
-              >
-                Confirm & Send
-              </button>
-            </div>
+      <ConfirmDialog
+        open={showConfirmModal}
+        onClose={() => setShowConfirmModal(false)}
+        onConfirm={handleConfirmSend}
+        confirmVariant="primary"
+        confirmLabel="Confirm & Send"
+        title="Confirm Broadcast Notification"
+        message={`Send "${title.trim()}" to ${estimatedRecipientCount} ${
+          activeTab === 'PATIENTS' ? 'Patients' : 'Providers'
+        }?`}
+      >
+        {actionLabel ? (
+          <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+            Action: <strong style={{ color: tokens.colors.primary }}>{actionLabel} ({actionUrl || 'Default'})</strong>
           </div>
-        </div>
-      )}
+        ) : null}
+      </ConfirmDialog>
 
-      {/* ==============================================================
-          HISTORY DETAIL INSPECTION MODAL
-          ============================================================== */}
-      {selectedHistoryItem && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 9999,
-            backgroundColor: 'rgba(15, 23, 42, 0.7)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-          }}
-        >
-          <div
-            style={{
-              backgroundColor: '#ffffff',
-              borderRadius: '20px',
-              maxWidth: '600px',
-              width: '100%',
-              padding: '24px',
-              maxHeight: '90vh',
-              overflowY: 'auto',
-              boxShadow: '0 25px 50px -12px rgba(0,0,0,0.3)',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-              <div>
-                <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#0284c7', textTransform: 'uppercase' }}>
-                  Broadcast Delivery Audit
-                </span>
-                <h3 style={{ fontSize: '1.25rem', fontWeight: 900, color: '#0f172a', margin: '2px 0 0' }}>
-                  {selectedHistoryItem.title}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedHistoryItem(null)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            <div style={{ backgroundColor: '#f8fafc', padding: '12px', borderRadius: '12px', border: '1px solid #e2e8f0', marginBottom: '14px', fontSize: '0.82rem' }}>
-              <div style={{ color: '#475569', lineHeight: 1.5 }}>
+      <Modal
+        open={Boolean(selectedHistoryItem)}
+        onClose={() => setSelectedHistoryItem(null)}
+        title={selectedHistoryItem?.title || 'Broadcast Delivery Audit'}
+        size="md"
+        footer={
+          <Button variant="primary" size="sm" onClick={() => setSelectedHistoryItem(null)}>
+            Close Summary
+          </Button>
+        }
+      >
+        {loadingHistoryDetail || selectedHistoryItem?._loading ? (
+          <SkeletonCard lines={4} />
+        ) : selectedHistoryItem ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+            <Card variant="subtle" padding="sm">
+              <p style={{ margin: 0, fontSize: tokens.fontSize.sm, color: tokens.colors.textSecondary, lineHeight: 1.5 }}>
                 {selectedHistoryItem.message}
-              </div>
-              {selectedHistoryItem.actionLabel && (
-                <div style={{ marginTop: '8px', fontSize: '0.75rem', color: '#0369a1', fontWeight: 700 }}>
+              </p>
+              {selectedHistoryItem.actionLabel ? (
+                <div style={{ marginTop: tokens.spacing[2], fontSize: tokens.fontSize.xs, color: tokens.colors.primary, fontWeight: 700 }}>
                   Button: {selectedHistoryItem.actionLabel} &rarr; Destination: {selectedHistoryItem.actionUrl || 'N/A'}
                 </div>
-              )}
-            </div>
+              ) : null}
+            </Card>
 
-            {/* CHANNEL BREAKDOWN TILES */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', marginBottom: '14px' }}>
-              <div style={{ backgroundColor: '#f0fdf4', padding: '10px', borderRadius: '10px', border: '1px solid #bbf7d0', textAlign: 'center' }}>
-                <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#166534', textTransform: 'uppercase' }}>In-App DB</span>
-                <div style={{ fontSize: '1.2rem', fontWeight: 900, color: '#15803d', marginTop: '2px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: tokens.spacing[3] }}>
+              <Card variant="subtle" padding="sm" style={{ textAlign: 'center' }}>
+                <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.successText, textTransform: 'uppercase' }}>
+                  In-App DB
+                </span>
+                <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.success, marginTop: '4px' }}>
                   {selectedHistoryItem.channels?.inApp?.sent ?? selectedHistoryItem.successfulSends}
                 </div>
-              </div>
+              </Card>
 
-              <div style={{ backgroundColor: '#eff6ff', padding: '10px', borderRadius: '10px', border: '1px solid #bfdbfe', textAlign: 'center' }}>
-                <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#1e40af', textTransform: 'uppercase' }}>Real-Time Socket</span>
-                <div style={{ fontSize: '1.2rem', fontWeight: 900, color: '#1d4ed8', marginTop: '2px' }}>
+              <Card variant="subtle" padding="sm" style={{ textAlign: 'center' }}>
+                <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.infoText, textTransform: 'uppercase' }}>
+                  Real-Time Socket
+                </span>
+                <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.info, marginTop: '4px' }}>
                   {selectedHistoryItem.channels?.socket?.sent ?? 0}
                 </div>
-              </div>
+              </Card>
 
-              <div style={{ backgroundColor: '#f1f5f9', padding: '10px', borderRadius: '10px', border: '1px solid #e2e8f0', textAlign: 'center' }}>
-                <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Native Push</span>
-                <div style={{ fontSize: '1.2rem', fontWeight: 900, color: '#475569', marginTop: '2px' }}>
-                  0
+              <Card variant="subtle" padding="sm" style={{ textAlign: 'center' }}>
+                <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted, textTransform: 'uppercase' }}>
+                  Push Channel
+                </span>
+                <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.text, marginTop: '4px' }}>
+                  {selectedHistoryItem.channels?.push?.sent ?? 0}
                 </div>
-                <span style={{ fontSize: '0.6rem', color: '#94a3b8' }}>Unconfigured</span>
-              </div>
+              </Card>
             </div>
 
-            {/* AUDIT METADATA */}
-            <div style={{ fontSize: '0.78rem', color: '#64748b', borderTop: '1px solid #e2e8f0', paddingTop: '10px', display: 'flex', justifyContent: 'space-between' }}>
+            <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, borderTop: `1px solid ${tokens.colors.border}`, paddingTop: tokens.spacing[3], display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: tokens.spacing[2] }}>
               <div>
                 Target: <strong>{selectedHistoryItem.targetAudience}</strong> ({selectedHistoryItem.recipientCount} recipients)
               </div>
               <div>
-                By: <strong>{selectedHistoryItem.createdBy?.name || 'Admin'}</strong> at {new Date(selectedHistoryItem.createdAt).toLocaleString()}
+                By: <strong>{selectedHistoryItem.createdBy?.name || 'Admin'}</strong> at{' '}
+                {new Date(selectedHistoryItem.createdAt).toLocaleString('en-IN')}
               </div>
             </div>
 
-            {/* RECIPIENT LOG SAMPLE (IF RECORDED) */}
-            {selectedHistoryItem.recipientsSummary && selectedHistoryItem.recipientsSummary.length > 0 && (
-              <div style={{ marginTop: '14px' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#334155', display: 'block', marginBottom: '6px' }}>
-                  Sample Recipient Delivery Audit (First {selectedHistoryItem.recipientsSummary.length}):
+            {selectedHistoryItem.recipientsSummary && selectedHistoryItem.recipientsSummary.length > 0 ? (
+              <div>
+                <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.text, display: 'block', marginBottom: tokens.spacing[2] }}>
+                  Sample Recipient Delivery Audit ({selectedHistoryItem.recipientsSummary.length}):
                 </span>
-                <div style={{ maxHeight: '150px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.72rem' }}>
-                    <tbody>
-                      {selectedHistoryItem.recipientsSummary.map((r: any, idx: number) => (
-                        <tr key={idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                          <td style={{ padding: '6px 8px', fontWeight: 700 }}>{r.name}</td>
-                          <td style={{ padding: '6px 8px', color: '#0284c7' }}>{r.carePulseId || 'N/A'}</td>
-                          <td style={{ padding: '6px 8px', color: '#16a34a', fontWeight: 700 }}>{r.status}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <Table
+                  caption="Sample recipient delivery audit"
+                  data={selectedHistoryItem.recipientsSummary}
+                  rowKey={(r: any) => `${r.carePulseId || ''}-${r.name || ''}-${r.phone || r.status || ''}`}
+                  columns={[
+                    { key: 'name', header: 'Name', render: (r: any) => <strong>{r.name}</strong> },
+                    { key: 'id', header: 'Vitlojas ID', render: (r: any) => r.carePulseId || 'N/A' },
+                    { key: 'status', header: 'Status', render: (r: any) => <Badge variant="success">{r.status}</Badge> },
+                  ]}
+                />
               </div>
-            )}
-
-            <div style={{ marginTop: '16px', display: 'flex', justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                onClick={() => setSelectedHistoryItem(null)}
-                className="btn btn-primary btn-sm"
-                style={{ borderRadius: '8px' }}
-              >
-                Close Summary
-              </button>
-            </div>
+            ) : null}
           </div>
-        </div>
-      )}
+        ) : null}
+      </Modal>
     </div>
   );
 };

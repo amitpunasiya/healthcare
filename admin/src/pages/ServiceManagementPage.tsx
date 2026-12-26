@@ -1,31 +1,43 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import adminApi from '../api/adminClient';
 import { sortServicesWithLabPriceOrder } from '../utils/serviceSorting';
 import {
   PlusCircle,
   Edit3,
   Search,
-  Filter,
-  Percent,
-  Check,
-  X,
-  Shield,
   Tag,
   History,
-  DollarSign,
   Layers,
   Settings2,
   AlertCircle,
   CheckCircle2,
   Trash2,
-  Clock,
-  Sparkles,
 } from 'lucide-react';
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmDialog,
+  EmptyState,
+  Input,
+  Modal,
+  Select,
+  Table,
+  TableColumn,
+  focusFirstInvalidField,
+  useToast,
+} from '../components/ui';
+import { tokens } from '../theme/tokens';
 
 type ActiveTab = 'SERVICES' | 'CATEGORY_DEFAULTS' | 'COUPONS' | 'AUDIT_LOGS';
 type CommissionOption = 'PERCENTAGE' | 'FIXED' | 'MANUAL_PROVIDER' | 'MANUAL_COMMISSION' | 'INDEPENDENT';
 
 export const ServiceManagementPage: React.FC = () => {
+  const toast = useToast();
+  const editFormRef = useRef<HTMLFormElement>(null);
+  const createFormRef = useRef<HTMLFormElement>(null);
+  const couponFormRef = useRef<HTMLFormElement>(null);
+
   const [activeTab, setActiveTab] = useState<ActiveTab>('SERVICES');
   const [categories, setCategories] = useState<any[]>([]);
   const [services, setServices] = useState<any[]>([]);
@@ -33,12 +45,11 @@ export const ServiceManagementPage: React.FC = () => {
   const [coupons, setCoupons] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  // Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('ALL');
 
-  // New Service / Therapy Modal
   const [showServiceModal, setShowServiceModal] = useState(false);
   const [isCreatingLabTest, setIsCreatingLabTest] = useState(false);
   const [srvCatId, setSrvCatId] = useState('');
@@ -47,16 +58,16 @@ export const ServiceManagementPage: React.FC = () => {
   const [srvTestCat, setSrvTestCat] = useState('');
   const [srvDuration, setSrvDuration] = useState(60);
   const [srvBasePrice, setSrvBasePrice] = useState<number>(450);
-  const [srvOriginalPrice, setSrvOriginalPrice] = useState<number>(600);
-  const [srvDiscountPercent, setSrvDiscountPercent] = useState<number>(25);
+  const [srvOriginalPrice] = useState<number>(600);
+  const [srvDiscountPercent] = useState<number>(25);
   const [srvCommissionType, setSrvCommissionType] = useState<CommissionOption>('PERCENTAGE');
   const [srvCommissionValue, setSrvCommissionValue] = useState<number>(20);
   const [srvPlatformCommission, setSrvPlatformCommission] = useState<number>(90);
   const [srvProviderPayout, setSrvProviderPayout] = useState<number>(360);
-  const [srvReason, setSrvReason] = useState('');
+  const [srvReason] = useState('');
+  const [srvErrors, setSrvErrors] = useState<Record<string, string>>({});
   const [savingService, setSavingService] = useState(false);
 
-  // Edit Service / Pricing Modal
   const [editingService, setEditingService] = useState<any | null>(null);
   const [editName, setEditName] = useState('');
   const [editDesc, setEditDesc] = useState('');
@@ -76,15 +87,12 @@ export const ServiceManagementPage: React.FC = () => {
   });
   const [editVisitChargeType, setEditVisitChargeType] = useState<'FREE' | 'PAID'>('FREE');
   const [editVisitChargeAmount, setEditVisitChargeAmount] = useState<number>(0);
+  const [editErrors, setEditErrors] = useState<Record<string, string>>({});
   const [savingEdit, setSavingEdit] = useState(false);
 
-  // Bulk Selection & Visit Charges State
   const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
-  const [bulkVisitChargeType, setBulkVisitChargeType] = useState<'FREE' | 'PAID'>('FREE');
-  const [bulkVisitChargeAmount, setBulkVisitChargeAmount] = useState<number>(30);
   const [savingBulk, setSavingBulk] = useState(false);
 
-  // Category Default Config Modal
   const [editingCatConfig, setEditingCatConfig] = useState<any | null>(null);
   const [catDefaultType, setCatDefaultType] = useState<CommissionOption>('PERCENTAGE');
   const [catDefaultValue, setCatDefaultValue] = useState<number>(20);
@@ -92,7 +100,6 @@ export const ServiceManagementPage: React.FC = () => {
   const [catReason, setCatReason] = useState('');
   const [savingCatConfig, setSavingCatConfig] = useState(false);
 
-  // Coupon Creation & Management
   const [showCouponModal, setShowCouponModal] = useState(false);
   const [cpnCode, setCpnCode] = useState('');
   const [cpnDesc, setCpnDesc] = useState('');
@@ -103,9 +110,14 @@ export const ServiceManagementPage: React.FC = () => {
   const [cpnAllocation, setCpnAllocation] = useState<'CAREPULSE' | 'PROVIDER' | 'PROPORTIONAL'>('CAREPULSE');
   const [cpnUsageLimit, setCpnUsageLimit] = useState<number>(500);
   const [cpnExpiryDate, setCpnExpiryDate] = useState('');
+  const [cpnErrors, setCpnErrors] = useState<Record<string, string>>({});
   const [savingCoupon, setSavingCoupon] = useState(false);
 
+  const [deleteCouponId, setDeleteCouponId] = useState<string | null>(null);
+  const [deletingCoupon, setDeletingCoupon] = useState(false);
+
   const fetchData = async () => {
+    setError(null);
     try {
       setLoading(true);
       const [cRes, sRes, cfgRes, cpnRes, logRes] = await Promise.all([
@@ -117,8 +129,8 @@ export const ServiceManagementPage: React.FC = () => {
       ]);
 
       if (cRes.data.success) {
-        setCategories(cRes.data.categories);
-        if (cRes.data.categories.length > 0 && !srvCatId) {
+        setCategories(cRes.data.categories || []);
+        if (cRes.data.categories?.length > 0 && !srvCatId) {
           setSrvCatId(cRes.data.categories[0]._id);
         }
       }
@@ -126,8 +138,9 @@ export const ServiceManagementPage: React.FC = () => {
       if (cfgRes.data?.success) setCategoryConfigs(cfgRes.data.configs || []);
       if (cpnRes.data?.success) setCoupons(cpnRes.data.coupons || []);
       if (logRes.data?.success) setAuditLogs(logRes.data.logs || []);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load pricing and service management data', err);
+      setError(err.response?.data?.message || 'Failed to load service and pricing catalog.');
     } finally {
       setLoading(false);
     }
@@ -137,7 +150,6 @@ export const ServiceManagementPage: React.FC = () => {
     fetchData();
   }, []);
 
-  // Filtered Services List
   const filteredServices = useMemo(() => {
     const matched = services.filter((srv) => {
       const catId = typeof srv.categoryId === 'object' ? srv.categoryId?._id : srv.categoryId;
@@ -163,7 +175,6 @@ export const ServiceManagementPage: React.FC = () => {
     return sortServicesWithLabPriceOrder(matched);
   }, [services, selectedCategoryFilter, searchQuery]);
 
-  // Financial Live Recalculator Helper
   const recalculateFinancials = (
     base: number,
     discount: number,
@@ -197,13 +208,12 @@ export const ServiceManagementPage: React.FC = () => {
 
     const isReconciled = finalPrice === comm + prov;
     const diff = finalPrice - (comm + prov);
-
     return { finalPrice, comm, prov, isReconciled, diff };
   };
 
-  // Open Edit Service Modal
   const handleOpenEdit = (srv: any) => {
     setEditingService(srv);
+    setEditErrors({});
     setEditName(srv.name || '');
     setEditDesc(srv.description || '');
     setEditTestCat(srv.testCategory || '');
@@ -211,19 +221,24 @@ export const ServiceManagementPage: React.FC = () => {
 
     const bPrice = Number(srv.basePrice) || 0;
     const oPrice = Number(srv.originalPrice) || Math.round(bPrice / 0.8) || bPrice;
-    const dPercent = srv.discountPercent !== undefined && srv.discountPercent > 0
-      ? srv.discountPercent
-      : (oPrice > bPrice ? Math.round(((oPrice - bPrice) / oPrice) * 100) : 0);
+    const dPercent =
+      srv.discountPercent !== undefined && srv.discountPercent > 0
+        ? srv.discountPercent
+        : oPrice > bPrice
+        ? Math.round(((oPrice - bPrice) / oPrice) * 100)
+        : 0;
 
     const commType: CommissionOption = srv.commissionType || 'PERCENTAGE';
     const commVal = srv.commissionValue !== undefined ? srv.commissionValue : 20;
 
-    // Calculate default commission/payout if not yet recorded in DB
     const finalCust = Math.max(0, bPrice - Math.round(bPrice * (dPercent / 100)));
-    const defaultComm = srv.platformCommission !== undefined
-      ? srv.platformCommission
-      : (commType === 'FIXED' ? Math.min(finalCust, commVal) : Math.round(finalCust * (commVal / 100)));
-    const defaultProv = srv.providerPayout !== undefined ? srv.providerPayout : (finalCust - defaultComm);
+    const defaultComm =
+      srv.platformCommission !== undefined
+        ? srv.platformCommission
+        : commType === 'FIXED'
+        ? Math.min(finalCust, commVal)
+        : Math.round(finalCust * (commVal / 100));
+    const defaultProv = srv.providerPayout !== undefined ? srv.providerPayout : finalCust - defaultComm;
 
     setEditBasePrice(bPrice);
     setEditOriginalPrice(oPrice);
@@ -236,7 +251,6 @@ export const ServiceManagementPage: React.FC = () => {
     setEditVisitChargeAmount(Number(srv.visitChargeAmount) || 0);
     setEditReason('');
 
-    // Plan pricing defaults
     if (srv.planPricing) {
       setEditPlanPricing(srv.planPricing);
     } else {
@@ -257,10 +271,20 @@ export const ServiceManagementPage: React.FC = () => {
     }
   };
 
-  // Save Service Edit
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingService) return;
+
+    const nextErrs: Record<string, string> = {};
+    if (!editName.trim()) nextErrs.editName = 'Enter service or test name.';
+    if (!editDuration || editDuration < 15) nextErrs.editDuration = 'Duration must be at least 15 minutes.';
+    if (!editBasePrice || editBasePrice < 1) nextErrs.editBasePrice = 'Base price must be at least ₹1.';
+    setEditErrors(nextErrs);
+
+    if (Object.keys(nextErrs).length > 0) {
+      window.setTimeout(() => focusFirstInvalidField(editFormRef.current, ['editName', 'editDuration', 'editBasePrice']), 0);
+      return;
+    }
 
     const { finalPrice, comm, prov, isReconciled, diff } = recalculateFinancials(
       editBasePrice,
@@ -272,14 +296,16 @@ export const ServiceManagementPage: React.FC = () => {
     );
 
     if (!isReconciled) {
-      alert(`Financial Reconciliation Error: Final Customer Price (₹${finalPrice}) must strictly equal Platform Commission (₹${comm}) + Provider Payout (₹${prov}). Discrepancy is ₹${diff}. Please correct before saving.`);
+      toast.error(
+        `Reconciliation error: Customer price (₹${finalPrice}) must equal Platform Commission (₹${comm}) + Provider Payout (₹${prov}). Difference: ₹${diff}.`
+      );
       return;
     }
 
     setSavingEdit(true);
     try {
       const res = await adminApi.put(`/services/${editingService._id}`, {
-        name: editName,
+        name: editName.trim(),
         description: editDesc,
         testCategory: editTestCat || undefined,
         basePrice: Number(editBasePrice),
@@ -297,17 +323,17 @@ export const ServiceManagementPage: React.FC = () => {
       });
 
       if (res.data.success) {
+        toast.success('Service pricing updated.');
         setEditingService(null);
         fetchData();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to update service pricing');
+      toast.error(err.response?.data?.message || 'Failed to update service pricing.');
     } finally {
       setSavingEdit(false);
     }
   };
 
-  // Quick toggle visit charges between FREE and PAID directly from table
   const handleQuickToggleVisitCharge = async (srv: any) => {
     const newType = srv.visitChargeType === 'PAID' ? 'FREE' : 'PAID';
     const newAmount = newType === 'PAID' ? (srv.visitChargeAmount > 0 ? srv.visitChargeAmount : 30) : 0;
@@ -318,17 +344,17 @@ export const ServiceManagementPage: React.FC = () => {
         reason: `Admin quick toggled visit charges to ${newType}`,
       });
       if (res.data.success) {
+        toast.success(`Visit charges updated to ${newType === 'FREE' ? 'FREE' : `₹${newAmount}`}.`);
         fetchData();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to toggle visit charges');
+      toast.error(err.response?.data?.message || 'Failed to toggle visit charges.');
     }
   };
 
-  // Bulk Apply Visit Charges to Selected Tests
   const handleBulkApplyVisitCharges = async (type: 'FREE' | 'PAID', amount: number) => {
     if (selectedServiceIds.length === 0) {
-      alert('Please select at least one test from the table.');
+      toast.warning('Select at least one service or test first.');
       return;
     }
     setSavingBulk(true);
@@ -340,25 +366,23 @@ export const ServiceManagementPage: React.FC = () => {
         reason: `Bulk updated visit charges to ${type} (₹${amount})`,
       });
       if (res.data.success) {
-        alert(res.data.message || 'Bulk visit charges updated successfully');
+        toast.success(res.data.message || 'Bulk visit charges updated.');
         setSelectedServiceIds([]);
         fetchData();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to apply bulk visit charges');
+      toast.error(err.response?.data?.message || 'Failed to apply bulk visit charges.');
     } finally {
       setSavingBulk(false);
     }
   };
 
-  // Toggle selection for a single service
   const handleToggleSelectService = (id: string) => {
     setSelectedServiceIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
   };
 
-  // Select / Deselect All visible services
   const handleToggleSelectAll = () => {
     const visibleIds = filteredServices.map((s) => s._id);
     const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedServiceIds.includes(id));
@@ -369,9 +393,20 @@ export const ServiceManagementPage: React.FC = () => {
     }
   };
 
-  // Create New Service / Therapy / Lab Test
   const handleCreateService = async (e: React.FormEvent) => {
     e.preventDefault();
+    const nextErrs: Record<string, string> = {};
+    if (!srvName.trim()) nextErrs.srvName = 'Enter service or test name.';
+    if (!srvDesc.trim()) nextErrs.srvDesc = 'Enter service description.';
+    if (!srvDuration || srvDuration < 15) nextErrs.srvDuration = 'Duration must be at least 15 minutes.';
+    if (!srvBasePrice || srvBasePrice < 1) nextErrs.srvBasePrice = 'Base price must be at least ₹1.';
+    setSrvErrors(nextErrs);
+
+    if (Object.keys(nextErrs).length > 0) {
+      window.setTimeout(() => focusFirstInvalidField(createFormRef.current, ['srvName', 'srvDuration', 'srvDesc', 'srvBasePrice']), 0);
+      return;
+    }
+
     const { finalPrice, comm, prov, isReconciled, diff } = recalculateFinancials(
       srvBasePrice,
       srvDiscountPercent,
@@ -382,7 +417,9 @@ export const ServiceManagementPage: React.FC = () => {
     );
 
     if (!isReconciled) {
-      alert(`Financial Reconciliation Error: Final Customer Price (₹${finalPrice}) must strictly equal Platform Commission (₹${comm}) + Provider Payout (₹${prov}). Discrepancy: ₹${diff}.`);
+      toast.error(
+        `Reconciliation error: Customer price (₹${finalPrice}) must equal Platform Commission (₹${comm}) + Provider Payout (₹${prov}). Difference: ₹${diff}.`
+      );
       return;
     }
 
@@ -390,8 +427,8 @@ export const ServiceManagementPage: React.FC = () => {
     try {
       const res = await adminApi.post('/services', {
         categoryId: srvCatId,
-        name: srvName,
-        description: srvDesc,
+        name: srvName.trim(),
+        description: srvDesc.trim(),
         testCategory: srvTestCat || undefined,
         basePrice: Number(srvBasePrice),
         originalPrice: Number(srvOriginalPrice),
@@ -405,30 +442,33 @@ export const ServiceManagementPage: React.FC = () => {
       });
 
       if (res.data.success) {
+        toast.success('Service created successfully.');
         setShowServiceModal(false);
         setSrvName('');
         setSrvDesc('');
         setSrvTestCat('');
+        setSrvErrors({});
         fetchData();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to create service');
+      toast.error(err.response?.data?.message || 'Failed to create service.');
     } finally {
       setSavingService(false);
     }
   };
 
-  // Toggle Service Status
   const handleToggleStatus = async (id: string) => {
     try {
       const res = await adminApi.patch(`/services/${id}/toggle`);
-      if (res.data.success) fetchData();
+      if (res.data.success) {
+        toast.success('Service visibility updated.');
+        fetchData();
+      }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Toggle failed');
+      toast.error(err.response?.data?.message || 'Failed to toggle service status.');
     }
   };
 
-  // Save Category Default Config
   const handleSaveCatConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingCatConfig) return;
@@ -442,23 +482,33 @@ export const ServiceManagementPage: React.FC = () => {
         reason: catReason || 'Admin modified category default commission rule',
       });
       if (res.data.success) {
+        toast.success('Category defaults updated.');
         setEditingCatConfig(null);
         fetchData();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to update category defaults');
+      toast.error(err.response?.data?.message || 'Failed to update category defaults.');
     } finally {
       setSavingCatConfig(false);
     }
   };
 
-  // Create Coupon
   const handleCreateCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
+    const nextErrs: Record<string, string> = {};
+    if (!cpnCode.trim()) nextErrs.cpnCode = 'Enter an uppercase coupon code.';
+    if (!cpnValue || cpnValue < 1) nextErrs.cpnValue = 'Discount value must be at least 1.';
+    setCpnErrors(nextErrs);
+
+    if (Object.keys(nextErrs).length > 0) {
+      window.setTimeout(() => focusFirstInvalidField(couponFormRef.current, ['cpnCode', 'cpnValue']), 0);
+      return;
+    }
+
     setSavingCoupon(true);
     try {
       const res = await adminApi.post('/coupons', {
-        code: cpnCode,
+        code: cpnCode.trim(),
         description: cpnDesc,
         discountType: cpnType,
         discountValue: Number(cpnValue),
@@ -470,495 +520,445 @@ export const ServiceManagementPage: React.FC = () => {
       });
 
       if (res.data.success) {
+        toast.success(`Coupon ${cpnCode.trim()} created.`);
         setShowCouponModal(false);
         setCpnCode('');
         setCpnDesc('');
+        setCpnErrors({});
         fetchData();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Coupon creation failed');
+      toast.error(err.response?.data?.message || 'Coupon creation failed.');
     } finally {
       setSavingCoupon(false);
     }
   };
 
-  // Toggle Coupon Status
   const handleToggleCoupon = async (id: string) => {
     try {
       const res = await adminApi.patch(`/coupons/${id}/toggle`);
-      if (res.data.success) fetchData();
+      if (res.data.success) {
+        toast.success('Coupon status updated.');
+        fetchData();
+      }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to toggle coupon');
+      toast.error(err.response?.data?.message || 'Failed to toggle coupon.');
     }
   };
 
-  // Delete Coupon
-  const handleDeleteCoupon = async (id: string) => {
-    if (!window.confirm('Are you sure you want to delete this promotional coupon code?')) return;
+  const handleConfirmDeleteCoupon = async () => {
+    if (!deleteCouponId) return;
+    setDeletingCoupon(true);
     try {
-      const res = await adminApi.delete(`/coupons/${id}`);
-      if (res.data.success) fetchData();
+      const res = await adminApi.delete(`/coupons/${deleteCouponId}`);
+      if (res.data.success) {
+        toast.success('Coupon deleted.');
+        setDeleteCouponId(null);
+        fetchData();
+      }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to delete coupon');
+      toast.error(err.response?.data?.message || 'Failed to delete coupon.');
+    } finally {
+      setDeletingCoupon(false);
     }
   };
 
-  // Live Recalculation for Service Edit Form
-  const editCalc = useMemo(() => {
-    return recalculateFinancials(
-      editBasePrice,
-      editDiscountPercent,
-      editCommissionType,
-      editCommissionValue,
-      editPlatformCommission,
-      editProviderPayout
-    );
-  }, [
-    editBasePrice,
-    editDiscountPercent,
-    editCommissionType,
-    editCommissionValue,
-    editPlatformCommission,
-    editProviderPayout,
-  ]);
+  const editCalc = useMemo(
+    () =>
+      recalculateFinancials(
+        editBasePrice,
+        editDiscountPercent,
+        editCommissionType,
+        editCommissionValue,
+        editPlatformCommission,
+        editProviderPayout
+      ),
+    [editBasePrice, editDiscountPercent, editCommissionType, editCommissionValue, editPlatformCommission, editProviderPayout]
+  );
 
-  // Live Recalculation for Service Create Form
-  const srvCalc = useMemo(() => {
-    return recalculateFinancials(
-      srvBasePrice,
-      srvDiscountPercent,
-      srvCommissionType,
-      srvCommissionValue,
-      srvPlatformCommission,
-      srvProviderPayout
-    );
-  }, [
-    srvBasePrice,
-    srvDiscountPercent,
-    srvCommissionType,
-    srvCommissionValue,
-    srvPlatformCommission,
-    srvProviderPayout,
-  ]);
+  const srvCalc = useMemo(
+    () =>
+      recalculateFinancials(
+        srvBasePrice,
+        srvDiscountPercent,
+        srvCommissionType,
+        srvCommissionValue,
+        srvPlatformCommission,
+        srvProviderPayout
+      ),
+    [srvBasePrice, srvDiscountPercent, srvCommissionType, srvCommissionValue, srvPlatformCommission, srvProviderPayout]
+  );
+
+  const serviceColumns: TableColumn<any>[] = [
+    {
+      key: 'select',
+      header: 'Select',
+      render: (srv) => (
+        <input
+          type="checkbox"
+          aria-label={`Select ${srv.name}`}
+          checked={selectedServiceIds.includes(srv._id)}
+          onChange={() => handleToggleSelectService(srv._id)}
+          style={{ width: '18px', height: '18px', cursor: 'pointer' }}
+        />
+      ),
+    },
+    {
+      key: 'name',
+      header: 'Service / Test',
+      render: (srv) => (
+        <div>
+          <strong>{srv.name}</strong>
+          {srv.testCategory ? (
+            <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.primary, fontWeight: 600 }}>
+              {srv.testCategory}
+            </div>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      key: 'category',
+      header: 'Category',
+      hideOnMobile: true,
+      render: (srv) => <Badge variant="neutral" hideIcon>{srv.categoryId?.name || 'General'}</Badge>,
+    },
+    {
+      key: 'price',
+      header: 'Test Price',
+      render: (srv) => <strong style={{ color: tokens.colors.primary }}>₹{Number(srv.basePrice) || 0}</strong>,
+    },
+    {
+      key: 'discount',
+      header: 'Discount',
+      hideOnMobile: true,
+      render: (srv) => {
+        const base = Number(srv.basePrice) || 0;
+        const orig = Number(srv.originalPrice) || Math.round(base / 0.8) || base;
+        const disc = srv.discountPercent || (orig > base ? Math.round(((orig - base) / orig) * 100) : 0);
+        return (
+          <div>
+            <Badge variant="success" hideIcon>{disc}% OFF</Badge>
+            <div style={{ color: tokens.colors.textSubtle, fontSize: tokens.fontSize.xs, textDecoration: 'line-through' }}>
+              MRP ₹{orig}
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'visit',
+      header: 'Visit Charges',
+      render: (srv) => (
+        <Button
+          type="button"
+          variant={srv.visitChargeType === 'PAID' && (srv.visitChargeAmount || 0) > 0 ? 'secondary' : 'ghost'}
+          size="sm"
+          onClick={() => handleQuickToggleVisitCharge(srv)}
+          title={srv.visitChargeType === 'PAID' ? 'Toggle to FREE' : 'Toggle to Paid ₹30'}
+        >
+          {srv.visitChargeType === 'PAID' && (srv.visitChargeAmount || 0) > 0
+            ? `₹${srv.visitChargeAmount}`
+            : 'FREE'}
+        </Button>
+      ),
+    },
+    {
+      key: 'pays',
+      header: 'Patient Pays',
+      render: (srv) => {
+        const base = Number(srv.basePrice) || 0;
+        const vCharge = srv.visitChargeType === 'PAID' ? Number(srv.visitChargeAmount) || 0 : 0;
+        return <strong>₹{base + vCharge}</strong>;
+      },
+    },
+    {
+      key: 'commission',
+      header: 'Commission',
+      hideOnMobile: true,
+      render: (srv) => {
+        const base = Number(srv.basePrice) || 0;
+        const comm = srv.platformCommission !== undefined ? srv.platformCommission : Math.round(base * 0.2);
+        return (
+          <div>
+            <strong style={{ color: tokens.colors.primary }}>₹{comm}</strong>
+            <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+              {srv.commissionType === 'FIXED' ? 'Fixed Fee' : `${srv.commissionValue || 20}%`}
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'payout',
+      header: 'Provider Payout',
+      hideOnMobile: true,
+      render: (srv) => {
+        const base = Number(srv.basePrice) || 0;
+        const comm = srv.platformCommission !== undefined ? srv.platformCommission : Math.round(base * 0.2);
+        const prov = srv.providerPayout !== undefined ? srv.providerPayout : base - comm;
+        return <strong style={{ color: tokens.colors.successText }}>₹{prov}</strong>;
+      },
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (srv) => <Badge variant={srv.isActive ? 'success' : 'danger'}>{srv.isActive ? 'Active' : 'Disabled'}</Badge>,
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      render: (srv) => (
+        <div style={{ display: 'flex', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+          <Button variant="secondary" size="sm" onClick={() => handleOpenEdit(srv)} leftIcon={<Edit3 size={14} strokeWidth={2} />}>
+            Configure
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => handleToggleStatus(srv._id)}>
+            {srv.isActive ? 'Disable' : 'Enable'}
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
+  const couponColumns: TableColumn<any>[] = [
+    {
+      key: 'code',
+      header: 'Coupon Code',
+      render: (cpn) => (
+        <strong style={{ fontFamily: 'monospace', letterSpacing: '0.04em' }}>{cpn.code}</strong>
+      ),
+    },
+    {
+      key: 'discount',
+      header: 'Discount',
+      render: (cpn) => (
+        <div>
+          <strong style={{ color: tokens.colors.successText }}>
+            {cpn.discountType === 'PERCENTAGE' ? `${cpn.discountValue}% OFF` : `₹${cpn.discountValue} OFF`}
+          </strong>
+          {cpn.maxDiscount ? (
+            <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>Max ₹{cpn.maxDiscount}</div>
+          ) : null}
+        </div>
+      ),
+    },
+    { key: 'min', header: 'Min Booking', render: (cpn) => `₹${cpn.minBookingAmount || 0}` },
+    {
+      key: 'alloc',
+      header: 'Impact Allocation',
+      hideOnMobile: true,
+      render: (cpn) => (
+        <Badge variant={cpn.financialAllocation === 'CAREPULSE' ? 'info' : cpn.financialAllocation === 'PROVIDER' ? 'warning' : 'neutral'}>
+          {cpn.financialAllocation === 'CAREPULSE'
+            ? 'Vitlojas Commission Absorbs'
+            : cpn.financialAllocation === 'PROVIDER'
+            ? 'Provider Payout Absorbs'
+            : 'Proportional Split'}
+        </Badge>
+      ),
+    },
+    { key: 'limit', header: 'Usage Limit', hideOnMobile: true, render: (cpn) => cpn.usageLimit || 'Unlimited' },
+    { key: 'used', header: 'Used', render: (cpn) => <strong>{cpn.usedCount || 0}</strong> },
+    { key: 'status', header: 'Status', render: (cpn) => <Badge variant={cpn.isActive ? 'success' : 'danger'}>{cpn.isActive ? 'Active' : 'Disabled'}</Badge> },
+    {
+      key: 'actions',
+      header: 'Actions',
+      render: (cpn) => (
+        <div style={{ display: 'flex', gap: tokens.spacing[2] }}>
+          <Button variant="secondary" size="sm" onClick={() => handleToggleCoupon(cpn._id)}>
+            {cpn.isActive ? 'Disable' : 'Enable'}
+          </Button>
+          <Button
+            variant="danger"
+            size="sm"
+            onClick={() => setDeleteCouponId(cpn._id)}
+            aria-label={`Delete coupon ${cpn.code}`}
+          >
+            <Trash2 size={14} strokeWidth={2} />
+          </Button>
+        </div>
+      ),
+    },
+  ];
 
   return (
-    <div>
-      {/* Page Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
+    <div className="admin-page-container">
+      <div className="admin-page-header">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <h1 style={{ fontSize: '1.75rem', fontWeight: 800, margin: 0 }}>Service, Pricing & Revenue Management</h1>
-            <span style={{ backgroundColor: '#e0f2fe', color: '#0369a1', fontSize: '0.75rem', fontWeight: 800, padding: '0.2rem 0.6rem', borderRadius: '20px' }}>
-              ADMIN-CONTROLLED
-            </span>
-          </div>
-          <p style={{ color: '#64748b', marginTop: '0.25rem' }}>
-            Control prices, customer discounts, platform commission, provider payouts, recurring plans, and coupons in real time without redeployment.
+          <h1 className="admin-page-title">Service, Pricing &amp; Revenue Management</h1>
+          <p className="admin-page-subtitle">
+            Manage service prices, customer discounts, platform commissions, provider payouts, and coupons.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <button onClick={() => setShowCouponModal(true)} className="btn btn-outline" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <Tag size={16} /> Create Coupon
-          </button>
-          <button onClick={() => setShowServiceModal(true)} className="btn btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <PlusCircle size={16} /> Add Service / Therapy
-          </button>
+        <div className="admin-page-actions">
+          <Button variant="secondary" onClick={() => setShowCouponModal(true)} leftIcon={<Tag size={16} strokeWidth={2} />}>
+            Create Coupon
+          </Button>
+          <Button variant="primary" onClick={() => setShowServiceModal(true)} leftIcon={<PlusCircle size={16} strokeWidth={2} />}>
+            Add Service / Therapy
+          </Button>
         </div>
       </div>
 
-      {/* Workspace Tabs */}
-      <div style={{ display: 'flex', gap: '0.5rem', borderBottom: '2px solid #e2e8f0', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
+      <div role="tablist" aria-label="Service management sections" className="admin-tabs">
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'SERVICES'}
           onClick={() => setActiveTab('SERVICES')}
-          style={{
-            padding: '0.75rem 1.25rem',
-            border: 'none',
-            background: 'none',
-            fontWeight: activeTab === 'SERVICES' ? 800 : 600,
-            color: activeTab === 'SERVICES' ? '#0284c7' : '#64748b',
-            borderBottom: activeTab === 'SERVICES' ? '3px solid #0284c7' : '3px solid transparent',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.5rem',
-          }}
+          className={`admin-tab ${activeTab === 'SERVICES' ? 'admin-tab--active' : ''}`}
         >
-          <Layers size={18} /> Services Catalog ({services.length})
+          <Layers size={16} strokeWidth={2} aria-hidden="true" />
+          Services Catalog ({services.length})
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'CATEGORY_DEFAULTS'}
           onClick={() => setActiveTab('CATEGORY_DEFAULTS')}
-          style={{
-            padding: '0.75rem 1.25rem',
-            border: 'none',
-            background: 'none',
-            fontWeight: activeTab === 'CATEGORY_DEFAULTS' ? 800 : 600,
-            color: activeTab === 'CATEGORY_DEFAULTS' ? '#0284c7' : '#64748b',
-            borderBottom: activeTab === 'CATEGORY_DEFAULTS' ? '3px solid #0284c7' : '3px solid transparent',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.5rem',
-          }}
+          className={`admin-tab ${activeTab === 'CATEGORY_DEFAULTS' ? 'admin-tab--active' : ''}`}
         >
-          <Settings2 size={18} /> Category Defaults
+          <Settings2 size={16} strokeWidth={2} aria-hidden="true" />
+          Category Defaults
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'COUPONS'}
           onClick={() => setActiveTab('COUPONS')}
-          style={{
-            padding: '0.75rem 1.25rem',
-            border: 'none',
-            background: 'none',
-            fontWeight: activeTab === 'COUPONS' ? 800 : 600,
-            color: activeTab === 'COUPONS' ? '#0284c7' : '#64748b',
-            borderBottom: activeTab === 'COUPONS' ? '3px solid #0284c7' : '3px solid transparent',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.5rem',
-          }}
+          className={`admin-tab ${activeTab === 'COUPONS' ? 'admin-tab--active' : ''}`}
         >
-          <Tag size={18} /> Coupons & Discounts ({coupons.length})
+          <Tag size={16} strokeWidth={2} aria-hidden="true" />
+          Coupons &amp; Discounts ({coupons.length})
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'AUDIT_LOGS'}
           onClick={() => setActiveTab('AUDIT_LOGS')}
-          style={{
-            padding: '0.75rem 1.25rem',
-            border: 'none',
-            background: 'none',
-            fontWeight: activeTab === 'AUDIT_LOGS' ? 800 : 600,
-            color: activeTab === 'AUDIT_LOGS' ? '#0284c7' : '#64748b',
-            borderBottom: activeTab === 'AUDIT_LOGS' ? '3px solid #0284c7' : '3px solid transparent',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.5rem',
-          }}
+          className={`admin-tab ${activeTab === 'AUDIT_LOGS' ? 'admin-tab--active' : ''}`}
         >
-          <History size={18} /> Pricing Audit Trail ({auditLogs.length})
+          <History size={16} strokeWidth={2} aria-hidden="true" />
+          Pricing Audit Trail ({auditLogs.length})
         </button>
       </div>
 
-      {/* TAB 1: SERVICES CATALOG */}
-      {activeTab === 'SERVICES' && (
-        <div>
-          {/* Filter and Search Bar */}
-          <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '12px', border: '1px solid var(--border)', marginBottom: '1.5rem', display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
-              <button
-                onClick={() => setSelectedCategoryFilter('ALL')}
-                className={`btn btn-sm ${selectedCategoryFilter === 'ALL' ? 'btn-primary' : 'btn-outline'}`}
-              >
-                All Categories ({services.length})
-              </button>
-              {categories.map((c) => (
-                <button
-                  key={c._id}
-                  onClick={() => setSelectedCategoryFilter(c._id)}
-                  className={`btn btn-sm ${selectedCategoryFilter === c._id ? 'btn-primary' : 'btn-outline'}`}
+      {activeTab === 'SERVICES' ? (
+        <>
+          <Card>
+            <div style={{ display: 'flex', gap: tokens.spacing[4], flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', gap: tokens.spacing[2], flexWrap: 'wrap', alignItems: 'center' }}>
+                <Button
+                  size="sm"
+                  variant={selectedCategoryFilter === 'ALL' ? 'primary' : 'secondary'}
+                  onClick={() => setSelectedCategoryFilter('ALL')}
                 >
-                  {c.name}
-                </button>
-              ))}
-            </div>
+                  All Categories ({services.length})
+                </Button>
+                {categories.map((c) => (
+                  <Button
+                    key={c._id}
+                    size="sm"
+                    variant={selectedCategoryFilter === c._id ? 'primary' : 'secondary'}
+                    onClick={() => setSelectedCategoryFilter(c._id)}
+                  >
+                    {c.name}
+                  </Button>
+                ))}
+                <Button size="sm" variant="ghost" onClick={handleToggleSelectAll}>
+                  {filteredServices.length > 0 && filteredServices.every((s) => selectedServiceIds.includes(s._id))
+                    ? 'Deselect Visible'
+                    : 'Select All Visible'}
+                </Button>
+              </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: '280px' }}>
-              <div style={{ position: 'relative', width: '100%' }}>
-                <Search size={16} style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
-                <input
+              <div style={{ minWidth: '260px', flex: '1', maxWidth: '360px' }}>
+                <Input
+                  label="Search services"
                   type="text"
-                  placeholder="Search therapy, CBC, service..."
+                  placeholder="Search therapy, CBC, or service"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="form-input"
-                  style={{ paddingLeft: '2.25rem', width: '100%', fontSize: '0.875rem' }}
+                  leftAdornment={<Search size={18} strokeWidth={2} aria-hidden="true" />}
                 />
               </div>
             </div>
-          </div>
+          </Card>
 
-          {loading ? (
-            <div style={{ padding: '3rem', textAlign: 'center' }}>Loading services and pricing rules...</div>
-          ) : (
-            <div>
-              {/* Bulk Visit Charges Action Bar */}
-              {selectedServiceIds.length > 0 && (
-                <div
-                  style={{
-                    backgroundColor: '#0f172a',
-                    color: 'white',
-                    padding: '0.85rem 1.25rem',
-                    borderRadius: '10px',
-                    marginBottom: '1rem',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    flexWrap: 'wrap',
-                    gap: '0.75rem',
-                    boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                    <span style={{ fontWeight: 800, fontSize: '0.85rem', backgroundColor: '#0284c7', padding: '0.2rem 0.6rem', borderRadius: '6px' }}>
-                      {selectedServiceIds.length} Selected
-                    </span>
-                    <span style={{ fontSize: '0.85rem', color: '#cbd5e1' }}>Bulk Update Visit Charges for Selected Tests:</span>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      disabled={savingBulk}
-                      onClick={() => handleBulkApplyVisitCharges('FREE', 0)}
-                      style={{ backgroundColor: '#16a34a', color: 'white', border: 'none', padding: '0.4rem 0.8rem', borderRadius: '6px', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer' }}
-                    >
-                      ✓ Set FREE (₹0)
-                    </button>
-                    <button
-                      type="button"
-                      disabled={savingBulk}
-                      onClick={() => handleBulkApplyVisitCharges('PAID', 20)}
-                      style={{ backgroundColor: '#334155', color: 'white', border: 'none', padding: '0.4rem 0.8rem', borderRadius: '6px', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer' }}
-                    >
-                      Set ₹20
-                    </button>
-                    <button
-                      type="button"
-                      disabled={savingBulk}
-                      onClick={() => handleBulkApplyVisitCharges('PAID', 30)}
-                      style={{ backgroundColor: '#334155', color: 'white', border: 'none', padding: '0.4rem 0.8rem', borderRadius: '6px', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer' }}
-                    >
-                      Set ₹30
-                    </button>
-                    <button
-                      type="button"
-                      disabled={savingBulk}
-                      onClick={() => handleBulkApplyVisitCharges('PAID', 50)}
-                      style={{ backgroundColor: '#334155', color: 'white', border: 'none', padding: '0.4rem 0.8rem', borderRadius: '6px', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer' }}
-                    >
-                      Set ₹50
-                    </button>
-                    <button
-                      type="button"
-                      disabled={savingBulk}
-                      onClick={() => handleBulkApplyVisitCharges('PAID', 100)}
-                      style={{ backgroundColor: '#334155', color: 'white', border: 'none', padding: '0.4rem 0.8rem', borderRadius: '6px', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer' }}
-                    >
-                      Set ₹100
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedServiceIds([])}
-                      style={{ backgroundColor: 'transparent', color: '#94a3b8', border: '1px solid #475569', padding: '0.4rem 0.75rem', borderRadius: '6px', fontSize: '0.8rem', cursor: 'pointer' }}
-                    >
-                      Clear Selection
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div style={{ overflowX: 'auto', backgroundColor: 'white', borderRadius: '12px', border: '1px solid var(--border)' }}>
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th style={{ width: '40px', textAlign: 'center' }}>
-                        <input
-                          type="checkbox"
-                          checked={filteredServices.length > 0 && filteredServices.every((s) => selectedServiceIds.includes(s._id))}
-                          onChange={handleToggleSelectAll}
-                          title="Select / Deselect All Visible Services"
-                          style={{ cursor: 'pointer' }}
-                        />
-                      </th>
-                      <th>Service / Diagnostic Test</th>
-                      <th>Category</th>
-                      <th>Test Price</th>
-                      <th>Customer Discount</th>
-                      <th>Visit Charges</th>
-                      <th>Patient Pays</th>
-                      <th>Vitlojas Commission</th>
-                      <th>Provider Payout</th>
-                      <th>Status</th>
-                      <th style={{ textAlign: 'center' }}>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredServices.length === 0 ? (
-                      <tr>
-                        <td colSpan={11} style={{ textAlign: 'center', padding: '2rem', color: '#94a3b8' }}>
-                          No services found matching filters.
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredServices.map((srv) => {
-                        const base = Number(srv.basePrice) || 0;
-                        const orig = Number(srv.originalPrice) || Math.round(base / 0.8) || base;
-                        const disc = srv.discountPercent || (orig > base ? Math.round(((orig - base) / orig) * 100) : 0);
-                        const vCharge = srv.visitChargeType === 'PAID' ? (Number(srv.visitChargeAmount) || 0) : 0;
-                        const patientTotal = base + vCharge;
-
-                        const comm = srv.platformCommission !== undefined
-                          ? srv.platformCommission
-                          : Math.round(base * 0.2);
-                        const prov = srv.providerPayout !== undefined
-                          ? srv.providerPayout
-                          : (base - comm);
-
-                        const isSelected = selectedServiceIds.includes(srv._id);
-
-                        return (
-                          <tr key={srv._id} style={{ backgroundColor: isSelected ? '#f0f9ff' : undefined }}>
-                            <td style={{ textAlign: 'center' }}>
-                              <input
-                                type="checkbox"
-                                checked={isSelected}
-                                onChange={() => handleToggleSelectService(srv._id)}
-                                style={{ cursor: 'pointer' }}
-                              />
-                            </td>
-                            <td style={{ fontWeight: 700 }}>
-                              {srv.name}
-                              {srv.testCategory && (
-                                <span style={{ display: 'block', fontSize: '0.75rem', color: '#0284c7', fontWeight: 600 }}>
-                                  {srv.testCategory}
-                                </span>
-                              )}
-                            </td>
-                            <td>
-                              <span style={{ background: '#f1f5f9', padding: '0.2rem 0.5rem', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 600 }}>
-                                {srv.categoryId?.name || 'General'}
-                              </span>
-                            </td>
-                            <td style={{ fontWeight: 800, color: '#0284c7', fontSize: '1.05rem' }}>
-                              ₹{base}
-                            </td>
-                            <td>
-                              <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                <span style={{ backgroundColor: '#dcfce7', color: '#15803d', fontWeight: 800, padding: '0.15rem 0.4rem', borderRadius: '4px', fontSize: '0.75rem', width: 'fit-content' }}>
-                                  {disc}% OFF
-                                </span>
-                                <span style={{ color: '#94a3b8', fontSize: '0.75rem', textDecoration: 'line-through' }}>
-                                  MRP ₹{orig}
-                                </span>
-                              </div>
-                            </td>
-                            {/* Visit Charges Column */}
-                            <td>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                                {srv.visitChargeType === 'PAID' && (srv.visitChargeAmount || 0) > 0 ? (
-                                  <span
-                                    onClick={() => handleQuickToggleVisitCharge(srv)}
-                                    title="Click to quickly toggle to FREE (₹0)"
-                                    style={{
-                                      backgroundColor: '#e0f2fe',
-                                      color: '#0369a1',
-                                      fontWeight: 800,
-                                      padding: '0.2rem 0.55rem',
-                                      borderRadius: '6px',
-                                      fontSize: '0.75rem',
-                                      cursor: 'pointer',
-                                      border: '1px solid #bae6fd',
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: '0.25rem',
-                                    }}
-                                  >
-                                    ₹{srv.visitChargeAmount}
-                                  </span>
-                                ) : (
-                                  <span
-                                    onClick={() => handleQuickToggleVisitCharge(srv)}
-                                    title="Click to quickly toggle to Paid (₹30)"
-                                    style={{
-                                      backgroundColor: '#dcfce7',
-                                      color: '#15803d',
-                                      fontWeight: 800,
-                                      padding: '0.2rem 0.55rem',
-                                      borderRadius: '6px',
-                                      fontSize: '0.75rem',
-                                      cursor: 'pointer',
-                                      border: '1px solid #bbf7d0',
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: '0.25rem',
-                                    }}
-                                  >
-                                    ✓ FREE
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            {/* Total Patient Pays Column */}
-                            <td>
-                              <span style={{ fontWeight: 900, color: '#0f172a', fontSize: '1.05rem' }}>
-                                ₹{patientTotal}
-                              </span>
-                            </td>
-                            <td>
-                              <span style={{ fontWeight: 700, color: '#0369a1' }}>
-                                ₹{comm}
-                              </span>
-                              <span style={{ display: 'block', fontSize: '0.7rem', color: '#64748b' }}>
-                                {srv.commissionType === 'FIXED' ? 'Fixed Fee' : `${srv.commissionValue || 20}%`}
-                              </span>
-                            </td>
-                            <td>
-                              <span style={{ fontWeight: 700, color: '#16a34a' }}>
-                                ₹{prov}
-                              </span>
-                            </td>
-                            <td>
-                              <span className={`badge ${srv.isActive ? 'badge-verified' : 'badge-rejected'}`}>
-                                {srv.isActive ? 'Active' : 'Disabled'}
-                              </span>
-                            </td>
-                            <td style={{ textAlign: 'center' }}>
-                              <div style={{ display: 'flex', gap: '0.4rem', justifyContent: 'center' }}>
-                                <button
-                                  onClick={() => handleOpenEdit(srv)}
-                                  className="btn btn-outline btn-sm"
-                                  title="Configure Pricing, Visit Charges & Revenue"
-                                  style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}
-                                >
-                                  <Edit3 size={14} /> Configure
-                                </button>
-                                <button onClick={() => handleToggleStatus(srv._id)} className="btn btn-outline btn-sm">
-                                  {srv.isActive ? 'Disable' : 'Enable'}
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
+          {selectedServiceIds.length > 0 ? (
+            <Card
+              padding="sm"
+              style={{
+                backgroundColor: tokens.colors.sidebarBg,
+                color: tokens.colors.textInverse,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: tokens.spacing[3],
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+                <Badge variant="info" hideIcon>{selectedServiceIds.length} Selected</Badge>
+                <span style={{ fontSize: tokens.fontSize.sm, color: tokens.colors.sidebarText }}>
+                  Bulk update visit charges:
+                </span>
               </div>
-            </div>
-          )}
-        </div>
-      )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                <Button size="sm" variant="primary" disabled={savingBulk} onClick={() => handleBulkApplyVisitCharges('FREE', 0)}>
+                  Set FREE (₹0)
+                </Button>
+                {[20, 30, 50, 100].map((amt) => (
+                  <Button
+                    key={amt}
+                    size="sm"
+                    variant="secondary"
+                    disabled={savingBulk}
+                    onClick={() => handleBulkApplyVisitCharges('PAID', amt)}
+                  >
+                    Set ₹{amt}
+                  </Button>
+                ))}
+                <Button size="sm" variant="danger" onClick={() => setSelectedServiceIds([])}>
+                  Clear
+                </Button>
+              </div>
+            </Card>
+          ) : null}
 
-      {/* TAB 2: CATEGORY DEFAULTS */}
-      {activeTab === 'CATEGORY_DEFAULTS' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.5rem' }}>
+          {error ? (
+            <EmptyState variant="error" title="Unable to load services" description={error} actionLabel="Retry" onAction={fetchData} />
+          ) : (
+            <Table
+              caption="Services catalog"
+              columns={serviceColumns}
+              data={filteredServices}
+              rowKey={(srv) => srv._id}
+              loading={loading}
+              emptyState={<EmptyState title="No services found" description="Adjust your search query or category filter." />}
+            />
+          )}
+        </>
+      ) : null}
+
+      {activeTab === 'CATEGORY_DEFAULTS' ? (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: tokens.spacing[4] }}>
           {categoryConfigs.map((cfg) => {
             const catName = cfg.categoryId?.name || cfg.categorySlug;
             return (
-              <div
-                key={cfg.categorySlug}
-                style={{
-                  background: 'white',
-                  borderRadius: '12px',
-                  border: '1px solid var(--border)',
-                  padding: '1.5rem',
-                  boxShadow: '0 2px 4px rgba(0,0,0,0.03)',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1rem' }}>
+              <Card key={cfg.categorySlug} padding="md">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: tokens.spacing[3] }}>
                   <div>
-                    <h3 style={{ fontSize: '1.2rem', fontWeight: 800, margin: 0 }}>{catName}</h3>
-                    <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Category Default Financials</span>
+                    <h2 style={{ fontSize: tokens.fontSize.lg, fontWeight: 700, margin: 0 }}>{catName}</h2>
+                    <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                      Category Default Financials
+                    </span>
                   </div>
-                  <button
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leftIcon={<Edit3 size={14} strokeWidth={2} />}
                     onClick={() => {
                       setEditingCatConfig(cfg);
                       setCatDefaultType(cfg.defaultCommissionType || 'PERCENTAGE');
@@ -966,942 +966,752 @@ export const ServiceManagementPage: React.FC = () => {
                       setCatDefaultCommission(cfg.defaultPlatformCommission || 50);
                       setCatReason('');
                     }}
-                    className="btn btn-outline btn-sm"
                   >
-                    <Edit3 size={14} /> Edit Defaults
-                  </button>
+                    Edit Defaults
+                  </Button>
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', fontSize: '0.9rem', marginBottom: '1.25rem' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2], fontSize: tokens.fontSize.sm, marginBottom: tokens.spacing[4] }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: '#64748b' }}>Default Commission Type:</span>
+                    <span style={{ color: tokens.colors.textMuted }}>Default Commission Type:</span>
                     <strong>{cfg.defaultCommissionType}</strong>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: '#64748b' }}>Default Value:</span>
-                    <strong style={{ color: '#0284c7' }}>
+                    <span style={{ color: tokens.colors.textMuted }}>Default Value:</span>
+                    <strong style={{ color: tokens.colors.primary }}>
                       {cfg.defaultCommissionType === 'PERCENTAGE' ? `${cfg.defaultCommissionValue}%` : `₹${cfg.defaultCommissionValue}`}
                     </strong>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: '#64748b' }}>Platform Baseline Fee:</span>
+                    <span style={{ color: tokens.colors.textMuted }}>Platform Baseline Fee:</span>
                     <strong>₹{cfg.defaultPlatformCommission || 50}</strong>
                   </div>
                 </div>
 
-                <div style={{ backgroundColor: '#f8fafc', padding: '0.75rem', borderRadius: '8px', fontSize: '0.75rem', color: '#64748b' }}>
-                  <strong>Priority Rule:</strong> Individual service pricing overrides this category default. Missing values safely inherit this baseline.
-                </div>
-              </div>
+                <Card variant="subtle" padding="sm">
+                  <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                    <strong>Priority Rule:</strong> Individual service pricing overrides this category default.
+                  </span>
+                </Card>
+              </Card>
             );
           })}
         </div>
-      )}
+      ) : null}
 
-      {/* TAB 3: COUPONS & DISCOUNT ENGINE */}
-      {activeTab === 'COUPONS' && (
-        <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-            <h3 style={{ fontSize: '1.15rem', fontWeight: 800 }}>Promotional Coupon Codes & Revenue Impact Policies</h3>
-            <button onClick={() => setShowCouponModal(true)} className="btn btn-primary btn-sm">
-              <PlusCircle size={14} /> Add New Coupon
-            </button>
+      {activeTab === 'COUPONS' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: tokens.spacing[2] }}>
+            <h2 style={{ fontSize: tokens.fontSize.lg, fontWeight: 700, margin: 0 }}>
+              Promotional Coupon Codes &amp; Revenue Allocation
+            </h2>
+            <Button size="sm" onClick={() => setShowCouponModal(true)} leftIcon={<PlusCircle size={14} strokeWidth={2} />}>
+              Add New Coupon
+            </Button>
           </div>
 
-          <div style={{ overflowX: 'auto', backgroundColor: 'white', borderRadius: '12px', border: '1px solid var(--border)' }}>
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Coupon Code</th>
-                  <th>Discount</th>
-                  <th>Min Booking</th>
-                  <th>Financial Impact Allocation</th>
-                  <th>Usage Limit</th>
-                  <th>Used Count</th>
-                  <th>Status</th>
-                  <th style={{ textAlign: 'center' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {coupons.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: '#94a3b8' }}>
-                      No promotional coupons created yet. Click "Add New Coupon" above.
-                    </td>
-                  </tr>
-                ) : (
-                  coupons.map((cpn) => (
-                    <tr key={cpn._id}>
-                      <td style={{ fontWeight: 800, color: '#0f172a' }}>
-                        <span style={{ backgroundColor: '#f1f5f9', padding: '0.2rem 0.6rem', borderRadius: '4px', letterSpacing: '0.5px' }}>
-                          {cpn.code}
-                        </span>
-                      </td>
-                      <td style={{ fontWeight: 700, color: '#16a34a' }}>
-                        {cpn.discountType === 'PERCENTAGE' ? `${cpn.discountValue}% OFF` : `₹${cpn.discountValue} OFF`}
-                        {cpn.maxDiscount && (
-                          <span style={{ display: 'block', fontSize: '0.7rem', color: '#64748b' }}>
-                            Max ₹{cpn.maxDiscount}
-                          </span>
-                        )}
-                      </td>
-                      <td>₹{cpn.minBookingAmount || 0}</td>
-                      <td>
-                        <span
-                          style={{
-                            backgroundColor: cpn.financialAllocation === 'CAREPULSE' ? '#e0f2fe' : (cpn.financialAllocation === 'PROVIDER' ? '#fef3c7' : '#f3e8ff'),
-                            color: cpn.financialAllocation === 'CAREPULSE' ? '#0369a1' : (cpn.financialAllocation === 'PROVIDER' ? '#b45309' : '#7e22ce'),
-                            padding: '0.2rem 0.5rem',
-                            borderRadius: '4px',
-                            fontSize: '0.75rem',
-                            fontWeight: 700,
-                          }}
-                        >
-                          {cpn.financialAllocation === 'CAREPULSE' ? 'Vitlojas Commission Absorbs' : (cpn.financialAllocation === 'PROVIDER' ? 'Provider Payout Absorbs' : 'Proportional Split')}
-                        </span>
-                      </td>
-                      <td>{cpn.usageLimit || 'Unlimited'}</td>
-                      <td style={{ fontWeight: 700 }}>{cpn.usedCount || 0}</td>
-                      <td>
-                        <span className={`badge ${cpn.isActive ? 'badge-verified' : 'badge-rejected'}`}>
-                          {cpn.isActive ? 'Active' : 'Disabled'}
-                        </span>
-                      </td>
-                      <td style={{ textAlign: 'center' }}>
-                        <div style={{ display: 'flex', gap: '0.4rem', justifyContent: 'center' }}>
-                          <button onClick={() => handleToggleCoupon(cpn._id)} className="btn btn-outline btn-sm">
-                            {cpn.isActive ? 'Disable' : 'Enable'}
-                          </button>
-                          <button onClick={() => handleDeleteCoupon(cpn._id)} className="btn btn-outline btn-sm" style={{ color: '#dc2626' }}>
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+          <Table
+            caption="Promotional coupons"
+            columns={couponColumns}
+            data={coupons}
+            rowKey={(c) => c._id}
+            loading={loading}
+            emptyState={
+              <EmptyState
+                icon={<Tag size={24} strokeWidth={2} />}
+                title="No promotional coupons yet"
+                description="Create a promotional coupon to offer targeted discounts."
+                actionLabel="Add New Coupon"
+                onAction={() => setShowCouponModal(true)}
+              />
+            }
+          />
         </div>
-      )}
+      ) : null}
 
-      {/* TAB 4: PRICING AUDIT LOG */}
-      {activeTab === 'AUDIT_LOGS' && (
-        <div>
-          <h3 style={{ fontSize: '1.15rem', fontWeight: 800, marginBottom: '1rem' }}>
-            Authoritative Pricing & Commission Audit Trail
-          </h3>
-          <div style={{ overflowX: 'auto', backgroundColor: 'white', borderRadius: '12px', border: '1px solid var(--border)' }}>
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Timestamp</th>
-                  <th>Admin</th>
-                  <th>Target Type</th>
-                  <th>Target Name</th>
-                  <th>Reason / Action</th>
-                  <th>Version</th>
-                  <th>Details</th>
-                </tr>
-              </thead>
-              <tbody>
-                {auditLogs.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: '#94a3b8' }}>
-                      No pricing changes logged yet.
-                    </td>
-                  </tr>
-                ) : (
-                  auditLogs.map((log) => (
-                    <tr key={log._id}>
-                      <td style={{ fontSize: '0.8rem', color: '#64748b' }}>
-                        {new Date(log.createdAt).toLocaleString()}
-                      </td>
-                      <td style={{ fontWeight: 600 }}>{log.adminName}</td>
-                      <td>
-                        <span style={{ background: '#f1f5f9', padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 700 }}>
-                          {log.targetType}
-                        </span>
-                      </td>
-                      <td style={{ fontWeight: 700 }}>{log.targetName}</td>
-                      <td>{log.reason}</td>
-                      <td>v{log.version || 1}</td>
-                      <td style={{ fontSize: '0.75rem', color: '#475569' }}>
-                        {log.newValues?.finalCustomerPrice && (
-                          <span>
-                            Price: ₹{log.newValues.finalCustomerPrice} | Comm: ₹{log.newValues.platformCommission} | Payout: ₹{log.newValues.providerPayout}
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* EDIT SERVICE & PRICING MODAL */}
-      {editingService && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '1rem' }}>
-          <div style={{ background: 'white', padding: '2rem', borderRadius: '16px', width: '100%', maxWidth: '640px', maxHeight: '90vh', overflowY: 'auto', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.25)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <div>
-                <h3 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0 }}>Configure Service Pricing & Commission</h3>
-                <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Service ID: {editingService._id} (v{editingService.pricingVersion || 1})</span>
-              </div>
-              <button onClick={() => setEditingService(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}>
-                <X size={20} />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveEdit}>
-              {/* Basic Fields */}
-              <div className="form-group" style={{ marginBottom: '1rem' }}>
-                <label className="form-label">Service / Diagnostic Test Name</label>
-                <input
-                  type="text"
-                  required
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                  className="form-input"
-                />
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
-                <div className="form-group">
-                  <label className="form-label">Duration (Minutes)</label>
-                  <input
-                    type="number"
-                    required
-                    min={15}
-                    value={editDuration}
-                    onChange={(e) => setEditDuration(Number(e.target.value))}
-                    className="form-input"
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Test Category (For Laboratory Tests)</label>
-                  <input
-                    type="text"
-                    value={editTestCat}
-                    onChange={(e) => setEditTestCat(e.target.value)}
-                    className="form-input"
-                    placeholder="e.g. Haematology, Lipid Profile"
-                  />
-                </div>
-              </div>
-
-              {/* Price & Discount */}
-              <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '1rem' }}>
-                <h4 style={{ fontSize: '0.9rem', fontWeight: 800, marginBottom: '0.75rem', color: '#0f172a' }}>1. Customer Price & Promotional Discount</h4>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem' }}>
-                  <div>
-                    <label className="form-label" style={{ fontSize: '0.75rem' }}>Base / Final Price (₹)</label>
-                    <input
-                      type="number"
-                      required
-                      min={1}
-                      value={editBasePrice}
-                      onChange={(e) => setEditBasePrice(Number(e.target.value))}
-                      className="form-input"
-                      style={{ fontWeight: 800, color: '#0284c7' }}
-                    />
-                  </div>
-                  <div>
-                    <label className="form-label" style={{ fontSize: '0.75rem' }}>Original MRP (₹)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={editOriginalPrice}
-                      onChange={(e) => setEditOriginalPrice(Number(e.target.value))}
-                      className="form-input"
-                    />
-                  </div>
-                  <div>
-                    <label className="form-label" style={{ fontSize: '0.75rem' }}>Discount (%)</label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={99}
-                      value={editDiscountPercent}
-                      onChange={(e) => setEditDiscountPercent(Number(e.target.value))}
-                      className="form-input"
-                    />
-                  </div>
-                </div>
-                <div style={{ marginTop: '0.5rem', fontSize: '0.8rem', color: '#16a34a', fontWeight: 600 }}>
-                  Discounted Test Price: ₹{editCalc.finalPrice} (saves ₹{Math.max(0, editOriginalPrice - editCalc.finalPrice)})
-                </div>
-              </div>
-
-              {/* Individual Blood Test Visit Charges Control */}
-              <div style={{ backgroundColor: '#f0fdf4', padding: '1rem', borderRadius: '8px', border: '1px solid #bbf7d0', marginBottom: '1rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                  <h4 style={{ fontSize: '0.9rem', fontWeight: 800, color: '#166534', margin: 0 }}>
-                    2. Home Visit Charges Control
-                  </h4>
-                  <span
-                    style={{
-                      fontSize: '0.75rem',
-                      fontWeight: 700,
-                      padding: '0.15rem 0.5rem',
-                      borderRadius: '4px',
-                      backgroundColor: editVisitChargeType === 'FREE' ? '#dcfce7' : '#e0f2fe',
-                      color: editVisitChargeType === 'FREE' ? '#15803d' : '#0369a1',
-                      border: editVisitChargeType === 'FREE' ? '1px solid #bbf7d0' : '1px solid #bae6fd',
-                    }}
-                  >
-                    {editVisitChargeType === 'FREE' ? '✓ FREE (₹0)' : `Charges Apply: ₹${editVisitChargeAmount}`}
+      {activeTab === 'AUDIT_LOGS' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
+          <h2 style={{ fontSize: tokens.fontSize.lg, fontWeight: 700, margin: 0 }}>
+            Authoritative Pricing &amp; Commission Audit Trail
+          </h2>
+          <Table
+            caption="Pricing audit log"
+            rowKey={(log: any) => log._id}
+            data={auditLogs}
+            loading={loading}
+            emptyState={<EmptyState title="No pricing changes logged yet" />}
+            columns={[
+              {
+                key: 'ts',
+                header: 'Timestamp',
+                render: (log) => (
+                  <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                    {new Date(log.createdAt).toLocaleString('en-IN')}
                   </span>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.75rem' }}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditVisitChargeType('FREE');
-                      setEditVisitChargeAmount(0);
-                    }}
-                    style={{
-                      padding: '0.65rem 0.75rem',
-                      borderRadius: '8px',
-                      border: editVisitChargeType === 'FREE' ? '2px solid #16a34a' : '1px solid #cbd5e1',
-                      backgroundColor: editVisitChargeType === 'FREE' ? '#dcfce7' : '#ffffff',
-                      color: editVisitChargeType === 'FREE' ? '#166534' : '#475569',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      textAlign: 'left',
-                    }}
-                  >
-                    <div style={{ fontSize: '0.85rem' }}>Option A: Free Visit</div>
-                    <div style={{ fontSize: '0.7rem', color: '#15803d', marginTop: '0.2rem' }}>
-                      Visit Charges = ₹0 (Patient sees 'Visit Charges FREE')
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditVisitChargeType('PAID');
-                      if (editVisitChargeAmount <= 0) setEditVisitChargeAmount(30);
-                    }}
-                    style={{
-                      padding: '0.65rem 0.75rem',
-                      borderRadius: '8px',
-                      border: editVisitChargeType === 'PAID' ? '2px solid #0284c7' : '1px solid #cbd5e1',
-                      backgroundColor: editVisitChargeType === 'PAID' ? '#e0f2fe' : '#ffffff',
-                      color: editVisitChargeType === 'PAID' ? '#0369a1' : '#475569',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      textAlign: 'left',
-                    }}
-                  >
-                    <div style={{ fontSize: '0.85rem' }}>Option B: Charges Apply</div>
-                    <div style={{ fontSize: '0.7rem', color: '#0284c7', marginTop: '0.2rem' }}>
-                      Custom visit charge amount (e.g. ₹20, ₹30, ₹50, ₹100)
-                    </div>
-                  </button>
-                </div>
-
-                {editVisitChargeType === 'PAID' && (
-                  <div style={{ marginTop: '0.5rem', marginBottom: '0.5rem' }}>
-                    <label className="form-label" style={{ fontSize: '0.75rem' }}>
-                      Visit Charge Amount (₹)
-                    </label>
-                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                      <input
-                        type="number"
-                        min={1}
-                        value={editVisitChargeAmount}
-                        onChange={(e) => setEditVisitChargeAmount(Math.max(0, Number(e.target.value)))}
-                        className="form-input"
-                        style={{ fontWeight: 800, color: '#0369a1', maxWidth: '140px' }}
-                      />
-                      <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                        {[20, 30, 40, 50, 100].map((quickAmt) => (
-                          <button
-                            key={quickAmt}
-                            type="button"
-                            onClick={() => setEditVisitChargeAmount(quickAmt)}
-                            style={{
-                              padding: '0.3rem 0.6rem',
-                              borderRadius: '6px',
-                              border: editVisitChargeAmount === quickAmt ? '1px solid #0284c7' : '1px solid #cbd5e1',
-                              backgroundColor: editVisitChargeAmount === quickAmt ? '#0284c7' : '#ffffff',
-                              color: editVisitChargeAmount === quickAmt ? '#ffffff' : '#334155',
-                              fontSize: '0.75rem',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                            }}
-                          >
-                            ₹{quickAmt}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                <div
-                  style={{
-                    marginTop: '0.65rem',
-                    paddingTop: '0.5rem',
-                    borderTop: '1px solid #bbf7d0',
-                    fontSize: '0.8rem',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    flexWrap: 'wrap',
-                    gap: '0.4rem',
-                  }}
-                >
-                  <span style={{ color: '#166534' }}>
-                    Discounted Test Price: <strong>₹{editCalc.finalPrice}</strong> + Visit Charges:{' '}
-                    <strong>{editVisitChargeType === 'FREE' ? '₹0' : `₹${editVisitChargeAmount}`}</strong>
-                  </span>
-                  <span style={{ fontWeight: 800, color: '#0f172a', fontSize: '0.95rem' }}>
-                    Patient Pays: ₹{editCalc.finalPrice + (editVisitChargeType === 'FREE' ? 0 : editVisitChargeAmount)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Commission & Provider Payout Options */}
-              <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '1rem' }}>
-                <h4 style={{ fontSize: '0.9rem', fontWeight: 800, marginBottom: '0.75rem', color: '#0f172a' }}>3. Platform Commission & Provider Payout Control</h4>
-
-                <div className="form-group" style={{ marginBottom: '0.75rem' }}>
-                  <label className="form-label" style={{ fontSize: '0.75rem' }}>Commission Configuration Option</label>
-                  <select
-                    value={editCommissionType}
-                    onChange={(e) => setEditCommissionType(e.target.value as CommissionOption)}
-                    className="form-select"
-                  >
-                    <option value="PERCENTAGE">Option A: Percentage Commission (e.g. 20%)</option>
-                    <option value="FIXED">Option B: Fixed Commission (e.g. ₹30, ₹50, ₹75)</option>
-                    <option value="MANUAL_PROVIDER">Option C: Manually Set Provider Payout (Commission = Remaining)</option>
-                    <option value="MANUAL_COMMISSION">Option D: Manually Set Vitlojas Commission (Provider = Remaining)</option>
-                    <option value="INDEPENDENT">Option E: Independent Configuration (Validate exact reconciliation)</option>
-                  </select>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                  {editCommissionType === 'PERCENTAGE' && (
-                    <div className="form-group">
-                      <label className="form-label" style={{ fontSize: '0.75rem' }}>Commission Percentage (%)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={editCommissionValue}
-                        onChange={(e) => setEditCommissionValue(Number(e.target.value))}
-                        className="form-input"
-                      />
-                    </div>
-                  )}
-
-                  {editCommissionType === 'FIXED' && (
-                    <div className="form-group">
-                      <label className="form-label" style={{ fontSize: '0.75rem' }}>Fixed Commission Amount (₹)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={editCommissionValue}
-                        onChange={(e) => setEditCommissionValue(Number(e.target.value))}
-                        className="form-input"
-                      />
-                    </div>
-                  )}
-
-                  {(editCommissionType === 'MANUAL_COMMISSION' || editCommissionType === 'INDEPENDENT') && (
-                    <div className="form-group">
-                      <label className="form-label" style={{ fontSize: '0.75rem' }}>Vitlojas Commission (₹)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={editPlatformCommission}
-                        onChange={(e) => setEditPlatformCommission(Number(e.target.value))}
-                        className="form-input"
-                        style={{ color: '#0369a1', fontWeight: 700 }}
-                      />
-                    </div>
-                  )}
-
-                  {(editCommissionType === 'MANUAL_PROVIDER' || editCommissionType === 'INDEPENDENT') && (
-                    <div className="form-group">
-                      <label className="form-label" style={{ fontSize: '0.75rem' }}>Provider Payout (₹)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={editProviderPayout}
-                        onChange={(e) => setEditProviderPayout(Number(e.target.value))}
-                        className="form-input"
-                        style={{ color: '#16a34a', fontWeight: 700 }}
-                      />
-                    </div>
-                  )}
-                </div>
-
-                {/* Reconciliation Badge */}
-                <div
-                  style={{
-                    marginTop: '0.75rem',
-                    padding: '0.5rem 0.75rem',
-                    borderRadius: '6px',
-                    fontSize: '0.8rem',
-                    backgroundColor: editCalc.isReconciled ? '#f0fdf4' : '#fef2f2',
-                    border: `1px solid ${editCalc.isReconciled ? '#bbf7d0' : '#fecaca'}`,
-                    color: editCalc.isReconciled ? '#166534' : '#991b1b',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.4rem',
-                  }}
-                >
-                  {editCalc.isReconciled ? (
-                    <>
-                      <CheckCircle2 size={16} color="#16a34a" />
-                      <span>
-                        <strong>Reconciliation Validated:</strong> Customer Price ₹{editCalc.finalPrice} = Vitlojas ₹{editCalc.comm} + Provider ₹{editCalc.prov}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <AlertCircle size={16} color="#dc2626" />
-                      <span>
-                        <strong>Reconciliation Mismatch:</strong> Customer ₹{editCalc.finalPrice} ≠ Commission ₹{editCalc.comm} + Provider ₹{editCalc.prov} (Difference: ₹{editCalc.diff})
-                      </span>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {/* Audit Reason */}
-              <div className="form-group" style={{ marginBottom: '1.25rem' }}>
-                <label className="form-label">Change Reason (Recorded in Audit Trail)</label>
-                <input
-                  type="text"
-                  value={editReason}
-                  onChange={(e) => setEditReason(e.target.value)}
-                  placeholder="e.g. Adjusted provider incentive for monsoon season"
-                  className="form-input"
-                />
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-                <button type="button" onClick={() => setEditingService(null)} className="btn btn-outline">
-                  Cancel
-                </button>
-                <button type="submit" disabled={savingEdit || !editCalc.isReconciled} className="btn btn-primary">
-                  {savingEdit ? 'Saving...' : 'Save Pricing & Commission'}
-                </button>
-              </div>
-            </form>
-          </div>
+                ),
+              },
+              { key: 'admin', header: 'Admin', render: (log) => <strong>{log.adminName}</strong> },
+              {
+                key: 'type',
+                header: 'Target Type',
+                hideOnMobile: true,
+                render: (log) => <Badge variant="neutral" hideIcon>{log.targetType}</Badge>,
+              },
+              { key: 'name', header: 'Target Name', render: (log) => <strong>{log.targetName}</strong> },
+              { key: 'reason', header: 'Reason', render: (log) => log.reason },
+              { key: 'ver', header: 'Version', hideOnMobile: true, render: (log) => `v${log.version || 1}` },
+              {
+                key: 'details',
+                header: 'Details',
+                hideOnMobile: true,
+                render: (log) =>
+                  log.newValues?.finalCustomerPrice ? (
+                    <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textSecondary }}>
+                      Price: ₹{log.newValues.finalCustomerPrice} | Comm: ₹{log.newValues.platformCommission} | Payout: ₹{log.newValues.providerPayout}
+                    </span>
+                  ) : null,
+              },
+            ]}
+          />
         </div>
-      )}
+      ) : null}
 
-      {/* CREATE SERVICE / THERAPY / TEST MODAL */}
-      {showServiceModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '1rem' }}>
-          <div style={{ background: 'white', padding: '2rem', borderRadius: '16px', width: '100%', maxWidth: '640px', maxHeight: '90vh', overflowY: 'auto' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 800 }}>Add New Service, Therapy, or Blood Test</h3>
-              <button onClick={() => setShowServiceModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}>
-                <X size={20} />
-              </button>
-            </div>
+      <Modal
+        open={Boolean(editingService)}
+        onClose={() => {
+          if (!savingEdit) setEditingService(null);
+        }}
+        title="Configure Service Pricing & Commission"
+        description={editingService ? `Service ID: ${editingService._id} (v${editingService.pricingVersion || 1})` : undefined}
+        size="lg"
+      >
+        <form
+          ref={editFormRef}
+          onSubmit={handleSaveEdit}
+          noValidate
+          style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}
+        >
+          <Input
+            name="editName"
+            label="Service / Diagnostic Test Name"
+            required
+            value={editName}
+            onChange={(e) => {
+              setEditName(e.target.value);
+              if (editErrors.editName && e.target.value.trim()) {
+                setEditErrors((prev) => ({ ...prev, editName: '' }));
+              }
+            }}
+            error={editErrors.editName}
+          />
 
-            <form onSubmit={handleCreateService}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
-                <div className="form-group">
-                  <label className="form-label">Category</label>
-                  <select
-                    value={srvCatId}
-                    onChange={(e) => {
-                      setSrvCatId(e.target.value);
-                      const cat = categories.find((c) => c._id === e.target.value);
-                      setIsCreatingLabTest(cat?.slug === 'lab-test');
-                    }}
-                    className="form-select"
-                  >
-                    {categories.map((c) => (
-                      <option key={c._id} value={c._id}>{c.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Duration (Minutes)</label>
-                  <input
-                    type="number"
-                    required
-                    min={15}
-                    value={srvDuration}
-                    onChange={(e) => setSrvDuration(Number(e.target.value))}
-                    className="form-input"
-                  />
-                </div>
-              </div>
-
-              <div className="form-group" style={{ marginBottom: '1rem' }}>
-                <label className="form-label">Service / Test Name</label>
-                <input
-                  type="text"
-                  required
-                  value={srvName}
-                  onChange={(e) => setSrvName(e.target.value)}
-                  placeholder="e.g. Knee Osteoarthritis Therapy or Serum Ferritin Test"
-                  className="form-input"
-                />
-              </div>
-
-              {isCreatingLabTest && (
-                <div className="form-group" style={{ marginBottom: '1rem' }}>
-                  <label className="form-label">Diagnostic Test Category</label>
-                  <input
-                    type="text"
-                    value={srvTestCat}
-                    onChange={(e) => setSrvTestCat(e.target.value)}
-                    placeholder="e.g. Haematology, Biochemistry, Thyroid"
-                    className="form-input"
-                  />
-                </div>
-              )}
-
-              <div className="form-group" style={{ marginBottom: '1rem' }}>
-                <label className="form-label">Description</label>
-                <textarea
-                  rows={2}
-                  required
-                  value={srvDesc}
-                  onChange={(e) => setSrvDesc(e.target.value)}
-                  className="form-textarea"
-                />
-              </div>
-
-              {/* Pricing & Financial Setup */}
-              <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '1rem' }}>
-                <h4 style={{ fontSize: '0.9rem', fontWeight: 800, marginBottom: '0.75rem' }}>Financial & Revenue Setup</h4>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.75rem' }}>
-                  <div>
-                    <label className="form-label" style={{ fontSize: '0.75rem' }}>Customer Base Price (₹)</label>
-                    <input
-                      type="number"
-                      required
-                      min={1}
-                      value={srvBasePrice}
-                      onChange={(e) => setSrvBasePrice(Number(e.target.value))}
-                      className="form-input"
-                      style={{ fontWeight: 800, color: '#0284c7' }}
-                    />
-                  </div>
-                  <div>
-                    <label className="form-label" style={{ fontSize: '0.75rem' }}>Commission Option</label>
-                    <select
-                      value={srvCommissionType}
-                      onChange={(e) => setSrvCommissionType(e.target.value as CommissionOption)}
-                      className="form-select"
-                    >
-                      <option value="PERCENTAGE">Option A: Percentage</option>
-                      <option value="FIXED">Option B: Fixed Commission</option>
-                      <option value="MANUAL_PROVIDER">Option C: Manual Provider Payout</option>
-                      <option value="MANUAL_COMMISSION">Option D: Manual Commission</option>
-                      <option value="INDEPENDENT">Option E: Independent</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                  {srvCommissionType === 'PERCENTAGE' && (
-                    <div>
-                      <label className="form-label" style={{ fontSize: '0.75rem' }}>Commission Rate (%)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={srvCommissionValue}
-                        onChange={(e) => setSrvCommissionValue(Number(e.target.value))}
-                        className="form-input"
-                      />
-                    </div>
-                  )}
-
-                  {srvCommissionType === 'FIXED' && (
-                    <div>
-                      <label className="form-label" style={{ fontSize: '0.75rem' }}>Fixed Commission (₹)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={srvCommissionValue}
-                        onChange={(e) => setSrvCommissionValue(Number(e.target.value))}
-                        className="form-input"
-                      />
-                    </div>
-                  )}
-
-                  {(srvCommissionType === 'MANUAL_COMMISSION' || srvCommissionType === 'INDEPENDENT') && (
-                    <div>
-                      <label className="form-label" style={{ fontSize: '0.75rem' }}>Commission (₹)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={srvPlatformCommission}
-                        onChange={(e) => setSrvPlatformCommission(Number(e.target.value))}
-                        className="form-input"
-                      />
-                    </div>
-                  )}
-
-                  {(srvCommissionType === 'MANUAL_PROVIDER' || srvCommissionType === 'INDEPENDENT') && (
-                    <div>
-                      <label className="form-label" style={{ fontSize: '0.75rem' }}>Provider Payout (₹)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={srvProviderPayout}
-                        onChange={(e) => setSrvProviderPayout(Number(e.target.value))}
-                        className="form-input"
-                      />
-                    </div>
-                  )}
-                </div>
-
-                <div
-                  style={{
-                    marginTop: '0.75rem',
-                    padding: '0.5rem 0.75rem',
-                    borderRadius: '6px',
-                    fontSize: '0.8rem',
-                    backgroundColor: srvCalc.isReconciled ? '#f0fdf4' : '#fef2f2',
-                    border: `1px solid ${srvCalc.isReconciled ? '#bbf7d0' : '#fecaca'}`,
-                    color: srvCalc.isReconciled ? '#166534' : '#991b1b',
-                  }}
-                >
-                  Customer Price ₹{srvCalc.finalPrice} = Vitlojas ₹{srvCalc.comm} + Provider ₹{srvCalc.prov}
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-                <button type="button" onClick={() => setShowServiceModal(false)} className="btn btn-outline">
-                  Cancel
-                </button>
-                <button type="submit" disabled={savingService || !srvCalc.isReconciled} className="btn btn-primary">
-                  {savingService ? 'Creating...' : 'Create Service'}
-                </button>
-              </div>
-            </form>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: tokens.spacing[3] }}>
+            <Input
+              name="editDuration"
+              label="Duration (Minutes)"
+              type="number"
+              required
+              min={15}
+              value={editDuration}
+              onChange={(e) => setEditDuration(Number(e.target.value))}
+              error={editErrors.editDuration}
+            />
+            <Input
+              label="Test Category (Laboratory Tests)"
+              type="text"
+              value={editTestCat}
+              onChange={(e) => setEditTestCat(e.target.value)}
+              placeholder="e.g., Haematology, Lipid Profile"
+            />
           </div>
-        </div>
-      )}
 
-      {/* CATEGORY DEFAULT CONFIG MODAL */}
-      {editingCatConfig && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '1rem' }}>
-          <div style={{ background: 'white', padding: '2rem', borderRadius: '16px', width: '100%', maxWidth: '480px' }}>
-            <h3 style={{ fontSize: '1.25rem', fontWeight: 800, marginBottom: '1.25rem' }}>
-              Edit {editingCatConfig.categoryId?.name || editingCatConfig.categorySlug} Defaults
+          <Card variant="subtle" padding="sm">
+            <h3 style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, marginBottom: tokens.spacing[3] }}>
+              1. Customer Price &amp; Promotional Discount
             </h3>
-            <form onSubmit={handleSaveCatConfig}>
-              <div className="form-group" style={{ marginBottom: '1rem' }}>
-                <label className="form-label">Default Commission Type</label>
-                <select
-                  value={catDefaultType}
-                  onChange={(e) => setCatDefaultType(e.target.value as CommissionOption)}
-                  className="form-select"
-                >
-                  <option value="PERCENTAGE">Percentage Commission (%)</option>
-                  <option value="FIXED">Fixed Commission (₹)</option>
-                </select>
-              </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: tokens.spacing[3] }}>
+              <Input
+                name="editBasePrice"
+                label="Base / Final Price (₹)"
+                type="number"
+                required
+                min={1}
+                value={editBasePrice}
+                onChange={(e) => setEditBasePrice(Number(e.target.value))}
+                error={editErrors.editBasePrice}
+              />
+              <Input
+                label="Original MRP (₹)"
+                type="number"
+                min={1}
+                value={editOriginalPrice}
+                onChange={(e) => setEditOriginalPrice(Number(e.target.value))}
+              />
+              <Input
+                label="Discount (%)"
+                type="number"
+                min={0}
+                max={99}
+                value={editDiscountPercent}
+                onChange={(e) => setEditDiscountPercent(Number(e.target.value))}
+              />
+            </div>
+            <div style={{ marginTop: tokens.spacing[2], fontSize: tokens.fontSize.xs, color: tokens.colors.successText, fontWeight: 600 }}>
+              Discounted Test Price: ₹{editCalc.finalPrice} (saves ₹{Math.max(0, editOriginalPrice - editCalc.finalPrice)})
+            </div>
+          </Card>
 
-              <div className="form-group" style={{ marginBottom: '1rem' }}>
-                <label className="form-label">
-                  Default Value {catDefaultType === 'PERCENTAGE' ? '(%)' : '(₹)'}
-                </label>
-                <input
-                  type="number"
-                  required
-                  min={0}
-                  value={catDefaultValue}
-                  onChange={(e) => setCatDefaultValue(Number(e.target.value))}
-                  className="form-input"
-                />
-              </div>
-
-              <div className="form-group" style={{ marginBottom: '1.25rem' }}>
-                <label className="form-label">Reason for Modification</label>
-                <input
-                  type="text"
-                  value={catReason}
-                  onChange={(e) => setCatReason(e.target.value)}
-                  placeholder="e.g. Updated baseline category margin"
-                  className="form-input"
-                />
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-                <button type="button" onClick={() => setEditingCatConfig(null)} className="btn btn-outline">
-                  Cancel
-                </button>
-                <button type="submit" disabled={savingCatConfig} className="btn btn-primary">
-                  {savingCatConfig ? 'Saving...' : 'Save Category Defaults'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* CREATE COUPON MODAL */}
-      {showCouponModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '1rem' }}>
-          <div style={{ background: 'white', padding: '2rem', borderRadius: '16px', width: '100%', maxWidth: '540px', maxHeight: '90vh', overflowY: 'auto' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 800 }}>Create Promotional Coupon Code</h3>
-              <button onClick={() => setShowCouponModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}>
-                <X size={20} />
-              </button>
+          <Card variant="subtle" padding="sm">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: tokens.spacing[2], marginBottom: tokens.spacing[3] }}>
+              <h3 style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, margin: 0 }}>
+                2. Home Visit Charges Control
+              </h3>
+              <Badge variant={editVisitChargeType === 'FREE' ? 'success' : 'info'}>
+                {editVisitChargeType === 'FREE' ? 'FREE (₹0)' : `Charges Apply: ₹${editVisitChargeAmount}`}
+              </Badge>
             </div>
 
-            <form onSubmit={handleCreateCoupon}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
-                <div className="form-group">
-                  <label className="form-label">Coupon Code (Uppercase)</label>
-                  <input
-                    type="text"
-                    required
-                    value={cpnCode}
-                    onChange={(e) => setCpnCode(e.target.value.toUpperCase())}
-                    placeholder="e.g. CARE50 or HEALTH10"
-                    className="form-input"
-                    style={{ fontWeight: 800, textTransform: 'uppercase' }}
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Discount Type</label>
-                  <select
-                    value={cpnType}
-                    onChange={(e) => setCpnType(e.target.value as any)}
-                    className="form-select"
-                  >
-                    <option value="PERCENTAGE">Percentage Discount (%)</option>
-                    <option value="FIXED">Fixed Amount Discount (₹)</option>
-                  </select>
-                </div>
-              </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: tokens.spacing[2], marginBottom: tokens.spacing[3] }}>
+              <Button
+                type="button"
+                variant={editVisitChargeType === 'FREE' ? 'primary' : 'secondary'}
+                onClick={() => {
+                  setEditVisitChargeType('FREE');
+                  setEditVisitChargeAmount(0);
+                }}
+              >
+                Free Visit (₹0)
+              </Button>
+              <Button
+                type="button"
+                variant={editVisitChargeType === 'PAID' ? 'primary' : 'secondary'}
+                onClick={() => {
+                  setEditVisitChargeType('PAID');
+                  if (editVisitChargeAmount <= 0) setEditVisitChargeAmount(30);
+                }}
+              >
+                Charges Apply (Custom)
+              </Button>
+            </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
-                <div className="form-group">
-                  <label className="form-label">Discount Value {cpnType === 'PERCENTAGE' ? '(%)' : '(₹)'}</label>
-                  <input
+            {editVisitChargeType === 'PAID' ? (
+              <div style={{ display: 'flex', gap: tokens.spacing[2], alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: tokens.spacing[3] }}>
+                <div style={{ minWidth: '140px' }}>
+                  <Input
+                    label="Visit Charge Amount (₹)"
                     type="number"
-                    required
                     min={1}
-                    value={cpnValue}
-                    onChange={(e) => setCpnValue(Number(e.target.value))}
-                    className="form-input"
+                    value={editVisitChargeAmount}
+                    onChange={(e) => setEditVisitChargeAmount(Math.max(0, Number(e.target.value)))}
                   />
                 </div>
-                {cpnType === 'PERCENTAGE' && (
-                  <div className="form-group">
-                    <label className="form-label">Maximum Discount Cap (₹)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={cpnMaxDiscount}
-                      onChange={(e) => setCpnMaxDiscount(Number(e.target.value))}
-                      className="form-input"
-                    />
-                  </div>
-                )}
+                {[20, 30, 40, 50, 100].map((quickAmt) => (
+                  <Button
+                    key={quickAmt}
+                    type="button"
+                    size="sm"
+                    variant={editVisitChargeAmount === quickAmt ? 'primary' : 'secondary'}
+                    onClick={() => setEditVisitChargeAmount(quickAmt)}
+                  >
+                    ₹{quickAmt}
+                  </Button>
+                ))}
               </div>
+            ) : null}
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
-                <div className="form-group">
-                  <label className="form-label">Minimum Booking Amount (₹)</label>
-                  <input
+            <div style={{ fontSize: tokens.fontSize.xs, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: tokens.spacing[2] }}>
+              <span style={{ color: tokens.colors.textSecondary }}>
+                Test Price: <strong>₹{editCalc.finalPrice}</strong> + Visit Charges:{' '}
+                <strong>{editVisitChargeType === 'FREE' ? '₹0' : `₹${editVisitChargeAmount}`}</strong>
+              </span>
+              <strong>Patient Pays: ₹{editCalc.finalPrice + (editVisitChargeType === 'FREE' ? 0 : editVisitChargeAmount)}</strong>
+            </div>
+          </Card>
+
+          <Card variant="subtle" padding="sm">
+            <h3 style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, marginBottom: tokens.spacing[3] }}>
+              3. Platform Commission &amp; Provider Payout Control
+            </h3>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
+              <Select
+                label="Commission Configuration Option"
+                value={editCommissionType}
+                onChange={(e) => setEditCommissionType(e.target.value as CommissionOption)}
+                options={[
+                  { value: 'PERCENTAGE', label: 'Option A: Percentage Commission (e.g., 20%)' },
+                  { value: 'FIXED', label: 'Option B: Fixed Commission (e.g., ₹30, ₹50, ₹75)' },
+                  { value: 'MANUAL_PROVIDER', label: 'Option C: Manually Set Provider Payout' },
+                  { value: 'MANUAL_COMMISSION', label: 'Option D: Manually Set Vitlojas Commission' },
+                  { value: 'INDEPENDENT', label: 'Option E: Independent Configuration' },
+                ]}
+              />
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: tokens.spacing[3] }}>
+                {editCommissionType === 'PERCENTAGE' ? (
+                  <Input
+                    label="Commission Percentage (%)"
                     type="number"
                     min={0}
-                    value={cpnMinAmount}
-                    onChange={(e) => setCpnMinAmount(Number(e.target.value))}
-                    className="form-input"
+                    max={100}
+                    value={editCommissionValue}
+                    onChange={(e) => setEditCommissionValue(Number(e.target.value))}
                   />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Usage Limit (Total Bookings)</label>
-                  <input
+                ) : null}
+
+                {editCommissionType === 'FIXED' ? (
+                  <Input
+                    label="Fixed Commission Amount (₹)"
                     type="number"
-                    min={1}
-                    value={cpnUsageLimit}
-                    onChange={(e) => setCpnUsageLimit(Number(e.target.value))}
-                    className="form-input"
+                    min={0}
+                    value={editCommissionValue}
+                    onChange={(e) => setEditCommissionValue(Number(e.target.value))}
                   />
-                </div>
+                ) : null}
+
+                {editCommissionType === 'MANUAL_COMMISSION' || editCommissionType === 'INDEPENDENT' ? (
+                  <Input
+                    label="Vitlojas Commission (₹)"
+                    type="number"
+                    min={0}
+                    value={editPlatformCommission}
+                    onChange={(e) => setEditPlatformCommission(Number(e.target.value))}
+                  />
+                ) : null}
+
+                {editCommissionType === 'MANUAL_PROVIDER' || editCommissionType === 'INDEPENDENT' ? (
+                  <Input
+                    label="Provider Payout (₹)"
+                    type="number"
+                    min={0}
+                    value={editProviderPayout}
+                    onChange={(e) => setEditProviderPayout(Number(e.target.value))}
+                  />
+                ) : null}
               </div>
 
-              {/* Financial Allocation Selection */}
-              <div style={{ backgroundColor: '#f0f9ff', padding: '1rem', borderRadius: '8px', border: '1px solid #bae6fd', marginBottom: '1.25rem' }}>
-                <label className="form-label" style={{ color: '#0369a1', fontWeight: 800 }}>
-                  Financial Allocation: Who Absorbs This Coupon Discount?
-                </label>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginTop: '0.4rem' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.85rem' }}>
-                    <input
-                      type="radio"
-                      name="allocation"
-                      value="CAREPULSE"
-                      checked={cpnAllocation === 'CAREPULSE'}
-                      onChange={() => setCpnAllocation('CAREPULSE')}
-                    />
-                    <span><strong>Vitlojas Commission Absorbs:</strong> Provider payout is fully protected.</span>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.85rem' }}>
-                    <input
-                      type="radio"
-                      name="allocation"
-                      value="PROVIDER"
-                      checked={cpnAllocation === 'PROVIDER'}
-                      onChange={() => setCpnAllocation('PROVIDER')}
-                    />
-                    <span><strong>Provider Payout Absorbs:</strong> Vitlojas platform commission is fully protected.</span>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.85rem' }}>
-                    <input
-                      type="radio"
-                      name="allocation"
-                      value="PROPORTIONAL"
-                      checked={cpnAllocation === 'PROPORTIONAL'}
-                      onChange={() => setCpnAllocation('PROPORTIONAL')}
-                    />
-                    <span><strong>Proportional Split:</strong> Split between Vitlojas and Provider based on baseline shares.</span>
-                  </label>
-                </div>
+              <div
+                role="status"
+                style={{
+                  padding: `${tokens.spacing[2]} ${tokens.spacing[3]}`,
+                  borderRadius: tokens.radius.sm,
+                  fontSize: tokens.fontSize.xs,
+                  backgroundColor: editCalc.isReconciled ? tokens.colors.successBg : tokens.colors.dangerBg,
+                  border: `1px solid ${editCalc.isReconciled ? tokens.colors.successBorder : tokens.colors.dangerBorder}`,
+                  color: editCalc.isReconciled ? tokens.colors.successText : tokens.colors.dangerText,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: tokens.spacing[2],
+                }}
+              >
+                {editCalc.isReconciled ? (
+                  <>
+                    <CheckCircle2 size={16} strokeWidth={2} aria-hidden="true" />
+                    <span>
+                      <strong>Reconciled:</strong> Customer ₹{editCalc.finalPrice} = Vitlojas ₹{editCalc.comm} + Provider ₹{editCalc.prov}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <AlertCircle size={16} strokeWidth={2} aria-hidden="true" />
+                    <span>
+                      <strong>Mismatch:</strong> Customer ₹{editCalc.finalPrice} &ne; Commission ₹{editCalc.comm} + Provider ₹{editCalc.prov} (Diff ₹{editCalc.diff})
+                    </span>
+                  </>
+                )}
               </div>
+            </div>
+          </Card>
 
-              <div className="form-group" style={{ marginBottom: '1.25rem' }}>
-                <label className="form-label">Expiry Date (Optional)</label>
-                <input
-                  type="date"
-                  value={cpnExpiryDate}
-                  onChange={(e) => setCpnExpiryDate(e.target.value)}
-                  className="form-input"
-                />
-              </div>
+          <Input
+            label="Change Reason (Audit Trail)"
+            type="text"
+            value={editReason}
+            onChange={(e) => setEditReason(e.target.value)}
+            placeholder="e.g., Adjusted provider incentive"
+          />
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-                <button type="button" onClick={() => setShowCouponModal(false)} className="btn btn-outline">
-                  Cancel
-                </button>
-                <button type="submit" disabled={savingCoupon} className="btn btn-primary">
-                  {savingCoupon ? 'Creating...' : 'Create Promotional Coupon'}
-                </button>
-              </div>
-            </form>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[3] }}>
+            <Button type="button" variant="secondary" disabled={savingEdit} onClick={() => setEditingService(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={savingEdit} disabled={!editCalc.isReconciled}>
+              Save Pricing &amp; Commission
+            </Button>
           </div>
-        </div>
-      )}
+        </form>
+      </Modal>
+
+      <Modal
+        open={showServiceModal}
+        onClose={() => {
+          if (!savingService) setShowServiceModal(false);
+        }}
+        title="Add New Service, Therapy, or Blood Test"
+        size="lg"
+      >
+        <form
+          ref={createFormRef}
+          onSubmit={handleCreateService}
+          noValidate
+          style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}
+        >
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: tokens.spacing[3] }}>
+            <Select
+              label="Category"
+              value={srvCatId}
+              onChange={(e) => {
+                setSrvCatId(e.target.value);
+                const cat = categories.find((c) => c._id === e.target.value);
+                setIsCreatingLabTest(cat?.slug === 'lab-test');
+              }}
+              options={categories.map((c) => ({ value: c._id, label: c.name }))}
+            />
+            <Input
+              name="srvDuration"
+              label="Duration (Minutes)"
+              type="number"
+              required
+              min={15}
+              value={srvDuration}
+              onChange={(e) => setSrvDuration(Number(e.target.value))}
+              error={srvErrors.srvDuration}
+            />
+          </div>
+
+          <Input
+            name="srvName"
+            label="Service / Test Name"
+            type="text"
+            required
+            value={srvName}
+            onChange={(e) => {
+              setSrvName(e.target.value);
+              if (srvErrors.srvName && e.target.value.trim()) setSrvErrors((prev) => ({ ...prev, srvName: '' }));
+            }}
+            placeholder="e.g., Knee Osteoarthritis Therapy or Serum Ferritin Test"
+            error={srvErrors.srvName}
+          />
+
+          {isCreatingLabTest ? (
+            <Input
+              label="Diagnostic Test Category"
+              type="text"
+              value={srvTestCat}
+              onChange={(e) => setSrvTestCat(e.target.value)}
+              placeholder="e.g., Haematology, Biochemistry, Thyroid"
+            />
+          ) : null}
+
+          <div>
+            <label htmlFor="srvDescInput" className="form-label">
+              Description <span style={{ color: tokens.colors.danger }}>*</span>
+            </label>
+            <textarea
+              id="srvDescInput"
+              name="srvDesc"
+              rows={2}
+              required
+              aria-invalid={Boolean(srvErrors.srvDesc) || undefined}
+              value={srvDesc}
+              onChange={(e) => {
+                setSrvDesc(e.target.value);
+                if (srvErrors.srvDesc && e.target.value.trim()) setSrvErrors((prev) => ({ ...prev, srvDesc: '' }));
+              }}
+              className="form-textarea"
+            />
+            {srvErrors.srvDesc ? <div role="alert" className="ui-field__error">{srvErrors.srvDesc}</div> : null}
+          </div>
+
+          <Card variant="subtle" padding="sm">
+            <h3 style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, marginBottom: tokens.spacing[3] }}>
+              Financial &amp; Revenue Setup
+            </h3>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: tokens.spacing[3], marginBottom: tokens.spacing[3] }}>
+              <Input
+                name="srvBasePrice"
+                label="Customer Base Price (₹)"
+                type="number"
+                required
+                min={1}
+                value={srvBasePrice}
+                onChange={(e) => setSrvBasePrice(Number(e.target.value))}
+                error={srvErrors.srvBasePrice}
+              />
+              <Select
+                label="Commission Option"
+                value={srvCommissionType}
+                onChange={(e) => setSrvCommissionType(e.target.value as CommissionOption)}
+                options={[
+                  { value: 'PERCENTAGE', label: 'Option A: Percentage' },
+                  { value: 'FIXED', label: 'Option B: Fixed Commission' },
+                  { value: 'MANUAL_PROVIDER', label: 'Option C: Manual Provider Payout' },
+                  { value: 'MANUAL_COMMISSION', label: 'Option D: Manual Commission' },
+                  { value: 'INDEPENDENT', label: 'Option E: Independent' },
+                ]}
+              />
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: tokens.spacing[3] }}>
+              {srvCommissionType === 'PERCENTAGE' ? (
+                <Input
+                  label="Commission Rate (%)"
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={srvCommissionValue}
+                  onChange={(e) => setSrvCommissionValue(Number(e.target.value))}
+                />
+              ) : null}
+              {srvCommissionType === 'FIXED' ? (
+                <Input
+                  label="Fixed Commission (₹)"
+                  type="number"
+                  min={0}
+                  value={srvCommissionValue}
+                  onChange={(e) => setSrvCommissionValue(Number(e.target.value))}
+                />
+              ) : null}
+              {srvCommissionType === 'MANUAL_COMMISSION' || srvCommissionType === 'INDEPENDENT' ? (
+                <Input
+                  label="Commission (₹)"
+                  type="number"
+                  min={0}
+                  value={srvPlatformCommission}
+                  onChange={(e) => setSrvPlatformCommission(Number(e.target.value))}
+                />
+              ) : null}
+              {srvCommissionType === 'MANUAL_PROVIDER' || srvCommissionType === 'INDEPENDENT' ? (
+                <Input
+                  label="Provider Payout (₹)"
+                  type="number"
+                  min={0}
+                  value={srvProviderPayout}
+                  onChange={(e) => setSrvProviderPayout(Number(e.target.value))}
+                />
+              ) : null}
+            </div>
+
+            <div
+              style={{
+                marginTop: tokens.spacing[3],
+                padding: `${tokens.spacing[2]} ${tokens.spacing[3]}`,
+                borderRadius: tokens.radius.sm,
+                fontSize: tokens.fontSize.xs,
+                backgroundColor: srvCalc.isReconciled ? tokens.colors.successBg : tokens.colors.dangerBg,
+                border: `1px solid ${srvCalc.isReconciled ? tokens.colors.successBorder : tokens.colors.dangerBorder}`,
+                color: srvCalc.isReconciled ? tokens.colors.successText : tokens.colors.dangerText,
+              }}
+            >
+              Customer Price ₹{srvCalc.finalPrice} = Vitlojas ₹{srvCalc.comm} + Provider ₹{srvCalc.prov}
+            </div>
+          </Card>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[3] }}>
+            <Button type="button" variant="secondary" disabled={savingService} onClick={() => setShowServiceModal(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={savingService} disabled={!srvCalc.isReconciled}>
+              Create Service
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(editingCatConfig)}
+        onClose={() => {
+          if (!savingCatConfig) setEditingCatConfig(null);
+        }}
+        title={
+          editingCatConfig
+            ? `Edit ${editingCatConfig.categoryId?.name || editingCatConfig.categorySlug} Defaults`
+            : 'Category Defaults'
+        }
+        size="sm"
+      >
+        <form onSubmit={handleSaveCatConfig} noValidate style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+          <Select
+            label="Default Commission Type"
+            value={catDefaultType}
+            onChange={(e) => setCatDefaultType(e.target.value as CommissionOption)}
+            options={[
+              { value: 'PERCENTAGE', label: 'Percentage Commission (%)' },
+              { value: 'FIXED', label: 'Fixed Commission (₹)' },
+            ]}
+          />
+          <Input
+            label={`Default Value ${catDefaultType === 'PERCENTAGE' ? '(%)' : '(₹)'}`}
+            type="number"
+            required
+            min={0}
+            value={catDefaultValue}
+            onChange={(e) => setCatDefaultValue(Number(e.target.value))}
+          />
+          <Input
+            label="Reason for Modification"
+            type="text"
+            value={catReason}
+            onChange={(e) => setCatReason(e.target.value)}
+            placeholder="e.g., Updated baseline category margin"
+          />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[3] }}>
+            <Button type="button" variant="secondary" disabled={savingCatConfig} onClick={() => setEditingCatConfig(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={savingCatConfig}>
+              Save Category Defaults
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={showCouponModal}
+        onClose={() => {
+          if (!savingCoupon) setShowCouponModal(false);
+        }}
+        title="Create Promotional Coupon Code"
+        size="md"
+      >
+        <form
+          ref={couponFormRef}
+          onSubmit={handleCreateCoupon}
+          noValidate
+          style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}
+        >
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: tokens.spacing[3] }}>
+            <Input
+              name="cpnCode"
+              label="Coupon Code (Uppercase)"
+              type="text"
+              required
+              value={cpnCode}
+              onChange={(e) => {
+                setCpnCode(e.target.value.toUpperCase());
+                if (cpnErrors.cpnCode && e.target.value.trim()) setCpnErrors((prev) => ({ ...prev, cpnCode: '' }));
+              }}
+              placeholder="e.g., CARE50"
+              error={cpnErrors.cpnCode}
+            />
+            <Select
+              label="Discount Type"
+              value={cpnType}
+              onChange={(e) => setCpnType(e.target.value as any)}
+              options={[
+                { value: 'PERCENTAGE', label: 'Percentage Discount (%)' },
+                { value: 'FIXED', label: 'Fixed Amount Discount (₹)' },
+              ]}
+            />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: tokens.spacing[3] }}>
+            <Input
+              name="cpnValue"
+              label={`Discount Value ${cpnType === 'PERCENTAGE' ? '(%)' : '(₹)'}`}
+              type="number"
+              required
+              min={1}
+              value={cpnValue}
+              onChange={(e) => setCpnValue(Number(e.target.value))}
+              error={cpnErrors.cpnValue}
+            />
+            {cpnType === 'PERCENTAGE' ? (
+              <Input
+                label="Maximum Discount Cap (₹)"
+                type="number"
+                min={1}
+                value={cpnMaxDiscount}
+                onChange={(e) => setCpnMaxDiscount(Number(e.target.value))}
+              />
+            ) : null}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: tokens.spacing[3] }}>
+            <Input
+              label="Minimum Booking Amount (₹)"
+              type="number"
+              min={0}
+              value={cpnMinAmount}
+              onChange={(e) => setCpnMinAmount(Number(e.target.value))}
+            />
+            <Input
+              label="Usage Limit (Total Bookings)"
+              type="number"
+              min={1}
+              value={cpnUsageLimit}
+              onChange={(e) => setCpnUsageLimit(Number(e.target.value))}
+            />
+          </div>
+
+          <Card variant="subtle" padding="sm">
+            <div style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.primary, marginBottom: tokens.spacing[2] }}>
+              Financial Allocation: Who Absorbs This Discount?
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2], fontSize: tokens.fontSize.sm }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], cursor: 'pointer', minHeight: '36px' }}>
+                <input
+                  type="radio"
+                  name="allocation"
+                  value="CAREPULSE"
+                  checked={cpnAllocation === 'CAREPULSE'}
+                  onChange={() => setCpnAllocation('CAREPULSE')}
+                />
+                <span><strong>Vitlojas Commission Absorbs:</strong> Provider payout is protected.</span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], cursor: 'pointer', minHeight: '36px' }}>
+                <input
+                  type="radio"
+                  name="allocation"
+                  value="PROVIDER"
+                  checked={cpnAllocation === 'PROVIDER'}
+                  onChange={() => setCpnAllocation('PROVIDER')}
+                />
+                <span><strong>Provider Payout Absorbs:</strong> Vitlojas platform commission is protected.</span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], cursor: 'pointer', minHeight: '36px' }}>
+                <input
+                  type="radio"
+                  name="allocation"
+                  value="PROPORTIONAL"
+                  checked={cpnAllocation === 'PROPORTIONAL'}
+                  onChange={() => setCpnAllocation('PROPORTIONAL')}
+                />
+                <span><strong>Proportional Split:</strong> Split based on baseline shares.</span>
+              </label>
+            </div>
+          </Card>
+
+          <Input
+            label="Expiry Date (Optional)"
+            type="date"
+            value={cpnExpiryDate}
+            onChange={(e) => setCpnExpiryDate(e.target.value)}
+          />
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[3] }}>
+            <Button type="button" variant="secondary" disabled={savingCoupon} onClick={() => setShowCouponModal(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={savingCoupon}>
+              Create Promotional Coupon
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteCouponId)}
+        onClose={() => setDeleteCouponId(null)}
+        onConfirm={handleConfirmDeleteCoupon}
+        loading={deletingCoupon}
+        confirmVariant="danger"
+        confirmLabel="Delete Coupon"
+        title="Delete promotional coupon?"
+        message="Are you sure you want to permanently remove this coupon code?"
+      />
     </div>
   );
 };
+
 export default ServiceManagementPage;

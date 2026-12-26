@@ -1,33 +1,40 @@
 import React, { useEffect, useState } from 'react';
 import adminApi from '../api/adminClient';
 import {
-  LifeBuoy,
-  AlertTriangle,
-  CheckCircle,
+  CheckCircle2,
   Clock,
   ShieldAlert,
   Search,
-  Filter,
   Eye,
   FileText,
-  User,
-  Calendar,
-  X,
-  MessageSquare,
+  AlertTriangle,
   Check,
 } from 'lucide-react';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  Modal,
+  Select,
+  Table,
+  TableColumn,
+  useToast,
+} from '../components/ui';
+import type { BadgeVariant } from '../components/ui';
+import { tokens } from '../theme/tokens';
 
 export const ComplaintsSupportPage: React.FC = () => {
+  const toast = useToast();
   const [complaints, setComplaints] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Filters
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [priorityFilter, setPriorityFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // KPIs
   const [kpis, setKpis] = useState({
     totalAll: 0,
     open: 0,
@@ -36,7 +43,6 @@ export const ComplaintsSupportPage: React.FC = () => {
     criticalSafety: 0,
   });
 
-  // Modal State
   const [selectedComplaint, setSelectedComplaint] = useState<any | null>(null);
   const [actionStatus, setActionStatus] = useState<string>('');
   const [actionPriority, setActionPriority] = useState<string>('');
@@ -62,7 +68,7 @@ export const ComplaintsSupportPage: React.FC = () => {
       }
     } catch (err: any) {
       console.error('Failed to load complaints', err);
-      setError(err.response?.data?.message || 'Failed to fetch complaints list');
+      setError(err.response?.data?.message || 'Failed to load complaints list.');
     } finally {
       setLoading(false);
     }
@@ -99,452 +105,481 @@ export const ComplaintsSupportPage: React.FC = () => {
       });
 
       if (res.data.success) {
-        alert('Complaint updated successfully!');
+        toast.success('Complaint updated successfully.');
         setSelectedComplaint(null);
         fetchComplaints();
       }
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to update complaint');
+      toast.error(err.response?.data?.message || 'Failed to update complaint.');
     } finally {
       setUpdating(false);
     }
   };
 
-  const getPriorityBadgeClass = (priority: string) => {
+  const getPriorityBadgeVariant = (priority: string): BadgeVariant => {
     switch (priority) {
       case 'CRITICAL':
-        return 'badge-danger';
+        return 'danger';
       case 'HIGH':
-        return 'badge-warning';
+        return 'warning';
       case 'LOW':
-        return 'badge-secondary';
+        return 'neutral';
       default:
-        return 'badge-info';
+        return 'info';
     }
   };
 
-  const getStatusBadgeClass = (status: string) => {
+  const getStatusBadgeVariant = (status: string): BadgeVariant => {
     switch (status) {
       case 'OPEN':
-        return 'badge-warning';
+        return 'warning';
       case 'INVESTIGATING':
       case 'UNDER_REVIEW':
-        return 'badge-info';
+        return 'info';
       case 'RESOLVED':
-        return 'badge-success';
+        return 'success';
       case 'REJECTED':
-        return 'badge-danger';
+        return 'danger';
       default:
-        return 'badge-secondary';
+        return 'neutral';
     }
   };
 
-  return (
-    <div style={{ padding: '1.5rem', maxWidth: '1400px', margin: '0 auto' }}>
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
+  const columns: TableColumn<any>[] = [
+    {
+      key: 'ticket',
+      header: 'Ticket #',
+      render: (item) => <strong style={{ color: tokens.colors.primary }}>{item.complaintNumber}</strong>,
+    },
+    {
+      key: 'date',
+      header: 'Date',
+      hideOnMobile: true,
+      render: (item) => (
+        <span style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.xs }}>
+          {new Date(item.createdAt).toLocaleDateString('en-IN')}{' '}
+          {new Date(item.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+        </span>
+      ),
+    },
+    {
+      key: 'reporter',
+      header: 'Reporter',
+      render: (item) => (
         <div>
-          <h1 style={{ fontSize: '1.75rem', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-            <LifeBuoy size={28} color="#0284c7" /> Complaints & Helpdesk Console
-          </h1>
-          <p style={{ color: '#64748b', fontSize: '0.9rem', marginTop: '0.2rem' }}>
-            Review, investigate, and resolve user complaints, provider grievances, and safety tickets
+          <div style={{ fontWeight: 700 }}>{item.reporterId?.fullName || 'User'}</div>
+          <div style={{ fontSize: tokens.fontSize.xs, display: 'flex', alignItems: 'center', gap: tokens.spacing[1], marginTop: '2px', flexWrap: 'wrap' }}>
+            <strong style={{ color: item.reporterRole === 'CUSTOMER' ? tokens.colors.primary : tokens.colors.successText }}>
+              {item.reporterRole}
+            </strong>
+            {(item.reporterCarePulseId || item.reporterId?.carePulseId) ? (
+              <span
+                style={{
+                  fontFamily: 'monospace',
+                  fontWeight: 700,
+                  color: tokens.colors.primary,
+                  backgroundColor: tokens.colors.primaryLight,
+                  padding: '1px 4px',
+                  borderRadius: tokens.radius.xs,
+                }}
+              >
+                {item.reporterCarePulseId || item.reporterId?.carePulseId}
+              </span>
+            ) : null}
+          </div>
+          {item.reporterId?.phone ? (
+            <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>{item.reporterId.phone}</div>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      key: 'reported',
+      header: 'Reported Counterparty',
+      hideOnMobile: true,
+      render: (item) => (
+        <div>
+          <div style={{ fontWeight: 600 }}>{item.reportedUserId?.fullName || 'N/A'}</div>
+          {(item.reportedUserCarePulseId || item.reportedUserId?.carePulseId) ? (
+            <div
+              style={{
+                fontFamily: 'monospace',
+                fontWeight: 700,
+                fontSize: tokens.fontSize.xs,
+                color: tokens.colors.successText,
+                backgroundColor: tokens.colors.successBg,
+                padding: '1px 4px',
+                borderRadius: tokens.radius.xs,
+                display: 'inline-block',
+                marginTop: '2px',
+              }}
+            >
+              {item.reportedUserCarePulseId || item.reportedUserId?.carePulseId}
+            </div>
+          ) : null}
+          <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: '2px' }}>
+            Ref: <strong>{item.bookingId?.bookingNumber || 'General'}</strong>
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'category',
+      header: 'Category',
+      render: (item) => (
+        <div>
+          <div style={{ fontWeight: 600 }}>{item.category}</div>
+          <div
+            style={{
+              fontSize: tokens.fontSize.xs,
+              color: tokens.colors.textMuted,
+              maxWidth: '220px',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {item.description}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'priority',
+      header: 'Priority',
+      render: (item) => <Badge variant={getPriorityBadgeVariant(item.priority)}>{item.priority}</Badge>,
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (item) => (
+        <Badge variant={getStatusBadgeVariant(item.status)}>{String(item.status || '').replace(/_/g, ' ')}</Badge>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      align: 'right',
+      render: (item) => (
+        <Button variant="primary" size="sm" onClick={() => handleOpenModal(item)} leftIcon={<Eye size={14} strokeWidth={2} />}>
+          Review
+        </Button>
+      ),
+    },
+  ];
+
+  return (
+    <div className="admin-page-container">
+      <div className="admin-page-header">
+        <div>
+          <h1 className="admin-page-title">Complaints &amp; Helpdesk Console</h1>
+          <p className="admin-page-subtitle">
+            Review, investigate, and resolve user complaints, partner grievances, and safety tickets.
           </p>
         </div>
       </div>
 
-      {/* KPI Summary Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
-        <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '1.2rem', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#64748b' }}>
-            <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Total Complaints</span>
-            <FileText size={18} color="#0284c7" />
+      <div className="kpi-grid">
+        <Card padding="md">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: tokens.colors.textMuted }}>
+            <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, textTransform: 'uppercase' }}>Total Complaints</span>
+            <FileText size={18} strokeWidth={2} color={tokens.colors.primary} aria-hidden="true" />
           </div>
-          <div style={{ fontSize: '1.8rem', fontWeight: 800, color: '#0f172a', marginTop: '0.4rem' }}>
+          <div style={{ fontSize: tokens.fontSize['2xl'], fontWeight: 700, color: tokens.colors.text, marginTop: tokens.spacing[2] }}>
             {kpis.totalAll}
           </div>
-        </div>
+        </Card>
 
-        <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '1.2rem', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#64748b' }}>
-            <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Open & Pending</span>
-            <Clock size={18} color="#d97706" />
+        <Card padding="md">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: tokens.colors.textMuted }}>
+            <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, textTransform: 'uppercase' }}>Open &amp; Pending</span>
+            <Clock size={18} strokeWidth={2} color={tokens.colors.warning} aria-hidden="true" />
           </div>
-          <div style={{ fontSize: '1.8rem', fontWeight: 800, color: '#d97706', marginTop: '0.4rem' }}>
+          <div style={{ fontSize: tokens.fontSize['2xl'], fontWeight: 700, color: tokens.colors.warning, marginTop: tokens.spacing[2] }}>
             {kpis.open}
           </div>
-        </div>
+        </Card>
 
-        <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '1.2rem', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#64748b' }}>
-            <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Under Investigation</span>
-            <AlertTriangle size={18} color="#7c3aed" />
+        <Card padding="md">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: tokens.colors.textMuted }}>
+            <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, textTransform: 'uppercase' }}>Investigating</span>
+            <AlertTriangle size={18} strokeWidth={2} color={tokens.colors.info} aria-hidden="true" />
           </div>
-          <div style={{ fontSize: '1.8rem', fontWeight: 800, color: '#7c3aed', marginTop: '0.4rem' }}>
+          <div style={{ fontSize: tokens.fontSize['2xl'], fontWeight: 700, color: tokens.colors.info, marginTop: tokens.spacing[2] }}>
             {kpis.investigating}
           </div>
-        </div>
+        </Card>
 
-        <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '1.2rem', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#64748b' }}>
-            <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Resolved</span>
-            <CheckCircle size={18} color="#16a34a" />
+        <Card padding="md">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: tokens.colors.textMuted }}>
+            <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, textTransform: 'uppercase' }}>Resolved</span>
+            <CheckCircle2 size={18} strokeWidth={2} color={tokens.colors.success} aria-hidden="true" />
           </div>
-          <div style={{ fontSize: '1.8rem', fontWeight: 800, color: '#16a34a', marginTop: '0.4rem' }}>
+          <div style={{ fontSize: tokens.fontSize['2xl'], fontWeight: 700, color: tokens.colors.success, marginTop: tokens.spacing[2] }}>
             {kpis.resolved}
           </div>
-        </div>
+        </Card>
 
-        <div style={{ backgroundColor: '#fff1f2', borderRadius: '12px', padding: '1.2rem', border: '1px solid #fecdd3', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#be123c' }}>
-            <span style={{ fontSize: '0.85rem', fontWeight: 700 }}>Critical Safety Concerns</span>
-            <ShieldAlert size={18} color="#e11d48" />
+        <Card
+          padding="md"
+          style={{
+            backgroundColor: tokens.colors.dangerBg,
+            borderColor: tokens.colors.dangerBorder,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: tokens.colors.dangerText }}>
+            <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, textTransform: 'uppercase' }}>Critical Safety</span>
+            <ShieldAlert size={18} strokeWidth={2} color={tokens.colors.danger} aria-hidden="true" />
           </div>
-          <div style={{ fontSize: '1.8rem', fontWeight: 800, color: '#e11d48', marginTop: '0.4rem' }}>
+          <div style={{ fontSize: tokens.fontSize['2xl'], fontWeight: 700, color: tokens.colors.danger, marginTop: tokens.spacing[2] }}>
             {kpis.criticalSafety}
           </div>
-        </div>
+        </Card>
       </div>
 
-      {/* Filter and Search Bar */}
-      <div style={{ backgroundColor: '#ffffff', padding: '1rem 1.2rem', borderRadius: '12px', border: '1px solid #e2e8f0', marginBottom: '1.5rem', display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'center', justifyContent: 'space-between' }}>
-        <form onSubmit={handleSearchSubmit} style={{ display: 'flex', gap: '0.5rem', flex: '1', minWidth: '280px', maxWidth: '450px' }}>
-          <div style={{ position: 'relative', width: '100%' }}>
-            <Search size={16} color="#94a3b8" style={{ position: 'absolute', left: '10px', top: '12px' }} />
-            <input
+      <Card>
+        <form onSubmit={handleSearchSubmit} noValidate className="admin-toolbar">
+          <div style={{ flex: 1, minWidth: '240px' }}>
+            <Input
+              label="Search tickets"
               type="text"
-              placeholder="Search by ticket #, Vitlojas ID (CP-PRV-..., CP-CUS-...), name, phone..."
+              placeholder="Ticket #, Vitlojas ID (CP-PRV-..., CP-CUS-...), Name, or Phone"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              style={{ width: '100%', padding: '0.6rem 0.8rem 0.6rem 2.2rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.85rem' }}
+              leftAdornment={<Search size={18} strokeWidth={2} aria-hidden="true" />}
             />
           </div>
-          <button type="submit" style={{ padding: '0.6rem 1rem', backgroundColor: '#0284c7', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 600, cursor: 'pointer', fontSize: '0.85rem' }}>
+          <Button type="submit" variant="primary" leftIcon={<Search size={16} strokeWidth={2} />}>
             Search
-          </button>
+          </Button>
+
+          <div style={{ minWidth: '175px' }}>
+            <Select
+              label="Status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              options={[
+                { value: 'ALL', label: 'All Statuses' },
+                { value: 'OPEN', label: 'Open' },
+                { value: 'UNDER_REVIEW', label: 'Under Review' },
+                { value: 'INVESTIGATING', label: 'Investigating' },
+                { value: 'RESOLVED', label: 'Resolved' },
+                { value: 'REJECTED', label: 'Rejected' },
+              ]}
+            />
+          </div>
+
+          <div style={{ minWidth: '175px' }}>
+            <Select
+              label="Priority"
+              value={priorityFilter}
+              onChange={(e) => setPriorityFilter(e.target.value)}
+              options={[
+                { value: 'ALL', label: 'All Priorities' },
+                { value: 'CRITICAL', label: 'Critical (Safety)' },
+                { value: 'HIGH', label: 'High' },
+                { value: 'MEDIUM', label: 'Medium' },
+                { value: 'LOW', label: 'Low' },
+              ]}
+            />
+          </div>
         </form>
+      </Card>
 
-        <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-          {/* Status Filter */}
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            style={{ padding: '0.6rem 0.8rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.85rem', backgroundColor: '#fff', fontWeight: 600, color: '#334155' }}
-          >
-            <option value="ALL">All Statuses</option>
-            <option value="OPEN">Open</option>
-            <option value="UNDER_REVIEW">Under Review</option>
-            <option value="INVESTIGATING">Investigating</option>
-            <option value="RESOLVED">Resolved</option>
-            <option value="REJECTED">Rejected</option>
-          </select>
+      {error ? (
+        <EmptyState
+          variant="error"
+          title="Unable to load complaints"
+          description={error}
+          actionLabel="Retry"
+          onAction={fetchComplaints}
+        />
+      ) : (
+        <Table
+          caption="Complaints and support tickets"
+          columns={columns}
+          data={complaints}
+          rowKey={(item) => item._id}
+          loading={loading}
+          emptyState={
+            <EmptyState
+              icon={<CheckCircle2 size={24} strokeWidth={2} color={tokens.colors.success} />}
+              title="No complaints found"
+              description="There are no reports matching your current filters."
+            />
+          }
+        />
+      )}
 
-          {/* Priority Filter */}
-          <select
-            value={priorityFilter}
-            onChange={(e) => setPriorityFilter(e.target.value)}
-            style={{ padding: '0.6rem 0.8rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.85rem', backgroundColor: '#fff', fontWeight: 600, color: '#334155' }}
-          >
-            <option value="ALL">All Priorities</option>
-            <option value="CRITICAL">Critical (Safety)</option>
-            <option value="HIGH">High</option>
-            <option value="MEDIUM">Medium</option>
-            <option value="LOW">Low</option>
-          </select>
-        </div>
-      </div>
-
-      {/* Main Table */}
-      <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', border: '1px solid #e2e8f0', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-        {loading ? (
-          <div style={{ padding: '3rem', textAlign: 'center', color: '#64748b' }}>
-            Loading complaints & support queue...
-          </div>
-        ) : error ? (
-          <div style={{ padding: '2rem', textAlign: 'center', color: '#ef4444' }}>
-            {error}
-          </div>
-        ) : complaints.length === 0 ? (
-          <div style={{ padding: '3rem', textAlign: 'center', color: '#64748b' }}>
-            <CheckCircle size={36} color="#16a34a" style={{ margin: '0 auto 0.5rem auto' }} />
-            <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: '#0f172a' }}>No Complaints Found</h3>
-            <p style={{ fontSize: '0.85rem', color: '#94a3b8' }}>There are no reports matching the current filter criteria.</p>
-          </div>
-        ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.875rem' }}>
-              <thead>
-                <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', fontWeight: 700 }}>
-                  <th style={{ padding: '0.9rem 1rem' }}>Ticket #</th>
-                  <th style={{ padding: '0.9rem 1rem' }}>Date</th>
-                  <th style={{ padding: '0.9rem 1rem' }}>Reporter</th>
-                  <th style={{ padding: '0.9rem 1rem' }}>Reported Counterparty</th>
-                  <th style={{ padding: '0.9rem 1rem' }}>Category</th>
-                  <th style={{ padding: '0.9rem 1rem' }}>Priority</th>
-                  <th style={{ padding: '0.9rem 1rem' }}>Status</th>
-                  <th style={{ padding: '0.9rem 1rem', textAlign: 'right' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {complaints.map((item) => {
-                  const reporterName = item.reporterId?.fullName || 'User';
-                  const reporterRole = item.reporterRole;
-                  const reportedName = item.reportedUserId?.fullName || 'N/A';
-                  const bookingNum = item.bookingId?.bookingNumber || 'General';
-
-                  return (
-                    <tr key={item._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                      <td style={{ padding: '0.9rem 1rem', fontWeight: 800, color: '#0284c7' }}>
-                        {item.complaintNumber}
-                      </td>
-                      <td style={{ padding: '0.9rem 1rem', color: '#64748b', fontSize: '0.8rem' }}>
-                        {new Date(item.createdAt).toLocaleDateString()} {new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      </td>
-                      <td style={{ padding: '0.9rem 1rem' }}>
-                        <div style={{ fontWeight: 700, color: '#0f172a' }}>{reporterName}</div>
-                        <div style={{ fontSize: '0.75rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '2px' }}>
-                          <span style={{ textTransform: 'uppercase', fontWeight: 700, color: reporterRole === 'CUSTOMER' ? '#0284c7' : '#059669' }}>
-                            {reporterRole}
-                          </span>
-                          {(item.reporterCarePulseId || item.reporterId?.carePulseId) && (
-                            <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0284c7', backgroundColor: '#e0f2fe', padding: '1px 4px', borderRadius: '3px' }}>
-                              {item.reporterCarePulseId || item.reporterId?.carePulseId}
-                            </span>
-                          )}
-                        </div>
-                        <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>{item.reporterId?.phone || ''}</div>
-                      </td>
-                      <td style={{ padding: '0.9rem 1rem' }}>
-                        <div style={{ fontWeight: 600, color: '#334155' }}>{reportedName}</div>
-                        {(item.reportedUserCarePulseId || item.reportedUserId?.carePulseId) && (
-                          <div style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: '0.75rem', color: '#059669', backgroundColor: '#ecfdf5', padding: '1px 4px', borderRadius: '3px', display: 'inline-block', marginTop: '2px' }}>
-                            {item.reportedUserCarePulseId || item.reportedUserId?.carePulseId}
-                          </div>
-                        )}
-                        <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '2px' }}>
-                          Ref: <span style={{ fontWeight: 600 }}>{bookingNum}</span>
-                        </div>
-                      </td>
-                      <td style={{ padding: '0.9rem 1rem' }}>
-                        <div style={{ fontWeight: 600, color: '#0f172a' }}>{item.category}</div>
-                        <div style={{ fontSize: '0.75rem', color: '#64748b', maxWidth: '240px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {item.description}
-                        </div>
-                      </td>
-                      <td style={{ padding: '0.9rem 1rem' }}>
-                        <span className={`badge ${getPriorityBadgeClass(item.priority)}`} style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 700 }}>
-                          {item.priority}
-                        </span>
-                      </td>
-                      <td style={{ padding: '0.9rem 1rem' }}>
-                        <span className={`badge ${getStatusBadgeClass(item.status)}`} style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 700 }}>
-                          {item.status.replace('_', ' ')}
-                        </span>
-                      </td>
-                      <td style={{ padding: '0.9rem 1rem', textAlign: 'right' }}>
-                        <button
-                          onClick={() => handleOpenModal(item)}
-                          style={{
-                            padding: '0.45rem 0.8rem',
-                            backgroundColor: '#0f172a',
-                            color: '#ffffff',
-                            border: 'none',
-                            borderRadius: '6px',
-                            fontWeight: 600,
-                            fontSize: '0.8rem',
-                            cursor: 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '0.35rem',
-                          }}
-                        >
-                          <Eye size={14} /> Review
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* Detailed Inspection & Action Modal */}
-      {selectedComplaint && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15, 23, 42, 0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '1rem' }}>
-          <div style={{ backgroundColor: '#ffffff', borderRadius: '16px', maxWidth: '750px', width: '100%', maxHeight: '90vh', overflowY: 'auto', padding: '1.5rem', boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)' }}>
-            {/* Modal Header */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid #e2e8f0', paddingBottom: '1rem', marginBottom: '1.2rem' }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                  <span style={{ fontSize: '1.25rem', fontWeight: 800, color: '#0f172a' }}>
-                    Complaint #{selectedComplaint.complaintNumber}
-                  </span>
-                  <span className={`badge ${getPriorityBadgeClass(selectedComplaint.priority)}`} style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 700 }}>
-                    {selectedComplaint.priority}
-                  </span>
+      <Modal
+        open={Boolean(selectedComplaint)}
+        onClose={() => {
+          if (!updating) setSelectedComplaint(null);
+        }}
+        title={selectedComplaint ? `Complaint #${selectedComplaint.complaintNumber}` : 'Complaint Details'}
+        description={
+          selectedComplaint
+            ? `Category: ${selectedComplaint.category} · Filed on ${new Date(selectedComplaint.createdAt).toLocaleString('en-IN')}`
+            : undefined
+        }
+        size="lg"
+      >
+        {selectedComplaint ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: tokens.spacing[3] }}>
+              <Card variant="subtle" padding="sm">
+                <div style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted, textTransform: 'uppercase' }}>
+                  Filing Reporter
                 </div>
-                <div style={{ color: '#64748b', fontSize: '0.85rem', marginTop: '0.2rem' }}>
-                  Category: <span style={{ fontWeight: 700, color: '#0f172a' }}>{selectedComplaint.category}</span> • Filed on {new Date(selectedComplaint.createdAt).toLocaleString()}
-                </div>
-              </div>
-              <button
-                onClick={() => setSelectedComplaint(null)}
-                style={{ background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', padding: '0.3rem' }}
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            {/* Parties Info Cards */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.2rem' }}>
-              <div style={{ backgroundColor: '#f8fafc', padding: '0.9rem', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Filing Reporter</div>
-                <div style={{ fontWeight: 700, color: '#0f172a', marginTop: '0.2rem' }}>
+                <div style={{ fontWeight: 700, color: tokens.colors.text, marginTop: '4px' }}>
                   {selectedComplaint.reporterId?.fullName} ({selectedComplaint.reporterRole})
                 </div>
-                <div style={{ fontSize: '0.8rem', color: '#0284c7', fontFamily: 'monospace', fontWeight: 700, marginTop: '2px' }}>
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.primary, fontFamily: 'monospace', fontWeight: 700, marginTop: '4px' }}>
                   Vitlojas ID: {selectedComplaint.reporterCarePulseId || selectedComplaint.reporterId?.carePulseId || 'N/A'}
                 </div>
-                <div style={{ fontSize: '0.8rem', color: '#475569', marginTop: '0.1rem' }}>
-                  Phone: {selectedComplaint.reporterId?.phone || 'N/A'} • Email: {selectedComplaint.reporterId?.email || 'N/A'}
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textSecondary, marginTop: '4px' }}>
+                  Phone: {selectedComplaint.reporterId?.phone || 'N/A'} &middot; Email: {selectedComplaint.reporterId?.email || 'N/A'}
                 </div>
-              </div>
+              </Card>
 
-              <div style={{ backgroundColor: '#f8fafc', padding: '0.9rem', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Reported Party</div>
-                <div style={{ fontWeight: 700, color: '#0f172a', marginTop: '0.2rem' }}>
+              <Card variant="subtle" padding="sm">
+                <div style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted, textTransform: 'uppercase' }}>
+                  Reported Party
+                </div>
+                <div style={{ fontWeight: 700, color: tokens.colors.text, marginTop: '4px' }}>
                   {selectedComplaint.reportedUserId?.fullName || 'Not specified'} ({selectedComplaint.reportedUserRole || 'PROVIDER'})
                 </div>
-                <div style={{ fontSize: '0.8rem', color: '#059669', fontFamily: 'monospace', fontWeight: 700, marginTop: '2px' }}>
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.successText, fontFamily: 'monospace', fontWeight: 700, marginTop: '4px' }}>
                   Vitlojas ID: {selectedComplaint.reportedUserCarePulseId || selectedComplaint.reportedUserId?.carePulseId || 'N/A'}
                 </div>
-                <div style={{ fontSize: '0.8rem', color: '#475569', marginTop: '0.1rem' }}>
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textSecondary, marginTop: '4px' }}>
                   Booking ID: {selectedComplaint.bookingId?.bookingNumber || selectedComplaint.bookingId?._id || 'N/A'}
                 </div>
-              </div>
+              </Card>
             </div>
 
-            {/* Complaint Description */}
-            <div style={{ marginBottom: '1.2rem' }}>
-              <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#334155', marginBottom: '0.3rem' }}>
+            <div>
+              <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text, marginBottom: tokens.spacing[1] }}>
                 Complaint Description
               </div>
-              <div style={{ backgroundColor: '#f1f5f9', padding: '1rem', borderRadius: '10px', color: '#1e293b', fontSize: '0.9rem', lineHeight: '1.5', whiteSpace: 'pre-wrap' }}>
-                {selectedComplaint.description}
-              </div>
+              <Card variant="subtle" padding="sm">
+                <p style={{ margin: 0, fontSize: tokens.fontSize.sm, color: tokens.colors.textSecondary, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
+                  {selectedComplaint.description}
+                </p>
+              </Card>
             </div>
 
-            {/* Attachments if any */}
-            {selectedComplaint.attachments && selectedComplaint.attachments.length > 0 && (
-              <div style={{ marginBottom: '1.2rem' }}>
-                <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#334155', marginBottom: '0.4rem' }}>
-                  Evidence & Uploaded Attachments ({selectedComplaint.attachments.length})
+            {selectedComplaint.attachments && selectedComplaint.attachments.length > 0 ? (
+              <div>
+                <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text, marginBottom: tokens.spacing[2] }}>
+                  Evidence &amp; Uploaded Attachments ({selectedComplaint.attachments.length})
                 </div>
-                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
                   {selectedComplaint.attachments.map((att: string, idx: number) => (
                     <a
                       key={idx}
                       href={att}
                       target="_blank"
                       rel="noopener noreferrer"
-                      style={{ padding: '0.4rem 0.8rem', backgroundColor: '#e0f2fe', color: '#0369a1', borderRadius: '6px', fontSize: '0.8rem', textDecoration: 'none', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                      className="ui-btn ui-btn--secondary ui-btn--sm"
+                      style={{ textDecoration: 'none' }}
                     >
-                      <FileText size={14} /> Attachment {idx + 1}
+                      <FileText size={14} strokeWidth={2} aria-hidden="true" />
+                      <span>Attachment {idx + 1}</span>
                     </a>
                   ))}
                 </div>
               </div>
-            )}
+            ) : null}
 
-            {/* Admin Action Form */}
-            <form onSubmit={handleUpdateComplaint} style={{ borderTop: '1px solid #e2e8f0', paddingTop: '1.2rem', marginTop: '1.2rem' }}>
-              <div style={{ fontSize: '1rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.8rem' }}>
-                Admin Action & Resolution Desk
+            <form
+              onSubmit={handleUpdateComplaint}
+              noValidate
+              style={{
+                borderTop: `1px solid ${tokens.colors.border}`,
+                paddingTop: tokens.spacing[4],
+                display: 'flex',
+                flexDirection: 'column',
+                gap: tokens.spacing[4],
+              }}
+            >
+              <div style={{ fontSize: tokens.fontSize.base, fontWeight: 700, color: tokens.colors.text }}>
+                Admin Action &amp; Resolution Desk
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#475569', marginBottom: '0.3rem' }}>
-                    Complaint Status
-                  </label>
-                  <select
-                    value={actionStatus}
-                    onChange={(e) => setActionStatus(e.target.value)}
-                    style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.85rem', fontWeight: 600 }}
-                  >
-                    <option value="OPEN">OPEN (Awaiting Review)</option>
-                    <option value="UNDER_REVIEW">UNDER REVIEW</option>
-                    <option value="INVESTIGATING">INVESTIGATING (Contacting Parties)</option>
-                    <option value="RESOLVED">RESOLVED (Action Taken)</option>
-                    <option value="REJECTED">REJECTED (Unsubstantiated)</option>
-                  </select>
-                </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: tokens.spacing[4] }}>
+                <Select
+                  label="Complaint Status"
+                  value={actionStatus}
+                  onChange={(e) => setActionStatus(e.target.value)}
+                  options={[
+                    { value: 'OPEN', label: 'OPEN (Awaiting Review)' },
+                    { value: 'UNDER_REVIEW', label: 'UNDER REVIEW' },
+                    { value: 'INVESTIGATING', label: 'INVESTIGATING (Contacting Parties)' },
+                    { value: 'RESOLVED', label: 'RESOLVED (Action Taken)' },
+                    { value: 'REJECTED', label: 'REJECTED (Unsubstantiated)' },
+                  ]}
+                />
 
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#475569', marginBottom: '0.3rem' }}>
-                    Priority Level
-                  </label>
-                  <select
-                    value={actionPriority}
-                    onChange={(e) => setActionPriority(e.target.value)}
-                    style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.85rem', fontWeight: 600 }}
-                  >
-                    <option value="LOW">LOW</option>
-                    <option value="MEDIUM">MEDIUM</option>
-                    <option value="HIGH">HIGH</option>
-                    <option value="CRITICAL">CRITICAL (Immediate Safety)</option>
-                  </select>
-                </div>
+                <Select
+                  label="Priority Level"
+                  value={actionPriority}
+                  onChange={(e) => setActionPriority(e.target.value)}
+                  options={[
+                    { value: 'LOW', label: 'LOW' },
+                    { value: 'MEDIUM', label: 'MEDIUM' },
+                    { value: 'HIGH', label: 'HIGH' },
+                    { value: 'CRITICAL', label: 'CRITICAL (Immediate Safety)' },
+                  ]}
+                />
               </div>
 
-              <div style={{ marginBottom: '1rem' }}>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#475569', marginBottom: '0.3rem' }}>
-                  Resolution Notes (Visible to Customer/Provider in their app)
+              <div>
+                <label htmlFor="resolutionNotesInput" className="form-label">
+                  Resolution Notes (Visible to Customer/Provider)
                 </label>
                 <textarea
+                  id="resolutionNotesInput"
                   rows={3}
                   value={actionResolutionNotes}
                   onChange={(e) => setActionResolutionNotes(e.target.value)}
-                  placeholder="e.g. Spoke with the specialist. Necessary corrective action taken. Refund processed where applicable."
-                  style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.85rem', fontFamily: 'inherit' }}
+                  placeholder="e.g., Spoke with the specialist. Corrective action taken and refund issued where applicable."
+                  className="form-textarea"
                 />
               </div>
 
-              <div style={{ marginBottom: '1.2rem' }}>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#475569', marginBottom: '0.3rem' }}>
-                  Internal Admin Investigation Notes (Confidential - Staff Only)
+              <div>
+                <label htmlFor="adminInvestigationNotes" className="form-label">
+                  Internal Admin Investigation Notes (Staff Only)
                 </label>
                 <textarea
+                  id="adminInvestigationNotes"
                   rows={2}
                   value={actionAdminNotes}
                   onChange={(e) => setActionAdminNotes(e.target.value)}
-                  placeholder="e.g. Provider phone logs checked. Provider had vehicle breakdown. Warned for lack of notification."
-                  style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.85rem', fontFamily: 'inherit' }}
+                  placeholder="Internal investigation notes..."
+                  className="form-textarea"
                 />
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-                <button
-                  type="button"
-                  onClick={() => setSelectedComplaint(null)}
-                  style={{ padding: '0.6rem 1.2rem', backgroundColor: '#e2e8f0', color: '#475569', border: 'none', borderRadius: '8px', fontWeight: 600, cursor: 'pointer', fontSize: '0.85rem' }}
-                >
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[3] }}>
+                <Button type="button" variant="secondary" disabled={updating} onClick={() => setSelectedComplaint(null)}>
                   Cancel
-                </button>
-                <button
+                </Button>
+                <Button
                   type="submit"
-                  disabled={updating}
-                  style={{ padding: '0.6rem 1.4rem', backgroundColor: '#0284c7', color: '#ffffff', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: 'pointer', fontSize: '0.85rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                  variant="primary"
+                  loading={updating}
+                  loadingText="Saving changes..."
+                  leftIcon={<Check size={16} strokeWidth={2} />}
                 >
-                  <Check size={16} /> {updating ? 'Saving Changes...' : 'Save & Update Status'}
-                </button>
+                  Save &amp; Update Status
+                </Button>
               </div>
             </form>
           </div>
-        </div>
-      )}
+        ) : null}
+      </Modal>
     </div>
   );
 };

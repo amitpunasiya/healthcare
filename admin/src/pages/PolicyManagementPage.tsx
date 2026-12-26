@@ -1,29 +1,33 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import adminApi from '../api/adminClient';
 import {
   FileText,
-  ShieldCheck,
   PlusCircle,
   Edit3,
   Eye,
-  CheckCircle2,
-  XCircle,
   Search,
   RefreshCw,
-  Sparkles,
-  AlertTriangle,
-  Calendar,
   ToggleLeft,
   ToggleRight,
-  ChevronDown,
-  ChevronUp,
-  Users,
   BarChart2,
-  ListOrdered,
   Layers,
-  ArrowRight,
-  Download,
 } from 'lucide-react';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  Modal,
+  Select,
+  SkeletonCard,
+  Table,
+  TableColumn,
+  focusFirstInvalidField,
+  useToast,
+} from '../components/ui';
+import type { BadgeVariant } from '../components/ui';
+import { tokens } from '../theme/tokens';
 
 interface PolicyRecord {
   _id: string;
@@ -90,23 +94,22 @@ interface AuditRecord {
 }
 
 export const PolicyManagementPage: React.FC = () => {
-  // Navigation / Tab state: 'POLICIES' | 'AUDIT_REPORT'
-  const [activeTab, setActiveTab] = useState<'POLICIES' | 'AUDIT_REPORT'>('POLICIES');
+  const toast = useToast();
+  const policyFormRef = useRef<HTMLFormElement>(null);
 
-  // Policy List State
+  const [activeTab, setActiveTab] = useState<'POLICIES' | 'AUDIT_REPORT'>('POLICIES');
   const [policies, setPolicies] = useState<PolicyRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [audienceFilter, setAudienceFilter] = useState<'ALL' | 'PATIENT' | 'PROVIDER' | 'LAB'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
-  // Edit / Create Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingPolicy, setEditingPolicy] = useState<PolicyRecord | null>(null);
   const [saving, setSaving] = useState(false);
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
-  // Form Fields
   const [formAudience, setFormAudience] = useState<'PATIENT' | 'PROVIDER' | 'LAB' | 'ALL'>('PATIENT');
   const [formTitle, setFormTitle] = useState('');
   const [formSlug, setFormSlug] = useState('');
@@ -121,11 +124,10 @@ export const PolicyManagementPage: React.FC = () => {
   const [formIsActive, setFormIsActive] = useState(true);
   const [formRequiresReacceptance, setFormRequiresReacceptance] = useState(false);
 
-  // Preview Modal
   const [previewPolicy, setPreviewPolicy] = useState<PolicyRecord | null>(null);
 
-  // Audit Report State
   const [reportLoading, setReportLoading] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
   const [reportSummary, setReportSummary] = useState<AcceptanceSummary | null>(null);
   const [policyStats, setPolicyStats] = useState<PolicyStat[]>([]);
   const [auditTrail, setAuditTrail] = useState<AuditRecord[]>([]);
@@ -136,13 +138,16 @@ export const PolicyManagementPage: React.FC = () => {
 
   const fetchPolicies = async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await adminApi.get('/policies/admin');
       if (res.data?.success) {
         setPolicies(res.data.policies || []);
       }
     } catch (err: any) {
-      setToast({ message: err?.response?.data?.message || 'Failed to load policies', type: 'error' });
+      const msg = err?.response?.data?.message || 'Failed to load policies.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -150,6 +155,7 @@ export const PolicyManagementPage: React.FC = () => {
 
   const fetchAcceptanceReport = async () => {
     setReportLoading(true);
+    setReportError(null);
     try {
       const params: any = {
         page: reportPage,
@@ -166,10 +172,9 @@ export const PolicyManagementPage: React.FC = () => {
         setReportTotalPages(res.data.pagination?.totalPages || 1);
       }
     } catch (err: any) {
-      setToast({
-        message: err?.response?.data?.message || 'Failed to load policy acceptance report',
-        type: 'error',
-      });
+      const msg = err?.response?.data?.message || 'Failed to load policy acceptance report.';
+      setReportError(msg);
+      toast.error(msg);
     } finally {
       setReportLoading(false);
     }
@@ -187,6 +192,7 @@ export const PolicyManagementPage: React.FC = () => {
 
   const openCreateModal = () => {
     setEditingPolicy(null);
+    setFormErrors({});
     setFormAudience(
       audienceFilter === 'PROVIDER' ? 'PROVIDER' : audienceFilter === 'LAB' ? 'LAB' : 'PATIENT'
     );
@@ -207,6 +213,7 @@ export const PolicyManagementPage: React.FC = () => {
 
   const openEditModal = (p: PolicyRecord) => {
     setEditingPolicy(p);
+    setFormErrors({});
     setFormAudience(p.audience);
     setFormTitle(p.title);
     setFormSlug(p.slug);
@@ -229,17 +236,30 @@ export const PolicyManagementPage: React.FC = () => {
 
   const handleSavePolicy = async (e: React.FormEvent) => {
     e.preventDefault();
-    const missing: string[] = [];
-    if (!formTitle.trim()) missing.push('Policy Title is required.');
-    if (!formSlug.trim()) missing.push('Policy Slug is required.');
-    if (!formSummary.trim()) missing.push('Policy Summary is required.');
-    if (!formContent.trim()) missing.push('Full Policy Content is required.');
-    if (missing.length > 0) {
-      const msg = missing.join('\n• ');
-      setToast({ message: missing.join(' '), type: 'error' });
-      alert(`Please fill in all required policy fields:\n\n• ${msg}`);
+    const nextErrs: Record<string, string> = {};
+    if (!formCategory.trim()) nextErrs.formCategory = 'Category is required.';
+    if (!formTitle.trim()) nextErrs.formTitle = 'Policy Title is required.';
+    if (!formSlug.trim() && editingPolicy) nextErrs.formSlug = 'Policy Slug is required.';
+    if (!formSummary.trim()) nextErrs.formSummary = 'Policy Summary is required.';
+    if (!formContent.trim()) nextErrs.formContent = 'Full Policy Content is required.';
+    if (!formVersion.trim()) nextErrs.formVersion = 'Version is required.';
+    setFormErrors(nextErrs);
+
+    if (Object.keys(nextErrs).length > 0) {
+      window.setTimeout(
+        () =>
+          focusFirstInvalidField(policyFormRef.current, [
+            'formCategory',
+            'formTitle',
+            'formSummary',
+            'formContent',
+            'formVersion',
+          ]),
+        0
+      );
       return;
     }
+
     setSaving(true);
     try {
       const bulletList = formBulletPoints
@@ -247,17 +267,25 @@ export const PolicyManagementPage: React.FC = () => {
         .map((l) => l.trim())
         .filter(Boolean);
 
+      const resolvedSlug =
+        formSlug.trim() ||
+        formTitle
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '');
+
       const payload = {
         audience: formAudience,
-        title: formTitle,
-        slug: formSlug,
-        category: formCategory,
+        title: formTitle.trim(),
+        slug: resolvedSlug,
+        category: formCategory.trim(),
         icon: formIcon,
-        summary: formSummary,
-        content: formContent,
+        summary: formSummary.trim(),
+        content: formContent.trim(),
         bulletPoints: bulletList,
         order: Number(formOrder) || 1,
-        version: formVersion,
+        version: formVersion.trim(),
         effectiveDate: formEffectiveDate
           ? new Date(formEffectiveDate).toISOString()
           : new Date().toISOString(),
@@ -268,34 +296,22 @@ export const PolicyManagementPage: React.FC = () => {
       if (editingPolicy) {
         const res = await adminApi.put(`/policies/admin/${editingPolicy._id}`, payload);
         if (res.data?.success) {
-          setToast({
-            message: res.data.message || 'Policy updated successfully.',
-            type: 'success',
-          });
+          toast.success(res.data.message || 'Policy updated successfully.');
           setIsModalOpen(false);
           await fetchPolicies();
         }
       } else {
         const res = await adminApi.post('/policies/admin', payload);
         if (res.data?.success) {
-          setToast({
-            message: res.data.message || 'Policy created and published.',
-            type: 'success',
-          });
+          toast.success(res.data.message || 'Policy created and published.');
           setIsModalOpen(false);
           await fetchPolicies();
         }
       }
     } catch (err: any) {
-      const errMsg = err?.response?.data?.message || 'Failed to save policy.';
-      setToast({
-        message: errMsg,
-        type: 'error',
-      });
-      alert(errMsg);
+      toast.error(err?.response?.data?.message || 'Failed to save policy.');
     } finally {
       setSaving(false);
-      setTimeout(() => setToast(null), 4000);
     }
   };
 
@@ -305,13 +321,11 @@ export const PolicyManagementPage: React.FC = () => {
         isActive: !policy.isActive,
       });
       if (res.data?.success) {
-        setToast({ message: res.data.message, type: 'success' });
+        toast.success(res.data.message || 'Policy status updated.');
         await fetchPolicies();
       }
     } catch (err: any) {
-      setToast({ message: err?.response?.data?.message || 'Status toggle failed.', type: 'error' });
-    } finally {
-      setTimeout(() => setToast(null), 3000);
+      toast.error(err?.response?.data?.message || 'Status toggle failed.');
     }
   };
 
@@ -337,1272 +351,742 @@ export const PolicyManagementPage: React.FC = () => {
   const labCount = policies.filter((p) => p.audience === 'LAB').length;
   const activeCount = policies.filter((p) => p.isActive).length;
 
+  const getAudienceBadgeVariant = (audience: string): BadgeVariant => {
+    if (audience === 'PATIENT' || audience === 'CUSTOMER') return 'info';
+    if (audience === 'PROVIDER') return 'warning';
+    if (audience === 'LAB') return 'success';
+    return 'neutral';
+  };
+
+  const policyColumns: TableColumn<PolicyRecord>[] = [
+    { key: 'order', header: '#', render: (p) => <span style={{ color: tokens.colors.textMuted, fontWeight: 700 }}>{p.order}</span> },
+    {
+      key: 'title',
+      header: 'Title & Category',
+      render: (p) => (
+        <div data-testid={`admin-policy-row-${p.slug}`}>
+          <div style={{ fontWeight: 700, color: tokens.colors.text }}>{p.title}</div>
+          <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+            <strong style={{ color: tokens.colors.primary }}>{p.category}</strong> &middot; {p.slug}
+          </div>
+          {p.requiresReacceptance ? (
+            <div style={{ marginTop: '4px' }}>
+              <Badge variant="warning" hideIcon>Requires Re-acceptance</Badge>
+            </div>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      key: 'audience',
+      header: 'Audience',
+      render: (p) => (
+        <Badge variant={getAudienceBadgeVariant(p.audience)} hideIcon>
+          {p.audience === 'PATIENT'
+            ? 'Customer'
+            : p.audience === 'PROVIDER'
+            ? 'Provider'
+            : p.audience === 'LAB'
+            ? 'Lab Owner'
+            : 'All Roles'}
+        </Badge>
+      ),
+    },
+    { key: 'version', header: 'Ver', render: (p) => <strong>v{p.version}</strong> },
+    {
+      key: 'acceptances',
+      header: 'Acceptances',
+      hideOnMobile: true,
+      render: (p) => (
+        <div>
+          <strong>{p.currentVersionAcceptances || 0}</strong>
+          <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textSubtle }}>
+            {p.lastAcceptedAt ? `Last: ${new Date(p.lastAcceptedAt).toLocaleDateString('en-IN')}` : 'No logs yet'}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (p) => <Badge variant={p.isActive ? 'success' : 'danger'}>{p.isActive ? 'Active' : 'Inactive'}</Badge>,
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      align: 'right',
+      render: (p) => (
+        <div style={{ display: 'flex', gap: tokens.spacing[2], justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => setPreviewPolicy(p)}
+            aria-label={`Preview ${p.title}`}
+            title="Preview formatted policy"
+          >
+            <Eye size={14} strokeWidth={2} />
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => openEditModal(p)}
+            aria-label={`Edit ${p.title}`}
+            title="Edit policy"
+          >
+            <Edit3 size={14} strokeWidth={2} />
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => handleToggleStatus(p)}
+            aria-label={p.isActive ? `Deactivate ${p.title}` : `Activate ${p.title}`}
+            title={p.isActive ? 'Deactivate policy' : 'Activate policy'}
+          >
+            {p.isActive ? (
+              <ToggleRight size={16} strokeWidth={2} color={tokens.colors.success} />
+            ) : (
+              <ToggleLeft size={16} strokeWidth={2} color={tokens.colors.textMuted} />
+            )}
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
   return (
     <div className="admin-page-container">
-      {/* Toast Alert */}
-      {toast && (
-        <div
-          data-testid="admin-policy-toast"
-          style={{
-            position: 'fixed',
-            top: '20px',
-            right: '20px',
-            zIndex: 9999,
-            backgroundColor: toast.type === 'success' ? '#059669' : '#dc2626',
-            color: '#ffffff',
-            padding: '0.85rem 1.25rem',
-            borderRadius: '10px',
-            boxShadow: '0 10px 25px rgba(0,0,0,0.2)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.5rem',
-            fontWeight: 700,
-            fontSize: '0.9rem',
-          }}
-        >
-          {toast.type === 'success' ? <CheckCircle2 size={18} /> : <AlertTriangle size={18} />}
-          {toast.message}
-        </div>
-      )}
-
-      {/* Header Bar */}
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '1rem',
-          marginBottom: '1.25rem',
-        }}
-      >
+      <div className="admin-page-header">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <h1 style={{ margin: 0, fontSize: '1.65rem', fontWeight: 900, color: '#0f172a' }}>
-              Policy Management Console
-            </h1>
-            <span
-              style={{
-                fontSize: '0.72rem',
-                backgroundColor: '#e0f2fe',
-                color: '#0369a1',
-                fontWeight: 800,
-                padding: '0.2rem 0.55rem',
-                borderRadius: '999px',
-              }}
-            >
-              Live DB Config
-            </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+            <h1 className="admin-page-title">Policy Management Console</h1>
+            <Badge variant="info" hideIcon>Live DB Config</Badge>
           </div>
-          <p style={{ margin: '0.25rem 0 0', color: '#64748b', fontSize: '0.88rem' }}>
-            Manage role-isolated policies for Patients (13), Healthcare Providers (17), and Diagnostic Labs (17).
+          <p className="admin-page-subtitle">
+            Manage role-isolated policies across Patients, Healthcare Providers, and Diagnostic Labs.
           </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+        <div className="admin-page-actions">
           {activeTab === 'POLICIES' ? (
             <>
-              <button
+              <Button
                 type="button"
+                variant="secondary"
+                size="sm"
                 onClick={fetchPolicies}
-                className="btn btn-outline"
-                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem' }}
+                loading={loading}
+                leftIcon={<RefreshCw size={14} strokeWidth={2} />}
               >
-                <RefreshCw size={14} /> Refresh
-              </button>
-              <button
+                Refresh
+              </Button>
+              <Button
                 type="button"
                 data-testid="admin-add-policy-btn"
+                variant="primary"
                 onClick={openCreateModal}
-                className="btn btn-primary"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                  fontSize: '0.85rem',
-                  fontWeight: 800,
-                }}
+                leftIcon={<PlusCircle size={16} strokeWidth={2} />}
               >
-                <PlusCircle size={16} /> New Policy
-              </button>
+                New Policy
+              </Button>
             </>
           ) : (
-            <button
+            <Button
               type="button"
+              variant="secondary"
+              size="sm"
               onClick={fetchAcceptanceReport}
-              className="btn btn-outline"
-              style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem' }}
+              loading={reportLoading}
+              leftIcon={<RefreshCw size={14} strokeWidth={2} />}
             >
-              <RefreshCw size={14} /> Refresh Audit Trail
-            </button>
+              Refresh Audit Trail
+            </Button>
           )}
         </div>
       </div>
 
-      {/* Main Tab Navigation */}
-      <div
-        style={{
-          display: 'flex',
-          gap: '0.5rem',
-          borderBottom: '2px solid #e2e8f0',
-          marginBottom: '1.25rem',
-        }}
-      >
+      <div role="tablist" aria-label="Policy workspace" className="admin-tabs">
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === 'POLICIES'}
           onClick={() => setActiveTab('POLICIES')}
-          style={{
-            padding: '0.65rem 1.25rem',
-            border: 'none',
-            background: 'none',
-            fontWeight: 800,
-            fontSize: '0.92rem',
-            cursor: 'pointer',
-            borderBottom: activeTab === 'POLICIES' ? '3px solid #0284c7' : '3px solid transparent',
-            color: activeTab === 'POLICIES' ? '#0284c7' : '#64748b',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.45rem',
-          }}
+          className={`admin-tab ${activeTab === 'POLICIES' ? 'admin-tab--active' : ''}`}
         >
-          <Layers size={17} /> Policies List & Editor
+          <Layers size={16} strokeWidth={2} aria-hidden="true" />
+          Policies List &amp; Editor
         </button>
 
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === 'AUDIT_REPORT'}
           data-testid="admin-audit-report-tab"
           onClick={() => setActiveTab('AUDIT_REPORT')}
-          style={{
-            padding: '0.65rem 1.25rem',
-            border: 'none',
-            background: 'none',
-            fontWeight: 800,
-            fontSize: '0.92rem',
-            cursor: 'pointer',
-            borderBottom: activeTab === 'AUDIT_REPORT' ? '3px solid #0284c7' : '3px solid transparent',
-            color: activeTab === 'AUDIT_REPORT' ? '#0284c7' : '#64748b',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.45rem',
-          }}
+          className={`admin-tab ${activeTab === 'AUDIT_REPORT' ? 'admin-tab--active' : ''}`}
         >
-          <BarChart2 size={17} /> Acceptance Audit Report
+          <BarChart2 size={16} strokeWidth={2} aria-hidden="true" />
+          Acceptance Audit Report
         </button>
       </div>
 
-      {/* ===================== TAB 1: POLICIES LIST & EDITOR ===================== */}
-      {activeTab === 'POLICIES' && (
+      {activeTab === 'POLICIES' ? (
         <>
-          {/* Summary Stat Cards */}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
-              gap: '0.85rem',
-              marginBottom: '1.25rem',
-            }}
-          >
-            <div className="card" style={{ padding: '1rem', borderLeft: '4px solid #0284c7' }}>
-              <div style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 700 }}>Total Policies</div>
-              <div style={{ fontSize: '1.5rem', fontWeight: 900, color: '#0f172a', marginTop: '0.2rem' }}>
-                {policies.length}
-              </div>
-              <div style={{ fontSize: '0.72rem', color: '#059669', marginTop: '0.15rem' }}>
+          <div className="kpi-grid">
+            <Card padding="md" style={{ borderLeft: `4px solid ${tokens.colors.primary}` }}>
+              <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, fontWeight: 700 }}>TOTAL POLICIES</div>
+              <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, marginTop: '4px' }}>{policies.length}</div>
+              <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.successText, marginTop: '4px' }}>
                 {activeCount} active in system
               </div>
-            </div>
-
-            <div className="card" style={{ padding: '1rem', borderLeft: '4px solid #2563eb' }}>
-              <div style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 700 }}>Customer Policies</div>
-              <div style={{ fontSize: '1.5rem', fontWeight: 900, color: '#2563eb', marginTop: '0.2rem' }}>
+            </Card>
+            <Card padding="md" style={{ borderLeft: `4px solid ${tokens.colors.info}` }}>
+              <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, fontWeight: 700 }}>CUSTOMER POLICIES</div>
+              <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.info, marginTop: '4px' }}>
                 {patientCount}
               </div>
-              <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.15rem' }}>
-                Patient isolation active
-              </div>
-            </div>
-
-            <div className="card" style={{ padding: '1rem', borderLeft: '4px solid #7c3aed' }}>
-              <div style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 700 }}>Provider Policies</div>
-              <div style={{ fontSize: '1.5rem', fontWeight: 900, color: '#7c3aed', marginTop: '0.2rem' }}>
+              <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: '4px' }}>Patient isolation</div>
+            </Card>
+            <Card padding="md" style={{ borderLeft: `4px solid ${tokens.colors.warning}` }}>
+              <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, fontWeight: 700 }}>PROVIDER POLICIES</div>
+              <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.warning, marginTop: '4px' }}>
                 {providerCount}
               </div>
-              <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.15rem' }}>
-                Clinician standards
-              </div>
-            </div>
-
-            <div className="card" style={{ padding: '1rem', borderLeft: '4px solid #059669' }}>
-              <div style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 700 }}>Lab Owner Policies</div>
-              <div style={{ fontSize: '1.5rem', fontWeight: 900, color: '#059669', marginTop: '0.2rem' }}>
+              <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: '4px' }}>Clinician standards</div>
+            </Card>
+            <Card padding="md" style={{ borderLeft: `4px solid ${tokens.colors.success}` }}>
+              <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, fontWeight: 700 }}>LAB OWNER POLICIES</div>
+              <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.success, marginTop: '4px' }}>
                 {labCount}
               </div>
-              <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.15rem' }}>
-                Pathology & fleet guidelines
-              </div>
-            </div>
+              <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: '4px' }}>Pathology &amp; fleet rules</div>
+            </Card>
           </div>
 
-          {/* Filter Bar */}
-          <div
-            className="card"
-            style={{
-              padding: '0.9rem',
-              marginBottom: '1.25rem',
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: '0.75rem',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-            }}
-          >
-            {/* Audience Tabs */}
-            <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-              {(['ALL', 'PATIENT', 'PROVIDER', 'LAB'] as const).map((aud) => (
-                <button
-                  key={aud}
-                  type="button"
-                  data-testid={`admin-filter-${aud.toLowerCase()}`}
-                  onClick={() => setAudienceFilter(aud)}
-                  style={{
-                    padding: '0.45rem 0.85rem',
-                    borderRadius: '8px',
-                    border: '1px solid',
-                    borderColor: audienceFilter === aud ? '#0284c7' : '#e2e8f0',
-                    backgroundColor: audienceFilter === aud ? '#e0f2fe' : '#ffffff',
-                    color: audienceFilter === aud ? '#0284c7' : '#475569',
-                    fontSize: '0.8rem',
-                    fontWeight: 800,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {aud === 'ALL'
-                    ? 'All Roles'
-                    : aud === 'PATIENT'
-                    ? 'Customer (Patient)'
-                    : aud === 'PROVIDER'
-                    ? 'Provider'
-                    : 'Lab Owner'}
-                </button>
-              ))}
-            </div>
+          <Card>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: tokens.spacing[3], alignItems: 'flex-end', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                {(['ALL', 'PATIENT', 'PROVIDER', 'LAB'] as const).map((aud) => (
+                  <Button
+                    key={aud}
+                    type="button"
+                    size="sm"
+                    variant={audienceFilter === aud ? 'primary' : 'secondary'}
+                    data-testid={`admin-filter-${aud.toLowerCase()}`}
+                    onClick={() => setAudienceFilter(aud)}
+                  >
+                    {aud === 'ALL'
+                      ? 'All Roles'
+                      : aud === 'PATIENT'
+                      ? 'Customer (Patient)'
+                      : aud === 'PROVIDER'
+                      ? 'Provider'
+                      : 'Lab Owner'}
+                  </Button>
+                ))}
+              </div>
 
-            {/* Status and Search */}
-            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as any)}
-                style={{
-                  padding: '0.45rem 0.75rem',
-                  borderRadius: '8px',
-                  border: '1px solid #cbd5e1',
-                  fontSize: '0.82rem',
-                  fontWeight: 600,
-                }}
-              >
-                <option value="ALL">All Statuses</option>
-                <option value="ACTIVE">Active Only</option>
-                <option value="INACTIVE">Inactive Only</option>
-              </select>
-
-              <div style={{ position: 'relative' }}>
-                <Search
-                  size={14}
-                  color="#94a3b8"
-                  style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }}
-                />
-                <input
-                  type="text"
-                  placeholder="Search policies..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  style={{
-                    padding: '0.45rem 0.75rem 0.45rem 2rem',
-                    borderRadius: '8px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.82rem',
-                    minWidth: '200px',
-                  }}
-                />
+              <div style={{ display: 'flex', gap: tokens.spacing[3], alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                <div style={{ minWidth: '160px' }}>
+                  <Select
+                    label="Status"
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value as any)}
+                    options={[
+                      { value: 'ALL', label: 'All Statuses' },
+                      { value: 'ACTIVE', label: 'Active Only' },
+                      { value: 'INACTIVE', label: 'Inactive Only' },
+                    ]}
+                  />
+                </div>
+                <div style={{ minWidth: '220px' }}>
+                  <Input
+                    label="Search policies"
+                    type="text"
+                    placeholder="Title, summary, or slug"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    leftAdornment={<Search size={16} strokeWidth={2} aria-hidden="true" />}
+                  />
+                </div>
               </div>
             </div>
-          </div>
+          </Card>
 
-          {/* Policies Table */}
-          {loading ? (
-            <div style={{ padding: '3rem', textAlign: 'center', color: '#64748b' }}>
-              <RefreshCw className="spin" size={24} style={{ margin: '0 auto 0.5rem' }} />
-              Loading policies...
-            </div>
-          ) : filtered.length === 0 ? (
-            <div className="card" style={{ padding: '3rem', textAlign: 'center', color: '#64748b' }}>
-              <FileText size={36} color="#cbd5e1" style={{ margin: '0 auto 0.5rem' }} />
-              <div style={{ fontWeight: 800, fontSize: '1rem', color: '#334155' }}>No policies match your criteria</div>
-              <p style={{ fontSize: '0.85rem', margin: '0.25rem 0 0' }}>Try adjusting your audience, status, or search query.</p>
-            </div>
+          {error ? (
+            <EmptyState variant="error" title="Unable to load policies" description={error} actionLabel="Retry" onAction={fetchPolicies} />
           ) : (
-            <div className="card" style={{ overflow: 'hidden' }}>
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.84rem' }}>
-                  <thead>
-                    <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569' }}>
-                      <th style={{ padding: '0.75rem 1rem', width: '60px' }}>#</th>
-                      <th style={{ padding: '0.75rem 1rem' }}>Title & Category</th>
-                      <th style={{ padding: '0.75rem 1rem', width: '130px' }}>Audience</th>
-                      <th style={{ padding: '0.75rem 1rem', width: '80px' }}>Ver</th>
-                      <th style={{ padding: '0.75rem 1rem', width: '120px' }}>Acceptances</th>
-                      <th style={{ padding: '0.75rem 1rem', width: '110px' }}>Status</th>
-                      <th style={{ padding: '0.75rem 1rem', width: '130px', textAlign: 'right' }}>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filtered.map((p, idx) => (
-                      <tr
-                        key={p._id}
-                        data-testid={`admin-policy-row-${p.slug}`}
-                        style={{
-                          borderBottom: '1px solid #f1f5f9',
-                          backgroundColor: idx % 2 === 0 ? '#ffffff' : '#fafafa',
-                        }}
-                      >
-                        <td style={{ padding: '0.75rem 1rem', fontWeight: 700, color: '#94a3b8' }}>
-                          {p.order}
-                        </td>
-                        <td style={{ padding: '0.75rem 1rem' }}>
-                          <div style={{ fontWeight: 800, color: '#0f172a' }}>{p.title}</div>
-                          <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
-                            <span style={{ fontWeight: 700, color: '#0284c7' }}>{p.category}</span> • {p.slug}
-                          </div>
-                          {p.requiresReacceptance && (
-                            <span
-                              style={{
-                                display: 'inline-block',
-                                marginTop: '0.2rem',
-                                fontSize: '0.68rem',
-                                backgroundColor: '#fef3c7',
-                                color: '#b45309',
-                                padding: '0.1rem 0.4rem',
-                                borderRadius: '4px',
-                                fontWeight: 800,
-                              }}
-                            >
-                              Requires Re-acceptance
-                            </span>
-                          )}
-                        </td>
-                        <td style={{ padding: '0.75rem 1rem' }}>
-                          <span
-                            style={{
-                              fontSize: '0.72rem',
-                              fontWeight: 800,
-                              padding: '0.2rem 0.55rem',
-                              borderRadius: '999px',
-                              backgroundColor:
-                                p.audience === 'PATIENT'
-                                  ? '#eff6ff'
-                                  : p.audience === 'PROVIDER'
-                                  ? '#f5f3ff'
-                                  : p.audience === 'LAB'
-                                  ? '#ecfdf5'
-                                  : '#f1f5f9',
-                              color:
-                                p.audience === 'PATIENT'
-                                  ? '#1d4ed8'
-                                  : p.audience === 'PROVIDER'
-                                  ? '#6d28d9'
-                                  : p.audience === 'LAB'
-                                  ? '#047857'
-                                  : '#475569',
-                            }}
-                          >
-                            {p.audience === 'PATIENT' ? 'Customer' : p.audience === 'PROVIDER' ? 'Provider' : p.audience === 'LAB' ? 'Lab Owner' : 'All Roles'}
-                          </span>
-                        </td>
-                        <td style={{ padding: '0.75rem 1rem', fontWeight: 700, color: '#334155' }}>
-                          v{p.version}
-                        </td>
-                        <td style={{ padding: '0.75rem 1rem' }}>
-                          <div style={{ fontWeight: 800, color: '#0f172a' }}>
-                            {p.currentVersionAcceptances || 0}
-                          </div>
-                          <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>
-                            {p.lastAcceptedAt
-                              ? `Last: ${new Date(p.lastAcceptedAt).toLocaleDateString('en-IN')}`
-                              : 'No logs yet'}
-                          </div>
-                        </td>
-                        <td style={{ padding: '0.75rem 1rem' }}>
-                          <span
-                            style={{
-                              fontSize: '0.72rem',
-                              fontWeight: 800,
-                              padding: '0.2rem 0.5rem',
-                              borderRadius: '999px',
-                              backgroundColor: p.isActive ? '#dcfce7' : '#fee2e2',
-                              color: p.isActive ? '#15803d' : '#b91c1c',
-                            }}
-                          >
-                            {p.isActive ? 'Active' : 'Inactive'}
-                          </span>
-                        </td>
-                        <td style={{ padding: '0.75rem 1rem', textAlign: 'right' }}>
-                          <div style={{ display: 'flex', gap: '0.4rem', justifyContent: 'flex-end' }}>
-                            <button
-                              type="button"
-                              onClick={() => setPreviewPolicy(p)}
-                              title="Preview formatted policy"
-                              style={{
-                                padding: '0.35rem 0.55rem',
-                                border: '1px solid #cbd5e1',
-                                background: '#ffffff',
-                                borderRadius: '6px',
-                                cursor: 'pointer',
-                              }}
-                            >
-                              <Eye size={14} color="#0284c7" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(p)}
-                              title="Edit policy"
-                              style={{
-                                padding: '0.35rem 0.55rem',
-                                border: '1px solid #cbd5e1',
-                                background: '#ffffff',
-                                borderRadius: '6px',
-                                cursor: 'pointer',
-                              }}
-                            >
-                              <Edit3 size={14} color="#475569" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleToggleStatus(p)}
-                              title={p.isActive ? 'Deactivate policy' : 'Activate policy'}
-                              style={{
-                                padding: '0.35rem 0.55rem',
-                                border: '1px solid #cbd5e1',
-                                background: '#ffffff',
-                                borderRadius: '6px',
-                                cursor: 'pointer',
-                              }}
-                            >
-                              {p.isActive ? (
-                                <ToggleRight size={14} color="#059669" />
-                              ) : (
-                                <ToggleLeft size={14} color="#94a3b8" />
-                              )}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <Table
+              caption="Policies list"
+              columns={policyColumns}
+              data={filtered}
+              rowKey={(p) => p._id}
+              loading={loading}
+              emptyState={
+                <EmptyState
+                  icon={<FileText size={24} strokeWidth={2} />}
+                  title="No policies match your criteria"
+                  description="Try adjusting your audience, status filter, or search query."
+                />
+              }
+            />
           )}
         </>
-      )}
-
-      {/* ===================== TAB 2: ACCEPTANCE AUDIT REPORT ===================== */}
-      {activeTab === 'AUDIT_REPORT' && (
-        <div data-testid="admin-audit-report-container">
-          {/* Summary Stat Cards */}
-          {reportSummary && (
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-                gap: '0.85rem',
-                marginBottom: '1.25rem',
-              }}
-            >
-              <div className="card" style={{ padding: '1rem', borderLeft: '4px solid #0284c7' }}>
-                <div style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 700 }}>
-                  Total Acceptance Logs
-                </div>
-                <div style={{ fontSize: '1.6rem', fontWeight: 900, color: '#0f172a', marginTop: '0.2rem' }}>
-                  {reportSummary.totalAcceptances}
-                </div>
-                <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.15rem' }}>
-                  Across all 3 roles
-                </div>
-              </div>
-
-              <div className="card" style={{ padding: '1rem', borderLeft: '4px solid #2563eb' }}>
-                <div style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 700 }}>
-                  Customers Accepted
-                </div>
-                <div style={{ fontSize: '1.6rem', fontWeight: 900, color: '#2563eb', marginTop: '0.2rem' }}>
+      ) : (
+        <div data-testid="admin-audit-report-container" style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+          {reportSummary ? (
+            <div className="kpi-grid">
+              <Card padding="md" style={{ borderLeft: `4px solid ${tokens.colors.primary}` }}>
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, fontWeight: 700 }}>TOTAL ACCEPTANCE LOGS</div>
+                <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, marginTop: '4px' }}>{reportSummary.totalAcceptances}</div>
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>Across all 3 roles</div>
+              </Card>
+              <Card padding="md" style={{ borderLeft: `4px solid ${tokens.colors.info}` }}>
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, fontWeight: 700 }}>CUSTOMERS ACCEPTED</div>
+                <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.info, marginTop: '4px' }}>
                   {reportSummary.uniqueCustomersAccepted} / {reportSummary.totalRegisteredCustomers}
                 </div>
-                <div style={{ fontSize: '0.72rem', color: reportSummary.pendingCustomers > 0 ? '#b45309' : '#059669', marginTop: '0.15rem' }}>
+                <div style={{ fontSize: tokens.fontSize.xs, color: reportSummary.pendingCustomers > 0 ? tokens.colors.warningText : tokens.colors.successText }}>
                   {reportSummary.pendingCustomers} pending acceptance
                 </div>
-              </div>
-
-              <div className="card" style={{ padding: '1rem', borderLeft: '4px solid #7c3aed' }}>
-                <div style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 700 }}>
-                  Providers Accepted
-                </div>
-                <div style={{ fontSize: '1.6rem', fontWeight: 900, color: '#7c3aed', marginTop: '0.2rem' }}>
+              </Card>
+              <Card padding="md" style={{ borderLeft: `4px solid ${tokens.colors.warning}` }}>
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, fontWeight: 700 }}>PROVIDERS ACCEPTED</div>
+                <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.warning, marginTop: '4px' }}>
                   {reportSummary.uniqueProvidersAccepted} / {reportSummary.totalRegisteredProviders}
                 </div>
-                <div style={{ fontSize: '0.72rem', color: reportSummary.pendingProviders > 0 ? '#b45309' : '#059669', marginTop: '0.15rem' }}>
+                <div style={{ fontSize: tokens.fontSize.xs, color: reportSummary.pendingProviders > 0 ? tokens.colors.warningText : tokens.colors.successText }}>
                   {reportSummary.pendingProviders} pending acceptance
                 </div>
-              </div>
-
-              <div className="card" style={{ padding: '1rem', borderLeft: '4px solid #059669' }}>
-                <div style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 700 }}>
-                  Diagnostic Labs Accepted
-                </div>
-                <div style={{ fontSize: '1.6rem', fontWeight: 900, color: '#059669', marginTop: '0.2rem' }}>
+              </Card>
+              <Card padding="md" style={{ borderLeft: `4px solid ${tokens.colors.success}` }}>
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, fontWeight: 700 }}>DIAGNOSTIC LABS ACCEPTED</div>
+                <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.success, marginTop: '4px' }}>
                   {reportSummary.uniqueLabsAccepted} / {reportSummary.totalRegisteredLabs}
                 </div>
-                <div style={{ fontSize: '0.72rem', color: reportSummary.pendingLabs > 0 ? '#b45309' : '#059669', marginTop: '0.15rem' }}>
+                <div style={{ fontSize: tokens.fontSize.xs, color: reportSummary.pendingLabs > 0 ? tokens.colors.warningText : tokens.colors.successText }}>
                   {reportSummary.pendingLabs} pending acceptance
                 </div>
-              </div>
+              </Card>
             </div>
-          )}
+          ) : null}
 
-          {/* Policy-wise & Version-wise Aggregated Breakdown */}
-          <div className="card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
-            <h3 style={{ margin: '0 0 0.85rem', fontSize: '1.05rem', fontWeight: 800, color: '#0f172a' }}>
-              Policy & Version Breakdown
-            </h3>
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.82rem' }}>
-                <thead>
-                  <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569' }}>
-                    <th style={{ padding: '0.6rem 0.85rem' }}>Policy Title</th>
-                    <th style={{ padding: '0.6rem 0.85rem' }}>Audience</th>
-                    <th style={{ padding: '0.6rem 0.85rem' }}>Version</th>
-                    <th style={{ padding: '0.6rem 0.85rem' }}>Total Accepted</th>
-                    <th style={{ padding: '0.6rem 0.85rem' }}>Last Accepted</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {policyStats.map((st, i) => (
-                    <tr key={i} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                      <td style={{ padding: '0.6rem 0.85rem', fontWeight: 700, color: '#0f172a' }}>
-                        {st.policyTitle}
-                      </td>
-                      <td style={{ padding: '0.6rem 0.85rem' }}>
-                        <span
-                          style={{
-                            fontSize: '0.7rem',
-                            fontWeight: 800,
-                            padding: '0.15rem 0.5rem',
-                            borderRadius: '999px',
-                            backgroundColor:
-                              st.audience === 'PATIENT' ? '#eff6ff' : st.audience === 'PROVIDER' ? '#f5f3ff' : '#ecfdf5',
-                            color:
-                              st.audience === 'PATIENT' ? '#1d4ed8' : st.audience === 'PROVIDER' ? '#6d28d9' : '#047857',
-                          }}
-                        >
-                          {st.audience}
-                        </span>
-                      </td>
-                      <td style={{ padding: '0.6rem 0.85rem', fontWeight: 700 }}>v{st.policyVersion}</td>
-                      <td style={{ padding: '0.6rem 0.85rem', fontWeight: 800, color: '#059669' }}>
-                        {st.totalAccepted} users
-                      </td>
-                      <td style={{ padding: '0.6rem 0.85rem', color: '#64748b' }}>
-                        {new Date(st.lastAcceptedAt).toLocaleDateString('en-IN')}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <Card padding="md">
+            <h2 style={{ margin: `0 0 ${tokens.spacing[3]} 0`, fontSize: tokens.fontSize.base, fontWeight: 700 }}>
+              Policy &amp; Version Breakdown
+            </h2>
+            <Table
+              caption="Policy version breakdown"
+              data={policyStats}
+              rowKey={(st) => `${st.policyId}-${st.policyVersion}`}
+              emptyState={<EmptyState title="No policy stats yet" />}
+              columns={[
+                { key: 'title', header: 'Policy Title', render: (st) => <strong>{st.policyTitle}</strong> },
+                { key: 'aud', header: 'Audience', render: (st) => <Badge variant={getAudienceBadgeVariant(st.audience)} hideIcon>{st.audience}</Badge> },
+                { key: 'ver', header: 'Version', render: (st) => <strong>v{st.policyVersion}</strong> },
+                { key: 'total', header: 'Total Accepted', render: (st) => <strong style={{ color: tokens.colors.successText }}>{st.totalAccepted} users</strong> },
+                { key: 'last', header: 'Last Accepted', render: (st) => new Date(st.lastAcceptedAt).toLocaleDateString('en-IN') },
+              ]}
+            />
+          </Card>
 
-          {/* User Acceptance Audit Trail Table */}
-          <div className="card" style={{ padding: '1.25rem' }}>
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: '0.75rem',
-                marginBottom: '1rem',
-              }}
-            >
+          <Card padding="md">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: tokens.spacing[3], marginBottom: tokens.spacing[4] }}>
               <div>
-                <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: '#0f172a' }}>
-                  User Acceptance Audit Trail
-                </h3>
-                <p style={{ margin: '0.2rem 0 0', fontSize: '0.78rem', color: '#64748b' }}>
-                  Auditable log of individual user acceptances across mobile, web and registration.
+                <h2 style={{ margin: 0, fontSize: tokens.fontSize.base, fontWeight: 700 }}>User Acceptance Audit Trail</h2>
+                <p style={{ margin: '4px 0 0', fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                  Auditable log of individual user acceptances across mobile, web, and registration.
                 </p>
               </div>
 
-              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                <select
-                  value={reportRoleFilter}
-                  onChange={(e) => {
-                    setReportRoleFilter(e.target.value);
-                    setReportPage(1);
-                  }}
-                  style={{
-                    padding: '0.4rem 0.75rem',
-                    borderRadius: '8px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.8rem',
-                    fontWeight: 600,
-                  }}
-                >
-                  <option value="ALL">All Roles</option>
-                  <option value="CUSTOMER">Customer</option>
-                  <option value="PROVIDER">Provider</option>
-                  <option value="LAB">Lab Owner</option>
-                </select>
-
-                <input
-                  type="text"
-                  placeholder="Search user or policy..."
-                  value={reportSearch}
-                  onChange={(e) => setReportSearch(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+              <div style={{ display: 'flex', gap: tokens.spacing[3], alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                <div style={{ minWidth: '160px' }}>
+                  <Select
+                    label="Role"
+                    value={reportRoleFilter}
+                    onChange={(e) => {
+                      setReportRoleFilter(e.target.value);
                       setReportPage(1);
-                      fetchAcceptanceReport();
-                    }
-                  }}
-                  style={{
-                    padding: '0.4rem 0.75rem',
-                    borderRadius: '8px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.8rem',
-                    minWidth: '180px',
-                  }}
-                />
+                    }}
+                    options={[
+                      { value: 'ALL', label: 'All Roles' },
+                      { value: 'CUSTOMER', label: 'Customer' },
+                      { value: 'PROVIDER', label: 'Provider' },
+                      { value: 'LAB', label: 'Lab Owner' },
+                    ]}
+                  />
+                </div>
+                <div style={{ minWidth: '200px' }}>
+                  <Input
+                    label="Search audit log"
+                    type="text"
+                    placeholder="Search user or policy"
+                    value={reportSearch}
+                    onChange={(e) => setReportSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        setReportPage(1);
+                        fetchAcceptanceReport();
+                      }
+                    }}
+                  />
+                </div>
               </div>
             </div>
 
             {reportLoading ? (
-              <div style={{ padding: '2.5rem', textAlign: 'center', color: '#64748b' }}>
-                <RefreshCw className="spin" size={20} style={{ margin: '0 auto 0.5rem' }} />
-                Loading audit trail...
-              </div>
-            ) : auditTrail.length === 0 ? (
-              <div style={{ padding: '2.5rem', textAlign: 'center', color: '#64748b' }}>
-                No audit logs found for the selected filter.
-              </div>
+              <SkeletonCard lines={4} />
+            ) : reportError ? (
+              <EmptyState variant="error" title="Unable to load audit trail" description={reportError} actionLabel="Retry" onAction={fetchAcceptanceReport} />
             ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.82rem' }}>
-                  <thead>
-                    <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569' }}>
-                      <th style={{ padding: '0.65rem 0.85rem' }}>User</th>
-                      <th style={{ padding: '0.65rem 0.85rem' }}>Role</th>
-                      <th style={{ padding: '0.65rem 0.85rem' }}>Policy Accepted</th>
-                      <th style={{ padding: '0.65rem 0.85rem' }}>Version</th>
-                      <th style={{ padding: '0.65rem 0.85rem' }}>Status</th>
-                      <th style={{ padding: '0.65rem 0.85rem' }}>Accepted Timestamp</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {auditTrail.map((rec) => (
-                      <tr key={rec._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                        <td style={{ padding: '0.65rem 0.85rem' }}>
-                          <div style={{ fontWeight: 800, color: '#0f172a' }}>{rec.userFullName}</div>
-                          <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                            {rec.userPhone} • ID: {rec.userCarePulseId}
+              <>
+                <Table
+                  caption="User acceptance audit trail"
+                  data={auditTrail}
+                  rowKey={(rec) => rec._id}
+                  emptyState={<EmptyState title="No audit logs found" description="No audit logs match your selected filter." />}
+                  columns={[
+                    {
+                      key: 'user',
+                      header: 'User',
+                      render: (rec) => (
+                        <div>
+                          <strong>{rec.userFullName}</strong>
+                          <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                            {rec.userPhone} &middot; ID: {rec.userCarePulseId}
                           </div>
-                        </td>
-                        <td style={{ padding: '0.65rem 0.85rem' }}>
-                          <span
-                            style={{
-                              fontSize: '0.7rem',
-                              fontWeight: 800,
-                              padding: '0.15rem 0.5rem',
-                              borderRadius: '999px',
-                              backgroundColor:
-                                rec.role === 'CUSTOMER' ? '#eff6ff' : rec.role === 'PROVIDER' ? '#f5f3ff' : '#ecfdf5',
-                              color:
-                                rec.role === 'CUSTOMER' ? '#1d4ed8' : rec.role === 'PROVIDER' ? '#6d28d9' : '#047857',
-                            }}
-                          >
-                            {rec.role}
-                          </span>
-                        </td>
-                        <td style={{ padding: '0.65rem 0.85rem' }}>
-                          <div style={{ fontWeight: 700, color: '#1e293b' }}>{rec.policyTitle}</div>
-                          <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>{rec.policySlug}</div>
-                        </td>
-                        <td style={{ padding: '0.65rem 0.85rem', fontWeight: 700 }}>v{rec.policyVersion}</td>
-                        <td style={{ padding: '0.65rem 0.85rem' }}>
-                          <span
-                            style={{
-                              fontSize: '0.7rem',
-                              fontWeight: 800,
-                              padding: '0.15rem 0.5rem',
-                              borderRadius: '999px',
-                              backgroundColor: '#dcfce7',
-                              color: '#15803d',
-                            }}
-                          >
-                            {rec.status}
-                          </span>
-                        </td>
-                        <td style={{ padding: '0.65rem 0.85rem', color: '#475569' }}>
-                          {new Date(rec.acceptedAt).toLocaleString('en-IN', {
-                            day: '2-digit',
-                            month: 'short',
-                            year: 'numeric',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                        </div>
+                      ),
+                    },
+                    { key: 'role', header: 'Role', render: (rec) => <Badge variant={getAudienceBadgeVariant(rec.role)} hideIcon>{rec.role}</Badge> },
+                    {
+                      key: 'policy',
+                      header: 'Policy Accepted',
+                      render: (rec) => (
+                        <div>
+                          <strong>{rec.policyTitle}</strong>
+                          <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textSubtle }}>{rec.policySlug}</div>
+                        </div>
+                      ),
+                    },
+                    { key: 'ver', header: 'Version', render: (rec) => <strong>v{rec.policyVersion}</strong> },
+                    { key: 'status', header: 'Status', render: (rec) => <Badge variant="success">{rec.status}</Badge> },
+                    {
+                      key: 'at',
+                      header: 'Accepted Timestamp',
+                      render: (rec) =>
+                        new Date(rec.acceptedAt).toLocaleString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        }),
+                    },
+                  ]}
+                />
 
-                {/* Pagination Controls */}
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    marginTop: '1rem',
-                    paddingTop: '0.75rem',
-                    borderTop: '1px solid #f1f5f9',
-                    fontSize: '0.8rem',
-                  }}
-                >
-                  <span style={{ color: '#64748b' }}>
-                    Page {reportPage} of {reportTotalPages}
-                  </span>
-                  <div style={{ display: 'flex', gap: '0.4rem' }}>
-                    <button
-                      type="button"
-                      disabled={reportPage <= 1}
-                      onClick={() => setReportPage((p) => Math.max(1, p - 1))}
-                      className="btn btn-outline btn-sm"
-                    >
-                      Previous
-                    </button>
-                    <button
-                      type="button"
-                      disabled={reportPage >= reportTotalPages}
-                      onClick={() => setReportPage((p) => p + 1)}
-                      className="btn btn-outline btn-sm"
-                    >
-                      Next
-                    </button>
+                {auditTrail.length > 0 ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginTop: tokens.spacing[4],
+                      paddingTop: tokens.spacing[3],
+                      borderTop: `1px solid ${tokens.colors.border}`,
+                      fontSize: tokens.fontSize.sm,
+                    }}
+                  >
+                    <span style={{ color: tokens.colors.textMuted }}>
+                      Page {reportPage} of {reportTotalPages}
+                    </span>
+                    <div style={{ display: 'flex', gap: tokens.spacing[2] }}>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={reportPage <= 1}
+                        onClick={() => setReportPage((p) => Math.max(1, p - 1))}
+                      >
+                        Previous
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={reportPage >= reportTotalPages}
+                        onClick={() => setReportPage((p) => p + 1)}
+                      >
+                        Next
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              </div>
+                ) : null}
+              </>
             )}
-          </div>
+          </Card>
         </div>
       )}
 
-      {/* ===================== CREATE / EDIT MODAL ===================== */}
-      {isModalOpen && (
-        <div
-          data-testid="admin-policy-modal"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.6)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '1rem',
-            zIndex: 1000,
-          }}
-        >
-          <div
-            style={{
-              backgroundColor: '#ffffff',
-              borderRadius: '16px',
-              maxWidth: '680px',
-              width: '100%',
-              maxHeight: '92vh',
-              overflowY: 'auto',
-              padding: '1.75rem',
-              boxShadow: '0 25px 50px rgba(0,0,0,0.25)',
-            }}
+      <Modal
+        open={isModalOpen}
+        onClose={() => {
+          if (!saving) setIsModalOpen(false);
+        }}
+        title={editingPolicy ? 'Edit Policy' : 'Create & Publish New Policy'}
+        description="Updates take effect across Web and Mobile apps."
+        size="lg"
+      >
+        <div data-testid="admin-policy-modal">
+          <form
+            ref={policyFormRef}
+            onSubmit={handleSavePolicy}
+            noValidate
+            style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}
           >
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: '1.25rem',
-              }}
-            >
-              <div>
-                <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 900, color: '#0f172a' }}>
-                  {editingPolicy ? 'Edit Policy' : 'Create & Publish New Policy'}
-                </h2>
-                <p style={{ margin: '0.2rem 0 0', color: '#64748b', fontSize: '0.82rem' }}>
-                  All updates take effect in real-time across Web and Mobile apps.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(false)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  fontSize: '1.35rem',
-                  cursor: 'pointer',
-                  color: '#64748b',
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: tokens.spacing[3] }}>
+              <Select
+                label="Target Audience"
+                required
+                value={formAudience}
+                disabled={Boolean(editingPolicy)}
+                onChange={(e) => setFormAudience(e.target.value as any)}
+                options={[
+                  { value: 'PATIENT', label: 'CUSTOMER (Patient)' },
+                  { value: 'PROVIDER', label: 'PROVIDER (Healthcare Professional)' },
+                  { value: 'LAB', label: 'LAB (Diagnostic Centre Owner)' },
+                  { value: 'ALL', label: 'ALL (Platform-wide)' },
+                ]}
+              />
+
+              <Input
+                name="formCategory"
+                label="Category"
+                type="text"
+                required
+                value={formCategory}
+                onChange={(e) => {
+                  setFormCategory(e.target.value.toUpperCase());
+                  if (formErrors.formCategory && e.target.value.trim()) setFormErrors((prev) => ({ ...prev, formCategory: '' }));
                 }}
-              >
-                ✕
-              </button>
+                placeholder="e.g., CANCELLATION, REFUND, LEGAL"
+                error={formErrors.formCategory}
+              />
             </div>
 
-            <form onSubmit={handleSavePolicy}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem' }}>
-                <div>
-                  <label
-                    style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#334155', marginBottom: '0.25rem' }}
-                  >
-                    Target Audience *
-                  </label>
-                  <select
-                    value={formAudience}
-                    onChange={(e) => setFormAudience(e.target.value as any)}
-                    disabled={Boolean(editingPolicy)}
-                    style={{
-                      width: '100%',
-                      padding: '0.5rem 0.75rem',
-                      borderRadius: '8px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.85rem',
-                      fontWeight: 700,
-                    }}
-                  >
-                    <option value="PATIENT">CUSTOMER (Patient)</option>
-                    <option value="PROVIDER">PROVIDER (Healthcare Professional)</option>
-                    <option value="LAB">LAB (Diagnostic Centre Owner)</option>
-                    <option value="ALL">ALL (Platform-wide)</option>
-                  </select>
-                </div>
+            <Input
+              name="formTitle"
+              label="Policy Title"
+              type="text"
+              required
+              value={formTitle}
+              onChange={(e) => {
+                setFormTitle(e.target.value);
+                if (formErrors.formTitle && e.target.value.trim()) setFormErrors((prev) => ({ ...prev, formTitle: '' }));
+              }}
+              placeholder="e.g., Home Sample Collection Policy"
+              error={formErrors.formTitle}
+            />
 
-                <div>
-                  <label
-                    style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#334155', marginBottom: '0.25rem' }}
-                  >
-                    Category *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={formCategory}
-                    onChange={(e) => setFormCategory(e.target.value.toUpperCase())}
-                    placeholder="e.g. CANCELLATION, REFUND, LEGAL"
-                    style={{
-                      width: '100%',
-                      padding: '0.5rem 0.75rem',
-                      borderRadius: '8px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.85rem',
-                    }}
-                  />
-                </div>
-              </div>
+            {!editingPolicy ? (
+              <Input
+                name="formSlug"
+                label="URL Slug (Optional — auto-generated from title)"
+                type="text"
+                value={formSlug}
+                onChange={(e) => setFormSlug(e.target.value)}
+                placeholder="e.g., home-sample-collection-policy"
+              />
+            ) : null}
 
-              <div style={{ marginTop: '0.85rem' }}>
-                <label
-                  style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#334155', marginBottom: '0.25rem' }}
-                >
-                  Policy Title *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formTitle}
-                  onChange={(e) => setFormTitle(e.target.value)}
-                  placeholder="e.g. Home Sample Collection Policy"
-                  style={{
-                    width: '100%',
-                    padding: '0.5rem 0.75rem',
-                    borderRadius: '8px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.85rem',
-                    fontWeight: 700,
-                  }}
-                />
-              </div>
-
-              {!editingPolicy && (
-                <div style={{ marginTop: '0.85rem' }}>
-                  <label
-                    style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#334155', marginBottom: '0.25rem' }}
-                  >
-                    URL Slug (Optional — auto-generated from title)
-                  </label>
-                  <input
-                    type="text"
-                    value={formSlug}
-                    onChange={(e) => setFormSlug(e.target.value)}
-                    placeholder="e.g. home-sample-collection-policy"
-                    style={{
-                      width: '100%',
-                      padding: '0.5rem 0.75rem',
-                      borderRadius: '8px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.85rem',
-                    }}
-                  />
-                </div>
-              )}
-
-              <div style={{ marginTop: '0.85rem' }}>
-                <label
-                  style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#334155', marginBottom: '0.25rem' }}
-                >
-                  Summary / Teaser * (Displayed on collapsed card)
-                </label>
-                <textarea
-                  required
-                  rows={2}
-                  value={formSummary}
-                  onChange={(e) => setFormSummary(e.target.value)}
-                  placeholder="Short, clear 1-2 sentence overview of what this policy regulates."
-                  style={{
-                    width: '100%',
-                    padding: '0.5rem 0.75rem',
-                    borderRadius: '8px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.85rem',
-                  }}
-                />
-              </div>
-
-              <div style={{ marginTop: '0.85rem' }}>
-                <label
-                  style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#334155', marginBottom: '0.25rem' }}
-                >
-                  Full Policy Content *
-                </label>
-                <textarea
-                  required
-                  rows={4}
-                  value={formContent}
-                  onChange={(e) => setFormContent(e.target.value)}
-                  placeholder="Detailed paragraph explaining terms, conditions, procedures and rights."
-                  style={{
-                    width: '100%',
-                    padding: '0.5rem 0.75rem',
-                    borderRadius: '8px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.85rem',
-                    lineHeight: 1.5,
-                  }}
-                />
-              </div>
-
-              <div style={{ marginTop: '0.85rem' }}>
-                <label
-                  style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#334155', marginBottom: '0.25rem' }}
-                >
-                  Bullet Points (One bullet per line)
-                </label>
-                <textarea
-                  rows={4}
-                  value={formBulletPoints}
-                  onChange={(e) => setFormBulletPoints(e.target.value)}
-                  placeholder="Rule 1&#10;Rule 2&#10;Rule 3"
-                  style={{
-                    width: '100%',
-                    padding: '0.5rem 0.75rem',
-                    borderRadius: '8px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.85rem',
-                  }}
-                />
-              </div>
-
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))',
-                  gap: '0.85rem',
-                  marginTop: '0.85rem',
+            <div>
+              <label htmlFor="policySummaryInput" className="form-label">
+                Summary / Teaser <span style={{ color: tokens.colors.danger }}>*</span>
+              </label>
+              <textarea
+                id="policySummaryInput"
+                name="formSummary"
+                rows={2}
+                required
+                aria-invalid={Boolean(formErrors.formSummary) || undefined}
+                value={formSummary}
+                onChange={(e) => {
+                  setFormSummary(e.target.value);
+                  if (formErrors.formSummary && e.target.value.trim()) setFormErrors((prev) => ({ ...prev, formSummary: '' }));
                 }}
-              >
-                <div>
-                  <label
-                    style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#334155', marginBottom: '0.25rem' }}
-                  >
-                    Version *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={formVersion}
-                    onChange={(e) => setFormVersion(e.target.value)}
-                    placeholder="1.0"
-                    style={{
-                      width: '100%',
-                      padding: '0.5rem 0.75rem',
-                      borderRadius: '8px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.85rem',
-                      fontWeight: 700,
-                    }}
-                  />
-                </div>
+                placeholder="Clear 1-2 sentence overview of what this policy covers."
+                className="form-textarea"
+              />
+              {formErrors.formSummary ? <div role="alert" className="ui-field__error">{formErrors.formSummary}</div> : null}
+            </div>
 
-                <div>
-                  <label
-                    style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#334155', marginBottom: '0.25rem' }}
-                  >
-                    Display Order
-                  </label>
-                  <input
-                    type="number"
-                    value={formOrder}
-                    onChange={(e) => setFormOrder(Number(e.target.value))}
-                    style={{
-                      width: '100%',
-                      padding: '0.5rem 0.75rem',
-                      borderRadius: '8px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.85rem',
-                    }}
-                  />
-                </div>
-
-                <div>
-                  <label
-                    style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#334155', marginBottom: '0.25rem' }}
-                  >
-                    Effective Date
-                  </label>
-                  <input
-                    type="date"
-                    value={formEffectiveDate}
-                    onChange={(e) => setFormEffectiveDate(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: '0.45rem 0.75rem',
-                      borderRadius: '8px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.82rem',
-                    }}
-                  />
-                </div>
-
-                <div>
-                  <label
-                    style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#334155', marginBottom: '0.25rem' }}
-                  >
-                    Icon (Lucide name)
-                  </label>
-                  <input
-                    type="text"
-                    value={formIcon}
-                    onChange={(e) => setFormIcon(e.target.value)}
-                    placeholder="shield, lock, wallet"
-                    style={{
-                      width: '100%',
-                      padding: '0.5rem 0.75rem',
-                      borderRadius: '8px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.85rem',
-                    }}
-                  />
-                </div>
-              </div>
-
-              {/* Toggles */}
-              <div
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.65rem',
-                  marginTop: '1rem',
-                  padding: '0.85rem',
-                  backgroundColor: '#f8fafc',
-                  borderRadius: '10px',
-                  border: '1px solid #e2e8f0',
+            <div>
+              <label htmlFor="policyContentInput" className="form-label">
+                Full Policy Content <span style={{ color: tokens.colors.danger }}>*</span>
+              </label>
+              <textarea
+                id="policyContentInput"
+                name="formContent"
+                rows={4}
+                required
+                aria-invalid={Boolean(formErrors.formContent) || undefined}
+                value={formContent}
+                onChange={(e) => {
+                  setFormContent(e.target.value);
+                  if (formErrors.formContent && e.target.value.trim()) setFormErrors((prev) => ({ ...prev, formContent: '' }));
                 }}
-              >
-                <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer' }}>
+                placeholder="Detailed terms, conditions, procedures, and rights."
+                className="form-textarea"
+              />
+              {formErrors.formContent ? <div role="alert" className="ui-field__error">{formErrors.formContent}</div> : null}
+            </div>
+
+            <div>
+              <label htmlFor="policyBulletsInput" className="form-label">
+                Bullet Points (One bullet per line)
+              </label>
+              <textarea
+                id="policyBulletsInput"
+                rows={4}
+                value={formBulletPoints}
+                onChange={(e) => setFormBulletPoints(e.target.value)}
+                placeholder={'Rule 1\nRule 2\nRule 3'}
+                className="form-textarea"
+              />
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: tokens.spacing[3] }}>
+              <Input
+                name="formVersion"
+                label="Version"
+                type="text"
+                required
+                value={formVersion}
+                onChange={(e) => {
+                  setFormVersion(e.target.value);
+                  if (formErrors.formVersion && e.target.value.trim()) setFormErrors((prev) => ({ ...prev, formVersion: '' }));
+                }}
+                placeholder="1.0"
+                error={formErrors.formVersion}
+              />
+              <Input
+                label="Display Order"
+                type="number"
+                value={formOrder}
+                onChange={(e) => setFormOrder(Number(e.target.value))}
+              />
+              <Input
+                label="Effective Date"
+                type="date"
+                value={formEffectiveDate}
+                onChange={(e) => setFormEffectiveDate(e.target.value)}
+              />
+              <Input
+                label="Icon Name"
+                type="text"
+                value={formIcon}
+                onChange={(e) => setFormIcon(e.target.value)}
+                placeholder="file-text, shield"
+              />
+            </div>
+
+            <Card variant="subtle" padding="sm">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], cursor: 'pointer', minHeight: '36px' }}>
                   <input
                     type="checkbox"
                     checked={formIsActive}
                     onChange={(e) => setFormIsActive(e.target.checked)}
                     style={{ width: '16px', height: '16px' }}
                   />
-                  <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#0f172a' }}>
-                    Active & Published (Visible to users)
+                  <span style={{ fontSize: tokens.fontSize.sm, fontWeight: 700 }}>
+                    Active &amp; Published (Visible to users)
                   </span>
                 </label>
 
-                <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer' }}>
+                <label style={{ display: 'flex', alignItems: 'flex-start', gap: tokens.spacing[2], cursor: 'pointer', minHeight: '36px' }}>
                   <input
                     type="checkbox"
                     checked={formRequiresReacceptance}
                     onChange={(e) => setFormRequiresReacceptance(e.target.checked)}
-                    style={{ width: '16px', height: '16px' }}
+                    style={{ width: '16px', height: '16px', marginTop: '3px' }}
                   />
                   <div>
-                    <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#b45309' }}>
+                    <span style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.warningText }}>
                       Requires Re-acceptance (Material Update)
                     </span>
-                    <p style={{ margin: '0.1rem 0 0', fontSize: '0.74rem', color: '#64748b' }}>
-                      Prompts users to re-accept this updated version and sends them an in-app update notification.
+                    <p style={{ margin: '2px 0 0', fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                      Prompts users to re-accept this updated version and sends them an update notification.
                     </p>
                   </div>
                 </label>
               </div>
+            </Card>
 
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'flex-end',
-                  gap: '0.65rem',
-                  marginTop: '1.25rem',
-                  paddingTop: '1rem',
-                  borderTop: '1px solid #e2e8f0',
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="btn btn-outline"
-                  disabled={saving}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="btn btn-primary"
-                  style={{ fontWeight: 800 }}
-                >
-                  {saving ? 'Publishing Changes...' : editingPolicy ? 'Save Changes' : 'Publish New Policy'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Live Preview Modal */}
-      {previewPolicy && (
-        <div
-          data-testid="admin-policy-preview-modal"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.6)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '1rem',
-            zIndex: 1000,
-          }}
-        >
-          <div
-            style={{
-              backgroundColor: '#ffffff',
-              borderRadius: '16px',
-              maxWidth: '620px',
-              width: '100%',
-              maxHeight: '90vh',
-              overflowY: 'auto',
-              padding: '1.5rem',
-              boxShadow: '0 25px 50px rgba(0,0,0,0.25)',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                <span
-                  style={{
-                    fontSize: '0.72rem',
-                    backgroundColor: '#e0f2fe',
-                    color: '#0369a1',
-                    fontWeight: 800,
-                    padding: '0.15rem 0.5rem',
-                    borderRadius: '999px',
-                  }}
-                >
-                  {previewPolicy.audience} PREVIEW
-                </span>
-                <span
-                  style={{
-                    fontSize: '0.72rem',
-                    backgroundColor: '#dcfce7',
-                    color: '#15803d',
-                    fontWeight: 800,
-                    padding: '0.15rem 0.5rem',
-                    borderRadius: '999px',
-                  }}
-                >
-                  v{previewPolicy.version}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPreviewPolicy(null)}
-                style={{ background: 'none', border: 'none', fontSize: '1.25rem', cursor: 'pointer', color: '#64748b' }}
-              >
-                ✕
-              </button>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[3], paddingTop: tokens.spacing[3], borderTop: `1px solid ${tokens.colors.border}` }}>
+              <Button type="button" variant="secondary" disabled={saving} onClick={() => setIsModalOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" loading={saving} loadingText="Publishing...">
+                {editingPolicy ? 'Save Changes' : 'Publish New Policy'}
+              </Button>
             </div>
+          </form>
+        </div>
+      </Modal>
 
-            <div style={{ border: '1.5px solid #0284c7', borderRadius: '14px', padding: '1.2rem', backgroundColor: '#fcfdff' }}>
-              <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 900, color: '#0f172a' }}>
-                {previewPolicy.title}
-              </h3>
-              <p style={{ margin: '0.35rem 0 0.75rem', fontSize: '0.85rem', color: '#64748b' }}>
+      <Modal
+        open={Boolean(previewPolicy)}
+        onClose={() => setPreviewPolicy(null)}
+        title={previewPolicy ? previewPolicy.title : 'Policy Preview'}
+        description={previewPolicy ? `${previewPolicy.audience} · v${previewPolicy.version}` : undefined}
+        size="md"
+        footer={
+          <Button variant="primary" size="sm" onClick={() => setPreviewPolicy(null)}>
+            Close Preview
+          </Button>
+        }
+      >
+        {previewPolicy ? (
+          <div data-testid="admin-policy-preview-modal">
+            <Card padding="md" style={{ borderColor: tokens.colors.primaryBorder }}>
+              <div style={{ display: 'flex', gap: tokens.spacing[2], marginBottom: tokens.spacing[3] }}>
+                <Badge variant="info" hideIcon>{previewPolicy.audience} PREVIEW</Badge>
+                <Badge variant="success" hideIcon>v{previewPolicy.version}</Badge>
+              </div>
+              <p style={{ margin: `0 0 ${tokens.spacing[3]} 0`, fontSize: tokens.fontSize.sm, color: tokens.colors.textMuted }}>
                 {previewPolicy.summary}
               </p>
-
               <div
                 style={{
-                  fontSize: '0.75rem',
-                  color: '#475569',
-                  marginBottom: '0.75rem',
-                  borderBottom: '1px dashed #cbd5e1',
-                  paddingBottom: '0.5rem',
+                  fontSize: tokens.fontSize.xs,
+                  color: tokens.colors.textSubtle,
+                  marginBottom: tokens.spacing[3],
+                  paddingBottom: tokens.spacing[2],
+                  borderBottom: `1px dashed ${tokens.colors.borderStrong}`,
                 }}
               >
-                Effective Date: {new Date(previewPolicy.effectiveDate).toLocaleDateString('en-IN')} • Version: v{previewPolicy.version}
+                Effective Date: {new Date(previewPolicy.effectiveDate).toLocaleDateString('en-IN')} &middot; Version: v{previewPolicy.version}
               </div>
-
-              <p style={{ fontSize: '0.88rem', color: '#1e293b', lineHeight: 1.6, margin: '0 0 0.85rem' }}>
+              <p style={{ fontSize: tokens.fontSize.sm, color: tokens.colors.text, lineHeight: 1.6, margin: `0 0 ${tokens.spacing[3]} 0` }}>
                 {previewPolicy.content}
               </p>
-
-              {previewPolicy.bulletPoints && previewPolicy.bulletPoints.length > 0 && (
-                <ul style={{ margin: 0, paddingLeft: '1.2rem', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+              {previewPolicy.bulletPoints && previewPolicy.bulletPoints.length > 0 ? (
+                <ul style={{ margin: 0, paddingLeft: '1.25rem', display: 'flex', flexDirection: 'column', gap: tokens.spacing[1] }}>
                   {previewPolicy.bulletPoints.map((pt, i) => (
-                    <li key={i} style={{ fontSize: '0.84rem', color: '#334155' }}>
+                    <li key={i} style={{ fontSize: tokens.fontSize.sm, color: tokens.colors.textSecondary }}>
                       {pt}
                     </li>
                   ))}
                 </ul>
-              )}
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1.25rem' }}>
-              <button
-                type="button"
-                onClick={() => setPreviewPolicy(null)}
-                className="btn btn-primary btn-sm"
-              >
-                Close Preview
-              </button>
-            </div>
+              ) : null}
+            </Card>
           </div>
-        </div>
-      )}
+        ) : null}
+      </Modal>
     </div>
   );
 };

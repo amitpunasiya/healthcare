@@ -1,7 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import adminApi, { getAdminApiBaseUrl } from '../api/adminClient';
-import { Eye, Filter, X, ArrowRight, User, Stethoscope, FlaskConical, MapPin } from 'lucide-react';
+import { Eye, ArrowRight, User, Stethoscope, MapPin, Search, CalendarCheck } from 'lucide-react';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  Modal,
+  Select,
+  Table,
+  TableColumn,
+  useToast,
+} from '../components/ui';
+import type { BadgeVariant } from '../components/ui';
+import { tokens } from '../theme/tokens';
 
 const resolveLedgerPhotoUrl = (photo?: string | null): string | null => {
   if (!photo || typeof photo !== 'string') return null;
@@ -13,6 +27,7 @@ const resolveLedgerPhotoUrl = (photo?: string | null): string | null => {
 };
 
 export const BookingLedgerPage: React.FC = () => {
+  const toast = useToast();
   const [searchParams] = useSearchParams();
   const initialSource = searchParams.get('source') || 'ALL';
   const initialStatus = searchParams.get('status') || 'ALL';
@@ -25,18 +40,23 @@ export const BookingLedgerPage: React.FC = () => {
   const [planFilter, setPlanFilter] = useState('ALL');
   const [dateFilter, setDateFilter] = useState('');
   const [loading, setLoading] = useState(true);
-
-  // Detail Modal State
+  const [error, setError] = useState<string | null>(null);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [selectedBooking, setSelectedBooking] = useState<any | null>(null);
 
   const fetchBookings = async () => {
+    setLoading(true);
+    setError(null);
     try {
       const res = await adminApi.get('/bookings');
       if (res.data.success) {
         setBookings(res.data.bookings || []);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load master ledger', err);
+      const msg = err.response?.data?.message || 'Failed to load master booking ledger.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -68,367 +88,542 @@ export const BookingLedgerPage: React.FC = () => {
     return true;
   });
 
+  const getBadgeVariant = (status?: string): BadgeVariant => {
+    const s = String(status || '').toUpperCase();
+    if (['COMPLETED', 'VERIFIED', 'ACCEPTED', 'PAID'].includes(s)) return 'success';
+    if (['CANCELLED', 'REJECTED', 'FAILED', 'NO_PROVIDER_FOUND'].includes(s)) return 'danger';
+    if (['IN_PROGRESS', 'ASSIGNED'].includes(s)) return 'info';
+    return 'warning';
+  };
+
+  const columns: TableColumn<any>[] = [
+    { key: 'num', header: 'Booking #', render: (b) => <strong>#{b.bookingNumber}</strong> },
+    {
+      key: 'source',
+      header: 'Source',
+      render: (b) => (
+        <Badge variant={b.bookingSource === 'MANUAL' ? 'neutral' : 'info'}>
+          {b.bookingSource}
+        </Badge>
+      ),
+    },
+    {
+      key: 'plan',
+      header: 'Plan',
+      hideOnMobile: true,
+      render: (b) => (
+        <Badge variant={b.bookingPlan === 'WEEKLY' ? 'info' : b.bookingPlan === 'MONTHLY' ? 'warning' : 'neutral'} hideIcon>
+          {b.bookingPlan || 'SINGLE'}
+        </Badge>
+      ),
+    },
+    {
+      key: 'customer',
+      header: 'Customer',
+      render: (b) => (
+        <div>
+          <div style={{ fontWeight: 600 }}>{b.customerDetails?.name}</div>
+          <div style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.xs }}>{b.customerDetails?.phone}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'service',
+      header: 'Service & Mode',
+      render: (b) => (
+        <div>
+          <div>{b.serviceId?.name || 'Healthcare Service'}</div>
+          <div style={{ color: tokens.colors.primary, fontSize: tokens.fontSize.xs }}>{b.serviceMode}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'assigned',
+      header: 'Assigned Fulfillment',
+      hideOnMobile: true,
+      render: (b) => {
+        if (b.assignedProfessional?.fullName) {
+          const photoUrl = !failedImages[b._id] ? resolveLedgerPhotoUrl(b.assignedProfessional.photo) : null;
+          return (
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+              {photoUrl ? (
+                <img
+                  src={photoUrl}
+                  alt={b.assignedProfessional.fullName}
+                  onError={() => setFailedImages((prev) => ({ ...prev, [b._id]: true }))}
+                  style={{
+                    width: '28px',
+                    height: '28px',
+                    borderRadius: tokens.radius.full,
+                    objectFit: 'cover',
+                    border: `1px solid ${tokens.colors.primary}`,
+                    flexShrink: 0,
+                  }}
+                />
+              ) : null}
+              <div>
+                <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700 }}>{b.assignedProfessional.fullName}</div>
+                <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.primary }}>
+                  {b.assignedProfessional.category || b.assignedProfessional.qualification || 'Verified Specialist'}
+                </div>
+              </div>
+            </div>
+          );
+        }
+        if (b.assignedEmployeeDetails?.name) {
+          return (
+            <div>
+              <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.primary }}>
+                {b.assignedEmployeeDetails.name}
+              </div>
+              <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                Phlebotomist ({b.assignedEmployeeDetails.employeeId})
+              </div>
+            </div>
+          );
+        }
+        if (b.providerId) {
+          return <span style={{ fontWeight: 600 }}>{(b.providerId as any)?.fullName || 'Provider Assigned'}</span>;
+        }
+        if (b.labId) {
+          return <span style={{ fontWeight: 600, color: tokens.colors.primary }}>Diagnostic Lab</span>;
+        }
+        if (b.clinicId) {
+          return <span style={{ fontWeight: 600, color: tokens.colors.secondary }}>Medical Clinic</span>;
+        }
+        return <span style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.warningText, fontWeight: 600 }}>Unassigned</span>;
+      },
+    },
+    {
+      key: 'datetime',
+      header: 'Date & Time',
+      render: (b) => (
+        <div>
+          <div>{b.bookingDate}</div>
+          <div style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.xs }}>
+            {b.timeSlot?.startTime} - {b.timeSlot?.endTime}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'amount',
+      header: 'Amount',
+      render: (b) => <strong>₹{b.pricing?.totalAmount}</strong>,
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (b) => <Badge variant={getBadgeVariant(b.status)}>{b.status}</Badge>,
+    },
+    {
+      key: 'action',
+      header: 'Action',
+      render: (b) => (
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => setSelectedBooking(b)}
+          leftIcon={<Eye size={14} strokeWidth={2} />}
+        >
+          Audit Flow
+        </Button>
+      ),
+    },
+  ];
+
   return (
-    <div>
-      <div style={{ marginBottom: '2rem' }}>
-        <h1 style={{ fontSize: '1.75rem', fontWeight: 800 }}>Master Booking Ledger</h1>
-        <p style={{ color: '#64748b' }}>Complete audit ledger of all Online & Manual bookings across all healthcare services</p>
-      </div>
-
-      {/* Search & Filters Bar */}
-      <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '1.5rem', backgroundColor: 'white', padding: '1.25rem', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-        <div style={{ flex: 1, minWidth: '220px' }}>
-          <input
-            type="text"
-            placeholder="Search Booking ID, Patient, Phone..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="form-input"
-          />
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Source:</span>
-          <select value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)} className="form-select" style={{ width: '130px' }}>
-            <option value="ALL">All Sources</option>
-            <option value="ONLINE">ONLINE</option>
-            <option value="MANUAL">MANUAL</option>
-          </select>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Status:</span>
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="form-select" style={{ width: '150px' }}>
-            <option value="ALL">All Statuses</option>
-            <option value="REQUESTED">REQUESTED</option>
-            <option value="SEARCHING">SEARCHING</option>
-            <option value="PENDING">PENDING</option>
-            <option value="ACCEPTED">ACCEPTED</option>
-            <option value="IN_PROGRESS">IN_PROGRESS</option>
-            <option value="COMPLETED">COMPLETED</option>
-            <option value="PAYMENT_PENDING">PAYMENT_PENDING</option>
-            <option value="PAID">PAID</option>
-            <option value="NO_PROVIDER_FOUND">NO_PROVIDER_FOUND</option>
-            <option value="CANCELLED">CANCELLED</option>
-            <option value="REJECTED">REJECTED</option>
-          </select>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Mode:</span>
-          <select value={modeFilter} onChange={(e) => setModeFilter(e.target.value)} className="form-select" style={{ width: '140px' }}>
-            <option value="ALL">All Modes</option>
-            <option value="HOME_VISIT">HOME_VISIT</option>
-            <option value="CLINIC_VISIT">CLINIC_VISIT</option>
-            <option value="LAB_VISIT">LAB_VISIT</option>
-          </select>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Plan:</span>
-          <select value={planFilter} onChange={(e) => setPlanFilter(e.target.value)} className="form-select" style={{ width: '130px' }}>
-            <option value="ALL">All Plans</option>
-            <option value="SINGLE">SINGLE</option>
-            <option value="WEEKLY">WEEKLY</option>
-            <option value="MONTHLY">MONTHLY</option>
-          </select>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Date:</span>
-          <input
-            type="date"
-            value={dateFilter}
-            onChange={(e) => setDateFilter(e.target.value)}
-            className="form-input"
-            style={{ width: '150px' }}
-          />
-          {dateFilter && (
-            <button onClick={() => setDateFilter('')} className="btn btn-outline btn-sm">Clear</button>
-          )}
+    <div className="admin-page-container">
+      <div className="admin-page-header">
+        <div>
+          <h1 className="admin-page-title">Master Booking Ledger</h1>
+          <p className="admin-page-subtitle">
+            Complete audit ledger of online and manual bookings across all healthcare services.
+          </p>
         </div>
       </div>
 
-      {loading ? (
-        <div style={{ padding: '3rem', textAlign: 'center' }}>Loading master ledger data...</div>
+      <Card>
+        <div className="admin-toolbar">
+          <div style={{ flex: 1, minWidth: '220px' }}>
+            <Input
+              label="Search bookings"
+              type="text"
+              placeholder="Booking ID, Patient, Phone, or Service"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              leftAdornment={<Search size={18} strokeWidth={2} aria-hidden="true" />}
+            />
+          </div>
+
+          <div style={{ minWidth: '140px' }}>
+            <Select
+              label="Source"
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value)}
+              options={[
+                { value: 'ALL', label: 'All Sources' },
+                { value: 'ONLINE', label: 'ONLINE' },
+                { value: 'MANUAL', label: 'MANUAL' },
+              ]}
+            />
+          </div>
+
+          <div style={{ minWidth: '175px' }}>
+            <Select
+              label="Status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              options={[
+                { value: 'ALL', label: 'All Statuses' },
+                { value: 'REQUESTED', label: 'REQUESTED' },
+                { value: 'SEARCHING', label: 'SEARCHING' },
+                { value: 'PENDING', label: 'PENDING' },
+                { value: 'ACCEPTED', label: 'ACCEPTED' },
+                { value: 'IN_PROGRESS', label: 'IN_PROGRESS' },
+                { value: 'COMPLETED', label: 'COMPLETED' },
+                { value: 'PAYMENT_PENDING', label: 'PAYMENT_PENDING' },
+                { value: 'PAID', label: 'PAID' },
+                { value: 'NO_PROVIDER_FOUND', label: 'NO_PROVIDER_FOUND' },
+                { value: 'CANCELLED', label: 'CANCELLED' },
+                { value: 'REJECTED', label: 'REJECTED' },
+              ]}
+            />
+          </div>
+
+          <div style={{ minWidth: '150px' }}>
+            <Select
+              label="Mode"
+              value={modeFilter}
+              onChange={(e) => setModeFilter(e.target.value)}
+              options={[
+                { value: 'ALL', label: 'All Modes' },
+                { value: 'HOME_VISIT', label: 'HOME_VISIT' },
+                { value: 'CLINIC_VISIT', label: 'CLINIC_VISIT' },
+                { value: 'LAB_VISIT', label: 'LAB_VISIT' },
+              ]}
+            />
+          </div>
+
+          <div style={{ minWidth: '140px' }}>
+            <Select
+              label="Plan"
+              value={planFilter}
+              onChange={(e) => setPlanFilter(e.target.value)}
+              options={[
+                { value: 'ALL', label: 'All Plans' },
+                { value: 'SINGLE', label: 'SINGLE' },
+                { value: 'WEEKLY', label: 'WEEKLY' },
+                { value: 'MONTHLY', label: 'MONTHLY' },
+              ]}
+            />
+          </div>
+
+          <div style={{ minWidth: '160px' }}>
+            <Input
+              label="Booking Date"
+              type="date"
+              value={dateFilter}
+              onChange={(e) => setDateFilter(e.target.value)}
+            />
+          </div>
+
+          {dateFilter ? (
+            <Button variant="secondary" size="sm" onClick={() => setDateFilter('')}>
+              Clear Date
+            </Button>
+          ) : null}
+        </div>
+      </Card>
+
+      {error ? (
+        <EmptyState
+          variant="error"
+          title="Unable to load bookings"
+          description={error}
+          actionLabel="Retry"
+          onAction={fetchBookings}
+        />
       ) : (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Booking #</th>
-              <th>Source</th>
-              <th>Plan</th>
-              <th>Customer</th>
-              <th>Service & Mode</th>
-              <th>Assigned Fulfillment</th>
-              <th>Date & Time</th>
-              <th>Amount</th>
-              <th>Status</th>
-              <th>Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filteredBookings.map((b) => (
-              <tr key={b._id}>
-                <td style={{ fontWeight: 700 }}>#{b.bookingNumber}</td>
-                <td>
-                  <span className={`badge ${b.bookingSource === 'MANUAL' ? 'badge-manual' : 'badge-online'}`}>
-                    {b.bookingSource}
-                  </span>
-                </td>
-                <td>
-                  <span
-                    className="badge"
-                    style={{
-                      backgroundColor: b.bookingPlan === 'WEEKLY' ? '#e0f2fe' : b.bookingPlan === 'MONTHLY' ? '#f3e8ff' : '#f1f5f9',
-                      color: b.bookingPlan === 'WEEKLY' ? '#0369a1' : b.bookingPlan === 'MONTHLY' ? '#7c3aed' : '#475569',
-                      fontWeight: 800,
-                    }}
-                  >
-                    {b.bookingPlan || 'SINGLE'}
-                  </span>
-                </td>
-                <td>
-                  <div style={{ fontWeight: 600 }}>{b.customerDetails?.name}</div>
-                  <div style={{ color: '#64748b', fontSize: '0.8rem' }}>{b.customerDetails?.phone}</div>
-                </td>
-                <td>
-                  <div>{b.serviceId?.name || 'Healthcare Service'}</div>
-                  <div style={{ color: '#0284c7', fontSize: '0.8rem' }}>{b.serviceMode}</div>
-                </td>
-                <td>
-                  {b.assignedProfessional?.fullName ? (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      {resolveLedgerPhotoUrl(b.assignedProfessional.photo) && (
-                        <img
-                          src={resolveLedgerPhotoUrl(b.assignedProfessional.photo)!}
-                          alt={b.assignedProfessional.fullName}
-                          style={{ width: '28px', height: '28px', borderRadius: '50%', objectFit: 'cover', border: '1.5px solid #0284c7', flexShrink: 0 }}
-                        />
-                      )}
-                      <div>
-                        <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#0f172a' }}>{b.assignedProfessional.fullName}</div>
-                        <div style={{ fontSize: '0.72rem', color: '#0284c7', fontWeight: 600 }}>
-                          {b.assignedProfessional.category || b.assignedProfessional.qualification || 'Verified Specialist'}
-                        </div>
-                      </div>
-                    </div>
-                  ) : b.assignedEmployeeDetails?.name ? (
-                    <div>
-                      <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#0284c7' }}>{b.assignedEmployeeDetails.name}</span>
-                      <div style={{ fontSize: '0.72rem', color: '#64748b' }}>Phlebotomist ({b.assignedEmployeeDetails.employeeId})</div>
-                    </div>
-                  ) : b.providerId ? (
-                    <div>
-                      <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#0f172a' }}>{(b.providerId as any)?.fullName || 'Provider Assigned'}</span>
-                    </div>
-                  ) : b.labId ? (
-                    <div>
-                      <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#0284c7' }}>Diagnostic Lab</span>
-                    </div>
-                  ) : b.clinicId ? (
-                    <div>
-                      <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#6b21a8' }}>Medical Clinic</span>
-                    </div>
-                  ) : (
-                    <span style={{ fontSize: '0.8rem', color: '#d97706', fontWeight: 600 }}>Marketplace Unassigned</span>
-                  )}
-                </td>
-                <td>
-                  <div>{b.bookingDate}</div>
-                  <div style={{ color: '#64748b', fontSize: '0.8rem' }}>{b.timeSlot?.startTime} - {b.timeSlot?.endTime}</div>
-                </td>
-                <td style={{ fontWeight: 700 }}>₹{b.pricing?.totalAmount}</td>
-                <td>
-                  <span className={`badge badge-${b.status.toLowerCase()}`}>{b.status}</span>
-                </td>
-                <td>
-                  <button onClick={() => setSelectedBooking(b)} className="btn btn-outline btn-sm">
-                    <Eye size={14} /> Audit Flow
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <Table
+          caption="Master booking ledger"
+          columns={columns}
+          data={filteredBookings}
+          rowKey={(b) => b._id}
+          loading={loading}
+          emptyState={
+            <EmptyState
+              icon={<CalendarCheck size={24} strokeWidth={2} />}
+              title="No bookings match filters"
+              description="Adjust your search query or filters to inspect other orders."
+            />
+          }
+        />
       )}
 
-      {/* Booking Relationship Chain Drawer */}
-      {selectedBooking && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '1.5rem' }}>
-          <div style={{ background: 'white', borderRadius: '16px', width: '100%', maxWidth: '750px', maxHeight: '90vh', overflowY: 'auto', padding: '2rem', boxShadow: '0 20px 25px -5px rgba(0,0,0,0.1)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', borderBottom: '1px solid #e2e8f0', paddingBottom: '1rem' }}>
-              <div>
-                <h2 style={{ fontSize: '1.4rem', fontWeight: 800 }}>Booking Audit Lifecycle & Relationship Chain</h2>
-                <p style={{ fontSize: '0.85rem', color: '#64748b' }}>Booking #{selectedBooking.bookingNumber}</p>
-              </div>
-              <button onClick={() => setSelectedBooking(null)} className="btn btn-outline" style={{ padding: '0.4rem' }}>
-                <X size={18} />
-              </button>
-            </div>
-
-            {/* Relationship Chain Diagram */}
-            <div style={{ backgroundColor: '#f8fafc', padding: '1.25rem', borderRadius: '12px', border: '1px solid #e2e8f0', marginBottom: '1.5rem' }}>
-              <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', display: 'block', marginBottom: '0.75rem' }}>FULFILLMENT RELATIONSHIP CHAIN</span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', fontSize: '0.85rem', fontWeight: 700 }}>
-                <div style={{ background: 'white', padding: '0.5rem 0.85rem', borderRadius: '8px', border: '1px solid #cbd5e1', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  <User size={16} color="#0284c7" /> {selectedBooking.customerDetails?.name} (Customer)
+      <Modal
+        open={Boolean(selectedBooking)}
+        onClose={() => setSelectedBooking(null)}
+        title="Booking Audit Lifecycle & Relationship Chain"
+        description={selectedBooking ? `Booking #${selectedBooking.bookingNumber}` : undefined}
+        size="lg"
+        footer={
+          <Button variant="secondary" onClick={() => setSelectedBooking(null)}>
+            Close
+          </Button>
+        }
+      >
+        {selectedBooking ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[4] }}>
+            <Card variant="subtle" padding="sm">
+              <span
+                style={{
+                  fontSize: tokens.fontSize.xs,
+                  fontWeight: 700,
+                  color: tokens.colors.textMuted,
+                  display: 'block',
+                  marginBottom: tokens.spacing[2],
+                }}
+              >
+                FULFILLMENT RELATIONSHIP CHAIN
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap', fontSize: tokens.fontSize.sm, fontWeight: 600 }}>
+                <div
+                  style={{
+                    background: tokens.colors.surface,
+                    padding: `${tokens.spacing[2]} ${tokens.spacing[3]}`,
+                    borderRadius: tokens.radius.sm,
+                    border: `1px solid ${tokens.colors.border}`,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: tokens.spacing[1],
+                  }}
+                >
+                  <User size={16} strokeWidth={2} color={tokens.colors.primary} aria-hidden="true" />
+                  <span>{selectedBooking.customerDetails?.name} (Customer)</span>
                 </div>
-                <ArrowRight size={16} color="#94a3b8" />
-                <div style={{ background: '#e0f2fe', color: '#0369a1', padding: '0.5rem 0.85rem', borderRadius: '8px', border: '1px solid #bae6fd' }}>
+                <ArrowRight size={16} strokeWidth={2} color={tokens.colors.textMuted} aria-hidden="true" />
+                <Badge variant="info" hideIcon>
                   #{selectedBooking.bookingNumber} ({selectedBooking.serviceMode})
-                </div>
-                <ArrowRight size={16} color="#94a3b8" />
-                <div style={{ background: 'white', padding: '0.5rem 0.85rem', borderRadius: '8px', border: '1px solid #cbd5e1', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  <Stethoscope size={16} color="#16a34a" />
-                  {selectedBooking.providerId ? 'Assigned Provider' : selectedBooking.labId ? 'Diagnostic Lab' : 'Marketplace Broadcast'}
+                </Badge>
+                <ArrowRight size={16} strokeWidth={2} color={tokens.colors.textMuted} aria-hidden="true" />
+                <div
+                  style={{
+                    background: tokens.colors.surface,
+                    padding: `${tokens.spacing[2]} ${tokens.spacing[3]}`,
+                    borderRadius: tokens.radius.sm,
+                    border: `1px solid ${tokens.colors.border}`,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: tokens.spacing[1],
+                  }}
+                >
+                  <Stethoscope size={16} strokeWidth={2} color={tokens.colors.success} aria-hidden="true" />
+                  <span>
+                    {selectedBooking.providerId ? 'Assigned Provider' : selectedBooking.labId ? 'Diagnostic Lab' : 'Marketplace Broadcast'}
+                  </span>
                 </div>
               </div>
-            </div>
+            </Card>
 
-            {/* Detailed Specs */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
-              <div style={{ padding: '0.85rem', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>SERVICE NAME</span>
-                <p style={{ fontWeight: 700, marginTop: '0.2rem' }}>{selectedBooking.serviceId?.name || 'Healthcare Service'}</p>
-              </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: tokens.spacing[3] }}>
+              <Card padding="sm">
+                <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>SERVICE NAME</span>
+                <p style={{ fontWeight: 700, marginTop: '4px', marginBottom: 0 }}>{selectedBooking.serviceId?.name || 'Healthcare Service'}</p>
+              </Card>
 
-              <div style={{ padding: '0.85rem', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>PLAN & PRICING</span>
-                <p style={{ fontWeight: 800, color: '#0284c7', marginTop: '0.2rem' }}>
-                  {selectedBooking.bookingPlan || 'SINGLE'} • Total: ₹{selectedBooking.pricing?.totalAmount}
+              <Card padding="sm">
+                <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>PLAN &amp; PRICING</span>
+                <p style={{ fontWeight: 700, color: tokens.colors.primary, marginTop: '4px', marginBottom: 0 }}>
+                  {selectedBooking.bookingPlan || 'SINGLE'} &middot; ₹{selectedBooking.pricing?.totalAmount}
                 </p>
-                <p style={{ fontSize: '0.75rem', color: '#475569', marginTop: '0.15rem' }}>
-                  Visit: ₹{selectedBooking.perVisitPrice || selectedBooking.pricingRules?.perVisitCustomerPrice || selectedBooking.pricing?.baseFee} •
-                  Comm: ₹{selectedBooking.pricingRules?.perVisitCommission || 50} •
+                <p style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: '4px', marginBottom: 0 }}>
+                  Visit: ₹{selectedBooking.perVisitPrice || selectedBooking.pricingRules?.perVisitCustomerPrice || selectedBooking.pricing?.baseFee} &middot;
+                  Comm: ₹{selectedBooking.pricingRules?.perVisitCommission || 50} &middot;
                   Prov: ₹{selectedBooking.pricingRules?.perVisitProviderEarning || 400}
                 </p>
-              </div>
+              </Card>
 
-              <div style={{ padding: '0.85rem', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>BOOKING DATE & TIME</span>
-                <p style={{ fontWeight: 700, marginTop: '0.2rem' }}>{selectedBooking.bookingDate}</p>
-                <p style={{ fontSize: '0.8rem', color: '#64748b' }}>{selectedBooking.timeSlot?.startTime} - {selectedBooking.timeSlot?.endTime}</p>
-              </div>
-
-              <div style={{ padding: '0.85rem', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b' }}>PAYMENT STATUS</span>
-                <p style={{ fontWeight: 700, color: selectedBooking.paymentStatus === 'PAID' ? '#16a34a' : '#d97706', marginTop: '0.2rem' }}>
-                  {selectedBooking.paymentStatus || 'PENDING'}
+              <Card padding="sm">
+                <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>BOOKING DATE &amp; TIME</span>
+                <p style={{ fontWeight: 700, marginTop: '4px', marginBottom: 0 }}>{selectedBooking.bookingDate}</p>
+                <p style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: '4px', marginBottom: 0 }}>
+                  {selectedBooking.timeSlot?.startTime} - {selectedBooking.timeSlot?.endTime}
                 </p>
-              </div>
+              </Card>
+
+              <Card padding="sm">
+                <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>PAYMENT STATUS</span>
+                <div style={{ marginTop: tokens.spacing[1] }}>
+                  <Badge variant={selectedBooking.paymentStatus === 'PAID' ? 'success' : 'warning'}>
+                    {selectedBooking.paymentStatus || 'PENDING'}
+                  </Badge>
+                </div>
+              </Card>
             </div>
 
-            {/* Destination Address */}
-            {selectedBooking.serviceAddress && (
-              <div style={{ padding: '1rem', border: '1px solid #e2e8f0', borderRadius: '10px', backgroundColor: 'white', marginBottom: '1.5rem' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                  <MapPin size={14} color="#0284c7" /> SERVICE DESTINATION ADDRESS
+            {selectedBooking.serviceAddress ? (
+              <Card padding="sm">
+                <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted, display: 'flex', alignItems: 'center', gap: tokens.spacing[1] }}>
+                  <MapPin size={14} strokeWidth={2} color={tokens.colors.primary} aria-hidden="true" />
+                  SERVICE DESTINATION ADDRESS
                 </span>
-                <p style={{ fontWeight: 600, fontSize: '0.9rem', marginTop: '0.35rem' }}>
-                  {[selectedBooking.serviceAddress.houseNumber, selectedBooking.serviceAddress.buildingName, selectedBooking.serviceAddress.street, selectedBooking.serviceAddress.addressLine1].filter(Boolean).join(', ')}
+                <p style={{ fontWeight: 600, fontSize: tokens.fontSize.sm, marginTop: tokens.spacing[1], marginBottom: 0 }}>
+                  {[selectedBooking.serviceAddress.houseNumber, selectedBooking.serviceAddress.buildingName, selectedBooking.serviceAddress.street, selectedBooking.serviceAddress.addressLine1]
+                    .filter(Boolean)
+                    .join(', ')}
                 </p>
-                <p style={{ fontSize: '0.85rem', color: '#64748b' }}>
-                  {[selectedBooking.serviceAddress.area, selectedBooking.serviceAddress.city, selectedBooking.serviceAddress.state].filter(Boolean).join(', ')} - {selectedBooking.serviceAddress.pincode}
+                <p style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: '4px', marginBottom: 0 }}>
+                  {[selectedBooking.serviceAddress.area, selectedBooking.serviceAddress.city, selectedBooking.serviceAddress.state]
+                    .filter(Boolean)
+                    .join(', ')}{' '}
+                  - {selectedBooking.serviceAddress.pincode}
                 </p>
-              </div>
-            )}
+              </Card>
+            ) : null}
 
-            {/* Vitlojas ID & Rebooking Audit Block */}
-            <div style={{ padding: '1.25rem', border: '1.5px solid #cbd5e1', borderRadius: '12px', backgroundColor: '#f8fafc', marginBottom: '1.5rem' }}>
-              <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#475569', display: 'block', marginBottom: '0.75rem', letterSpacing: '0.5px' }}>
-                IDENTITY & REBOOKING RELATIONSHIP AUDIT
+            <Card variant="subtle" padding="md">
+              <span
+                style={{
+                  fontSize: tokens.fontSize.xs,
+                  fontWeight: 700,
+                  color: tokens.colors.textMuted,
+                  display: 'block',
+                  marginBottom: tokens.spacing[3],
+                  letterSpacing: '0.04em',
+                }}
+              >
+                IDENTITY &amp; REBOOKING RELATIONSHIP AUDIT
               </span>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem', fontSize: '0.85rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: tokens.spacing[3], fontSize: tokens.fontSize.sm }}>
                 <div>
-                  <span style={{ color: '#64748b', fontSize: '0.75rem', fontWeight: 700 }}>BOOKING ID</span>
-                  <p style={{ fontWeight: 700, marginTop: '0.15rem' }}>#{selectedBooking.bookingNumber || selectedBooking._id}</p>
+                  <span style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.xs, fontWeight: 700 }}>BOOKING ID</span>
+                  <p style={{ fontWeight: 700, margin: '4px 0 0' }}>#{selectedBooking.bookingNumber || selectedBooking._id}</p>
                 </div>
                 <div>
-                  <span style={{ color: '#64748b', fontSize: '0.75rem', fontWeight: 700 }}>CUSTOMER VITLOJAS ID</span>
-                  <p style={{ fontWeight: 700, marginTop: '0.15rem', color: '#0284c7' }}>
+                  <span style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.xs, fontWeight: 700 }}>CUSTOMER VITLOJAS ID</span>
+                  <p style={{ fontWeight: 700, margin: '4px 0 0', color: tokens.colors.primary }}>
                     {selectedBooking.customerCarePulseId || selectedBooking.customerId?.carePulseId || 'N/A'}
                   </p>
                 </div>
                 <div>
-                  <span style={{ color: '#64748b', fontSize: '0.75rem', fontWeight: 700 }}>PROVIDER VITLOJAS ID</span>
-                  <p style={{ fontWeight: 700, marginTop: '0.15rem', color: '#16a34a' }}>
+                  <span style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.xs, fontWeight: 700 }}>PROVIDER VITLOJAS ID</span>
+                  <p style={{ fontWeight: 700, margin: '4px 0 0', color: tokens.colors.successText }}>
                     {selectedBooking.providerCarePulseId || selectedBooking.providerId?.carePulseId || (selectedBooking.providerId ? 'Assigned' : 'Unassigned')}
                   </p>
                 </div>
                 <div>
-                  <span style={{ color: '#64748b', fontSize: '0.75rem', fontWeight: 700 }}>REBOOKED VISIT?</span>
-                  <p style={{ fontWeight: 800, marginTop: '0.15rem', color: selectedBooking.rebookedFromBookingId ? '#2563eb' : '#64748b' }}>
-                    {selectedBooking.rebookedFromBookingId ? 'Yes ✓' : 'No'}
+                  <span style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.xs, fontWeight: 700 }}>REBOOKED VISIT</span>
+                  <p style={{ fontWeight: 700, margin: '4px 0 0', color: selectedBooking.rebookedFromBookingId ? tokens.colors.primary : tokens.colors.textMuted }}>
+                    {selectedBooking.rebookedFromBookingId ? 'Yes' : 'No'}
                   </p>
                 </div>
               </div>
 
-              {selectedBooking.rebookedFromBookingId && (
-                <div style={{ marginTop: '0.85rem', padding: '0.75rem', backgroundColor: '#eff6ff', borderRadius: '8px', border: '1px solid #bfdbfe', fontSize: '0.8rem' }}>
-                  <div style={{ fontWeight: 700, color: '#1e40af', marginBottom: '0.25rem' }}>
-                    Rebooking Lineage Link:
+              {selectedBooking.rebookedFromBookingId ? (
+                <div
+                  style={{
+                    marginTop: tokens.spacing[3],
+                    padding: tokens.spacing[3],
+                    backgroundColor: tokens.colors.infoBg,
+                    borderRadius: tokens.radius.sm,
+                    border: `1px solid ${tokens.colors.infoBorder}`,
+                    fontSize: tokens.fontSize.xs,
+                  }}
+                >
+                  <div style={{ fontWeight: 700, color: tokens.colors.infoText, marginBottom: '4px' }}>
+                    Rebooking Lineage Link
                   </div>
                   <div>
-                    <strong>Original Booking ID:</strong> #{typeof selectedBooking.rebookedFromBookingId === 'object' ? (selectedBooking.rebookedFromBookingId.bookingNumber || selectedBooking.rebookedFromBookingId._id) : selectedBooking.rebookedFromBookingId}
+                    <strong>Original Booking:</strong> #
+                    {typeof selectedBooking.rebookedFromBookingId === 'object'
+                      ? selectedBooking.rebookedFromBookingId.bookingNumber || selectedBooking.rebookedFromBookingId._id
+                      : selectedBooking.rebookedFromBookingId}
                   </div>
                   <div>
-                    <strong>New Booking ID:</strong> #{selectedBooking.bookingNumber || selectedBooking._id}
+                    <strong>New Booking:</strong> #{selectedBooking.bookingNumber || selectedBooking._id}
                   </div>
                 </div>
-              )}
-            </div>
+              ) : null}
+            </Card>
 
-            {/* Provider Rejection Audit (if applicable) */}
-            {(selectedBooking.status === 'REJECTED' || selectedBooking.rejectedAt) && (
-              <div style={{ padding: '1.25rem', border: '1.5px solid #fecdd3', borderRadius: '12px', backgroundColor: '#fff1f2', marginBottom: '1.5rem' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#dc2626', display: 'block', marginBottom: '0.75rem', letterSpacing: '0.5px' }}>
-                  ❌ PROVIDER REJECTION AUDIT
+            {(selectedBooking.status === 'REJECTED' || selectedBooking.rejectedAt) ? (
+              <Card
+                padding="md"
+                style={{
+                  backgroundColor: tokens.colors.dangerBg,
+                  borderColor: tokens.colors.dangerBorder,
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: tokens.fontSize.xs,
+                    fontWeight: 700,
+                    color: tokens.colors.dangerText,
+                    display: 'block',
+                    marginBottom: tokens.spacing[3],
+                  }}
+                >
+                  PROVIDER REJECTION AUDIT
                 </span>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem', fontSize: '0.85rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: tokens.spacing[3], fontSize: tokens.fontSize.sm }}>
                   <div>
-                    <span style={{ color: '#64748b', fontSize: '0.75rem', fontWeight: 700 }}>STATUS</span>
-                    <p style={{ fontWeight: 800, color: '#dc2626', marginTop: '0.15rem' }}>Rejected</p>
+                    <span style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.xs, fontWeight: 700 }}>STATUS</span>
+                    <p style={{ fontWeight: 700, color: tokens.colors.dangerText, margin: '4px 0 0' }}>Rejected</p>
                   </div>
                   <div>
-                    <span style={{ color: '#64748b', fontSize: '0.75rem', fontWeight: 700 }}>REJECTION TIME</span>
-                    <p style={{ fontWeight: 700, marginTop: '0.15rem' }}>
+                    <span style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.xs, fontWeight: 700 }}>REJECTION TIME</span>
+                    <p style={{ fontWeight: 700, margin: '4px 0 0' }}>
                       {selectedBooking.rejectedAt ? new Date(selectedBooking.rejectedAt).toLocaleString('en-IN') : 'N/A'}
                     </p>
                   </div>
                   <div>
-                    <span style={{ color: '#64748b', fontSize: '0.75rem', fontWeight: 700 }}>REJECTION REASON</span>
-                    <p style={{ fontWeight: 600, color: '#991b1b', marginTop: '0.15rem' }}>
+                    <span style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.xs, fontWeight: 700 }}>REASON</span>
+                    <p style={{ fontWeight: 600, color: tokens.colors.dangerText, margin: '4px 0 0' }}>
                       {selectedBooking.rejectionReason || 'No reason provided'}
                     </p>
                   </div>
                   <div>
-                    <span style={{ color: '#64748b', fontSize: '0.75rem', fontWeight: 700 }}>REJECTED BY</span>
-                    <p style={{ fontWeight: 700, marginTop: '0.15rem' }}>
+                    <span style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.xs, fontWeight: 700 }}>REJECTED BY</span>
+                    <p style={{ fontWeight: 700, margin: '4px 0 0' }}>
                       {typeof selectedBooking.rejectedBy === 'object'
-                        ? (selectedBooking.rejectedBy?.fullName || selectedBooking.rejectedBy?.name || 'Assigned Specialist')
+                        ? selectedBooking.rejectedBy?.fullName || selectedBooking.rejectedBy?.name || 'Assigned Specialist'
                         : 'Assigned Specialist'}
                     </p>
                   </div>
                 </div>
-              </div>
-            )}
+              </Card>
+            ) : null}
 
-            {/* Audit Status History */}
             <div>
-              <h4 style={{ fontSize: '0.95rem', fontWeight: 700, marginBottom: '0.75rem' }}>Audit Status Log History</h4>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+              <h3 style={{ fontSize: tokens.fontSize.base, fontWeight: 700, marginBottom: tokens.spacing[2] }}>
+                Audit Status Log History
+              </h3>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
                 {selectedBooking.statusHistory?.map((hist: any, idx: number) => (
-                  <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.6rem 0.85rem', backgroundColor: '#f8fafc', borderRadius: '6px', fontSize: '0.85rem' }}>
-                    <span style={{ fontWeight: 700 }} className={`badge badge-${hist.status.toLowerCase()}`}>{hist.status}</span>
-                    <span style={{ color: '#64748b' }}>{new Date(hist.timestamp).toLocaleString('en-IN')}</span>
+                  <div
+                    key={idx}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: `${tokens.spacing[2]} ${tokens.spacing[3]}`,
+                      backgroundColor: tokens.colors.surfaceSubtle,
+                      borderRadius: tokens.radius.sm,
+                      fontSize: tokens.fontSize.sm,
+                    }}
+                  >
+                    <Badge variant={getBadgeVariant(hist.status)}>{hist.status}</Badge>
+                    <span style={{ color: tokens.colors.textMuted, fontSize: tokens.fontSize.xs }}>
+                      {new Date(hist.timestamp).toLocaleString('en-IN')}
+                    </span>
                   </div>
                 ))}
               </div>
             </div>
           </div>
-        </div>
-      )}
+        ) : null}
+      </Modal>
     </div>
   );
 };

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -6,16 +6,16 @@ import {
   ScrollView,
   TouchableOpacity,
   Image,
-  Alert,
   Linking,
-  Platform,
   RefreshControl,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
-import { Colors } from '../../theme/colors';
 import api from '../../api/client';
+import { FontFamily, FontSize, Palette, Radius, Spacing, TouchTarget } from '../../theme/tokens';
+import { Badge, Button, ConfirmDialog, Modal } from '../../components/ui';
 
 interface MenuRow {
   id: string;
@@ -25,17 +25,20 @@ interface MenuRow {
   iconColor: string;
   iconBg: string;
   badge?: string;
-  badgeColor?: string;
-  badgeBg?: string;
+  badgeVariant?: 'info' | 'warning' | 'success' | 'danger' | 'neutral';
   onPress: () => void;
 }
 
 export const CustomerProfileMenuScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+  const insets = useSafeAreaInsets();
   const { user, logout, refreshUser } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
   const [totalReviews, setTotalReviews] = useState(0);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
   const [pendingPolicyCount, setPendingPolicyCount] = useState(0);
+  const [avatarError, setAvatarError] = useState(false);
+  const [safetyModalOpen, setSafetyModalOpen] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
 
   const loadMeta = useCallback(async () => {
     try {
@@ -68,44 +71,18 @@ export const CustomerProfileMenuScreen: React.FC<{ navigation: any }> = ({ navig
     setRefreshing(false);
   };
 
-  const handleSafetyPress = () => {
-    Alert.alert(
-      'Vitlojas Patient Safety',
-      '• Every specialist is government-ID & degree verified.\n• Share your 4-digit Start OTP only when the specialist arrives.\n• 24/7 Emergency SOS: Dial 112 or call Vitlojas Support.',
-      [
-        { text: 'Call 112 SOS', style: 'destructive', onPress: () => Linking.openURL('tel:112') },
-        { text: 'Report Issue', onPress: () => navigation.navigate('ReportIssue', { reportType: 'PROVIDER_COMPLAINT' }) },
-        { text: 'Close', style: 'cancel' },
-      ]
-    );
-  };
-
-  const handleLogout = () => {
-    Alert.alert('Logout', 'Are you sure you want to logout?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Logout',
-        style: 'destructive',
-        onPress: async () => {
-          await logout();
-        },
-      },
-    ]);
-  };
-
   const fullName = user?.profile?.fullName || user?.fullName || 'Vitlojas Customer';
   const phoneDisplay = user?.phone ? `+91 ${user.phone}` : user?.email || 'Verified Patient';
-  const photoUri = user?.profile?.photo || user?.photo;
+  const photoUri = !avatarError ? user?.profile?.photo || user?.photo : null;
 
-  // Strictly Customer-only menu items (omitting non-existent Rewards option)
   const menuRows: MenuRow[] = [
     {
       id: 'my-profile',
       label: 'My Profile',
       subtitle: 'Personal details, Indore address & emergency contact',
       icon: 'person-outline',
-      iconColor: '#0284c7',
-      iconBg: '#e0f2fe',
+      iconColor: Palette.info,
+      iconBg: Palette.infoBg,
       onPress: () => navigation.navigate('CustomerProfileEdit'),
     },
     {
@@ -113,23 +90,21 @@ export const CustomerProfileMenuScreen: React.FC<{ navigation: any }> = ({ navig
       label: 'My Ratings & Reviews',
       subtitle: 'Reviews you shared for healthcare visits',
       icon: 'star-outline',
-      iconColor: '#d97706',
-      iconBg: '#fef3c7',
+      iconColor: Palette.warningText,
+      iconBg: Palette.warningBg,
       badge: totalReviews > 0 ? `${totalReviews}` : undefined,
-      badgeColor: '#b45309',
-      badgeBg: '#fef3c7',
+      badgeVariant: 'warning',
       onPress: () => navigation.navigate('MyRatings'),
     },
     {
       id: 'help-support',
       label: 'Help & Support',
-      subtitle: 'Vitlojas AI Chatbot, chat history, FAQs & helpline',
+      subtitle: 'Vitlojas Assistant, chat history, FAQs & helpline',
       icon: 'help-circle-outline',
-      iconColor: '#2563eb',
-      iconBg: '#dbeafe',
-      badge: 'AI Chat',
-      badgeColor: '#1d4ed8',
-      badgeBg: '#dbeafe',
+      iconColor: Palette.infoText,
+      iconBg: Palette.infoBg,
+      badge: 'Support',
+      badgeVariant: 'info',
       onPress: () => navigation.navigate('HelpCenter'),
     },
     {
@@ -137,8 +112,8 @@ export const CustomerProfileMenuScreen: React.FC<{ navigation: any }> = ({ navig
       label: 'Payment & Transactions',
       subtitle: 'Invoices, UPI/card receipts & payment history',
       icon: 'card-outline',
-      iconColor: '#059669',
-      iconBg: '#d1fae5',
+      iconColor: Palette.successText,
+      iconBg: Palette.successBg,
       onPress: () => navigation.navigate('CustomerPayments'),
     },
     {
@@ -146,8 +121,8 @@ export const CustomerProfileMenuScreen: React.FC<{ navigation: any }> = ({ navig
       label: 'My Bookings',
       subtitle: 'Active appointments & booking history',
       icon: 'calendar-outline',
-      iconColor: '#0d9488',
-      iconBg: '#ccfbf1',
+      iconColor: Palette.primary,
+      iconBg: Palette.primaryLight,
       onPress: () => navigation.navigate('MyBookingsTab'),
     },
     {
@@ -155,17 +130,17 @@ export const CustomerProfileMenuScreen: React.FC<{ navigation: any }> = ({ navig
       label: 'Safety',
       subtitle: 'Start OTP security, verified specialists & 112 SOS',
       icon: 'shield-checkmark-outline',
-      iconColor: '#16a34a',
-      iconBg: '#dcfce7',
-      onPress: handleSafetyPress,
+      iconColor: Palette.successText,
+      iconBg: Palette.successBg,
+      onPress: () => setSafetyModalOpen(true),
     },
     {
       id: 'refer-earn',
       label: 'Refer & Earn',
       subtitle: 'Invite family & friends to Vitlojas home healthcare',
       icon: 'gift-outline',
-      iconColor: '#9333ea',
-      iconBg: '#f3e8ff',
+      iconColor: Palette.primary,
+      iconBg: Palette.primaryLight,
       onPress: () => navigation.navigate('ShareInvite'),
     },
     {
@@ -173,11 +148,10 @@ export const CustomerProfileMenuScreen: React.FC<{ navigation: any }> = ({ navig
       label: 'Notifications',
       subtitle: 'Booking updates, specialist arrival & lab report alerts',
       icon: 'notifications-outline',
-      iconColor: '#7c3aed',
-      iconBg: '#ede9fe',
+      iconColor: Palette.infoText,
+      iconBg: Palette.infoBg,
       badge: unreadNotifs > 0 ? `${unreadNotifs} New` : undefined,
-      badgeColor: '#6d28d9',
-      badgeBg: '#ede9fe',
+      badgeVariant: 'info',
       onPress: () => navigation.navigate('Notifications'),
     },
     {
@@ -185,8 +159,8 @@ export const CustomerProfileMenuScreen: React.FC<{ navigation: any }> = ({ navig
       label: 'Complaints',
       subtitle: 'Track support tickets or report a service issue',
       icon: 'warning-outline',
-      iconColor: '#ea580c',
-      iconBg: '#ffedd5',
+      iconColor: Palette.warningText,
+      iconBg: Palette.warningBg,
       onPress: () => navigation.navigate('MySupportRequests'),
     },
     {
@@ -194,11 +168,10 @@ export const CustomerProfileMenuScreen: React.FC<{ navigation: any }> = ({ navig
       label: 'Policies',
       subtitle: 'Cancellation, Refund, Safety & Patient Responsibilities',
       icon: 'shield-checkmark-outline',
-      iconColor: '#0284c7',
-      iconBg: '#e0f2fe',
+      iconColor: Palette.info,
+      iconBg: Palette.infoBg,
       badge: pendingPolicyCount > 0 ? 'Updated' : undefined,
-      badgeColor: '#b45309',
-      badgeBg: '#fef3c7',
+      badgeVariant: 'warning',
       onPress: () => navigation.navigate('CustomerPolicies'),
     },
     {
@@ -206,54 +179,64 @@ export const CustomerProfileMenuScreen: React.FC<{ navigation: any }> = ({ navig
       label: 'Settings',
       subtitle: 'Account info, doorstep address & server settings',
       icon: 'settings-outline',
-      iconColor: '#475569',
-      iconBg: '#f1f5f9',
+      iconColor: Palette.textSecondary,
+      iconBg: Palette.surfaceSubtle,
       onPress: () => navigation.navigate('CustomerProfileEdit'),
     },
   ];
 
   return (
     <View style={styles.container}>
-      {/* Top Bar */}
-      <View style={styles.topHeader}>
-        <Text style={styles.screenTitle}>Menu</Text>
+      <View style={[styles.topHeader, { paddingTop: Math.max(insets.top + Spacing[2], Spacing[4]) }]}>
+        <Text style={styles.screenTitle}>Account & Menu</Text>
         <View style={styles.brandPill}>
           <Text style={styles.brandPillText}>VITLOJAS</Text>
         </View>
       </View>
 
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom + Spacing[6], Spacing[8]) },
+        ]}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[Colors.primary]} />}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[Palette.primary]} />
+        }
       >
-        {/* Large Clickable Profile Header */}
         <TouchableOpacity
           style={styles.profileHeaderCard}
           onPress={() => navigation.navigate('CustomerProfileEdit')}
           activeOpacity={0.75}
+          accessibilityRole="button"
+          accessibilityLabel="Edit customer profile"
         >
           <View style={styles.avatarCircle}>
             {photoUri ? (
-              <Image source={{ uri: photoUri }} style={styles.avatarImage} />
+              <Image
+                source={{ uri: photoUri }}
+                style={styles.avatarImage}
+                onError={() => setAvatarError(true)}
+              />
             ) : (
               <Text style={styles.avatarInitial}>{fullName.charAt(0).toUpperCase()}</Text>
             )}
           </View>
-          <View style={{ flex: 1, marginLeft: 14 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={styles.profileName} numberOfLines={1}>{fullName}</Text>
-              <Ionicons name="checkmark-circle" size={16} color="#16a34a" />
+          <View style={{ flex: 1, marginLeft: Spacing[3] }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing[1] }}>
+              <Text style={styles.profileName} numberOfLines={1}>
+                {fullName}
+              </Text>
+              <Ionicons name="checkmark-circle" size={16} color={Palette.success} />
             </View>
             <Text style={styles.profilePhone}>{phoneDisplay}</Text>
             <Text style={styles.profileSub}>
               {user?.carePulseId ? `ID: ${user.carePulseId}` : 'Tap to edit customer profile'}
             </Text>
           </View>
-          <Ionicons name="chevron-forward" size={20} color="#94a3b8" />
+          <Ionicons name="chevron-forward" size={20} color={Palette.textSubtle} />
         </TouchableOpacity>
 
-        {/* Full-Width Rapido-Style Menu List */}
         <View style={styles.menuListContainer}>
           {menuRows.map((row) => (
             <TouchableOpacity
@@ -261,48 +244,121 @@ export const CustomerProfileMenuScreen: React.FC<{ navigation: any }> = ({ navig
               style={styles.menuRow}
               onPress={row.onPress}
               activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel={row.label}
             >
               <View style={[styles.iconBox, { backgroundColor: row.iconBg }]}>
                 <Ionicons name={row.icon} size={20} color={row.iconColor} />
               </View>
-              <View style={{ flex: 1, marginLeft: 14 }}>
+              <View style={{ flex: 1, marginLeft: Spacing[3] }}>
                 <Text style={styles.rowLabel}>{row.label}</Text>
                 {row.subtitle ? (
-                  <Text style={styles.rowSub} numberOfLines={1}>{row.subtitle}</Text>
+                  <Text style={styles.rowSub} numberOfLines={1}>
+                    {row.subtitle}
+                  </Text>
                 ) : null}
               </View>
               {row.badge ? (
-                <View style={[styles.badgePill, { backgroundColor: row.badgeBg || '#e0f2fe' }]}>
-                  <Text style={[styles.badgeText, { color: row.badgeColor || '#0284c7' }]}>{row.badge}</Text>
-                </View>
+                <Badge label={row.badge} variant={row.badgeVariant || 'info'} />
               ) : null}
-              <Ionicons name="chevron-forward" size={18} color="#94a3b8" style={{ marginLeft: 6 }} />
+              <Ionicons
+                name="chevron-forward"
+                size={18}
+                color={Palette.textSubtle}
+                style={{ marginLeft: Spacing[2] }}
+              />
             </TouchableOpacity>
           ))}
 
-          {/* Logout Row */}
           <TouchableOpacity
             style={[styles.menuRow, { borderBottomWidth: 0 }]}
-            onPress={handleLogout}
+            onPress={() => setLogoutConfirmOpen(true)}
             activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="Logout"
           >
-            <View style={[styles.iconBox, { backgroundColor: '#fef2f2' }]}>
-              <Ionicons name="log-out-outline" size={20} color="#dc2626" />
+            <View style={[styles.iconBox, { backgroundColor: Palette.dangerBg }]}>
+              <Ionicons name="log-out-outline" size={20} color={Palette.dangerText} />
             </View>
-            <View style={{ flex: 1, marginLeft: 14 }}>
-              <Text style={[styles.rowLabel, { color: '#dc2626' }]}>Logout</Text>
+            <View style={{ flex: 1, marginLeft: Spacing[3] }}>
+              <Text style={[styles.rowLabel, { color: Palette.dangerText }]}>Logout</Text>
               <Text style={styles.rowSub}>Sign out of your Vitlojas account</Text>
             </View>
-            <Ionicons name="chevron-forward" size={18} color="#fca5a5" />
+            <Ionicons name="chevron-forward" size={18} color={Palette.dangerBorder} />
           </TouchableOpacity>
         </View>
 
-        {/* Vitlojas Brand Footer */}
         <View style={styles.footerBrand}>
           <Text style={styles.footerTitle}>VITLOJAS</Text>
-          <Text style={styles.footerTagline}>Your Health, Our Care.</Text>
+          <Text style={styles.footerSub}>Patient Portal</Text>
         </View>
       </ScrollView>
+
+      <Modal
+        open={safetyModalOpen}
+        onClose={() => setSafetyModalOpen(false)}
+        title="Vitlojas Patient Safety"
+        description="Home visit verification and emergency help"
+        footer={
+          <View style={{ gap: Spacing[2] }}>
+            <Button
+              title="Call 112 Emergency SOS"
+              variant="danger"
+              leftIcon={<Ionicons name="call" size={16} color={Palette.textInverse} />}
+              onPress={() => {
+                setSafetyModalOpen(false);
+                Linking.openURL('tel:112');
+              }}
+              fullWidth
+            />
+            <Button
+              title="Report an Issue"
+              variant="secondary"
+              onPress={() => {
+                setSafetyModalOpen(false);
+                navigation.navigate('ReportIssue', { reportType: 'PROVIDER_COMPLAINT' });
+              }}
+              fullWidth
+            />
+            <Button title="Close" variant="ghost" onPress={() => setSafetyModalOpen(false)} fullWidth />
+          </View>
+        }
+      >
+        <View style={{ gap: Spacing[3] }}>
+          <View style={styles.safetyItem}>
+            <Ionicons name="shield-checkmark-outline" size={18} color={Palette.successText} />
+            <Text style={styles.safetyText}>
+              Every specialist completes government-ID and qualification verification.
+            </Text>
+          </View>
+          <View style={styles.safetyItem}>
+            <Ionicons name="key-outline" size={18} color={Palette.primary} />
+            <Text style={styles.safetyText}>
+              Share your 4-digit Start OTP only when the specialist arrives at your doorstep.
+            </Text>
+          </View>
+          <View style={styles.safetyItem}>
+            <Ionicons name="call-outline" size={18} color={Palette.dangerText} />
+            <Text style={styles.safetyText}>
+              For medical or personal emergencies, call 112 immediately or reach Vitlojas Support.
+            </Text>
+          </View>
+        </View>
+      </Modal>
+
+      <ConfirmDialog
+        open={logoutConfirmOpen}
+        onClose={() => setLogoutConfirmOpen(false)}
+        onConfirm={async () => {
+          setLogoutConfirmOpen(false);
+          await logout();
+        }}
+        title="Logout"
+        message="Are you sure you want to sign out of your Vitlojas account?"
+        confirmLabel="Logout"
+        cancelLabel="Cancel"
+        confirmVariant="danger"
+      />
     </View>
   );
 };
@@ -310,56 +366,55 @@ export const CustomerProfileMenuScreen: React.FC<{ navigation: any }> = ({ navig
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#ffffff',
+    backgroundColor: Palette.surface,
   },
   topHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingTop: Platform.OS === 'ios' ? 54 : 38,
-    paddingBottom: 14,
-    backgroundColor: '#ffffff',
+    paddingHorizontal: Spacing[4],
+    paddingBottom: Spacing[3],
+    backgroundColor: Palette.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
+    borderBottomColor: Palette.border,
   },
   screenTitle: {
-    fontSize: 22,
-    fontWeight: '900',
-    color: '#0f172a',
-    letterSpacing: -0.3,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xl,
+    fontWeight: '800',
+    color: Palette.text,
   },
   brandPill: {
-    backgroundColor: '#0f172a',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
+    backgroundColor: Palette.brandObsidian,
+    paddingHorizontal: Spacing[3],
+    paddingVertical: Spacing[1],
+    borderRadius: Radius.full,
   },
   brandPillText: {
-    color: '#eff76e',
-    fontSize: 10,
-    fontWeight: '900',
+    fontFamily: FontFamily,
+    color: Palette.brandNeon,
+    fontSize: FontSize.xs,
+    fontWeight: '800',
     letterSpacing: 1,
   },
-  scrollContent: {
-    paddingBottom: 40,
-  },
+  scrollContent: {},
   profileHeaderCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 18,
-    paddingVertical: 18,
-    backgroundColor: '#ffffff',
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing[4],
+    paddingVertical: Spacing[4],
+    backgroundColor: Palette.surface,
     borderBottomWidth: 8,
-    borderBottomColor: '#f8fafc',
+    borderBottomColor: Palette.bg,
   },
   avatarCircle: {
     width: 60,
     height: 60,
-    borderRadius: 30,
-    backgroundColor: '#e0f2fe',
+    borderRadius: Radius.full,
+    backgroundColor: Palette.primaryLight,
     borderWidth: 2,
-    borderColor: '#bae6fd',
+    borderColor: Palette.primaryBorder,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
@@ -369,80 +424,90 @@ const styles = StyleSheet.create({
     height: 60,
   },
   avatarInitial: {
-    fontSize: 24,
-    fontWeight: '900',
-    color: '#0284c7',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xl,
+    fontWeight: '800',
+    color: Palette.primary,
   },
   profileName: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#0f172a',
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
   },
   profilePhone: {
-    fontSize: 14,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '600',
-    color: '#475569',
+    color: Palette.textSecondary,
     marginTop: 2,
   },
   profileSub: {
-    fontSize: 12,
-    color: '#64748b',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     marginTop: 2,
   },
   menuListContainer: {
-    backgroundColor: '#ffffff',
+    backgroundColor: Palette.surface,
   },
   menuRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 62,
-    paddingHorizontal: 18,
-    paddingVertical: 12,
+    minHeight: 60,
+    paddingHorizontal: Spacing[4],
+    paddingVertical: Spacing[3],
     borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
-    backgroundColor: '#ffffff',
+    borderBottomColor: Palette.border,
+    backgroundColor: Palette.surface,
   },
   iconBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 11,
+    width: 40,
+    height: 40,
+    borderRadius: Radius.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
   rowLabel: {
-    fontSize: 15,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
     fontWeight: '700',
-    color: '#0f172a',
+    color: Palette.text,
   },
   rowSub: {
-    fontSize: 12,
-    color: '#64748b',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     marginTop: 2,
-  },
-  badgePill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
-  badgeText: {
-    fontSize: 11,
-    fontWeight: '800',
   },
   footerBrand: {
     alignItems: 'center',
-    marginTop: 24,
-    paddingBottom: 12,
+    marginTop: Spacing[6],
+    paddingBottom: Spacing[3],
   },
   footerTitle: {
-    fontSize: 13,
-    fontWeight: '900',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '800',
     letterSpacing: 1.5,
-    color: '#0f172a',
+    color: Palette.text,
   },
-  footerTagline: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#0284c7',
+  footerSub: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     marginTop: 2,
+  },
+  safetyItem: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: Spacing[2],
+  },
+  safetyText: {
+    flex: 1,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.textSecondary,
+    lineHeight: 20,
   },
 });

@@ -6,13 +6,13 @@ import {
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
-  Alert,
   Platform,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors } from '../../theme/colors';
 import { uploadDocument } from '../../api/client';
+import { FontFamily, FontSize, Palette, Radius, Spacing, TouchTarget } from '../../theme/tokens';
+import { Badge, useToast } from '../ui';
 
 interface ProfilePhotoUploaderProps {
   label?: string;
@@ -35,7 +35,9 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
   onPhotoRemoved,
   disabled = false,
 }) => {
+  const toast = useToast();
   const [photoUri, setPhotoUri] = useState<string | null>(initialUri || null);
+  const [imgFailed, setImgFailed] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -44,10 +46,9 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
     if (Platform.OS !== 'web') {
       const { status } = await ImagePicker.requestCameraPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert(
-          'Camera Permission Required',
-          'Camera access is required to take a profile selfie. Please enable it in system settings.'
-        );
+        const msg = 'Camera access is required to take a profile selfie. Enable access in device settings.';
+        setErrorMessage(msg);
+        toast.error(msg);
         return false;
       }
     }
@@ -58,10 +59,9 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
     if (Platform.OS !== 'web') {
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert(
-          'Photo Library Permission Required',
-          'Gallery access is required to select your profile picture. Please enable it in system settings.'
-        );
+        const msg = 'Photo library access is required to select your profile picture. Enable access in device settings.';
+        setErrorMessage(msg);
+        toast.error(msg);
         return false;
       }
     }
@@ -70,8 +70,8 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
 
   const processAndUploadImage = async (asset: ImagePicker.ImagePickerAsset) => {
     setErrorMessage(null);
+    setImgFailed(false);
 
-    // Validate file size (10 MB max)
     if (asset.fileSize && asset.fileSize > 10 * 1024 * 1024) {
       setErrorMessage('Image size exceeds 10MB limit. Please choose a smaller file.');
       return;
@@ -103,9 +103,8 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
       }
     } catch (err: any) {
       console.warn('[ProfilePhotoUploader] Upload error:', err);
-      const msg = err.response?.data?.message || err.message || 'Failed to upload photo. Please check your internet connection.';
+      const msg = err.response?.data?.message || err.message || 'Failed to upload photo. Check your connection and retry.';
       setErrorMessage(msg);
-      // Retain local preview but notify failure
     } finally {
       setUploading(false);
     }
@@ -128,8 +127,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
       if (!result.canceled && result.assets && result.assets.length > 0) {
         await processAndUploadImage(result.assets[0]);
       }
-    } catch (e: any) {
-      console.warn('[ProfilePhotoUploader] Camera error:', e);
+    } catch {
       setErrorMessage('Could not open camera. Please try selecting from gallery.');
     }
   };
@@ -150,8 +148,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
       if (!result.canceled && result.assets && result.assets.length > 0) {
         await processAndUploadImage(result.assets[0]);
       }
-    } catch (e: any) {
-      console.warn('[ProfilePhotoUploader] Gallery error:', e);
+    } catch {
       setErrorMessage('Could not open photo gallery.');
     }
   };
@@ -159,6 +156,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
   const handleRemove = () => {
     if (uploading || disabled) return;
     setPhotoUri(null);
+    setImgFailed(false);
     setErrorMessage(null);
     setProgress(0);
     onPhotoRemoved();
@@ -170,32 +168,31 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
         <Text style={styles.label}>
           {label} {required && <Text style={styles.requiredStar}>*</Text>}
         </Text>
-        {docId && (
-          <View style={styles.badgeSuccess}>
-            <Ionicons name="checkmark-circle" size={12} color="#059669" />
-            <Text style={styles.badgeSuccessText}>Uploaded</Text>
-          </View>
-        )}
+        {docId ? <Badge label="Uploaded" variant="success" /> : null}
       </View>
       {sublabel ? <Text style={styles.sublabel}>{sublabel}</Text> : null}
 
       <View style={styles.card}>
         <View style={styles.avatarSection}>
-          {photoUri ? (
+          {photoUri && !imgFailed ? (
             <View style={styles.previewWrapper}>
-              <Image source={{ uri: photoUri }} style={styles.avatarImage} />
+              <Image
+                source={{ uri: photoUri }}
+                style={styles.avatarImage}
+                onError={() => setImgFailed(true)}
+              />
               {uploading && (
                 <View style={styles.overlayUploading}>
-                  <ActivityIndicator size="small" color="#ffffff" />
+                  <ActivityIndicator size="small" color={Palette.textInverse} />
                   <Text style={styles.overlayText}>{progress}%</Text>
                 </View>
               )}
             </View>
           ) : (
             <View style={styles.placeholderWrapper}>
-              <Ionicons name="person" size={44} color="#94a3b8" />
+              <Ionicons name="person" size={40} color={Palette.textSubtle} />
               <View style={styles.cameraIconBadge}>
-                <Ionicons name="camera" size={14} color="#ffffff" />
+                <Ionicons name="camera" size={14} color={Palette.textInverse} />
               </View>
             </View>
           )}
@@ -206,10 +203,12 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
                 style={[styles.actionBtn, styles.primaryActionBtn, (uploading || disabled) && styles.disabledBtn]}
                 onPress={handleCaptureSelfie}
                 disabled={uploading || disabled}
+                accessibilityRole="button"
+                accessibilityLabel={photoUri ? 'Retake profile selfie' : 'Take profile selfie'}
               >
-                <Ionicons name="camera" size={15} color="#ffffff" />
+                <Ionicons name="camera" size={16} color={Palette.textInverse} />
                 <Text style={styles.primaryActionBtnText}>
-                  {photoUri ? 'Retake Selfie' : 'Take Selfie'}
+                  {photoUri ? 'Retake' : 'Take Selfie'}
                 </Text>
               </TouchableOpacity>
 
@@ -217,9 +216,11 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
                 style={[styles.actionBtn, styles.secondaryActionBtn, (uploading || disabled) && styles.disabledBtn]}
                 onPress={handleSelectFromGallery}
                 disabled={uploading || disabled}
+                accessibilityRole="button"
+                accessibilityLabel="Choose profile photo from gallery"
               >
-                <Ionicons name="images-outline" size={15} color={Colors.primary} />
-                <Text style={styles.secondaryActionBtnText}>Choose Gallery</Text>
+                <Ionicons name="images-outline" size={16} color={Palette.primary} />
+                <Text style={styles.secondaryActionBtnText}>Gallery</Text>
               </TouchableOpacity>
             </View>
 
@@ -228,8 +229,10 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
                 style={styles.removeBtn}
                 onPress={handleRemove}
                 disabled={disabled}
+                accessibilityRole="button"
+                accessibilityLabel="Remove profile photo"
               >
-                <Ionicons name="trash-outline" size={13} color={Colors.danger} />
+                <Ionicons name="trash-outline" size={14} color={Palette.dangerText} />
                 <Text style={styles.removeBtnText}>Remove Photo</Text>
               </TouchableOpacity>
             )}
@@ -247,7 +250,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
 
         {errorMessage ? (
           <View style={styles.errorBox}>
-            <Ionicons name="alert-circle" size={15} color={Colors.danger} />
+            <Ionicons name="alert-circle" size={15} color={Palette.dangerText} />
             <Text style={styles.errorText}>{errorMessage}</Text>
           </View>
         ) : null}
@@ -258,149 +261,135 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    marginVertical: 10,
+    marginVertical: Spacing[2],
   },
   labelRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 4,
+    marginBottom: Spacing[1],
+    gap: Spacing[2],
   },
   label: {
-    fontSize: 14,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '700',
-    color: Colors.textMain,
+    color: Palette.text,
+    flex: 1,
   },
   requiredStar: {
-    color: Colors.danger,
+    color: Palette.dangerText,
     fontWeight: '800',
   },
   sublabel: {
-    fontSize: 12,
-    color: Colors.textMuted,
-    marginBottom: 10,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    marginBottom: Spacing[2],
     lineHeight: 16,
   },
-  badgeSuccess: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#ecfdf5',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#a7f3d0',
-  },
-  badgeSuccessText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#059669',
-  },
   card: {
-    backgroundColor: Colors.surface,
-    borderWidth: 1.5,
-    borderColor: '#e2e8f0',
-    borderRadius: 16,
-    padding: 14,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 2,
+    backgroundColor: Palette.surface,
+    borderWidth: 1,
+    borderColor: Palette.border,
+    borderRadius: Radius.md,
+    padding: Spacing[3],
   },
   avatarSection: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: Spacing[3],
   },
   placeholderWrapper: {
-    width: 84,
-    height: 84,
-    borderRadius: 42,
-    backgroundColor: '#f1f5f9',
+    width: 80,
+    height: 80,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.surfaceSubtle,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
-    borderColor: '#cbd5e1',
+    borderColor: Palette.borderStrong,
     borderStyle: 'dashed',
     position: 'relative',
   },
   cameraIconBadge: {
     position: 'absolute',
-    bottom: 2,
-    right: 2,
-    backgroundColor: Colors.primary,
+    bottom: 0,
+    right: 0,
+    backgroundColor: Palette.primary,
     width: 24,
     height: 24,
-    borderRadius: 12,
+    borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
-    borderColor: '#ffffff',
+    borderColor: Palette.surface,
   },
   previewWrapper: {
-    width: 84,
-    height: 84,
-    borderRadius: 42,
+    width: 80,
+    height: 80,
+    borderRadius: Radius.full,
     position: 'relative',
     overflow: 'hidden',
     borderWidth: 2,
-    borderColor: Colors.primary,
+    borderColor: Palette.primary,
   },
   avatarImage: {
     width: '100%',
     height: '100%',
-    borderRadius: 42,
+    borderRadius: Radius.full,
   },
   overlayUploading: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   overlayText: {
-    color: '#ffffff',
-    fontSize: 11,
+    fontFamily: FontFamily,
+    color: Palette.textInverse,
+    fontSize: FontSize.xs,
     fontWeight: '700',
     marginTop: 2,
   },
   actionsContainer: {
     flex: 1,
-    gap: 8,
+    gap: Spacing[2],
   },
   buttonRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: Spacing[2],
     flexWrap: 'wrap',
   },
   actionBtn: {
     flex: 1,
-    minWidth: 110,
+    minWidth: 104,
+    minHeight: TouchTarget.minHeight,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 9,
-    paddingHorizontal: 10,
-    borderRadius: 10,
+    gap: Spacing[1],
+    paddingHorizontal: Spacing[3],
+    borderRadius: Radius.sm,
   },
   primaryActionBtn: {
-    backgroundColor: Colors.primary,
+    backgroundColor: Palette.primary,
   },
   primaryActionBtnText: {
-    color: '#ffffff',
-    fontSize: 12,
+    fontFamily: FontFamily,
+    color: Palette.textInverse,
+    fontSize: FontSize.xs,
     fontWeight: '700',
   },
   secondaryActionBtn: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: Palette.surfaceSubtle,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: Palette.borderStrong,
   },
   secondaryActionBtnText: {
-    color: Colors.primary,
-    fontSize: 12,
+    fontFamily: FontFamily,
+    color: Palette.primary,
+    fontSize: FontSize.xs,
     fontWeight: '700',
   },
   disabledBtn: {
@@ -409,47 +398,51 @@ const styles = StyleSheet.create({
   removeBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingVertical: 4,
+    gap: Spacing[1],
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing[2],
     alignSelf: 'flex-start',
   },
   removeBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: Colors.danger,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.dangerText,
   },
   progressContainer: {
-    marginTop: 10,
+    marginTop: Spacing[3],
   },
   progressBarTrack: {
     height: 4,
-    backgroundColor: '#e2e8f0',
-    borderRadius: 2,
+    backgroundColor: Palette.border,
+    borderRadius: Radius.full,
     overflow: 'hidden',
   },
   progressBarFill: {
     height: '100%',
-    backgroundColor: Colors.primary,
+    backgroundColor: Palette.primary,
   },
   progressText: {
-    fontSize: 11,
-    color: Colors.textMuted,
-    marginTop: 4,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    marginTop: Spacing[1],
     textAlign: 'right',
   },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: Colors.dangerLight,
-    padding: 8,
-    borderRadius: 8,
-    marginTop: 10,
+    gap: Spacing[2],
+    backgroundColor: Palette.dangerBg,
+    padding: Spacing[2],
+    borderRadius: Radius.sm,
+    marginTop: Spacing[2],
   },
   errorText: {
-    color: Colors.danger,
-    fontSize: 12,
-    fontWeight: '500',
+    fontFamily: FontFamily,
+    color: Palette.dangerText,
+    fontSize: FontSize.xs,
+    fontWeight: '600',
     flex: 1,
   },
 });

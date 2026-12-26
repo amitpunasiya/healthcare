@@ -7,12 +7,8 @@ import {
   StyleSheet,
   ScrollView,
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Platform,
-  Modal,
-  FlatList,
-  Image,
   BackHandler,
   PanResponder,
 } from 'react-native';
@@ -26,7 +22,9 @@ import {
 } from '../../utils/bookingBackNavigation';
 import * as Location from 'expo-location';
 import { useAuth } from '../../context/AuthContext';
-import { Colors } from '../../theme/colors';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FontFamily, FontSize, Palette, Radius, Spacing, TouchTarget } from '../../theme/tokens';
+import { Badge, Button, EmptyState, Modal, OfflineBanner, SkeletonCard, useToast } from '../../components/ui';
 import api, {
   getApiBaseUrl,
   isNetworkOrTimeoutError,
@@ -74,6 +72,8 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
   route,
   navigation,
 }) => {
+  const insets = useSafeAreaInsets();
+  const toast = useToast();
   const { user } = useAuth();
   const initialService: Service | undefined = route?.params?.service;
   const initialCategory: ServiceCategory | undefined = route?.params?.category;
@@ -88,6 +88,11 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
   const allowExitRef = useRef<boolean>(false);
   const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
   const backCoordinatorRef = useRef(createBackActionCoordinator(240));
+  const houseRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+  const streetRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+  const areaRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+  const cityRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+  const pincodeRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
 
   useEffect(() => {
     stepRef.current = step;
@@ -128,6 +133,7 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
   const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(null);
   const [locLoading, setLocLoading] = useState(false);
   const [locStatusMsg, setLocStatusMsg] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   // Step 3 State: Laboratory Discovery & Schedule
   const [selectedLab, setSelectedLab] = useState<any | null>(null);
@@ -159,6 +165,12 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
 
   // Step 4 State: Submit
   const [submitting, setSubmitting] = useState(false);
+  const [bookingSuccessModal, setBookingSuccessModal] = useState<{
+    title: string;
+    message: string;
+    primaryLabel: string;
+    onProceed: () => void;
+  } | null>(null);
 
   // Determine if Lab Category (selectedCategory always takes precedence when explicitly selected)
   const isLab = useMemo(() => {
@@ -317,7 +329,8 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
         if (item.district) setArea(item.district);
         if (item.city) setCity(item.city);
         if (item.postalCode) setPincode(item.postalCode);
-        setLocStatusMsg('✓ Location detected via GPS');
+        setFieldErrors({});
+        setLocStatusMsg('Location detected via GPS');
       }
     } catch (e) {
       setLocStatusMsg('Could not detect address automatically. Please enter manually.');
@@ -509,9 +522,9 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
           onPress={handleGoBack}
           accessibilityRole="button"
           accessibilityLabel="Go back one step"
-          style={{ paddingRight: 12, paddingVertical: 4, flexDirection: 'row', alignItems: 'center' }}
+          style={{ minWidth: TouchTarget.minWidth, minHeight: TouchTarget.minHeight, justifyContent: 'center', paddingRight: Spacing[3], flexDirection: 'row', alignItems: 'center' }}
         >
-          <Ionicons name="arrow-back" size={24} color={tintColor || Colors.primary} />
+          <Ionicons name="arrow-back" size={24} color={tintColor || Palette.primary} />
         </TouchableOpacity>
       ),
     });
@@ -539,10 +552,79 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
     [handleGoBack]
   );
 
+  // Location Field Validation (blur & submit)
+  const validateLocationField = (field: string, value: string): string | null => {
+    const trimmed = value.trim();
+    if (field === 'houseNumber' && !trimmed) {
+      return 'Enter your house, flat, or building number.';
+    }
+    if (field === 'area' && !trimmed) {
+      return 'Enter your area or locality in Indore.';
+    }
+    if (field === 'city' && !trimmed) {
+      return 'Enter your city name.';
+    }
+    if (field === 'pincode') {
+      if (!/^\d{6}$/.test(trimmed)) {
+        return 'Enter a valid 6-digit Indore PIN code.';
+      }
+    }
+    return null;
+  };
+
+  const handleFieldBlur = (field: string, value: string) => {
+    const err = validateLocationField(field, value);
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      if (err) next[field] = err;
+      else delete next[field];
+      return next;
+    });
+  };
+
+  const handleContinueFromLocation = () => {
+    const nextErrors: Record<string, string> = {};
+    const hErr = validateLocationField('houseNumber', houseNumber);
+    const aErr = validateLocationField('area', area);
+    const cErr = validateLocationField('city', city);
+    const pErr = validateLocationField('pincode', pincode);
+    if (hErr) nextErrors.houseNumber = hErr;
+    if (aErr) nextErrors.area = aErr;
+    if (cErr) nextErrors.city = cErr;
+    if (pErr) nextErrors.pincode = pErr;
+    setFieldErrors(nextErrors);
+
+    if (hErr) {
+      houseRef.current?.focus();
+      toast.error(hErr);
+      return;
+    }
+    if (aErr) {
+      areaRef.current?.focus();
+      toast.error(aErr);
+      return;
+    }
+    if (cErr) {
+      cityRef.current?.focus();
+      toast.error(cErr);
+      return;
+    }
+    if (pErr) {
+      pincodeRef.current?.focus();
+      toast.error(pErr);
+      return;
+    }
+    if (!indoreCheck.isIndore) {
+      toast.error(INDORE_UNAVAILABLE_MESSAGE);
+      return;
+    }
+    goToStep(3);
+  };
+
   // Final Submit Handler
   const handleConfirmBooking = async () => {
     if (!indoreCheck.isIndore) {
-      Alert.alert('Service Unavailable', INDORE_UNAVAILABLE_MESSAGE);
+      toast.error(INDORE_UNAVAILABLE_MESSAGE);
       return;
     }
 
@@ -553,12 +635,12 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
 
       if (isLab) {
         if (selectedTests.length === 0) {
-          Alert.alert('Notice', 'Please select at least one blood test.');
+          toast.warning('Please select at least one blood test.');
           setSubmitting(false);
           return;
         }
         if (!selectedLab) {
-          Alert.alert('Notice', 'Please select a diagnostic centre.');
+          toast.warning('Please select a diagnostic centre.');
           setSubmitting(false);
           return;
         }
@@ -593,22 +675,22 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
         });
 
         if (checkoutRes.data?.success && checkoutRes.data.booking) {
-          Alert.alert(
-            'Sample Collection Booked! 🩸',
-            `Your consolidated booking for ${selectedTests.length} tests has been placed with ${selectedLab.labName || 'the diagnostic centre'}. A certified phlebotomist will arrive during your scheduled time slot.`,
-            [
-              {
-                text: 'View Booking',
-                onPress: () => {
-                  allowExitRef.current = true;
-                  navigation.navigate('MyBookingsTab', {
-                    screen: 'BookingDetail',
-                    params: { bookingId: checkoutRes.data.booking._id },
-                  });
-                },
-              },
-            ]
-          );
+          const bookingId = checkoutRes.data.booking._id;
+          const labLabel = selectedLab.labName || 'the diagnostic centre';
+          toast.success('Sample collection booking placed.');
+          setBookingSuccessModal({
+            title: 'Sample Collection Booked',
+            message: `Your consolidated booking for ${selectedTests.length} ${selectedTests.length === 1 ? 'test' : 'tests'} has been placed with ${labLabel}. A certified phlebotomist will arrive during your scheduled time slot.`,
+            primaryLabel: 'View Booking',
+            onProceed: () => {
+              setBookingSuccessModal(null);
+              allowExitRef.current = true;
+              navigation.navigate('MyBookingsTab', {
+                screen: 'BookingDetail',
+                params: { bookingId },
+              });
+            },
+          });
         }
       } else {
         // Non-Lab Single Service Booking
@@ -646,35 +728,33 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
 
         const res = await api.post('/bookings', payload);
         if (res.data?.success && res.data.booking) {
-          Alert.alert(
-            'Booking Request Submitted! 🚀',
-            'Your booking request has been submitted to nearby verified specialists in Indore.',
-            [
-              {
-                text: 'Track Appointment',
-                onPress: () => {
-                  allowExitRef.current = true;
-                  navigation.replace('FindingProvider', {
-                    bookingId: res.data.booking._id,
-                    initialNearbyCount: res.data.booking.nearbyProviderCount || 8,
-                    serviceName: selectedService?.name,
-                    categoryName: selectedCategory?.name,
-                    addressText: fullAddress,
-                    city: city.trim(),
-                    totalAmount: res.data.booking.pricing?.totalAmount || nonLabPricing.total,
-                  });
-                },
-              },
-            ]
-          );
+          const created = res.data.booking;
+          toast.success('Booking request submitted.');
+          setBookingSuccessModal({
+            title: 'Booking Request Submitted',
+            message: 'Your booking request has been submitted to nearby verified specialists in Indore.',
+            primaryLabel: 'Track Appointment',
+            onProceed: () => {
+              setBookingSuccessModal(null);
+              allowExitRef.current = true;
+              navigation.replace('FindingProvider', {
+                bookingId: created._id,
+                initialNearbyCount: created.nearbyProviderCount || 8,
+                serviceName: selectedService?.name,
+                categoryName: selectedCategory?.name,
+                addressText: fullAddress,
+                city: city.trim(),
+                totalAmount: created.pricing?.totalAmount || nonLabPricing.total,
+              });
+            },
+          });
         }
       }
     } catch (err: any) {
       if (err.response?.data?.outsideIndore) {
-        Alert.alert('Service Unavailable', INDORE_UNAVAILABLE_MESSAGE);
+        toast.error(INDORE_UNAVAILABLE_MESSAGE);
       } else {
-        Alert.alert(
-          'Booking Failed',
+        toast.error(
           err.response?.data?.message || 'Could not place booking request. Please check details and try again.'
         );
       }
@@ -683,17 +763,30 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
     }
   };
 
+  const chosenSummaryLabel = isLab
+    ? selectedTests.length > 0
+      ? `${selectedTests.length} ${selectedTests.length === 1 ? 'Test' : 'Tests'}`
+      : 'Laboratory Tests'
+    : selectedService?.name || (selectedCategory ? formatCategoryName(selectedCategory.name) : 'Select Service');
+
+  const activeTotalPrice = isLab ? labPricing.total : selectedService ? nonLabPricing.total : null;
+
   return (
     <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: '#f8fafc' }}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={{ flex: 1, backgroundColor: Palette.bg }}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       {...edgeSwipeResponder.panHandlers}
     >
       {/* 4-Step Header Indicator */}
-      <View style={styles.topHeader}>
+      <View style={[styles.topHeader, { paddingTop: Math.max(insets.top, Spacing[3]) }]}>
         <View style={styles.headerRow}>
-          <TouchableOpacity onPress={handleGoBack} style={styles.backBtn}>
-            <Ionicons name="arrow-back" size={20} color={Colors.primary} />
+          <TouchableOpacity
+            onPress={handleGoBack}
+            style={styles.backBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+          >
+            <Ionicons name="arrow-back" size={20} color={Palette.primary} />
             <Text style={styles.backBtnText}>Back</Text>
           </TouchableOpacity>
           <View style={{ alignItems: 'flex-end' }}>
@@ -711,9 +804,30 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
         <View style={styles.progressBarTrack}>
           <View style={[styles.progressBarFill, { width: `${(step / 4) * 100}%` }]} />
         </View>
+
+        {(selectedTests.length > 0 || Boolean(selectedService)) && (
+          <View style={styles.contextStrip}>
+            <Text style={styles.contextStripText} numberOfLines={1}>
+              {chosenSummaryLabel}
+              {step >= 3 ? ` · ${dateOptions[selectedDateIndex]?.subtitle}, ${selectedSlot.startTime}` : ''}
+            </Text>
+            {activeTotalPrice !== null && (
+              <Text style={styles.contextStripPrice}>₹{activeTotalPrice}</Text>
+            )}
+          </View>
+        )}
       </View>
 
-      <ScrollView ref={scrollViewRef} contentContainerStyle={{ padding: 16, paddingBottom: 110 }}>
+      <OfflineBanner visible={Boolean(catalogError && services.length === 0 && !loadingCatalog)} onRetry={loadCatalog} />
+
+      <ScrollView
+        ref={scrollViewRef}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{
+          padding: Spacing[4],
+          paddingBottom: Math.max(insets.bottom + 96, 120),
+        }}
+      >
         {/* =========================================================================
             STEP 1: SELECT SERVICE / BLOOD TESTS (TEST SELECTION FIRST)
             ========================================================================= */}
@@ -747,27 +861,28 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
             </ScrollView>
 
             {!loadingCatalog && catalogError && services.length === 0 ? (
-              <View style={styles.catalogErrorCard}>
-                <Ionicons name="cloud-offline-outline" size={26} color={Colors.danger} />
-                <Text style={styles.catalogErrorTitle}>Unable to Load Services</Text>
-                <Text style={styles.catalogErrorText}>{catalogError}</Text>
-                <TouchableOpacity style={styles.catalogRetryBtn} onPress={loadCatalog} activeOpacity={0.85}>
-                  <Ionicons name="refresh" size={16} color="#ffffff" />
-                  <Text style={styles.catalogRetryBtnText}>Retry Loading Services</Text>
-                </TouchableOpacity>
-              </View>
+              <EmptyState
+                icon="cloud-offline-outline"
+                title="Unable to Load Services"
+                description={catalogError}
+                actionLabel="Retry Loading Services"
+                onAction={loadCatalog}
+              />
             ) : loadingCatalog && services.length === 0 ? (
-              <ActivityIndicator color={Colors.primary} style={{ marginVertical: 24 }} />
+              <View style={{ gap: Spacing[3], marginVertical: Spacing[2] }}>
+                <SkeletonCard />
+                <SkeletonCard />
+              </View>
             ) : isLab ? (
               /* ===================================================================
                  LAB TESTS: BLOOD TEST SELECTION FIRST (MULTI-TEST CART)
                  =================================================================== */
               <View>
-                {/* COMPACT TOP ACTION BAR & TEST SUMMARY (No Scrolling Required!) */}
+                {/* COMPACT TOP ACTION BAR & TEST SUMMARY */}
                 <View style={styles.topActionBarCard}>
                   <View style={styles.topActionBarHeaderRow}>
-                    <View style={{ flex: 1, paddingRight: 8 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <View style={{ flex: 1, paddingRight: Spacing[2] }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing[1], flexWrap: 'wrap' }}>
                         <Text style={styles.topActionBarCountText}>
                           {selectedTests.length} {selectedTests.length === 1 ? 'Test' : 'Tests'} Selected
                         </Text>
@@ -782,9 +897,9 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
                         ]}
                       >
                         {selectedTests.length === 0
-                          ? 'Select tests below to proceed'
+                          ? 'Select tests below to continue'
                           : labPricing.isFreeVisit
-                          ? '✓ FREE Home Collection'
+                          ? 'FREE Home Collection'
                           : `+₹${labPricing.visitingCharge} Visit (FREE > ₹${labPricing.threshold})`}
                       </Text>
                     </View>
@@ -793,6 +908,8 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
                     <TouchableOpacity
                       disabled={selectedTests.length === 0}
                       onPress={() => goToStep(2)}
+                      accessibilityRole="button"
+                      accessibilityLabel={selectedTests.length === 0 ? 'Select tests first' : 'Continue to location step'}
                       style={[
                         styles.topContinueBtn,
                         selectedTests.length === 0 && styles.topContinueBtnDisabled,
@@ -805,20 +922,28 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
                           selectedTests.length === 0 && styles.topContinueBtnTextDisabled,
                         ]}
                       >
-                        {selectedTests.length === 0 ? 'Select Tests' : 'Continue (Step 2) →'}
+                        {selectedTests.length === 0 ? 'Select Tests' : 'Continue'}
                       </Text>
+                      {selectedTests.length > 0 && (
+                        <Ionicons name="arrow-forward" size={16} color={Palette.textInverse} style={{ marginLeft: Spacing[1] }} />
+                      )}
                     </TouchableOpacity>
                   </View>
 
                   {/* Selected Tests Preview Chips (Instant Remove directly at top) */}
                   {selectedTests.length > 0 && (
-                    <View style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#f1f5f9' }}>
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                        <Text style={{ fontSize: 11, fontWeight: '700', color: '#64748b' }}>
-                          Tap test (✕) to remove:
+                    <View style={{ marginTop: Spacing[2], paddingTop: Spacing[2], borderTopWidth: 1, borderTopColor: Palette.border }}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: Spacing[1] }}>
+                        <Text style={styles.chipHelpText}>
+                          Selected tests (tap remove icon to edit):
                         </Text>
-                        <TouchableOpacity onPress={() => setSelectedTests([])}>
-                          <Text style={{ fontSize: 11, color: '#ef4444', fontWeight: '700' }}>Clear All</Text>
+                        <TouchableOpacity
+                          onPress={() => setSelectedTests([])}
+                          style={styles.clearAllBtn}
+                          accessibilityRole="button"
+                          accessibilityLabel="Clear all selected tests"
+                        >
+                          <Text style={styles.clearAllText}>Clear All</Text>
                         </TouchableOpacity>
                       </View>
                       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
@@ -827,8 +952,13 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
                             <Text style={styles.selectedTestChipText} numberOfLines={1}>
                               {t.name} (₹{t.basePrice})
                             </Text>
-                            <TouchableOpacity onPress={() => handleRemoveTest(t._id)} style={{ marginLeft: 4 }}>
-                              <Ionicons name="close-circle" size={16} color="#ef4444" />
+                            <TouchableOpacity
+                              onPress={() => handleRemoveTest(t._id)}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Remove ${t.name}`}
+                              style={styles.chipRemoveBtn}
+                            >
+                              <Ionicons name="close-circle" size={18} color={Palette.danger} />
                             </TouchableOpacity>
                           </View>
                         ))}
@@ -837,85 +967,92 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
                   )}
 
                   {/* Search Bar for Blood Tests */}
-                  <View style={[styles.searchBoxRow, { marginTop: 8, marginBottom: 0 }]}>
-                    <Ionicons name="search" size={18} color="#94a3b8" />
+                  <View style={[styles.searchBoxRow, { marginTop: Spacing[2], marginBottom: 0 }]}>
+                    <Ionicons name="search" size={18} color={Palette.textSubtle} />
                     <TextInput
                       style={styles.searchBoxInput}
-                      placeholder="Search blood tests (e.g. CBC, Sugar, Lipid, Thyroid)..."
+                      placeholder="Search blood tests (CBC, Sugar, Lipid, Thyroid)..."
+                      placeholderTextColor={Palette.textSubtle}
                       value={testSearch}
                       onChangeText={setTestSearch}
+                      accessibilityLabel="Search blood tests"
+                      returnKeyType="search"
                     />
                     {testSearch.length > 0 && (
-                      <TouchableOpacity onPress={() => setTestSearch('')}>
-                        <Ionicons name="close-circle" size={18} color="#94a3b8" />
+                      <TouchableOpacity
+                        onPress={() => setTestSearch('')}
+                        accessibilityRole="button"
+                        accessibilityLabel="Clear blood test search"
+                        style={styles.iconClearBtn}
+                      >
+                        <Ionicons name="close-circle" size={20} color={Palette.textSubtle} />
                       </TouchableOpacity>
                     )}
                   </View>
                 </View>
 
                 {/* Available Blood Tests List */}
-                <Text style={[styles.sectionHeading, { marginTop: 10 }]}>
+                <Text style={[styles.sectionHeading, { marginTop: Spacing[2] }]}>
                   Available Blood Tests ({filteredBloodTests.length})
                 </Text>
 
-                {filteredBloodTests.map((t) => {
-                  const isSelected = selectedTests.some((item) => item._id === t._id);
-                  const isPaidVisit = t.visitChargeType === 'PAID' && (t.visitChargeAmount || 0) > 0;
+                {filteredBloodTests.length === 0 ? (
+                  <EmptyState
+                    icon="flask-outline"
+                    title="No matching tests found"
+                    description="Try clearing or adjusting your search query."
+                    actionLabel={testSearch ? 'Clear Search' : undefined}
+                    onAction={testSearch ? () => setTestSearch('') : undefined}
+                  />
+                ) : (
+                  filteredBloodTests.map((t) => {
+                    const isSelected = selectedTests.some((item) => item._id === t._id);
+                    const isPaidVisit = t.visitChargeType === 'PAID' && (t.visitChargeAmount || 0) > 0;
 
-                  return (
-                    <View key={t._id} style={[styles.bloodTestCard, isSelected && styles.bloodTestCardSelected]}>
-                      <View style={{ flex: 1, paddingRight: 8 }}>
-                        <Text style={styles.bloodTestTitle}>{t.name}</Text>
-                        {t.description ? (
-                          <Text style={styles.bloodTestDesc} numberOfLines={2}>
-                            {t.description}
-                          </Text>
-                        ) : null}
-
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
-                          <Text style={styles.bloodTestPrice}>₹{t.basePrice}</Text>
-
-                          {/* Visiting Charges Tag */}
-                          <View
-                            style={[
-                              styles.visitTag,
-                              isPaidVisit ? styles.visitTagPaid : styles.visitTagFree,
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.visitTagText,
-                                isPaidVisit ? styles.visitTagTextPaid : styles.visitTagTextFree,
-                              ]}
-                            >
-                              {isPaidVisit ? `₹${t.visitChargeAmount} visit (FREE > ₹${selectedLab?.visitingChargeThreshold || 350})` : 'FREE Home Collection'}
+                    return (
+                      <View key={t._id} style={[styles.bloodTestCard, isSelected && styles.bloodTestCardSelected]}>
+                        <View style={{ flex: 1, paddingRight: Spacing[2] }}>
+                          <Text style={styles.bloodTestTitle}>{t.name}</Text>
+                          {t.description ? (
+                            <Text style={styles.bloodTestDesc} numberOfLines={2}>
+                              {t.description}
                             </Text>
+                          ) : null}
+
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing[2], marginTop: Spacing[2], flexWrap: 'wrap' }}>
+                            <Text style={styles.bloodTestPrice}>₹{t.basePrice}</Text>
+                            <Badge
+                              label={isPaidVisit ? `₹${t.visitChargeAmount} visit (FREE > ₹${selectedLab?.visitingChargeThreshold || 350})` : 'FREE Home Collection'}
+                              variant={isPaidVisit ? 'warning' : 'success'}
+                            />
                           </View>
                         </View>
-                      </View>
 
-                      {/* Add/Remove Action Button */}
-                      <TouchableOpacity
-                        onPress={() => handleToggleTest(t)}
-                        style={[styles.testActionToggleBtn, isSelected && styles.testActionToggleBtnActive]}
-                      >
-                        <Ionicons
-                          name={isSelected ? 'checkmark-circle' : 'add-circle-outline'}
-                          size={16}
-                          color={isSelected ? 'white' : Colors.primary}
-                        />
-                        <Text
-                          style={[
-                            styles.testActionToggleBtnText,
-                            isSelected && styles.testActionToggleBtnTextActive,
-                          ]}
+                        {/* Add/Remove Action Button */}
+                        <TouchableOpacity
+                          onPress={() => handleToggleTest(t)}
+                          accessibilityRole="button"
+                          accessibilityLabel={isSelected ? `Remove ${t.name}` : `Add ${t.name}`}
+                          style={[styles.testActionToggleBtn, isSelected && styles.testActionToggleBtnActive]}
                         >
-                          {isSelected ? 'Added' : 'Add Test'}
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                  );
-                })}
+                          <Ionicons
+                            name={isSelected ? 'checkmark-circle' : 'add-circle-outline'}
+                            size={18}
+                            color={isSelected ? Palette.textInverse : Palette.primary}
+                          />
+                          <Text
+                            style={[
+                              styles.testActionToggleBtnText,
+                              isSelected && styles.testActionToggleBtnTextActive,
+                            ]}
+                          >
+                            {isSelected ? 'Added' : 'Add Test'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    );
+                  })
+                )}
               </View>
             ) : (
               /* ===================================================================
@@ -923,50 +1060,72 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
                  =================================================================== */
               <View>
                 <View style={styles.searchBoxRow}>
-                  <Ionicons name="search" size={18} color="#94a3b8" />
+                  <Ionicons name="search" size={18} color={Palette.textSubtle} />
                   <TextInput
                     style={styles.searchBoxInput}
-                    placeholder={`Search ${selectedCategory?.name || 'services'}...`}
+                    placeholder={`Search ${selectedCategory?.name ? formatCategoryName(selectedCategory.name) : 'services'}...`}
+                    placeholderTextColor={Palette.textSubtle}
                     value={serviceSearch}
                     onChangeText={setServiceSearch}
+                    accessibilityLabel="Search healthcare services"
+                    returnKeyType="search"
                   />
+                  {serviceSearch.length > 0 && (
+                    <TouchableOpacity
+                      onPress={() => setServiceSearch('')}
+                      accessibilityRole="button"
+                      accessibilityLabel="Clear service search"
+                      style={styles.iconClearBtn}
+                    >
+                      <Ionicons name="close-circle" size={20} color={Palette.textSubtle} />
+                    </TouchableOpacity>
+                  )}
                 </View>
 
-                {filteredServices.map((srv) => {
-                  const isSelected = selectedService?._id === srv._id;
-                  return (
-                    <TouchableOpacity
-                      key={srv._id}
-                      onPress={() => {
-                        setSelectedService(srv);
-                        goToStep(2); // Proceed to Step 2 Location
-                      }}
-                      style={[styles.serviceCard, isSelected && styles.serviceCardActive]}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                          <Text style={styles.serviceTitle}>{srv.name}</Text>
-                          <Text style={styles.serviceDuration}>{srv.durationMinutes} mins</Text>
+                {filteredServices.length === 0 ? (
+                  <EmptyState
+                    icon="medkit-outline"
+                    title="No services found"
+                    description="No services match your current filter in this category."
+                    actionLabel={serviceSearch ? 'Clear Search' : undefined}
+                    onAction={serviceSearch ? () => setServiceSearch('') : undefined}
+                  />
+                ) : (
+                  filteredServices.map((srv) => {
+                    const isSelected = selectedService?._id === srv._id;
+                    return (
+                      <TouchableOpacity
+                        key={srv._id}
+                        accessibilityRole="button"
+                        onPress={() => {
+                          setSelectedService(srv);
+                          goToStep(2); // Proceed to Step 2 Location
+                        }}
+                        style={[styles.serviceCard, isSelected && styles.serviceCardActive]}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: Spacing[2] }}>
+                            <Text style={[styles.serviceTitle, { flex: 1 }]}>{srv.name}</Text>
+                            <Text style={styles.serviceDuration}>{srv.durationMinutes} mins</Text>
+                          </View>
+                          <Text style={styles.serviceDesc} numberOfLines={2}>
+                            {srv.description}
+                          </Text>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing[2], marginTop: Spacing[2], flexWrap: 'wrap' }}>
+                            <Text style={styles.servicePrice}>₹{srv.basePrice}</Text>
+                            {srv.originalPrice && srv.originalPrice > srv.basePrice && (
+                              <Text style={styles.serviceOrigPrice}>₹{srv.originalPrice}</Text>
+                            )}
+                            {srv.discountPercent ? (
+                              <Badge label={`${srv.discountPercent}% OFF`} variant="success" />
+                            ) : null}
+                          </View>
                         </View>
-                        <Text style={styles.serviceDesc} numberOfLines={2}>
-                          {srv.description}
-                        </Text>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 }}>
-                          <Text style={styles.servicePrice}>₹{srv.basePrice}</Text>
-                          {srv.originalPrice && srv.originalPrice > srv.basePrice && (
-                            <Text style={styles.serviceOrigPrice}>₹{srv.originalPrice}</Text>
-                          )}
-                          {srv.discountPercent && (
-                            <View style={styles.discountBadge}>
-                              <Text style={styles.discountBadgeText}>{srv.discountPercent}% OFF</Text>
-                            </View>
-                          )}
-                        </View>
-                      </View>
-                      <Ionicons name="chevron-forward" size={20} color={Colors.primary} />
-                    </TouchableOpacity>
-                  );
-                })}
+                        <Ionicons name="chevron-forward" size={20} color={Palette.primary} style={{ marginLeft: Spacing[2] }} />
+                      </TouchableOpacity>
+                    );
+                  })
+                )}
               </View>
             )}
           </View>
@@ -978,76 +1137,122 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
         {step === 2 && (
           <View>
             <View style={styles.cardBox}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                <Text style={styles.sectionHeadingNoMargin}>Confirm Service Location</Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: Spacing[3], gap: Spacing[2] }}>
+                <Text style={[styles.sectionHeadingNoMargin, { flex: 1 }]}>Confirm Service Location</Text>
                 <TouchableOpacity
                   onPress={handleUseCurrentLocation}
                   disabled={locLoading}
+                  accessibilityRole="button"
+                  accessibilityLabel="Detect current GPS location"
                   style={styles.gpsBtn}
                 >
-                  <Ionicons name="navigate" size={14} color="#0284c7" />
-                  <Text style={styles.gpsBtnText}>{locLoading ? 'Locating...' : 'GPS Auto-Detect'}</Text>
+                  <Ionicons name="navigate" size={16} color={Palette.primary} />
+                  <Text style={styles.gpsBtnText}>{locLoading ? 'Locating...' : 'Use GPS'}</Text>
                 </TouchableOpacity>
               </View>
 
               {locStatusMsg ? (
-                <Text style={{ fontSize: 12, color: '#0369a1', marginBottom: 10, fontWeight: '700' }}>
-                  {locStatusMsg}
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing[1], marginBottom: Spacing[3] }}>
+                  <Ionicons name="location-outline" size={16} color={Palette.infoText} />
+                  <Text style={{ fontSize: FontSize.sm, color: Palette.infoText, fontWeight: '600', flex: 1 }}>
+                    {locStatusMsg}
+                  </Text>
+                </View>
               ) : null}
 
               {/* Form Inputs */}
               <Text style={styles.inputLabel}>House / Flat / Building No. *</Text>
               <TextInput
-                style={styles.textInputBox}
+                ref={houseRef}
+                style={[styles.textInputBox, fieldErrors.houseNumber && styles.textInputBoxError]}
                 placeholder="e.g. Flat 304, Royal Heights"
+                placeholderTextColor={Palette.textSubtle}
                 value={houseNumber}
-                onChangeText={setHouseNumber}
+                onChangeText={(val) => {
+                  setHouseNumber(val);
+                  if (fieldErrors.houseNumber) handleFieldBlur('houseNumber', val);
+                }}
+                onBlur={() => handleFieldBlur('houseNumber', houseNumber)}
+                autoComplete="street-address"
+                returnKeyType="next"
+                onSubmitEditing={() => streetRef.current?.focus()}
               />
+              {fieldErrors.houseNumber ? <Text style={styles.fieldErrorText}>{fieldErrors.houseNumber}</Text> : null}
 
-              <Text style={styles.inputLabel}>Street / Road / Lane *</Text>
+              <Text style={styles.inputLabel}>Street / Road / Lane</Text>
               <TextInput
+                ref={streetRef}
                 style={styles.textInputBox}
                 placeholder="e.g. Ring Road, MG Road"
+                placeholderTextColor={Palette.textSubtle}
                 value={street}
                 onChangeText={setStreet}
+                autoComplete="street-address"
+                returnKeyType="next"
+                onSubmitEditing={() => areaRef.current?.focus()}
               />
 
               <Text style={styles.inputLabel}>Area / Locality in Indore *</Text>
               <TextInput
-                style={styles.textInputBox}
-                placeholder="e.g. Vijay Nagar, Palasia, Rajwada, Rau"
+                ref={areaRef}
+                style={[styles.textInputBox, fieldErrors.area && styles.textInputBoxError]}
+                placeholder="e.g. Vijay Nagar, Palasia, Rajwada"
+                placeholderTextColor={Palette.textSubtle}
                 value={area}
-                onChangeText={setArea}
+                onChangeText={(val) => {
+                  setArea(val);
+                  if (fieldErrors.area) handleFieldBlur('area', val);
+                }}
+                onBlur={() => handleFieldBlur('area', area)}
+                returnKeyType="next"
+                onSubmitEditing={() => cityRef.current?.focus()}
               />
+              {fieldErrors.area ? <Text style={styles.fieldErrorText}>{fieldErrors.area}</Text> : null}
 
-              <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={{ flexDirection: 'row', gap: Spacing[3] }}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.inputLabel}>City *</Text>
                   <TextInput
-                    style={styles.textInputBox}
+                    ref={cityRef}
+                    style={[styles.textInputBox, fieldErrors.city && styles.textInputBoxError]}
                     placeholder="Indore"
+                    placeholderTextColor={Palette.textSubtle}
                     value={city}
-                    onChangeText={setCity}
+                    onChangeText={(val) => {
+                      setCity(val);
+                      if (fieldErrors.city) handleFieldBlur('city', val);
+                    }}
+                    onBlur={() => handleFieldBlur('city', city)}
+                    returnKeyType="next"
+                    onSubmitEditing={() => pincodeRef.current?.focus()}
                   />
+                  {fieldErrors.city ? <Text style={styles.fieldErrorText}>{fieldErrors.city}</Text> : null}
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.inputLabel}>6-Digit PIN Code *</Text>
                   <TextInput
-                    style={styles.textInputBox}
+                    ref={pincodeRef}
+                    style={[styles.textInputBox, fieldErrors.pincode && styles.textInputBoxError]}
                     placeholder="452001"
-                    keyboardType="numeric"
+                    placeholderTextColor={Palette.textSubtle}
+                    keyboardType="number-pad"
                     maxLength={6}
+                    autoComplete="postal-code"
                     value={pincode}
-                    onChangeText={setPincode}
+                    onChangeText={(val) => {
+                      setPincode(val);
+                      if (fieldErrors.pincode) handleFieldBlur('pincode', val);
+                    }}
+                    onBlur={() => handleFieldBlur('pincode', pincode)}
                   />
+                  {fieldErrors.pincode ? <Text style={styles.fieldErrorText}>{fieldErrors.pincode}</Text> : null}
                 </View>
               </View>
 
               {/* Address Preview */}
               <View style={styles.addressPreviewBox}>
-                <Text style={{ fontSize: 11, color: '#64748b', fontWeight: '800' }}>CONFIRMED ADDRESS:</Text>
-                <Text style={{ fontSize: 13, fontWeight: '800', color: '#0f172a', marginTop: 2 }}>
+                <Text style={styles.addressPreviewLabel}>CONFIRMED ADDRESS</Text>
+                <Text style={styles.addressPreviewValue}>
                   {`${houseNumber} ${street} ${area}`.trim() || 'Enter address above'}, {city} ({pincode})
                 </Text>
               </View>
@@ -1055,31 +1260,27 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
               {/* INDORE AVAILABILITY VALIDATION CARD */}
               {!indoreCheck.isIndore ? (
                 <View style={styles.indoreUnavailableCard}>
-                  <Ionicons name="location-outline" size={32} color="#d97706" style={{ alignSelf: 'center', marginBottom: 6 }} />
+                  <Ionicons name="location-outline" size={28} color={Palette.warningText} style={{ alignSelf: 'center', marginBottom: Spacing[1] }} />
                   <Text style={styles.indoreUnavailableTitle}>Service Not Available in Your Area</Text>
                   <Text style={styles.indoreUnavailableText}>{INDORE_UNAVAILABLE_MESSAGE}</Text>
                 </View>
               ) : (
                 <View style={styles.indoreAvailableBadge}>
-                  <Ionicons name="checkmark-circle" size={18} color="#16a34a" />
+                  <Ionicons name="checkmark-circle" size={18} color={Palette.successText} />
                   <Text style={styles.indoreAvailableText}>
-                    Service is available in Indore! Our verified specialists operate here.
+                    Service is available in Indore. Verified specialists operate in your area.
                   </Text>
                 </View>
               )}
 
-              <TouchableOpacity
-                disabled={!indoreCheck.isIndore || !houseNumber.trim() || !area.trim()}
-                onPress={() => goToStep(3)}
-                style={[
-                  styles.primaryActionButton,
-                  (!indoreCheck.isIndore || !houseNumber.trim() || !area.trim()) && styles.disabledBtn,
-                ]}
-              >
-                <Text style={styles.primaryActionButtonText}>
-                  {isLab ? 'Continue to Step 3 (Select Laboratory) →' : 'Continue to Step 3 (Schedule) →'}
-                </Text>
-              </TouchableOpacity>
+              <Button
+                title={isLab ? 'Continue to Select Laboratory' : 'Continue to Schedule'}
+                onPress={handleContinueFromLocation}
+                fullWidth
+                size="lg"
+                rightIcon="arrow-forward"
+                style={{ marginTop: Spacing[4] }}
+              />
             </View>
           </View>
         )}
@@ -1091,17 +1292,15 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
           <View>
             <View style={styles.cardBox}>
               {!loadingCatalog && catalogError && services.length === 0 ? (
-              <View style={styles.catalogErrorCard}>
-                <Ionicons name="cloud-offline-outline" size={26} color={Colors.danger} />
-                <Text style={styles.catalogErrorTitle}>Unable to Load Services</Text>
-                <Text style={styles.catalogErrorText}>{catalogError}</Text>
-                <TouchableOpacity style={styles.catalogRetryBtn} onPress={loadCatalog} activeOpacity={0.85}>
-                  <Ionicons name="refresh" size={16} color="#ffffff" />
-                  <Text style={styles.catalogRetryBtnText}>Retry Loading Services</Text>
-                </TouchableOpacity>
-              </View>
+              <EmptyState
+                icon="cloud-offline-outline"
+                title="Unable to Load Services"
+                description={catalogError}
+                actionLabel="Retry Loading Services"
+                onAction={loadCatalog}
+              />
             ) : loadingCatalog && services.length === 0 ? (
-              <ActivityIndicator color={Colors.primary} style={{ marginVertical: 24 }} />
+              <SkeletonCard />
             ) : isLab ? (
                 /* ===================================================================
                    LAB TESTS: DIAGNOSTIC DISCOVERY (NEARBY <= 5KM + SEARCH OUTSIDE)
@@ -1113,34 +1312,43 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
                   </Text>
 
                   {/* Search Bar for Laboratories */}
-                  <View style={[styles.searchBoxRow, { marginTop: 10, marginBottom: 8 }]}>
-                    <Ionicons name="search" size={18} color="#94a3b8" />
+                  <View style={[styles.searchBoxRow, { marginTop: Spacing[3], marginBottom: Spacing[2] }]}>
+                    <Ionicons name="search" size={18} color={Palette.textSubtle} />
                     <TextInput
                       style={styles.searchBoxInput}
                       placeholder="Search laboratories by name or area..."
+                      placeholderTextColor={Palette.textSubtle}
                       value={labSearch}
                       onChangeText={setLabSearch}
+                      accessibilityLabel="Search laboratories"
                     />
                     {labSearch.length > 0 && (
-                      <TouchableOpacity onPress={() => setLabSearch('')}>
-                        <Ionicons name="close-circle" size={18} color="#94a3b8" />
+                      <TouchableOpacity
+                        onPress={() => setLabSearch('')}
+                        accessibilityRole="button"
+                        accessibilityLabel="Clear lab search"
+                        style={styles.iconClearBtn}
+                      >
+                        <Ionicons name="close-circle" size={20} color={Palette.textSubtle} />
                       </TouchableOpacity>
                     )}
                   </View>
 
                   {/* Filter & Sort Controls */}
-                  <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+                  <View style={{ flexDirection: 'row', gap: Spacing[2], marginBottom: Spacing[3], flexWrap: 'wrap' }}>
                     <TouchableOpacity
                       onPress={() => setNearbyOnly(!nearbyOnly)}
+                      accessibilityRole="button"
                       style={[styles.filterToggleBtn, nearbyOnly && styles.filterToggleBtnActive]}
                     >
                       <Text style={[styles.filterToggleBtnText, nearbyOnly && styles.filterToggleBtnTextActive]}>
-                        {nearbyOnly ? 'Nearby (≤ 5 KM) [Active]' : 'All Indore'}
+                        {nearbyOnly ? 'Nearby (<= 5 KM) Active' : 'All Indore'}
                       </Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
                       onPress={() => setLabSort(labSort === 'nearest' ? 'rating' : 'nearest')}
+                      accessibilityRole="button"
                       style={styles.filterToggleBtn}
                     >
                       <Text style={styles.filterToggleBtnText}>
@@ -1151,43 +1359,39 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
 
                   {labSwitchNotice ? (
                     <View style={styles.switchNoticeBox}>
-                      <Ionicons name="information-circle" size={16} color="#0284c7" />
+                      <Ionicons name="information-circle" size={16} color={Palette.infoText} />
                       <Text style={styles.switchNoticeText}>{labSwitchNotice}</Text>
                     </View>
                   ) : null}
 
                   {/* Loading Indicator */}
                   {loadingLabs ? (
-                    <View style={{ paddingVertical: 20, alignItems: 'center' }}>
-                      <ActivityIndicator size="small" color={Colors.primary} />
-                      <Text style={{ fontSize: 12, color: '#64748b', marginTop: 6 }}>
+                    <View style={{ paddingVertical: Spacing[3], gap: Spacing[2] }}>
+                      <SkeletonCard />
+                      <Text style={{ fontSize: FontSize.xs, color: Palette.textMuted, textAlign: 'center' }}>
                         Searching verified diagnostic centres offering your tests...
                       </Text>
                     </View>
                   ) : labs.length === 0 ? (
-                    <View style={styles.noLabsCard}>
-                      <Ionicons name="alert-circle-outline" size={32} color="#94a3b8" />
-                      <Text style={styles.noLabsTitle}>No Diagnostic Centres Found</Text>
-                      <Text style={styles.noLabsSub}>
-                        No laboratory in this radius offers all {selectedTests.length} selected tests.
-                      </Text>
-                      <TouchableOpacity
-                        onPress={() => {
-                          setNearbyOnly(false);
-                          setLabSearch('');
-                        }}
-                        style={styles.viewAllLabsBtn}
-                      >
-                        <Text style={styles.viewAllLabsBtnText}>Search Across All Indore</Text>
-                      </TouchableOpacity>
-                    </View>
+                    <EmptyState
+                      icon="flask-outline"
+                      title="No Diagnostic Centres Found"
+                      description={`No laboratory in this radius offers all ${selectedTests.length} selected tests.`}
+                      actionLabel="Search Across All Indore"
+                      onAction={() => {
+                        setNearbyOnly(false);
+                        setLabSearch('');
+                      }}
+                    />
                   ) : (
                     /* Eligible Laboratories Cards */
                     labs.map((l) => {
                       const isSelected = selectedLab?._id === l._id;
+                      const hasRealRating = typeof l.rating === 'number' && l.rating > 0;
                       return (
                         <TouchableOpacity
                           key={l._id}
+                          accessibilityRole="button"
                           onPress={() => {
                             setSelectedLab(l);
                             setLabSwitchNotice(
@@ -1196,26 +1400,34 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
                           }}
                           style={[styles.labItemCard, isSelected && styles.labItemCardActive]}
                         >
-                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <Text style={styles.labNameText}>{l.labName}</Text>
-                            <View style={styles.verifiedBadge}>
-                              <Ionicons name="shield-checkmark" size={12} color="#16a34a" />
-                              <Text style={styles.verifiedBadgeText}>Verified</Text>
+                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: Spacing[2] }}>
+                            <Text style={[styles.labNameText, { flex: 1 }]}>{l.labName}</Text>
+                            <Badge label="Verified" variant="success" />
+                          </View>
+
+                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing[3], marginVertical: Spacing[1], alignItems: 'center' }}>
+                            {hasRealRating ? (
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing[1] }}>
+                                <Ionicons name="star" size={14} color={Palette.warningText} />
+                                <Text style={styles.ratingText}>
+                                  {Number(l.rating).toFixed(1)} ({l.totalReviews || 0} reviews)
+                                </Text>
+                              </View>
+                            ) : null}
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing[1] }}>
+                              <Ionicons name="navigate-outline" size={14} color={Palette.infoText} />
+                              <Text style={styles.distanceText}>
+                                {l.formattedDistance || (l.distanceKm ? `${l.distanceKm} KM away` : 'Indore')}
+                              </Text>
                             </View>
                           </View>
 
-                          <View style={{ flexDirection: 'row', gap: 10, marginVertical: 4 }}>
-                            <Text style={styles.ratingText}>
-                              ⭐ {l.rating ? Number(l.rating).toFixed(1) : '4.8'} ({l.totalReviews || 120} reviews)
-                            </Text>
-                            <Text style={styles.distanceText}>
-                              📍 {l.formattedDistance || (l.distanceKm ? `${l.distanceKm} KM away` : 'Indore')}
+                          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: Spacing[1], marginBottom: Spacing[1] }}>
+                            <Ionicons name="location-outline" size={14} color={Palette.textMuted} style={{ marginTop: 2 }} />
+                            <Text style={[styles.labAddressText, { flex: 1 }]}>
+                              {l.addressLine1}, {l.city}
                             </Text>
                           </View>
-
-                          <Text style={styles.labAddressText}>
-                            📍 {l.addressLine1}, {l.city}
-                          </Text>
 
                           {/* Home Collection Rule Notice */}
                           <View style={styles.visitFeeNotice}>
@@ -1226,7 +1438,7 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
 
                           {/* All Tests Availability Badge */}
                           <View style={styles.testsAvailableBadge}>
-                            <Ionicons name="checkmark-done" size={14} color="#15803d" />
+                            <Ionicons name="checkmark-done" size={16} color={Palette.successText} />
                             <Text style={styles.testsAvailableBadgeText}>
                               All {selectedTests.length} selected tests available here
                             </Text>
@@ -1238,13 +1450,14 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
                               isSelected && styles.selectLabActionBtnActive,
                             ]}
                           >
+                            {isSelected && <Ionicons name="checkmark" size={16} color={Palette.textInverse} style={{ marginRight: Spacing[1] }} />}
                             <Text
                               style={[
                                 styles.selectLabActionBtnText,
                                 isSelected && styles.selectLabActionBtnTextActive,
                               ]}
                             >
-                              {isSelected ? '✓ Selected Laboratory' : 'Select This Laboratory'}
+                              {isSelected ? 'Selected Laboratory' : 'Select This Laboratory'}
                             </Text>
                           </View>
                         </TouchableOpacity>
@@ -1357,19 +1570,15 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
                 })}
               </View>
 
-              <TouchableOpacity
+              <Button
+                title={isLab && !selectedLab ? 'Select a Laboratory to Continue' : 'Review Booking'}
                 disabled={isLab && !selectedLab}
                 onPress={() => goToStep(4)}
-                style={[
-                  styles.primaryActionButton,
-                  { marginTop: 20 },
-                  isLab && !selectedLab && styles.disabledBtn,
-                ]}
-              >
-                <Text style={styles.primaryActionButtonText}>
-                  {isLab && !selectedLab ? 'Select a Laboratory to Continue' : 'Review Booking (Step 4) →'}
-                </Text>
-              </TouchableOpacity>
+                fullWidth
+                size="lg"
+                rightIcon={!(isLab && !selectedLab) ? 'arrow-forward' : undefined}
+                style={{ marginTop: Spacing[6] }}
+              />
             </View>
           </View>
         )}
@@ -1384,46 +1593,45 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
 
               {/* Summary Header */}
               <View style={styles.summaryItemBox}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Text style={{ fontWeight: '800', fontSize: 14, color: '#0f172a' }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: Spacing[2] }}>
+                  <Text style={{ fontFamily: FontFamily, fontWeight: '700', fontSize: FontSize.base, color: Palette.text, flex: 1 }}>
                     {isLab ? selectedLab?.labName || 'Diagnostic Centre' : selectedService?.name || 'Healthcare Visit'}
                   </Text>
-                  {isLab && (
-                    <View style={styles.verifiedBadge}>
-                      <Ionicons name="shield-checkmark" size={12} color="#16a34a" />
-                      <Text style={styles.verifiedBadgeText}>Verified Lab</Text>
-                    </View>
-                  )}
+                  {isLab && <Badge label="Verified Lab" variant="success" />}
                 </View>
-                <Text style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
-                  📅 Scheduled: {dateOptions[selectedDateIndex]?.dateStr} ({selectedSlot.label})
-                </Text>
-                <Text style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-                  📍 Service Address: {houseNumber} {street} {area}, {city} ({pincode})
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing[1], marginTop: Spacing[2] }}>
+                  <Ionicons name="calendar-outline" size={15} color={Palette.textMuted} />
+                  <Text style={{ fontSize: FontSize.sm, color: Palette.textMuted, flex: 1 }}>
+                    Scheduled: {dateOptions[selectedDateIndex]?.dateStr} ({selectedSlot.label})
+                  </Text>
+                </View>
+                <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: Spacing[1], marginTop: Spacing[1] }}>
+                  <Ionicons name="location-outline" size={15} color={Palette.textMuted} style={{ marginTop: 2 }} />
+                  <Text style={{ fontSize: FontSize.sm, color: Palette.textMuted, flex: 1 }}>
+                    Service Address: {houseNumber} {street} {area}, {city} ({pincode})
+                  </Text>
+                </View>
               </View>
 
               {/* Itemized Price Breakdown */}
               <View style={styles.priceBreakdownBox}>
-                <Text style={{ fontWeight: '800', fontSize: 13, color: '#0f172a', marginBottom: 8 }}>
+                <Text style={{ fontWeight: '700', fontSize: FontSize.sm, color: Palette.text, marginBottom: Spacing[2] }}>
                   {isLab ? `Selected Blood Tests (${selectedTests.length})` : 'Service Breakdown'}
                 </Text>
 
                 {!loadingCatalog && catalogError && services.length === 0 ? (
-              <View style={styles.catalogErrorCard}>
-                <Ionicons name="cloud-offline-outline" size={26} color={Colors.danger} />
-                <Text style={styles.catalogErrorTitle}>Unable to Load Services</Text>
-                <Text style={styles.catalogErrorText}>{catalogError}</Text>
-                <TouchableOpacity style={styles.catalogRetryBtn} onPress={loadCatalog} activeOpacity={0.85}>
-                  <Ionicons name="refresh" size={16} color="#ffffff" />
-                  <Text style={styles.catalogRetryBtnText}>Retry Loading Services</Text>
-                </TouchableOpacity>
-              </View>
+              <EmptyState
+                icon="cloud-offline-outline"
+                title="Unable to Load Services"
+                description={catalogError}
+                actionLabel="Retry Loading Services"
+                onAction={loadCatalog}
+              />
             ) : loadingCatalog && services.length === 0 ? (
-              <ActivityIndicator color={Colors.primary} style={{ marginVertical: 24 }} />
+              <SkeletonCard />
             ) : isLab ? (
                   /* Itemized list of all selected tests */
-                  <View style={{ marginBottom: 8 }}>
+                  <View style={{ marginBottom: Spacing[2] }}>
                     {selectedTests.map((t) => (
                       <View key={t._id} style={styles.itemizedTestRow}>
                         <Text style={styles.itemizedTestName}>{t.name}</Text>
@@ -1432,27 +1640,30 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
                     ))}
                     <View style={styles.itemizedDivider} />
                     <View style={styles.priceRow}>
-                      <Text style={styles.priceRowLabel}>Tests Subtotal:</Text>
+                      <Text style={styles.priceRowLabel}>Tests Subtotal</Text>
                       <Text style={styles.priceRowVal}>₹{labPricing.subtotal}</Text>
                     </View>
                     <View style={styles.priceRow}>
-                      <Text style={styles.priceRowLabel}>Home Visiting Charges:</Text>
+                      <Text style={styles.priceRowLabel}>Home Visiting Charges</Text>
                       <Text
                         style={[
                           styles.priceRowVal,
-                          labPricing.isFreeVisit && { color: '#16a34a', fontWeight: '800' },
+                          labPricing.isFreeVisit && { color: Palette.successText, fontWeight: '700' },
                         ]}
                       >
                         {labPricing.isFreeVisit ? `FREE (Orders > ₹${labPricing.threshold})` : `₹${labPricing.visitingCharge}`}
                       </Text>
                     </View>
                     {!labPricing.isFreeVisit && (
-                      <Text style={{ fontSize: 11, color: '#0284c7', marginTop: 2 }}>
-                        💡 Tip: Add ₹{Math.max(1, labPricing.threshold + 1 - labPricing.subtotal)} more in blood tests to get FREE home collection!
-                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing[1], marginTop: Spacing[1] }}>
+                        <Ionicons name="information-circle-outline" size={16} color={Palette.infoText} />
+                        <Text style={{ fontSize: FontSize.xs, color: Palette.infoText, flex: 1 }}>
+                          Tip: Add ₹{Math.max(1, labPricing.threshold + 1 - labPricing.subtotal)} more in blood tests to get FREE home collection.
+                        </Text>
+                      </View>
                     )}
                     <View style={[styles.priceRow, styles.totalRow]}>
-                      <Text style={styles.totalRowLabel}>Total Amount Payable:</Text>
+                      <Text style={styles.totalRowLabel}>Total Amount Payable</Text>
                       <Text style={styles.totalRowVal}>₹{labPricing.total}</Text>
                     </View>
                   </View>
@@ -1461,18 +1672,18 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
                   <View>
                     <View style={styles.priceRow}>
                       <Text style={styles.priceRowLabel}>
-                        {selectedService?.name} ({nonLabPricing.visitCount} {nonLabPricing.visitCount === 1 ? 'Visit' : 'Visits'}):
+                        {selectedService?.name} ({nonLabPricing.visitCount} {nonLabPricing.visitCount === 1 ? 'Visit' : 'Visits'})
                       </Text>
                       <Text style={styles.priceRowVal}>₹{nonLabPricing.subtotal}</Text>
                     </View>
                     {nonLabPricing.discountStr ? (
                       <View style={styles.priceRow}>
-                        <Text style={[styles.priceRowLabel, { color: '#16a34a' }]}>Plan Discount:</Text>
-                        <Text style={[styles.priceRowVal, { color: '#16a34a' }]}>{nonLabPricing.discountStr}</Text>
+                        <Text style={[styles.priceRowLabel, { color: Palette.successText }]}>Plan Discount</Text>
+                        <Text style={[styles.priceRowVal, { color: Palette.successText }]}>{nonLabPricing.discountStr}</Text>
                       </View>
                     ) : null}
                     <View style={[styles.priceRow, styles.totalRow]}>
-                      <Text style={styles.totalRowLabel}>Total Amount Payable:</Text>
+                      <Text style={styles.totalRowLabel}>Total Amount Payable</Text>
                       <Text style={styles.totalRowVal}>₹{nonLabPricing.total}</Text>
                     </View>
                   </View>
@@ -1481,42 +1692,40 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
 
               {/* POST-SERVICE PAYMENT ASSURANCE (NO ADVANCE COLLECTION) */}
               <View style={styles.postServiceAssuranceBox}>
-                <Ionicons name="shield-checkmark" size={22} color="#166534" />
-                <View style={{ flex: 1, marginLeft: 8 }}>
-                  <Text style={{ fontSize: 12, fontWeight: '800', color: '#166534' }}>
+                <Ionicons name="shield-checkmark" size={22} color={Palette.successText} />
+                <View style={{ flex: 1, marginLeft: Spacing[2] }}>
+                  <Text style={{ fontSize: FontSize.sm, fontWeight: '700', color: Palette.successText }}>
                     Payment is collected only after service completion.
                   </Text>
-                  <Text style={{ fontSize: 11, color: '#15803d', marginTop: 1 }}>
+                  <Text style={{ fontSize: FontSize.xs, color: Palette.successText, marginTop: Spacing[1] }}>
                     No advance payment required. You pay securely once the appointment or sample collection is complete.
                   </Text>
                 </View>
               </View>
 
               {/* Optional Notes */}
-              <Text style={[styles.inputLabel, { marginTop: 12 }]}>
+              <Text style={[styles.inputLabel, { marginTop: Spacing[3] }]}>
                 {isLab ? 'Notes for Phlebotomist (Optional)' : 'Special Instructions (Optional)'}
               </Text>
               <TextInput
-                style={[styles.textInputBox, { height: 48 }]}
+                style={[styles.textInputBox, { minHeight: TouchTarget.minHeight }]}
                 placeholder="e.g. Ring doorbell twice, patient is elderly, fasting confirmed..."
+                placeholderTextColor={Palette.textSubtle}
                 value={notes}
                 onChangeText={setNotes}
               />
 
               {/* Final Submit Button */}
-              <TouchableOpacity
+              <Button
+                title={isLab ? 'Confirm Consolidated Booking' : 'Confirm Booking'}
+                loading={submitting}
                 disabled={submitting}
                 onPress={handleConfirmBooking}
-                style={[styles.primaryActionButton, { marginTop: 16 }]}
-              >
-                {submitting ? (
-                  <ActivityIndicator color="white" />
-                ) : (
-                  <Text style={styles.primaryActionButtonText}>
-                    {isLab ? '✓ CONFIRM CONSOLIDATED BOOKING' : '✓ CONFIRM BOOKING'}
-                  </Text>
-                )}
-              </TouchableOpacity>
+                fullWidth
+                size="lg"
+                leftIcon="checkmark-circle-outline"
+                style={{ marginTop: Spacing[4] }}
+              />
             </View>
           </View>
         )}
@@ -1524,16 +1733,16 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
 
       {/* Floating Persistent Cart Bar (Step 1 Lab Tests) */}
       {step === 1 && isLab && selectedTests.length > 0 && (
-        <View style={styles.floatingCartBar}>
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: 'white', fontWeight: '800', fontSize: 13 }}>
-              {selectedTests.length} Tests Selected • ₹{labPricing.subtotal}
+        <View style={[styles.floatingCartBar, { bottom: Math.max(insets.bottom, Spacing[3]) }]}>
+          <View style={{ flex: 1, paddingRight: Spacing[2] }}>
+            <Text style={{ color: Palette.textInverse, fontWeight: '700', fontSize: FontSize.sm }}>
+              {selectedTests.length} {selectedTests.length === 1 ? 'Test' : 'Tests'} • ₹{labPricing.subtotal}
             </Text>
             <Text
               style={{
-                color: labPricing.isFreeVisit ? '#4ade80' : '#facc15',
-                fontSize: 11,
-                fontWeight: '700',
+                color: labPricing.isFreeVisit ? Palette.brandNeon : Palette.warning,
+                fontSize: FontSize.xs,
+                fontWeight: '600',
               }}
             >
               Visiting Charges: {labPricing.isFreeVisit ? 'FREE (₹0)' : `₹${labPricing.visitingCharge}`}
@@ -1541,128 +1750,189 @@ export const BookServiceScreen: React.FC<{ route?: any; navigation: any }> = ({
           </View>
           <TouchableOpacity
             onPress={() => goToStep(2)}
+            accessibilityRole="button"
+            accessibilityLabel="Proceed to step 2 location"
             style={styles.floatingCartBtn}
           >
-            <Text style={styles.floatingCartBtnText}>Step 2 (Location) →</Text>
+            <Text style={styles.floatingCartBtnText}>Continue</Text>
+            <Ionicons name="arrow-forward" size={16} color={Palette.textInverse} style={{ marginLeft: Spacing[1] }} />
           </TouchableOpacity>
         </View>
       )}
+
+      {/* Booking Confirmation Modal */}
+      <Modal
+        open={Boolean(bookingSuccessModal)}
+        onClose={() => bookingSuccessModal?.onProceed()}
+        title={bookingSuccessModal?.title || 'Booking Confirmed'}
+        closeOnBackdrop={false}
+        footer={
+          bookingSuccessModal ? (
+            <Button
+              title={bookingSuccessModal.primaryLabel}
+              onPress={bookingSuccessModal.onProceed}
+              fullWidth
+            />
+          ) : null
+        }
+      >
+        <Text style={{ fontSize: FontSize.base, color: Palette.textSecondary, lineHeight: 22 }}>
+          {bookingSuccessModal?.message}
+        </Text>
+      </Modal>
     </KeyboardAvoidingView>
   );
 };
 
 const styles = StyleSheet.create({
   topHeader: {
-    backgroundColor: 'white',
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 10,
+    backgroundColor: Palette.surface,
+    paddingHorizontal: Spacing[4],
+    paddingTop: Spacing[3],
+    paddingBottom: Spacing[3],
     borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
+    borderBottomColor: Palette.border,
   },
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: Spacing[2],
   },
   backBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: 8,
+    gap: Spacing[1],
+    minHeight: TouchTarget.minHeight,
+    minWidth: TouchTarget.minWidth,
+    paddingHorizontal: Spacing[3],
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: Palette.border,
+    backgroundColor: Palette.surface,
   },
   backBtnText: {
-    color: Colors.primary,
+    fontFamily: FontFamily,
+    color: Palette.primary,
     fontWeight: '700',
-    fontSize: 12,
+    fontSize: FontSize.sm,
   },
   stepCounterText: {
-    fontSize: 11,
-    color: Colors.primary,
-    fontWeight: '800',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.primary,
+    fontWeight: '700',
     textTransform: 'uppercase',
   },
   stepTitleText: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: '#0f172a',
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
   },
   progressBarTrack: {
     height: 4,
-    backgroundColor: '#e2e8f0',
-    borderRadius: 4,
+    backgroundColor: Palette.border,
+    borderRadius: Radius.full,
     overflow: 'hidden',
   },
   progressBarFill: {
     height: '100%',
-    backgroundColor: Colors.primary,
+    backgroundColor: Palette.primary,
+  },
+  contextStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: Spacing[2],
+    paddingTop: Spacing[2],
+    borderTopWidth: 1,
+    borderTopColor: Palette.border,
+    gap: Spacing[2],
+  },
+  contextStripText: {
+    fontFamily: FontFamily,
+    flex: 1,
+    fontSize: FontSize.xs,
+    fontWeight: '600',
+    color: Palette.textSecondary,
+  },
+  contextStripPrice: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Palette.primary,
   },
   sectionHeading: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0f172a',
-    marginBottom: 8,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
+    marginBottom: Spacing[2],
   },
   sectionHeadingNoMargin: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0f172a',
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
   },
   categoryPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: 'white',
+    paddingHorizontal: Spacing[4],
+    minHeight: TouchTarget.minHeight,
+    justifyContent: 'center',
+    borderRadius: Radius.full,
+    backgroundColor: Palette.surface,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    marginRight: 8,
+    borderColor: Palette.border,
+    marginRight: Spacing[2],
   },
   categoryPillActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
+    backgroundColor: Palette.primary,
+    borderColor: Palette.primary,
   },
   categoryPillText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#475569',
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Palette.textSecondary,
   },
   categoryPillTextActive: {
-    color: 'white',
-    fontWeight: '800',
+    color: Palette.textInverse,
+    fontWeight: '700',
   },
   searchBoxRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'white',
+    backgroundColor: Palette.surface,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    marginBottom: 10,
+    borderColor: Palette.borderStrong,
+    borderRadius: Radius.sm,
+    paddingHorizontal: Spacing[3],
+    marginBottom: Spacing[3],
+    minHeight: TouchTarget.minHeight,
   },
   searchBoxInput: {
+    fontFamily: FontFamily,
     flex: 1,
-    height: 40,
-    marginLeft: 6,
-    fontSize: 13,
-    color: '#0f172a',
+    minHeight: TouchTarget.minHeight,
+    marginLeft: Spacing[2],
+    fontSize: FontSize.base,
+    color: Palette.text,
+  },
+  iconClearBtn: {
+    minWidth: TouchTarget.minWidth,
+    minHeight: TouchTarget.minHeight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: -Spacing[2],
   },
   topActionBarCard: {
-    backgroundColor: 'white',
-    borderRadius: 14,
-    padding: 12,
-    borderWidth: 1.5,
-    borderColor: '#e2e8f0',
-    marginBottom: 12,
-    shadowColor: '#000',
-    shadowOpacity: 0.06,
-    shadowRadius: 6,
-    elevation: 3,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
+    padding: Spacing[3],
+    borderWidth: 1,
+    borderColor: Palette.border,
+    marginBottom: Spacing[3],
   },
   topActionBarHeaderRow: {
     flexDirection: 'row',
@@ -1670,729 +1940,664 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   topActionBarCountText: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: '#0f172a',
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
   },
   topActionBarSubtotalText: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: Colors.primary,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.primary,
   },
   topActionBarVisitText: {
-    fontSize: 11,
-    fontWeight: '700',
-    marginTop: 2,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '600',
+    marginTop: Spacing[1],
   },
   topActionBarVisitTextFree: {
-    color: '#16a34a',
+    color: Palette.successText,
   },
   topActionBarVisitTextPaid: {
-    color: '#d97706',
+    color: Palette.warningText,
   },
   topContinueBtn: {
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 10,
+    backgroundColor: Palette.primary,
+    paddingHorizontal: Spacing[4],
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.sm,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: Colors.primary,
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-    elevation: 4,
   },
   topContinueBtnDisabled: {
-    backgroundColor: '#94a3b8',
-    shadowOpacity: 0,
-    elevation: 0,
+    backgroundColor: Palette.borderStrong,
   },
   topContinueBtnText: {
-    color: 'white',
-    fontSize: 12,
-    fontWeight: '900',
+    fontFamily: FontFamily,
+    color: Palette.textInverse,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
   },
   topContinueBtnTextDisabled: {
-    color: '#f1f5f9',
+    color: Palette.textMuted,
   },
-  testSelectionHeaderCard: {
-    backgroundColor: 'white',
-    borderRadius: 14,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    marginBottom: 10,
+  chipHelpText: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '600',
+    color: Palette.textMuted,
   },
-  testSelectionHeaderTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#0f172a',
+  clearAllBtn: {
+    minHeight: TouchTarget.minHeight,
+    justifyContent: 'center',
+    paddingHorizontal: Spacing[2],
   },
-  testSelectionHeaderSub: {
-    fontSize: 11,
-    color: '#64748b',
-    marginTop: 2,
-  },
-  selectedChipsCard: {
-    backgroundColor: '#f0f9ff',
-    borderRadius: 12,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: '#bae6fd',
-    marginBottom: 10,
-  },
-  selectedChipsTitle: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#0369a1',
+  clearAllText: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.dangerText,
+    fontWeight: '700',
   },
   selectedTestChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'white',
+    backgroundColor: Palette.infoBg,
     borderWidth: 1,
-    borderColor: '#bae6fd',
-    borderRadius: 16,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    marginRight: 6,
+    borderColor: Palette.infoBorder,
+    borderRadius: Radius.full,
+    paddingLeft: Spacing[3],
+    paddingRight: Spacing[1],
+    minHeight: 36,
+    marginRight: Spacing[2],
   },
   selectedTestChipText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#0f172a',
-    maxWidth: 140,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '600',
+    color: Palette.text,
+    maxWidth: 160,
+  },
+  chipRemoveBtn: {
+    minWidth: 32,
+    minHeight: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   bloodTestCard: {
-    backgroundColor: 'white',
-    borderRadius: 14,
-    padding: 12,
-    marginBottom: 8,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
+    padding: Spacing[3],
+    marginBottom: Spacing[2],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: Palette.border,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   bloodTestCardSelected: {
-    borderColor: Colors.primary,
-    backgroundColor: '#f0fdf4',
+    borderColor: Palette.primary,
+    backgroundColor: Palette.primaryLight,
   },
   bloodTestTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#0f172a',
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
   },
   bloodTestDesc: {
-    fontSize: 11,
-    color: '#64748b',
-    marginTop: 2,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.textMuted,
+    marginTop: Spacing[1],
   },
   bloodTestPrice: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: Colors.primary,
-  },
-  visitTag: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  visitTagFree: {
-    backgroundColor: '#dcfce7',
-  },
-  visitTagPaid: {
-    backgroundColor: '#fef3c7',
-  },
-  visitTagText: {
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  visitTagTextFree: {
-    color: '#166534',
-  },
-  visitTagTextPaid: {
-    color: '#92400e',
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.primary,
   },
   testActionToggleBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
+    gap: Spacing[1],
+    paddingHorizontal: Spacing[3],
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: Colors.primary,
-    backgroundColor: 'white',
+    borderColor: Palette.primary,
+    backgroundColor: Palette.surface,
   },
   testActionToggleBtnActive: {
-    backgroundColor: Colors.primary,
+    backgroundColor: Palette.primary,
   },
   testActionToggleBtnText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: Colors.primary,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Palette.primary,
   },
   testActionToggleBtnTextActive: {
-    color: 'white',
+    color: Palette.textInverse,
   },
   serviceCard: {
-    backgroundColor: 'white',
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 10,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
+    padding: Spacing[4],
+    marginBottom: Spacing[3],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: Palette.border,
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: TouchTarget.minHeight,
   },
   serviceCardActive: {
-    borderColor: Colors.primary,
-    backgroundColor: '#f0f9ff',
+    borderColor: Palette.primary,
+    backgroundColor: Palette.primaryLight,
   },
   serviceTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#0f172a',
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
   },
   serviceDuration: {
-    fontSize: 11,
-    color: '#64748b',
-    fontWeight: '700',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    fontWeight: '600',
   },
   serviceDesc: {
-    fontSize: 12,
-    color: '#64748b',
-    marginTop: 2,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.textMuted,
+    marginTop: Spacing[1],
   },
   servicePrice: {
-    fontSize: 15,
-    fontWeight: '900',
-    color: Colors.primary,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.primary,
   },
   serviceOrigPrice: {
-    fontSize: 11,
-    color: '#94a3b8',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textSubtle,
     textDecorationLine: 'line-through',
   },
-  discountBadge: {
-    backgroundColor: '#dcfce7',
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 4,
-  },
-  discountBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#166534',
-  },
   cardBox: {
-    backgroundColor: 'white',
-    borderRadius: 16,
-    padding: 16,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
+    padding: Spacing[4],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: Palette.border,
   },
   gpsBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    backgroundColor: '#f0f9ff',
+    gap: Spacing[1],
+    paddingHorizontal: Spacing[3],
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.sm,
+    backgroundColor: Palette.primaryLight,
     borderWidth: 1,
-    borderColor: '#bae6fd',
+    borderColor: Palette.primaryBorder,
   },
   gpsBtnText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#0284c7',
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Palette.primary,
   },
   inputLabel: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#475569',
-    marginTop: 8,
-    marginBottom: 3,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Palette.textSecondary,
+    marginTop: Spacing[3],
+    marginBottom: Spacing[1],
   },
   textInputBox: {
-    backgroundColor: '#f8fafc',
+    fontFamily: FontFamily,
+    backgroundColor: Palette.surface,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    height: 40,
-    fontSize: 13,
-    color: '#0f172a',
+    borderColor: Palette.borderStrong,
+    borderRadius: Radius.sm,
+    paddingHorizontal: Spacing[3],
+    minHeight: TouchTarget.minHeight,
+    fontSize: FontSize.base,
+    color: Palette.text,
+  },
+  textInputBoxError: {
+    borderColor: Palette.danger,
+  },
+  fieldErrorText: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.dangerText,
+    marginTop: Spacing[1],
+    fontWeight: '600',
   },
   addressPreviewBox: {
-    backgroundColor: '#f8fafc',
-    padding: 10,
-    borderRadius: 8,
+    backgroundColor: Palette.surfaceSubtle,
+    padding: Spacing[3],
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    marginTop: 10,
+    borderColor: Palette.border,
+    marginTop: Spacing[3],
+  },
+  addressPreviewLabel: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    fontWeight: '700',
+  },
+  addressPreviewValue: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Palette.text,
+    marginTop: Spacing[1],
   },
   indoreUnavailableCard: {
-    backgroundColor: '#fffbeb',
-    borderWidth: 1.5,
-    borderColor: '#fde68a',
-    borderRadius: 12,
-    padding: 12,
-    marginTop: 12,
+    backgroundColor: Palette.warningBg,
+    borderWidth: 1,
+    borderColor: Palette.warningBorder,
+    borderRadius: Radius.md,
+    padding: Spacing[3],
+    marginTop: Spacing[3],
   },
   indoreUnavailableTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#92400e',
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Palette.warningText,
     textAlign: 'center',
-    marginBottom: 4,
+    marginBottom: Spacing[1],
   },
   indoreUnavailableText: {
-    fontSize: 12,
-    color: '#78350f',
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.warningText,
     textAlign: 'center',
-    lineHeight: 16,
+    lineHeight: 20,
   },
   indoreAvailableBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#f0fdf4',
+    gap: Spacing[2],
+    backgroundColor: Palette.successBg,
     borderWidth: 1,
-    borderColor: '#bbf7d0',
-    borderRadius: 8,
-    padding: 8,
-    marginTop: 10,
+    borderColor: Palette.successBorder,
+    borderRadius: Radius.sm,
+    padding: Spacing[3],
+    marginTop: Spacing[3],
   },
   indoreAvailableText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#166534',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '600',
+    color: Palette.successText,
     flex: 1,
   },
-  primaryActionButton: {
-    backgroundColor: Colors.primary,
-    paddingVertical: 12,
-    borderRadius: 12,
-    alignItems: 'center',
-    marginTop: 14,
-  },
-  disabledBtn: {
-    backgroundColor: '#94a3b8',
-  },
-  primaryActionButtonText: {
-    color: 'white',
-    fontSize: 14,
-    fontWeight: '800',
-  },
   cardHeaderSub: {
-    fontSize: 11,
-    color: '#64748b',
-    marginTop: 1,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    marginTop: Spacing[1],
   },
   filterToggleBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
+    paddingHorizontal: Spacing[3],
+    minHeight: TouchTarget.minHeight,
+    justifyContent: 'center',
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    backgroundColor: '#f8fafc',
+    borderColor: Palette.border,
+    backgroundColor: Palette.surfaceSubtle,
   },
   filterToggleBtnActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
+    backgroundColor: Palette.primary,
+    borderColor: Palette.primary,
   },
   filterToggleBtnText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#475569',
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Palette.textSecondary,
   },
   filterToggleBtnTextActive: {
-    color: 'white',
-    fontWeight: '800',
+    color: Palette.textInverse,
+    fontWeight: '700',
   },
   switchNoticeBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#f0f9ff',
+    gap: Spacing[2],
+    backgroundColor: Palette.infoBg,
     borderWidth: 1,
-    borderColor: '#bae6fd',
-    borderRadius: 8,
-    padding: 8,
-    marginBottom: 10,
+    borderColor: Palette.infoBorder,
+    borderRadius: Radius.sm,
+    padding: Spacing[2],
+    marginBottom: Spacing[3],
   },
   switchNoticeText: {
-    fontSize: 11,
-    color: '#0369a1',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.infoText,
     fontWeight: '600',
     flex: 1,
   },
-  noLabsCard: {
-    alignItems: 'center',
-    padding: 20,
-    backgroundColor: '#f8fafc',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-  },
-  noLabsTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#0f172a',
-    marginTop: 6,
-  },
-  noLabsSub: {
-    fontSize: 12,
-    color: '#64748b',
-    textAlign: 'center',
-    marginTop: 4,
-    marginBottom: 10,
-  },
-  viewAllLabsBtn: {
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 8,
-  },
-  viewAllLabsBtnText: {
-    color: 'white',
-    fontWeight: '800',
-    fontSize: 12,
-  },
   labItemCard: {
-    backgroundColor: 'white',
-    borderRadius: 14,
-    padding: 12,
-    marginBottom: 10,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
+    padding: Spacing[3],
+    marginBottom: Spacing[3],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: Palette.border,
   },
   labItemCardActive: {
-    borderColor: Colors.primary,
-    backgroundColor: '#f0f9ff',
+    borderColor: Palette.primary,
+    backgroundColor: Palette.primaryLight,
   },
   labNameText: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#0f172a',
-  },
-  verifiedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    backgroundColor: '#dcfce7',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  verifiedBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#166534',
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
   },
   ratingText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#d97706',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '600',
+    color: Palette.warningText,
   },
   distanceText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#0369a1',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '600',
+    color: Palette.infoText,
   },
   labAddressText: {
-    fontSize: 11,
-    color: '#64748b',
-    marginBottom: 4,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.textMuted,
   },
   visitFeeNotice: {
-    backgroundColor: '#f8fafc',
-    padding: 6,
-    borderRadius: 6,
+    backgroundColor: Palette.surfaceSubtle,
+    padding: Spacing[2],
+    borderRadius: Radius.xs,
     borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: '#cbd5e1',
-    marginVertical: 4,
+    borderColor: Palette.border,
+    marginVertical: Spacing[2],
   },
   visitFeeNoticeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#0369a1',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '600',
+    color: Palette.infoText,
   },
   testsAvailableBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#f0fdf4',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    marginTop: 4,
+    gap: Spacing[1],
+    backgroundColor: Palette.successBg,
+    paddingHorizontal: Spacing[2],
+    paddingVertical: Spacing[1],
+    borderRadius: Radius.xs,
+    marginTop: Spacing[1],
   },
   testsAvailableBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#15803d',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '600',
+    color: Palette.successText,
   },
   selectLabActionBtn: {
-    marginTop: 8,
-    paddingVertical: 8,
-    borderRadius: 8,
+    marginTop: Spacing[2],
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.sm,
+    flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#f1f5f9',
+    justifyContent: 'center',
+    backgroundColor: Palette.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: Palette.border,
   },
   selectLabActionBtnActive: {
-    backgroundColor: Colors.primary,
+    backgroundColor: Palette.primary,
+    borderColor: Palette.primary,
   },
   selectLabActionBtnText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#475569',
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Palette.textSecondary,
   },
   selectLabActionBtnTextActive: {
-    color: 'white',
+    color: Palette.textInverse,
   },
   planCard: {
     flex: 1,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 10,
-    padding: 8,
+    borderColor: Palette.borderStrong,
+    borderRadius: Radius.sm,
+    padding: Spacing[2],
+    minHeight: 72,
+    justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: 'white',
+    backgroundColor: Palette.surface,
   },
   planCardActive: {
-    borderColor: Colors.primary,
-    backgroundColor: '#f0f9ff',
+    borderColor: Palette.primary,
+    backgroundColor: Palette.primaryLight,
   },
   planCardTitle: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#0f172a',
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Palette.text,
   },
   planCardPrice: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: Colors.primary,
-    marginVertical: 2,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.primary,
+    marginVertical: Spacing[1],
   },
   planCardSub: {
-    fontSize: 9,
-    color: '#64748b',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
   },
   providerAutoCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 10,
-    borderRadius: 10,
+    padding: Spacing[3],
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    backgroundColor: 'white',
+    borderColor: Palette.borderStrong,
+    backgroundColor: Palette.surface,
   },
   providerAutoCardActive: {
-    borderColor: Colors.primary,
-    backgroundColor: '#f0f9ff',
+    borderColor: Palette.primary,
+    backgroundColor: Palette.primaryLight,
   },
   dateOptionPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
+    paddingHorizontal: Spacing[3],
+    paddingVertical: Spacing[2],
+    minHeight: TouchTarget.minHeight,
+    justifyContent: 'center',
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    backgroundColor: 'white',
-    marginRight: 6,
+    borderColor: Palette.borderStrong,
+    backgroundColor: Palette.surface,
+    marginRight: Spacing[2],
     alignItems: 'center',
   },
   dateOptionPillActive: {
-    borderColor: Colors.primary,
-    backgroundColor: Colors.primary,
+    borderColor: Palette.primary,
+    backgroundColor: Palette.primary,
   },
   dateOptionTitle: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#0f172a',
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Palette.text,
   },
   dateOptionTitleActive: {
-    color: 'white',
+    color: Palette.textInverse,
   },
   dateOptionSub: {
-    fontSize: 10,
-    color: '#64748b',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
   },
   dateOptionSubActive: {
-    color: 'white',
+    color: Palette.textInverse,
   },
   slotPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: 8,
+    paddingHorizontal: Spacing[3],
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    backgroundColor: 'white',
+    borderColor: Palette.borderStrong,
+    backgroundColor: Palette.surface,
     flexDirection: 'row',
     alignItems: 'center',
   },
   slotPillActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
+    backgroundColor: Palette.primary,
+    borderColor: Palette.primary,
   },
   slotPillText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#475569',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '600',
+    color: Palette.textSecondary,
   },
   slotPillTextActive: {
-    color: 'white',
-    fontWeight: '800',
+    color: Palette.textInverse,
+    fontWeight: '700',
   },
   slotBadgeText: {
-    fontSize: 9,
-    color: '#0284c7',
-    fontWeight: '700',
-    marginLeft: 3,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.infoText,
+    fontWeight: '600',
+    marginLeft: Spacing[1],
   },
   slotBadgeTextActive: {
-    color: '#e0f2fe',
+    color: Palette.infoBg,
   },
   summaryItemBox: {
-    backgroundColor: '#f8fafc',
-    padding: 12,
-    borderRadius: 10,
+    backgroundColor: Palette.surfaceSubtle,
+    padding: Spacing[3],
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    marginVertical: 10,
+    borderColor: Palette.border,
+    marginVertical: Spacing[3],
   },
   priceBreakdownBox: {
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 10,
+    borderColor: Palette.border,
+    borderRadius: Radius.sm,
+    padding: Spacing[3],
+    marginBottom: Spacing[3],
   },
   itemizedTestRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingVertical: 3,
+    paddingVertical: Spacing[1],
   },
   itemizedTestName: {
-    fontSize: 12,
-    color: '#334155',
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.textSecondary,
     fontWeight: '600',
     flex: 1,
   },
   itemizedTestPrice: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '700',
-    color: '#0f172a',
+    color: Palette.text,
   },
   itemizedDivider: {
     height: 1,
-    backgroundColor: '#e2e8f0',
-    marginVertical: 6,
+    backgroundColor: Palette.border,
+    marginVertical: Spacing[2],
   },
   priceRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 4,
+    marginBottom: Spacing[1],
   },
   priceRowLabel: {
-    fontSize: 12,
-    color: '#64748b',
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.textMuted,
   },
   priceRowVal: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '700',
-    color: '#0f172a',
+    color: Palette.text,
   },
   totalRow: {
     borderTopWidth: 1,
-    borderTopColor: '#e2e8f0',
-    paddingTop: 6,
-    marginTop: 4,
+    borderTopColor: Palette.border,
+    paddingTop: Spacing[2],
+    marginTop: Spacing[1],
   },
   totalRowLabel: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: '#0f172a',
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
   },
   totalRowVal: {
-    fontSize: 15,
-    fontWeight: '900',
-    color: Colors.primary,
+    fontFamily: FontFamily,
+    fontSize: FontSize.lg,
+    fontWeight: '700',
+    color: Palette.primary,
   },
   postServiceAssuranceBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#f0fdf4',
+    backgroundColor: Palette.successBg,
     borderWidth: 1,
-    borderColor: '#bbf7d0',
-    borderRadius: 10,
-    padding: 10,
+    borderColor: Palette.successBorder,
+    borderRadius: Radius.sm,
+    padding: Spacing[3],
   },
   floatingCartBar: {
     position: 'absolute',
-    bottom: 12,
-    left: 16,
-    right: 16,
-    backgroundColor: '#0f172a',
-    borderRadius: 14,
-    padding: 12,
+    bottom: Spacing[3],
+    left: Spacing[4],
+    right: Spacing[4],
+    backgroundColor: Palette.brandObsidian,
+    borderRadius: Radius.md,
+    padding: Spacing[3],
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 8,
   },
   floatingCartBtn: {
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 8,
-  },
-  floatingCartBtnText: {
-    color: 'white',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  catalogErrorCard: {
-    backgroundColor: '#fef2f2',
-    borderWidth: 1,
-    borderColor: '#fecaca',
-    borderRadius: 14,
-    padding: 16,
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 14,
-  },
-  catalogErrorTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#991b1b',
-  },
-  catalogErrorText: {
-    fontSize: 12,
-    color: '#7f1d1d',
-    textAlign: 'center',
-    lineHeight: 18,
-  },
-  catalogRetryBtn: {
-    marginTop: 4,
+    backgroundColor: Palette.primary,
+    paddingHorizontal: Spacing[4],
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.sm,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: 10,
+    justifyContent: 'center',
   },
-  catalogRetryBtnText: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '800',
+  floatingCartBtnText: {
+    fontFamily: FontFamily,
+    color: Palette.textInverse,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
   },
 });

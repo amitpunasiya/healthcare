@@ -1,36 +1,65 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  ActivityIndicator,
-  Alert,
   TextInput,
   RefreshControl,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
-import { Colors } from '../../theme/colors';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import api from '../../api/client';
 import { validateIndoreLocation, INDORE_UNAVAILABLE_MESSAGE } from '../../utils/locationUtils';
-import { Ionicons } from '@expo/vector-icons';
+import { FontFamily, FontSize, Palette, Radius, Spacing, TouchTarget } from '../../theme/tokens';
+import {
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  Modal,
+  OfflineBanner,
+  SkeletonCard,
+  useToast,
+} from '../../components/ui';
 
 export const CartScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+  const insets = useSafeAreaInsets();
+  const toast = useToast();
+
   const [cart, setCart] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [checkingOut, setCheckingOut] = useState(false);
   const [couponCode, setCouponCode] = useState('');
   const [couponLoading, setCouponLoading] = useState(false);
   const [couponNotice, setCouponNotice] = useState('');
+  const [couponSuccess, setCouponSuccess] = useState(false);
 
   // Checkout address & schedule form
   const [addressLine1, setAddressLine1] = useState('');
   const [city, setCity] = useState('');
   const [pincode, setPincode] = useState('');
-  const [selectedDateIndex, setSelectedDateIndex] = useState(1); // 0=today, 1=tomorrow, 2=day after
-  const [selectedSlotIndex, setSelectedSlotIndex] = useState(1); // default 08:00-09:00
+  const [selectedDateIndex, setSelectedDateIndex] = useState(1);
+  const [selectedSlotIndex, setSelectedSlotIndex] = useState(1);
   const [notes, setNotes] = useState('');
+
+  // Field validation & dialogs
+  const [fieldErrors, setFieldErrors] = useState<{
+    addressLine1?: string;
+    city?: string;
+    pincode?: string;
+  }>({});
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [clearingCart, setClearingCart] = useState(false);
+  const [bookedOrder, setBookedOrder] = useState<{ id: string; bookingNumber: string } | null>(null);
+
+  const addressRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+  const cityRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+  const pincodeRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
 
   const TIME_SLOTS = [
     { label: '07:00 AM - 08:00 AM', startTime: '07:00', endTime: '08:00' },
@@ -49,7 +78,7 @@ export const CartScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
         ? 'Today'
         : offsetDays === 1
         ? 'Tomorrow'
-        : d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+        : d.toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric' });
     return { dateStr, label };
   };
 
@@ -58,6 +87,7 @@ export const CartScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const fetchCart = async (isPull = false) => {
     if (isPull) setRefreshing(true);
     else setLoading(true);
+    setLoadError(null);
 
     try {
       const res = await api.get('/cart');
@@ -66,6 +96,9 @@ export const CartScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
       }
     } catch (err: any) {
       console.warn('Failed to load cart', err);
+      setLoadError(
+        err?.response?.data?.message || 'Unable to load diagnostic cart. Check your connection.'
+      );
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -81,53 +114,78 @@ export const CartScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
       const res = await api.delete(`/cart/items/${serviceId}`);
       if (res.data?.success) {
         setCart(res.data.cart);
+        toast.info('Test removed from cart.');
       }
     } catch (err: any) {
-      Alert.alert('Error', err.response?.data?.message || 'Failed to remove test.');
+      toast.error(err.response?.data?.message || 'Failed to remove test.');
     }
   };
 
-  const handleClearCart = async () => {
-    Alert.alert('Clear Cart', 'Are you sure you want to remove all tests from your cart?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Clear All',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await api.delete('/cart');
-            setCart({ items: [], subtotal: 0, visitingCharge: 0, totalAmount: 0 });
-          } catch (err) {
-            console.warn(err);
-          }
-        },
-      },
-    ]);
+  const handleClearCartConfirm = async () => {
+    setClearingCart(true);
+    try {
+      await api.delete('/cart');
+      setCart({ items: [], subtotal: 0, visitingCharge: 0, totalAmount: 0 });
+      setClearConfirmOpen(false);
+      toast.success('Diagnostic cart cleared.');
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Failed to clear cart.');
+    } finally {
+      setClearingCart(false);
+    }
   };
 
   const handleApplyCoupon = async () => {
     if (!couponCode.trim()) return;
     setCouponLoading(true);
     setCouponNotice('');
+    setCouponSuccess(false);
     try {
       const res = await api.post('/cart/apply-coupon', { code: couponCode.trim() });
       if (res.data?.success) {
         setCart(res.data.cart);
         setCouponNotice(res.data.message);
+        setCouponSuccess(true);
+        toast.success(res.data.message || 'Coupon applied.');
       }
     } catch (err: any) {
       setCouponNotice(err.response?.data?.message || 'Invalid or expired coupon code');
+      setCouponSuccess(false);
     } finally {
       setCouponLoading(false);
     }
   };
 
+  const validateAddressField = (field: 'addressLine1' | 'city' | 'pincode', val: string) => {
+    let err: string | undefined;
+    if (field === 'addressLine1' && !val.trim()) {
+      err = 'Enter your house or flat number and street address.';
+    } else if (field === 'city' && !val.trim()) {
+      err = 'Enter your city (Indore).';
+    } else if (field === 'pincode') {
+      if (!val.trim()) err = 'Enter your 6-digit pincode.';
+      else if (val.trim().length !== 6 || !/^\d{6}$/.test(val.trim())) {
+        err = 'Enter a valid 6-digit pincode.';
+      }
+    }
+    setFieldErrors((prev) => ({ ...prev, [field]: err }));
+    return !err;
+  };
+
   const handleCheckout = async () => {
-    if (!addressLine1.trim() || !city.trim() || !pincode.trim()) {
-      Alert.alert(
-        'Address Required',
-        'Please provide complete home sample collection address (Street address, City, Pincode).'
-      );
+    const errors: { addressLine1?: string; city?: string; pincode?: string } = {};
+    if (!addressLine1.trim()) errors.addressLine1 = 'Enter your house or flat number and street address.';
+    if (!city.trim()) errors.city = 'Enter your city (Indore).';
+    if (!pincode.trim() || !/^\d{6}$/.test(pincode.trim())) {
+      errors.pincode = 'Enter a valid 6-digit pincode.';
+    }
+
+    if (errors.addressLine1 || errors.city || errors.pincode) {
+      setFieldErrors(errors);
+      if (errors.addressLine1) addressRef.current?.focus();
+      else if (errors.city) cityRef.current?.focus();
+      else if (errors.pincode) pincodeRef.current?.focus();
+      toast.error('Complete the required home collection address fields.');
       return;
     }
 
@@ -137,7 +195,7 @@ export const CartScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
       pincode,
     });
     if (!indoreCheck.isIndore) {
-      Alert.alert('Service Not Available', INDORE_UNAVAILABLE_MESSAGE);
+      toast.error(INDORE_UNAVAILABLE_MESSAGE);
       return;
     }
 
@@ -163,24 +221,13 @@ export const CartScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
       });
 
       if (res.data?.success && res.data.booking) {
-        Alert.alert(
-          'Sample Collection Booked! 🩸',
-          `Your booking #${res.data.booking.bookingNumber} has been confirmed. A certified phlebotomist will be assigned for home collection.`,
-          [
-            {
-              text: 'View Booking',
-              onPress: () => {
-                navigation.navigate('BookingDetail', { bookingId: res.data.booking._id });
-              },
-            },
-          ]
-        );
+        setBookedOrder({
+          id: res.data.booking._id,
+          bookingNumber: res.data.booking.bookingNumber,
+        });
       }
     } catch (err: any) {
-      Alert.alert(
-        'Checkout Failed',
-        err.response?.data?.message || 'Unable to place order. Please try again.'
-      );
+      toast.error(err.response?.data?.message || 'Unable to place order. Please try again.');
     } finally {
       setCheckingOut(false);
     }
@@ -188,9 +235,11 @@ export const CartScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
 
   if (loading) {
     return (
-      <View style={styles.centerContainer}>
-        <ActivityIndicator size="large" color={Colors.primary} />
-        <Text style={styles.loadingText}>Loading your diagnostic cart...</Text>
+      <View style={[styles.container, { padding: Spacing[4] }]}>
+        <View style={{ gap: Spacing[3] }}>
+          <SkeletonCard />
+          <SkeletonCard />
+        </View>
       </View>
     );
   }
@@ -200,643 +249,692 @@ export const CartScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const isFreeVisit = subtotal > 350;
   const amountNeededForFree = Math.max(0, 351 - subtotal);
 
+  if (loadError && items.length === 0) {
+    return (
+      <View style={styles.container}>
+        <OfflineBanner visible onRetry={() => fetchCart()} />
+        <View style={styles.emptyContainer}>
+          <EmptyState
+            icon="cloud-offline-outline"
+            title="Could not load cart"
+            description={loadError}
+            actionLabel="Try again"
+            onAction={() => fetchCart()}
+          />
+        </View>
+      </View>
+    );
+  }
+
   if (items.length === 0) {
     return (
       <View style={styles.emptyContainer}>
-        <View style={styles.emptyIconCircle}>
-          <Ionicons name="cart-outline" size={48} color={Colors.textLight} />
-        </View>
-        <Text style={styles.emptyTitle}>Your Diagnostic Cart is Empty</Text>
-        <Text style={styles.emptySubtitle}>
-          Add verified blood tests and pathology panels from our accredited diagnostic partners.
-        </Text>
-        <TouchableOpacity
-          style={styles.browseBtn}
-          onPress={() => navigation.navigate('BookTab')}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="search" size={18} color="#fff" />
-          <Text style={styles.browseBtnText}>Browse Blood Tests</Text>
-        </TouchableOpacity>
+        <EmptyState
+          icon="cart-outline"
+          title="Your Diagnostic Cart is Empty"
+          description="Add blood tests and pathology panels from our accredited diagnostic partners."
+          actionLabel="Browse Blood Tests"
+          onAction={() => navigation.navigate('BookTab')}
+        />
       </View>
     );
   }
 
   return (
-    <ScrollView
+    <KeyboardAvoidingView
       style={styles.container}
-      contentContainerStyle={styles.content}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={() => fetchCart(true)}
-          colors={[Colors.primary]}
-        />
-      }
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
-      {/* Centre Details Bar */}
-      <View style={styles.labInfoCard}>
-        <View style={styles.labHeaderRow}>
-          <View style={styles.labIconBg}>
-            <Ionicons name="flask" size={22} color={Colors.primary} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.labNameText}>
-              {cart?.labId?.labName || 'Verified Diagnostic Centre'}
-            </Text>
-            <Text style={styles.labAddressText}>
-              📍 {cart?.labId?.addressLine1 || 'Certified Pathology'}, {cart?.labId?.city || 'Indore'}
-            </Text>
-          </View>
-          <TouchableOpacity onPress={handleClearCart} style={styles.clearCartBtn}>
-            <Ionicons name="trash-outline" size={18} color="#dc2626" />
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      {/* Authoritative > ₹350 Visiting Charge Banner */}
-      <View style={[styles.ruleBanner, isFreeVisit ? styles.bannerFree : styles.bannerPaid]}>
-        <Ionicons
-          name={isFreeVisit ? 'checkmark-circle' : 'information-circle'}
-          size={22}
-          color={isFreeVisit ? '#166534' : '#92400e'}
-        />
-        <View style={{ flex: 1 }}>
-          {isFreeVisit ? (
-            <>
-              <Text style={styles.freeTitle}>✓ FREE Home Sample Collection Applied!</Text>
-              <Text style={styles.freeSubtitle}>
-                Cart subtotal (₹{subtotal}) exceeds ₹350. You saved ₹30 on home visit charges.
-              </Text>
-            </>
-          ) : (
-            <>
-              <Text style={styles.paidTitle}>Visiting Charge: ₹30</Text>
-              <Text style={styles.paidSubtitle}>
-                Add tests worth <Text style={{ fontWeight: '800' }}>₹{amountNeededForFree}</Text> more
-                to get <Text style={{ fontWeight: '800' }}>FREE Home Sample Collection</Text>!
-              </Text>
-            </>
-          )}
-        </View>
-      </View>
-
-      {/* Tests Items List */}
-      <View style={styles.card}>
-        <Text style={styles.sectionHeader}>Selected Tests ({items.length})</Text>
-        {items.map((item: any, idx: number) => (
-          <View key={item.serviceId || idx} style={styles.testItemRow}>
-            <View style={{ flex: 1, paddingRight: 10 }}>
-              <Text style={styles.testItemName}>{item.name || item.serviceName || 'Blood Test'}</Text>
-              <Text style={styles.testItemTurnaround}>
-                ⏱️ {item.turnaroundHours || 24} hrs turnaround • Home Collection
-              </Text>
-            </View>
-            <View style={styles.testItemPriceBox}>
-              <Text style={styles.testItemPrice}>₹{item.finalPrice || item.price}</Text>
-              <TouchableOpacity
-                onPress={() => handleRemoveItem(item.serviceId)}
-                style={styles.removeItemBtn}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <Ionicons name="close-circle" size={20} color="#94a3b8" />
-              </TouchableOpacity>
-            </View>
-          </View>
-        ))}
-      </View>
-
-      {/* Coupon Code Section */}
-      <View style={styles.card}>
-        <Text style={styles.sectionHeader}>Apply Coupon</Text>
-        <View style={styles.couponInputRow}>
-          <TextInput
-            style={styles.couponInput}
-            placeholder="Enter promo or coupon code"
-            placeholderTextColor="#94a3b8"
-            value={couponCode}
-            onChangeText={setCouponCode}
-            autoCapitalize="characters"
+      <OfflineBanner visible={Boolean(loadError)} onRetry={() => fetchCart()} />
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: Math.max(insets.bottom + Spacing[6], Spacing[8]) },
+        ]}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => fetchCart(true)}
+            colors={[Palette.primary]}
           />
-          <TouchableOpacity
-            style={[styles.applyCouponBtn, couponLoading && { opacity: 0.7 }]}
-            onPress={handleApplyCoupon}
-            disabled={couponLoading}
-          >
-            {couponLoading ? (
-              <ActivityIndicator size="small" color="#fff" />
-            ) : (
-              <Text style={styles.applyCouponBtnText}>Apply</Text>
-            )}
-          </TouchableOpacity>
-        </View>
-        {couponNotice ? (
-          <Text
-            style={[
-              styles.couponNoticeText,
-              couponNotice.includes('saved') || couponNotice.includes('applied')
-                ? { color: '#166534' }
-                : { color: '#dc2626' },
-            ]}
-          >
-            {couponNotice}
-          </Text>
-        ) : null}
-      </View>
-
-      {/* Sample Collection Schedule & Address */}
-      <View style={styles.card}>
-        <Text style={styles.sectionHeader}>Home Collection Details</Text>
-
-        {/* Date Selector */}
-        <Text style={styles.inputLabel}>Select Collection Date</Text>
-        <View style={styles.dateSelectorRow}>
-          {DATE_OPTIONS.map((opt, idx) => (
-            <TouchableOpacity
-              key={opt.dateStr}
-              style={[
-                styles.dateOptionPill,
-                selectedDateIndex === idx && styles.dateOptionPillActive,
-              ]}
-              onPress={() => setSelectedDateIndex(idx)}
-            >
-              <Text
-                style={[
-                  styles.dateOptionText,
-                  selectedDateIndex === idx && styles.dateOptionTextActive,
-                ]}
-              >
-                {opt.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {/* Time Slot Selector */}
-        <Text style={styles.inputLabel}>Select Time Slot</Text>
-        <View style={styles.slotContainer}>
-          {TIME_SLOTS.map((slot, idx) => (
-            <TouchableOpacity
-              key={slot.startTime}
-              style={[
-                styles.slotOptionPill,
-                selectedSlotIndex === idx && styles.slotOptionPillActive,
-              ]}
-              onPress={() => setSelectedSlotIndex(idx)}
-            >
-              <Text
-                style={[
-                  styles.slotOptionText,
-                  selectedSlotIndex === idx && styles.slotOptionTextActive,
-                ]}
-              >
-                {slot.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {/* Address Inputs */}
-        <Text style={styles.inputLabel}>Collection Address</Text>
-        <TextInput
-          style={styles.textInput}
-          placeholder="House/Flat No., Building, Street Name *"
-          placeholderTextColor="#94a3b8"
-          value={addressLine1}
-          onChangeText={setAddressLine1}
-        />
-        <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
-          <TextInput
-            style={[styles.textInput, { flex: 1 }]}
-            placeholder="City (e.g. Indore) *"
-            placeholderTextColor="#94a3b8"
-            value={city}
-            onChangeText={setCity}
-          />
-          <TextInput
-            style={[styles.textInput, { flex: 1 }]}
-            placeholder="Pincode (e.g. 452001) *"
-            placeholderTextColor="#94a3b8"
-            keyboardType="number-pad"
-            maxLength={6}
-            value={pincode}
-            onChangeText={setPincode}
-          />
-        </View>
-
-        <TextInput
-          style={[styles.textInput, { marginTop: 8 }]}
-          placeholder="Special notes or landmark (optional)"
-          placeholderTextColor="#94a3b8"
-          value={notes}
-          onChangeText={setNotes}
-        />
-      </View>
-
-      {/* Bill Summary */}
-      <View style={styles.card}>
-        <Text style={styles.sectionHeader}>Bill Breakdown</Text>
-        <View style={styles.billRow}>
-          <Text style={styles.billLabel}>Tests Subtotal ({items.length} items)</Text>
-          <Text style={styles.billValue}>₹{cart.subtotal}</Text>
-        </View>
-        <View style={styles.billRow}>
-          <Text style={styles.billLabel}>Home Visit & Collection Fee</Text>
-          <Text
-            style={[
-              styles.billValue,
-              cart.visitingCharge === 0 ? { color: '#16a34a', fontWeight: '800' } : null,
-            ]}
-          >
-            {cart.visitingCharge === 0 ? 'FREE (₹0)' : `₹${cart.visitingCharge}`}
-          </Text>
-        </View>
-        {cart.couponDiscount > 0 ? (
-          <View style={styles.billRow}>
-            <Text style={[styles.billLabel, { color: '#16a34a' }]}>
-              Coupon Discount ({cart.couponCode})
-            </Text>
-            <Text style={[styles.billValue, { color: '#16a34a' }]}>-₹{cart.couponDiscount}</Text>
-          </View>
-        ) : null}
-
-        <View style={[styles.billRow, styles.totalRow]}>
-          <Text style={styles.totalLabel}>Total Payable Amount</Text>
-          <Text style={styles.totalValue}>₹{cart.totalAmount}</Text>
-        </View>
-      </View>
-
-      {/* Checkout Button */}
-      <TouchableOpacity
-        style={[styles.checkoutBtn, checkingOut && { opacity: 0.7 }]}
-        onPress={handleCheckout}
-        disabled={checkingOut}
-        activeOpacity={0.8}
+        }
       >
-        {checkingOut ? (
-          <ActivityIndicator size="small" color="#fff" />
-        ) : (
-          <View style={styles.checkoutBtnContent}>
-            <View>
-              <Text style={styles.checkoutBtnTitle}>Confirm Home Sample Collection</Text>
-              <Text style={styles.checkoutBtnSubtitle}>Pay ₹{cart.totalAmount} upon collection</Text>
+        {/* Centre Details Bar */}
+        <View style={styles.labInfoCard}>
+          <View style={styles.labHeaderRow}>
+            <View style={styles.labIconBg}>
+              <Ionicons name="flask" size={22} color={Palette.primary} />
             </View>
-            <Ionicons name="arrow-forward-circle" size={26} color="#fff" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.labNameText}>
+                {cart?.labId?.labName || 'Verified Diagnostic Centre'}
+              </Text>
+              <View style={styles.metaInline}>
+                <Ionicons name="location-outline" size={14} color={Palette.textMuted} />
+                <Text style={styles.labAddressText} numberOfLines={1}>
+                  {cart?.labId?.addressLine1 || 'Certified Pathology'}, {cart?.labId?.city || 'Indore'}
+                </Text>
+              </View>
+            </View>
+            <TouchableOpacity
+              onPress={() => setClearConfirmOpen(true)}
+              style={styles.clearCartBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Clear all tests from cart"
+            >
+              <Ionicons name="trash-outline" size={20} color={Palette.dangerText} />
+            </TouchableOpacity>
           </View>
-        )}
-      </TouchableOpacity>
-    </ScrollView>
+        </View>
+
+        {/* > ₹350 Visiting Charge Banner */}
+        <View style={[styles.ruleBanner, isFreeVisit ? styles.bannerFree : styles.bannerPaid]}>
+          <Ionicons
+            name={isFreeVisit ? 'checkmark-circle' : 'information-circle'}
+            size={22}
+            color={isFreeVisit ? Palette.successText : Palette.warningText}
+          />
+          <View style={{ flex: 1 }}>
+            {isFreeVisit ? (
+              <>
+                <Text style={styles.freeTitle}>Free home sample collection applied</Text>
+                <Text style={styles.freeSubtitle}>
+                  Cart subtotal (₹{subtotal}) exceeds ₹350. Home collection charge is waived.
+                </Text>
+              </>
+            ) : (
+              <>
+                <Text style={styles.paidTitle}>Visiting Charge: ₹30</Text>
+                <Text style={styles.paidSubtitle}>
+                  Add tests worth <Text style={{ fontWeight: '800' }}>₹{amountNeededForFree}</Text> more
+                  for <Text style={{ fontWeight: '800' }}>free home sample collection</Text>.
+                </Text>
+              </>
+            )}
+          </View>
+        </View>
+
+        {/* Tests Items List */}
+        <View style={styles.card}>
+          <Text style={styles.sectionHeader}>Selected Tests ({items.length})</Text>
+          {items.map((item: any, idx: number) => (
+            <View key={item.serviceId || idx} style={styles.testItemRow}>
+              <View style={{ flex: 1, paddingRight: Spacing[2] }}>
+                <Text style={styles.testItemName}>
+                  {item.name || item.serviceName || 'Blood Test'}
+                </Text>
+                <View style={styles.metaInline}>
+                  <Ionicons name="time-outline" size={13} color={Palette.textMuted} />
+                  <Text style={styles.testItemTurnaround}>
+                    {item.turnaroundHours || 24} hrs turnaround • Home Collection
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.testItemPriceBox}>
+                <Text style={styles.testItemPrice}>₹{item.finalPrice || item.price}</Text>
+                <TouchableOpacity
+                  onPress={() => handleRemoveItem(item.serviceId)}
+                  style={styles.removeItemBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove ${item.name || 'test'}`}
+                >
+                  <Ionicons name="close-circle" size={22} color={Palette.textMuted} />
+                </TouchableOpacity>
+              </View>
+            </View>
+          ))}
+        </View>
+
+        {/* Coupon Code Section */}
+        <View style={styles.card}>
+          <Text style={styles.sectionHeader}>Apply Coupon</Text>
+          <View style={styles.couponInputRow}>
+            <TextInput
+              style={styles.couponInput}
+              placeholder="Enter promo or coupon code"
+              placeholderTextColor={Palette.textSubtle}
+              value={couponCode}
+              onChangeText={setCouponCode}
+              autoCapitalize="characters"
+            />
+            <Button
+              title="Apply"
+              variant="primary"
+              size="md"
+              loading={couponLoading}
+              onPress={handleApplyCoupon}
+            />
+          </View>
+          {couponNotice ? (
+            <Text
+              style={[
+                styles.couponNoticeText,
+                { color: couponSuccess ? Palette.successText : Palette.dangerText },
+              ]}
+            >
+              {couponNotice}
+            </Text>
+          ) : null}
+        </View>
+
+        {/* Sample Collection Schedule & Address */}
+        <View style={styles.card}>
+          <Text style={styles.sectionHeader}>Home Collection Details</Text>
+
+          <Text style={styles.inputLabel}>Select Collection Date</Text>
+          <View style={styles.dateSelectorRow}>
+            {DATE_OPTIONS.map((opt, idx) => (
+              <TouchableOpacity
+                key={opt.dateStr}
+                style={[
+                  styles.dateOptionPill,
+                  selectedDateIndex === idx && styles.dateOptionPillActive,
+                ]}
+                onPress={() => setSelectedDateIndex(idx)}
+                accessibilityRole="button"
+              >
+                <Text
+                  style={[
+                    styles.dateOptionText,
+                    selectedDateIndex === idx && styles.dateOptionTextActive,
+                  ]}
+                >
+                  {opt.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <Text style={styles.inputLabel}>Select Time Slot</Text>
+          <View style={styles.slotContainer}>
+            {TIME_SLOTS.map((slot, idx) => (
+              <TouchableOpacity
+                key={slot.startTime}
+                style={[
+                  styles.slotOptionPill,
+                  selectedSlotIndex === idx && styles.slotOptionPillActive,
+                ]}
+                onPress={() => setSelectedSlotIndex(idx)}
+                accessibilityRole="button"
+              >
+                <Text
+                  style={[
+                    styles.slotOptionText,
+                    selectedSlotIndex === idx && styles.slotOptionTextActive,
+                  ]}
+                >
+                  {slot.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <Text style={styles.inputLabel}>House / Flat No. and Street Address *</Text>
+          <TextInput
+            ref={addressRef}
+            style={[styles.textInput, fieldErrors.addressLine1 && styles.textInputError]}
+            placeholder="House/Flat No., Building, Street Name"
+            placeholderTextColor={Palette.textSubtle}
+            value={addressLine1}
+            onChangeText={(v) => {
+              setAddressLine1(v);
+              if (fieldErrors.addressLine1) validateAddressField('addressLine1', v);
+            }}
+            onBlur={() => validateAddressField('addressLine1', addressLine1)}
+          />
+          {fieldErrors.addressLine1 ? (
+            <Text style={styles.fieldError}>{fieldErrors.addressLine1}</Text>
+          ) : null}
+
+          <View style={{ flexDirection: 'row', gap: Spacing[3], marginTop: Spacing[3] }}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.inputLabel}>City *</Text>
+              <TextInput
+                ref={cityRef}
+                style={[styles.textInput, fieldErrors.city && styles.textInputError]}
+                placeholder="Indore"
+                placeholderTextColor={Palette.textSubtle}
+                value={city}
+                onChangeText={(v) => {
+                  setCity(v);
+                  if (fieldErrors.city) validateAddressField('city', v);
+                }}
+                onBlur={() => validateAddressField('city', city)}
+              />
+              {fieldErrors.city ? <Text style={styles.fieldError}>{fieldErrors.city}</Text> : null}
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.inputLabel}>Pincode *</Text>
+              <TextInput
+                ref={pincodeRef}
+                style={[styles.textInput, fieldErrors.pincode && styles.textInputError]}
+                placeholder="452001"
+                placeholderTextColor={Palette.textSubtle}
+                keyboardType="number-pad"
+                maxLength={6}
+                value={pincode}
+                onChangeText={(v) => {
+                  setPincode(v);
+                  if (fieldErrors.pincode) validateAddressField('pincode', v);
+                }}
+                onBlur={() => validateAddressField('pincode', pincode)}
+              />
+              {fieldErrors.pincode ? (
+                <Text style={styles.fieldError}>{fieldErrors.pincode}</Text>
+              ) : null}
+            </View>
+          </View>
+
+          <Text style={[styles.inputLabel, { marginTop: Spacing[3] }]}>
+            Special notes or landmark (optional)
+          </Text>
+          <TextInput
+            style={styles.textInput}
+            placeholder="Gate instructions or nearby landmark"
+            placeholderTextColor={Palette.textSubtle}
+            value={notes}
+            onChangeText={setNotes}
+          />
+        </View>
+
+        {/* Bill Summary */}
+        <View style={styles.card}>
+          <Text style={styles.sectionHeader}>Bill Breakdown</Text>
+          <View style={styles.billRow}>
+            <Text style={styles.billLabel}>Tests Subtotal ({items.length} items)</Text>
+            <Text style={styles.billValue}>₹{cart.subtotal}</Text>
+          </View>
+          <View style={styles.billRow}>
+            <Text style={styles.billLabel}>Home Visit & Collection Fee</Text>
+            <Text
+              style={[
+                styles.billValue,
+                cart.visitingCharge === 0 && { color: Palette.successText, fontWeight: '800' },
+              ]}
+            >
+              {cart.visitingCharge === 0 ? 'FREE (₹0)' : `₹${cart.visitingCharge}`}
+            </Text>
+          </View>
+          {cart.couponDiscount > 0 ? (
+            <View style={styles.billRow}>
+              <Text style={[styles.billLabel, { color: Palette.successText }]}>
+                Coupon Discount ({cart.couponCode})
+              </Text>
+              <Text style={[styles.billValue, { color: Palette.successText }]}>
+                -₹{cart.couponDiscount}
+              </Text>
+            </View>
+          ) : null}
+
+          <View style={[styles.billRow, styles.totalRow]}>
+            <Text style={styles.totalLabel}>Total Payable Amount</Text>
+            <Text style={styles.totalValue}>₹{cart.totalAmount}</Text>
+          </View>
+        </View>
+
+        <Button
+          title={`Confirm Sample Collection • ₹${cart.totalAmount}`}
+          variant="primary"
+          size="lg"
+          loading={checkingOut}
+          loadingText="Confirming booking..."
+          rightIcon={<Ionicons name="arrow-forward-circle" size={20} color={Palette.textInverse} />}
+          onPress={handleCheckout}
+          fullWidth
+        />
+      </ScrollView>
+
+      <ConfirmDialog
+        open={clearConfirmOpen}
+        onClose={() => setClearConfirmOpen(false)}
+        onConfirm={handleClearCartConfirm}
+        title="Clear Diagnostic Cart"
+        message="Remove all selected tests from your cart?"
+        confirmLabel="Clear All"
+        cancelLabel="Keep Tests"
+        confirmVariant="danger"
+        loading={clearingCart}
+      />
+
+      <Modal
+        open={Boolean(bookedOrder)}
+        onClose={() => {
+          const id = bookedOrder?.id;
+          setBookedOrder(null);
+          if (id) navigation.navigate('BookingDetail', { bookingId: id });
+        }}
+        title="Sample Collection Booked"
+        description={`Booking #${bookedOrder?.bookingNumber || ''} is confirmed.`}
+        footer={
+          <Button
+            title="View Booking"
+            variant="primary"
+            onPress={() => {
+              const id = bookedOrder?.id;
+              setBookedOrder(null);
+              if (id) navigation.navigate('BookingDetail', { bookingId: id });
+            }}
+            fullWidth
+          />
+        }
+      >
+        <Text style={styles.modalBody}>
+          A certified phlebotomist will be assigned for your scheduled home sample collection.
+          Payment of ₹{cart.totalAmount} is collected after sample collection.
+        </Text>
+      </Modal>
+    </KeyboardAvoidingView>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: Palette.bg,
   },
   content: {
-    padding: 16,
-    paddingBottom: 40,
-  },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-    backgroundColor: '#f8fafc',
-  },
-  loadingText: {
-    marginTop: 12,
-    fontSize: 14,
-    color: Colors.textLight,
+    padding: Spacing[4],
   },
   emptyContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 32,
-    backgroundColor: '#f8fafc',
-  },
-  emptyIconCircle: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
-    backgroundColor: '#e2e8f0',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  emptyTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: Colors.text,
-    marginBottom: 8,
-    textAlign: 'center',
-  },
-  emptySubtitle: {
-    fontSize: 14,
-    color: Colors.textLight,
-    textAlign: 'center',
-    lineHeight: 20,
-    marginBottom: 24,
-    maxWidth: 280,
-  },
-  browseBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 22,
-    paddingVertical: 14,
-    borderRadius: 12,
-    shadowColor: Colors.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-  browseBtnText: {
-    color: '#fff',
-    fontWeight: '700',
-    fontSize: 15,
+    padding: Spacing[6],
+    backgroundColor: Palette.bg,
   },
   labInfoCard: {
-    backgroundColor: '#fff',
-    borderRadius: 14,
-    padding: 14,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
+    padding: Spacing[4],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    marginBottom: 12,
+    borderColor: Palette.border,
+    marginBottom: Spacing[3],
   },
   labHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: Spacing[3],
   },
   labIconBg: {
     width: 44,
     height: 44,
-    borderRadius: 10,
-    backgroundColor: '#e0f2fe',
+    borderRadius: Radius.sm,
+    backgroundColor: Palette.primaryLight,
     justifyContent: 'center',
     alignItems: 'center',
   },
   labNameText: {
-    fontSize: 16,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
     fontWeight: '700',
-    color: Colors.text,
+    color: Palette.text,
   },
-  labAddressText: {
-    fontSize: 12,
-    color: Colors.textLight,
+  metaInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing[1],
     marginTop: 2,
   },
+  labAddressText: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    flex: 1,
+  },
   clearCartBtn: {
-    padding: 8,
+    minWidth: TouchTarget.minWidth,
+    minHeight: TouchTarget.minHeight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: Radius.sm,
   },
   ruleBanner: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: 12,
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 14,
+    gap: Spacing[3],
+    borderRadius: Radius.md,
+    padding: Spacing[3],
+    marginBottom: Spacing[3],
     borderWidth: 1,
   },
   bannerFree: {
-    backgroundColor: '#ecfdf5',
-    borderColor: '#a7f3d0',
+    backgroundColor: Palette.successBg,
+    borderColor: Palette.successBorder,
   },
   bannerPaid: {
-    backgroundColor: '#fef3c7',
-    borderColor: '#fde68a',
+    backgroundColor: Palette.warningBg,
+    borderColor: Palette.warningBorder,
   },
   freeTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#166534',
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Palette.successText,
   },
   freeSubtitle: {
-    fontSize: 12,
-    color: '#15803d',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.successText,
     marginTop: 2,
-    lineHeight: 16,
+    lineHeight: 18,
   },
   paidTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#92400e',
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Palette.warningText,
   },
   paidSubtitle: {
-    fontSize: 12,
-    color: '#b45309',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.warningText,
     marginTop: 2,
-    lineHeight: 16,
+    lineHeight: 18,
   },
   card: {
-    backgroundColor: '#fff',
-    borderRadius: 14,
-    padding: 16,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
+    padding: Spacing[4],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    marginBottom: 14,
+    borderColor: Palette.border,
+    marginBottom: Spacing[3],
   },
   sectionHeader: {
-    fontSize: 15,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
     fontWeight: '700',
-    color: Colors.text,
-    marginBottom: 12,
+    color: Palette.text,
+    marginBottom: Spacing[3],
   },
   testItemRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 12,
+    paddingVertical: Spacing[3],
     borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
+    borderBottomColor: Palette.border,
   },
   testItemName: {
-    fontSize: 14,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '700',
-    color: Colors.text,
+    color: Palette.text,
   },
   testItemTurnaround: {
-    fontSize: 12,
-    color: Colors.textLight,
-    marginTop: 2,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
   },
   testItemPriceBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: Spacing[2],
   },
   testItemPrice: {
-    fontSize: 15,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
     fontWeight: '800',
-    color: Colors.primary,
+    color: Palette.primary,
   },
   removeItemBtn: {
-    padding: 4,
+    minWidth: TouchTarget.minWidth,
+    minHeight: TouchTarget.minHeight,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   couponInputRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: Spacing[2],
+    alignItems: 'center',
   },
   couponInput: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    minHeight: TouchTarget.minHeight,
+    backgroundColor: Palette.surfaceSubtle,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: Colors.text,
+    borderColor: Palette.borderStrong,
+    borderRadius: Radius.sm,
+    paddingHorizontal: Spacing[3],
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    color: Palette.text,
     fontWeight: '600',
-  },
-  applyCouponBtn: {
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 18,
-    borderRadius: 10,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  applyCouponBtnText: {
-    color: '#fff',
-    fontWeight: '700',
-    fontSize: 13,
   },
   couponNoticeText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '600',
-    marginTop: 8,
+    marginTop: Spacing[2],
   },
   inputLabel: {
-    fontSize: 13,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '600',
-    color: Colors.textLight,
-    marginBottom: 8,
-    marginTop: 6,
+    color: Palette.textSecondary,
+    marginBottom: Spacing[2],
+    marginTop: Spacing[1],
   },
   dateSelectorRow: {
     flexDirection: 'row',
-    gap: 8,
-    marginBottom: 12,
+    gap: Spacing[2],
+    marginBottom: Spacing[3],
   },
   dateOptionPill: {
     flex: 1,
-    backgroundColor: '#f1f5f9',
-    borderRadius: 10,
-    paddingVertical: 10,
+    minHeight: TouchTarget.minHeight,
+    backgroundColor: Palette.surfaceSubtle,
+    borderRadius: Radius.sm,
+    justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: Palette.border,
+    paddingHorizontal: Spacing[2],
   },
   dateOptionPillActive: {
-    backgroundColor: '#e0f2fe',
-    borderColor: Colors.primary,
+    backgroundColor: Palette.primaryLight,
+    borderColor: Palette.primary,
   },
   dateOptionText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '600',
-    color: Colors.textLight,
+    color: Palette.textSecondary,
   },
   dateOptionTextActive: {
-    color: Colors.primary,
+    color: Palette.primary,
     fontWeight: '700',
   },
   slotContainer: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 12,
+    gap: Spacing[2],
+    marginBottom: Spacing[3],
   },
   slotOptionPill: {
-    backgroundColor: '#f1f5f9',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    minHeight: TouchTarget.minHeight,
+    backgroundColor: Palette.surfaceSubtle,
+    borderRadius: Radius.sm,
+    paddingHorizontal: Spacing[3],
+    justifyContent: 'center',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: Palette.border,
   },
   slotOptionPillActive: {
-    backgroundColor: '#e0f2fe',
-    borderColor: Colors.primary,
+    backgroundColor: Palette.primaryLight,
+    borderColor: Palette.primary,
   },
   slotOptionText: {
-    fontSize: 12,
-    color: Colors.textLight,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textSecondary,
     fontWeight: '600',
   },
   slotOptionTextActive: {
-    color: Colors.primary,
+    color: Palette.primary,
     fontWeight: '700',
   },
   textInput: {
-    backgroundColor: '#f8fafc',
+    minHeight: TouchTarget.minHeight,
+    backgroundColor: Palette.surfaceSubtle,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 13,
-    color: Colors.text,
+    borderColor: Palette.borderStrong,
+    borderRadius: Radius.sm,
+    paddingHorizontal: Spacing[3],
+    paddingVertical: Spacing[2],
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    color: Palette.text,
+  },
+  textInputError: {
+    borderColor: Palette.danger,
+  },
+  fieldError: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.dangerText,
+    marginTop: Spacing[1],
   },
   billRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingVertical: 6,
+    paddingVertical: Spacing[1],
   },
   billLabel: {
-    fontSize: 13,
-    color: Colors.textLight,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.textMuted,
   },
   billValue: {
-    fontSize: 13,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '600',
-    color: Colors.text,
+    color: Palette.text,
   },
   totalRow: {
     borderTopWidth: 1,
-    borderTopColor: '#e2e8f0',
-    paddingTop: 10,
-    marginTop: 6,
+    borderTopColor: Palette.border,
+    paddingTop: Spacing[3],
+    marginTop: Spacing[2],
   },
   totalLabel: {
-    fontSize: 15,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
     fontWeight: '800',
-    color: Colors.text,
+    color: Palette.text,
   },
   totalValue: {
-    fontSize: 17,
+    fontFamily: FontFamily,
+    fontSize: FontSize.lg,
     fontWeight: '800',
-    color: Colors.primary,
+    color: Palette.primary,
   },
-  checkoutBtn: {
-    backgroundColor: Colors.primary,
-    borderRadius: 14,
-    padding: 16,
-    shadowColor: Colors.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 4,
-    marginTop: 8,
-  },
-  checkoutBtnContent: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  checkoutBtnTitle: {
-    color: '#fff',
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  checkoutBtnSubtitle: {
-    color: 'rgba(255, 255, 255, 0.85)',
-    fontSize: 12,
-    marginTop: 2,
+  modalBody: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.textSecondary,
+    lineHeight: 20,
   },
 });
 

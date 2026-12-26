@@ -9,6 +9,7 @@ export interface EmptyStateProps {
   title: string;
   description?: string;
   iconName?: keyof typeof Ionicons.glyphMap;
+  icon?: keyof typeof Ionicons.glyphMap;
   actionLabel?: string;
   onAction?: () => void;
   secondaryActionLabel?: string;
@@ -20,6 +21,7 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
   title,
   description,
   iconName,
+  icon,
   actionLabel,
   onAction,
   secondaryActionLabel,
@@ -27,6 +29,7 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
 }) => {
   const resolvedIcon: keyof typeof Ionicons.glyphMap =
     iconName ??
+    icon ??
     (variant === 'error'
       ? 'alert-circle-outline'
       : variant === 'offline'

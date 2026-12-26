@@ -5,13 +5,20 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  ActivityIndicator,
   RefreshControl,
-  Modal,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors } from '../../theme/colors';
 import api from '../../api/client';
+import { FontFamily, FontSize, Palette, Radius, Spacing, TouchTarget } from '../../theme/tokens';
+import {
+  Badge,
+  Button,
+  EmptyState,
+  Modal,
+  OfflineBanner,
+  SkeletonCard,
+} from '../../components/ui';
 
 interface SupportComplaint {
   _id: string;
@@ -29,9 +36,11 @@ interface SupportComplaint {
 }
 
 export const MySupportRequestsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+  const insets = useSafeAreaInsets();
   const [complaints, setComplaints] = useState<SupportComplaint[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedTicket, setSelectedTicket] = useState<SupportComplaint | null>(null);
 
   useEffect(() => {
@@ -39,13 +48,15 @@ export const MySupportRequestsScreen: React.FC<{ navigation: any }> = ({ navigat
   }, []);
 
   const fetchMyComplaints = async () => {
+    setErrorMsg(null);
     try {
       const res = await api.get('/support/complaints');
       if (res.data?.success && Array.isArray(res.data.complaints)) {
         setComplaints(res.data.complaints);
       }
-    } catch (e) {
-      console.log('Failed to fetch user complaints:', e);
+    } catch (err: any) {
+      console.log('Failed to fetch user complaints:', err);
+      setErrorMsg(err?.response?.data?.message || 'Unable to load support requests.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -57,46 +68,54 @@ export const MySupportRequestsScreen: React.FC<{ navigation: any }> = ({ navigat
     fetchMyComplaints();
   };
 
-  const getStatusBadge = (status: string) => {
+  const getStatusMeta = (
+    status: string
+  ): { label: string; variant: 'warning' | 'info' | 'success' | 'danger' | 'neutral' } => {
     switch (status) {
       case 'OPEN':
-        return { label: 'OPEN', bg: '#fef3c7', text: '#d97706', icon: 'time-outline' };
+        return { label: 'OPEN', variant: 'warning' };
       case 'UNDER_REVIEW':
-        return { label: 'UNDER REVIEW', bg: '#e0f2fe', text: '#0284c7', icon: 'eye-outline' };
+        return { label: 'UNDER REVIEW', variant: 'info' };
       case 'INVESTIGATING':
-        return { label: 'INVESTIGATING', bg: '#f3e8ff', text: '#9333ea', icon: 'search-outline' };
+        return { label: 'INVESTIGATING', variant: 'info' };
       case 'RESOLVED':
-        return { label: 'RESOLVED', bg: '#dcfce7', text: '#16a34a', icon: 'checkmark-circle-outline' };
+        return { label: 'RESOLVED', variant: 'success' };
       case 'REJECTED':
-        return { label: 'REJECTED', bg: '#fee2e2', text: '#dc2626', icon: 'close-circle-outline' };
+        return { label: 'REJECTED', variant: 'danger' };
       default:
-        return { label: status, bg: '#f1f5f9', text: '#64748b', icon: 'help-circle-outline' };
+        return { label: status, variant: 'neutral' };
     }
   };
 
-  const getPriorityBadge = (priority: string) => {
+  const getPriorityVariant = (priority: string): 'danger' | 'warning' | 'info' | 'neutral' => {
     switch (priority) {
       case 'CRITICAL':
-        return { bg: '#fee2e2', text: '#dc2626' };
+        return 'danger';
       case 'HIGH':
-        return { bg: '#ffedd5', text: '#ea580c' };
+        return 'warning';
       case 'MEDIUM':
-        return { bg: '#e0f2fe', text: '#0284c7' };
+        return 'info';
       default:
-        return { bg: '#f1f5f9', text: '#64748b' };
+        return 'neutral';
     }
   };
 
   return (
     <View style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
+      <OfflineBanner visible={Boolean(errorMsg)} onRetry={fetchMyComplaints} />
+      <View
+        style={[
+          styles.header,
+          { paddingTop: Math.max(insets.top + Spacing[2], Spacing[4]) },
+        ]}
+      >
         <TouchableOpacity
           style={styles.backBtn}
           onPress={() => navigation.goBack()}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
         >
-          <Ionicons name="arrow-back" size={24} color={Colors.textMain} />
+          <Ionicons name="arrow-back" size={20} color={Palette.text} />
         </TouchableOpacity>
         <View style={styles.headerTitleWrap}>
           <Text style={styles.headerTitle}>My Support Requests</Text>
@@ -105,40 +124,48 @@ export const MySupportRequestsScreen: React.FC<{ navigation: any }> = ({ navigat
         <TouchableOpacity
           style={styles.addBtn}
           onPress={() => navigation.navigate('HelpCenter')}
+          accessibilityRole="button"
+          accessibilityLabel="Open Help Center"
         >
-          <Ionicons name="add" size={22} color="#ffffff" />
+          <Ionicons name="add" size={22} color={Palette.textInverse} />
         </TouchableOpacity>
       </View>
 
       {loading ? (
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color={Colors.primary} />
-          <Text style={styles.loadingText}>Fetching your support requests...</Text>
+        <View style={{ padding: Spacing[4], gap: Spacing[3] }}>
+          <SkeletonCard />
+          <SkeletonCard />
+        </View>
+      ) : errorMsg && complaints.length === 0 ? (
+        <View style={styles.emptyContainer}>
+          <EmptyState
+            icon="cloud-offline-outline"
+            title="Could not load support requests"
+            description={errorMsg}
+            actionLabel="Try again"
+            onAction={fetchMyComplaints}
+          />
         </View>
       ) : complaints.length === 0 ? (
         <ScrollView
           contentContainerStyle={styles.emptyContainer}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
         >
-          <View style={styles.emptyIconCircle}>
-            <Ionicons name="shield-checkmark-outline" size={48} color={Colors.textLight} />
-          </View>
-          <Text style={styles.emptyTitle}>No Support Requests</Text>
-          <Text style={styles.emptySub}>
-            You haven't filed any complaints or support tickets yet. If you have an issue, we're here to help.
-          </Text>
-          <TouchableOpacity
-            style={styles.createTicketBtn}
-            onPress={() => navigation.navigate('ReportIssue', { reportType: 'GENERAL_TICKET' })}
-          >
-            <Ionicons name="document-text-outline" size={18} color="#ffffff" />
-            <Text style={styles.createTicketBtnText}>Create Support Ticket</Text>
-          </TouchableOpacity>
+          <EmptyState
+            icon="shield-checkmark-outline"
+            title="No Support Requests"
+            description="You have not filed any complaints or support tickets yet."
+            actionLabel="Create Support Ticket"
+            onAction={() => navigation.navigate('ReportIssue', { reportType: 'GENERAL_TICKET' })}
+          />
         </ScrollView>
       ) : (
         <ScrollView
           style={styles.scroll}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: Math.max(insets.bottom + Spacing[6], Spacing[8]) },
+          ]}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />}
         >
           <Text style={styles.countBanner}>
@@ -146,8 +173,8 @@ export const MySupportRequestsScreen: React.FC<{ navigation: any }> = ({ navigat
           </Text>
 
           {complaints.map((item) => {
-            const statusInfo = getStatusBadge(item.status);
-            const prioInfo = getPriorityBadge(item.priority);
+            const statusInfo = getStatusMeta(item.status);
+            const prioVariant = getPriorityVariant(item.priority);
             const bookingNum =
               item.bookingId?.bookingNumber ||
               (typeof item.bookingId === 'string' ? item.bookingId.slice(-6) : null);
@@ -159,17 +186,13 @@ export const MySupportRequestsScreen: React.FC<{ navigation: any }> = ({ navigat
                 style={styles.card}
                 activeOpacity={0.8}
                 onPress={() => setSelectedTicket(item)}
+                accessibilityRole="button"
               >
                 <View style={styles.cardTopRow}>
                   <View style={styles.ticketIdPill}>
                     <Text style={styles.ticketIdText}>{item.complaintNumber}</Text>
                   </View>
-                  <View style={[styles.statusPill, { backgroundColor: statusInfo.bg }]}>
-                    <Ionicons name={statusInfo.icon as any} size={13} color={statusInfo.text} />
-                    <Text style={[styles.statusPillText, { color: statusInfo.text }]}>
-                      {statusInfo.label}
-                    </Text>
-                  </View>
+                  <Badge label={statusInfo.label} variant={statusInfo.variant} />
                 </View>
 
                 <Text style={styles.categoryTitle}>{item.category}</Text>
@@ -192,120 +215,78 @@ export const MySupportRequestsScreen: React.FC<{ navigation: any }> = ({ navigat
                     </Text>
                   </View>
 
-                  <View style={[styles.prioBadge, { backgroundColor: prioInfo.bg }]}>
-                    <Text style={[styles.prioText, { color: prioInfo.text }]}>
-                      {item.priority}
-                    </Text>
-                  </View>
+                  <Badge label={item.priority} variant={prioVariant} />
                 </View>
               </TouchableOpacity>
             );
           })}
-          <View style={{ height: 40 }} />
         </ScrollView>
       )}
 
-      {/* Detail Modal */}
       <Modal
-        visible={!!selectedTicket}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setSelectedTicket(null)}
+        open={Boolean(selectedTicket)}
+        onClose={() => setSelectedTicket(null)}
+        title={selectedTicket?.complaintNumber || 'Support Request'}
+        description={
+          selectedTicket?.createdAt ? new Date(selectedTicket.createdAt).toLocaleString() : ''
+        }
+        footer={
+          <Button
+            title="Close"
+            variant="secondary"
+            onPress={() => setSelectedTicket(null)}
+            fullWidth
+          />
+        }
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.modalTicketId}>{selectedTicket?.complaintNumber}</Text>
-                <Text style={styles.modalDate}>
-                  {selectedTicket?.createdAt ? new Date(selectedTicket.createdAt).toLocaleString() : ''}
-                </Text>
-              </View>
-              <TouchableOpacity
-                style={styles.modalCloseBtn}
-                onPress={() => setSelectedTicket(null)}
-              >
-                <Ionicons name="close" size={22} color={Colors.textMuted} />
-              </TouchableOpacity>
+        {selectedTicket ? (
+          <View style={styles.modalBody}>
+            <View style={styles.modalBadgeRow}>
+              <Badge
+                label={getStatusMeta(selectedTicket.status).label}
+                variant={getStatusMeta(selectedTicket.status).variant}
+              />
+              <Badge
+                label={`Priority: ${selectedTicket.priority}`}
+                variant={getPriorityVariant(selectedTicket.priority)}
+              />
             </View>
 
-            <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent}>
-              {/* Status and Priority Row */}
-              {selectedTicket && (
-                <View style={styles.modalBadgeRow}>
-                  <View
-                    style={[
-                      styles.statusPill,
-                      { backgroundColor: getStatusBadge(selectedTicket.status).bg },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.statusPillText,
-                        { color: getStatusBadge(selectedTicket.status).text },
-                      ]}
-                    >
-                      {getStatusBadge(selectedTicket.status).label}
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.prioBadge,
-                      { backgroundColor: getPriorityBadge(selectedTicket.priority).bg },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.prioText,
-                        { color: getPriorityBadge(selectedTicket.priority).text },
-                      ]}
-                    >
-                      Priority: {selectedTicket.priority}
-                    </Text>
-                  </View>
-                </View>
-              )}
+            <View style={styles.detailSection}>
+              <Text style={styles.detailLabel}>Category</Text>
+              <Text style={styles.detailValue}>{selectedTicket.category}</Text>
+            </View>
 
-              {/* Category */}
+            {selectedTicket.bookingId && (
               <View style={styles.detailSection}>
-                <Text style={styles.detailLabel}>Category</Text>
-                <Text style={styles.detailValue}>{selectedTicket?.category}</Text>
+                <Text style={styles.detailLabel}>Linked Booking</Text>
+                <Text style={styles.detailValue}>
+                  #{selectedTicket.bookingId?.bookingNumber || selectedTicket.bookingId}
+                </Text>
               </View>
+            )}
 
-              {/* Linked Booking */}
-              {selectedTicket?.bookingId && (
-                <View style={styles.detailSection}>
-                  <Text style={styles.detailLabel}>Linked Booking</Text>
-                  <Text style={styles.detailValue}>
-                    #{selectedTicket.bookingId?.bookingNumber || selectedTicket.bookingId}
+            <View style={styles.detailSection}>
+              <Text style={styles.detailLabel}>Complaint Description</Text>
+              <Text style={styles.detailDescText}>{selectedTicket.description}</Text>
+            </View>
+
+            {selectedTicket.resolutionNotes && (
+              <View style={styles.resolutionBox}>
+                <View style={styles.resolutionHeader}>
+                  <Ionicons name="checkmark-done-circle" size={18} color={Palette.successText} />
+                  <Text style={styles.resolutionTitle}>Resolution Details</Text>
+                </View>
+                <Text style={styles.resolutionText}>{selectedTicket.resolutionNotes}</Text>
+                {selectedTicket.resolvedAt && (
+                  <Text style={styles.resolvedAtDate}>
+                    Resolved on: {new Date(selectedTicket.resolvedAt).toLocaleString()}
                   </Text>
-                </View>
-              )}
-
-              {/* Description */}
-              <View style={styles.detailSection}>
-                <Text style={styles.detailLabel}>Complaint Description</Text>
-                <Text style={styles.detailDescText}>{selectedTicket?.description}</Text>
+                )}
               </View>
-
-              {/* Admin Resolution Notes */}
-              {selectedTicket?.resolutionNotes && (
-                <View style={styles.resolutionBox}>
-                  <View style={styles.resolutionHeader}>
-                    <Ionicons name="checkmark-done-circle" size={18} color="#16a34a" />
-                    <Text style={styles.resolutionTitle}>Resolution Details</Text>
-                  </View>
-                  <Text style={styles.resolutionText}>{selectedTicket.resolutionNotes}</Text>
-                  {selectedTicket.resolvedAt && (
-                    <Text style={styles.resolvedAtDate}>
-                      Resolved on: {new Date(selectedTicket.resolvedAt).toLocaleString()}
-                    </Text>
-                  )}
-                </View>
-              )}
-            </ScrollView>
+            )}
           </View>
-        </View>
+        ) : null}
       </Modal>
     </View>
   );
@@ -314,165 +295,114 @@ export const MySupportRequestsScreen: React.FC<{ navigation: any }> = ({ navigat
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: Palette.bg,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingTop: 54,
-    paddingBottom: 14,
-    backgroundColor: '#ffffff',
+    paddingHorizontal: Spacing[4],
+    paddingBottom: Spacing[3],
+    backgroundColor: Palette.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
+    borderBottomColor: Palette.border,
   },
   backBtn: {
-    padding: 6,
-    marginRight: 6,
+    minWidth: TouchTarget.minWidth,
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: Palette.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: Spacing[3],
   },
   headerTitleWrap: {
     flex: 1,
   },
   headerTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.lg,
+    fontWeight: '700',
+    color: Palette.text,
   },
   headerSubtitle: {
-    fontSize: 12,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     marginTop: 2,
   },
   addBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: Colors.primary,
+    minWidth: TouchTarget.minWidth,
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.primary,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 12,
-  },
-  loadingText: {
-    fontSize: 13,
-    color: Colors.textMuted,
   },
   emptyContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 24,
-  },
-  emptyIconCircle: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: '#f1f5f9',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  emptyTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: Colors.textMain,
-    marginBottom: 6,
-  },
-  emptySub: {
-    fontSize: 13,
-    color: Colors.textMuted,
-    textAlign: 'center',
-    lineHeight: 18,
-    marginBottom: 20,
-  },
-  createTicketBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 12,
-  },
-  createTicketBtnText: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '700',
+    padding: Spacing[6],
   },
   scroll: {
     flex: 1,
   },
   scrollContent: {
-    padding: 16,
-    gap: 12,
+    padding: Spacing[4],
+    gap: Spacing[3],
   },
   countBanner: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '700',
-    color: Colors.textMuted,
-    marginBottom: 4,
+    color: Palette.textMuted,
+    marginBottom: Spacing[1],
   },
   card: {
-    backgroundColor: '#ffffff',
-    borderRadius: 16,
-    padding: 16,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
+    padding: Spacing[4],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    shadowColor: '#000',
-    shadowOpacity: 0.03,
-    shadowOffset: { width: 0, height: 2 },
-    shadowRadius: 5,
-    elevation: 2,
+    borderColor: Palette.border,
   },
   cardTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: Spacing[2],
   },
   ticketIdPill: {
-    backgroundColor: '#f1f5f9',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
+    backgroundColor: Palette.surfaceSubtle,
+    paddingHorizontal: Spacing[2],
+    paddingVertical: Spacing[1],
+    borderRadius: Radius.sm,
   },
   ticketIdText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '800',
-    color: Colors.textMain,
-  },
-  statusPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  statusPillText: {
-    fontSize: 11,
-    fontWeight: '800',
+    color: Palette.text,
   },
   categoryTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: Colors.textMain,
-    marginBottom: 6,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
+    marginBottom: Spacing[1],
   },
   descriptionSnippet: {
-    fontSize: 13,
-    color: Colors.textMuted,
-    lineHeight: 18,
-    marginBottom: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.textMuted,
+    lineHeight: 20,
+    marginBottom: Spacing[3],
   },
   cardDivider: {
     height: 1,
-    backgroundColor: '#f1f5f9',
-    marginBottom: 10,
+    backgroundColor: Palette.border,
+    marginBottom: Spacing[2],
   },
   cardFooter: {
     flexDirection: 'row',
@@ -480,116 +410,80 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   metaText: {
-    fontSize: 11,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '700',
-    color: Colors.primary,
+    color: Palette.primary,
   },
   dateText: {
-    fontSize: 11,
-    color: Colors.textLight,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textSubtle,
   },
-  prioBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  prioText: {
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'flex-end',
-  },
-  modalCard: {
-    backgroundColor: '#ffffff',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    maxHeight: '85%',
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 20,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
-  },
-  modalTicketId: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: Colors.textMain,
-  },
-  modalDate: {
-    fontSize: 11,
-    color: Colors.textLight,
-    marginTop: 2,
-  },
-  modalCloseBtn: {
-    padding: 6,
-  },
-  modalScroll: {
-    padding: 20,
-  },
-  modalScrollContent: {
-    gap: 16,
-    paddingBottom: 40,
+  modalBody: {
+    gap: Spacing[3],
   },
   modalBadgeRow: {
     flexDirection: 'row',
-    gap: 10,
+    gap: Spacing[2],
+    flexWrap: 'wrap',
   },
   detailSection: {
-    gap: 4,
+    gap: Spacing[1],
   },
   detailLabel: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '700',
-    color: Colors.textMuted,
+    color: Palette.textMuted,
     textTransform: 'uppercase',
   },
   detailValue: {
-    fontSize: 14,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '700',
-    color: Colors.textMain,
+    color: Palette.text,
   },
   detailDescText: {
-    fontSize: 13,
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.text,
     lineHeight: 20,
-    backgroundColor: '#f8fafc',
-    padding: 12,
-    borderRadius: 10,
+    backgroundColor: Palette.surfaceSubtle,
+    padding: Spacing[3],
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: Palette.border,
   },
   resolutionBox: {
-    backgroundColor: '#f0fdf4',
+    backgroundColor: Palette.successBg,
     borderWidth: 1,
-    borderColor: '#bbf7d0',
-    borderRadius: 12,
-    padding: 14,
-    gap: 6,
+    borderColor: Palette.successBorder,
+    borderRadius: Radius.md,
+    padding: Spacing[3],
+    gap: Spacing[1],
   },
   resolutionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: Spacing[2],
   },
   resolutionTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#16a34a',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.successText,
   },
   resolutionText: {
-    fontSize: 13,
-    color: '#14532d',
-    lineHeight: 18,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.successText,
+    lineHeight: 20,
   },
   resolvedAtDate: {
-    fontSize: 11,
-    color: '#166534',
-    marginTop: 4,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.successText,
+    marginTop: Spacing[1],
   },
 });

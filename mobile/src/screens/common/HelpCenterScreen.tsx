@@ -6,18 +6,17 @@ import {
   ScrollView,
   TouchableOpacity,
   TextInput,
-  Modal,
   Linking,
-  ActivityIndicator,
-  Alert,
   Platform,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import { Colors } from '../../theme/colors';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../api/client';
+import { FontFamily, FontSize, Palette, Radius, Spacing, TouchTarget } from '../../theme/tokens';
+import { Button, EmptyState, Modal, SkeletonCard, useToast } from '../../components/ui';
 
 interface FAQItem {
   id: string;
@@ -138,6 +137,8 @@ const PROVIDER_FAQ_DATA: FAQItem[] = [
 ];
 
 export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+  const insets = useSafeAreaInsets();
+  const toast = useToast();
   const { user } = useAuth();
   const isProvider = user?.role === 'PROVIDER';
 
@@ -145,10 +146,8 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [expandedFaqId, setExpandedFaqId] = useState<string | null>(null);
 
-  // Call Support & Chatbot History state
   const [supportPhone, setSupportPhone] = useState<string>('+918120966578');
   const [callModalVisible, setCallModalVisible] = useState(false);
-  const [loadingConfig, setLoadingConfig] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
   const [chatSessions, setChatSessions] = useState<ChatSessionPreview[]>([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
@@ -159,12 +158,9 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
       await Clipboard.setStringAsync(user.carePulseId);
       setCopiedId(true);
       setTimeout(() => setCopiedId(false), 2000);
-      Alert.alert(
-        'Vitlojas ID Copied',
-        `Copied ${user.carePulseId} to clipboard! Share this ID when contacting support.`
-      );
-    } catch (e) {
-      Alert.alert('Your Vitlojas ID', user.carePulseId);
+      toast.success(`Copied ${user.carePulseId} to clipboard.`);
+    } catch {
+      toast.info(`Vitlojas ID: ${user.carePulseId}`);
     }
   };
 
@@ -194,15 +190,12 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
 
   const fetchSupportConfig = async () => {
     try {
-      setLoadingConfig(true);
       const res = await api.get('/support/config');
       if (res.data?.success && res.data.config?.supportPhoneNumber) {
         setSupportPhone(res.data.config.supportPhoneNumber);
       }
-    } catch (e) {
-      // Use fallback configured in state
-    } finally {
-      setLoadingConfig(false);
+    } catch {
+      // fallback in state
     }
   };
 
@@ -213,13 +206,13 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
     Linking.canOpenURL(telUrl)
       .then((supported) => {
         if (!supported) {
-          Alert.alert('Phone Dialing Unavailable', `Please dial: ${supportPhone}`);
+          toast.info(`Dial helpline: ${supportPhone}`);
         } else {
           return Linking.openURL(telUrl);
         }
       })
       .catch(() => {
-        Alert.alert('Phone Dialing Error', `Helpline number: ${supportPhone}`);
+        toast.error(`Unable to open dialer. Helpline: ${supportPhone}`);
       });
   };
 
@@ -240,57 +233,70 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
 
   return (
     <View style={styles.container}>
-      {/* Top Header */}
-      <View style={styles.header}>
+      <View
+        style={[
+          styles.header,
+          { paddingTop: Math.max(insets.top + Spacing[2], Spacing[4]) },
+        ]}
+      >
         <TouchableOpacity
           style={styles.backButton}
           onPress={() => navigation.goBack()}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
         >
-          <Ionicons name="arrow-back" size={24} color={Colors.textMain} />
+          <Ionicons name="arrow-back" size={20} color={Palette.text} />
         </TouchableOpacity>
         <View style={styles.headerTitleWrap}>
           <Text style={styles.headerTitle}>Help & Support</Text>
           <Text style={styles.headerSubtitle}>
-            {isProvider ? '24x7 Vitlojas Partner Support' : '24x7 Vitlojas Resolution Center'}
+            {isProvider ? 'Vitlojas Partner Support' : 'Vitlojas Resolution Center'}
           </Text>
         </View>
         <TouchableOpacity
           style={styles.myTicketsIconBtn}
           onPress={() => navigation.navigate('MySupportRequests')}
+          accessibilityRole="button"
+          accessibilityLabel="View my support requests"
         >
-          <Ionicons name="folder-open-outline" size={22} color={Colors.primary} />
+          <Ionicons name="folder-open-outline" size={22} color={Palette.primary} />
         </TouchableOpacity>
       </View>
 
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom + Spacing[6], Spacing[8]) },
+        ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Search Bar */}
         <View style={styles.searchCard}>
-          <Ionicons name="search-outline" size={20} color={Colors.textMuted} style={styles.searchIcon} />
+          <Ionicons name="search-outline" size={20} color={Palette.textMuted} style={styles.searchIcon} />
           <TextInput
             style={styles.searchInput}
             placeholder="How can we help you?"
-            placeholderTextColor={Colors.textMuted}
+            placeholderTextColor={Palette.textSubtle}
             value={searchQuery}
             onChangeText={setSearchQuery}
             returnKeyType="search"
           />
           {searchQuery.length > 0 && (
-            <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Ionicons name="close-circle" size={18} color={Colors.textLight} />
+            <TouchableOpacity
+              style={styles.clearBtn}
+              onPress={() => setSearchQuery('')}
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+            >
+              <Ionicons name="close-circle" size={18} color={Palette.textSubtle} />
             </TouchableOpacity>
           )}
         </View>
 
-        {/* User Vitlojas Support ID Banner */}
         <View style={styles.supportIdBanner}>
           <View style={styles.supportIdLeft}>
             <View style={styles.supportIdIconWrap}>
-              <Ionicons name="shield-checkmark" size={18} color="#0284c7" />
+              <Ionicons name="shield-checkmark" size={18} color={Palette.primary} />
             </View>
             <View>
               <Text style={styles.supportIdLabel}>YOUR VITLOJAS ID</Text>
@@ -302,62 +308,63 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
               style={styles.supportIdCopyBtn}
               onPress={handleCopyId}
               activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel="Copy Vitlojas ID"
             >
               <Ionicons
                 name={copiedId ? 'checkmark-circle' : 'copy-outline'}
-                size={14}
-                color={copiedId ? '#16a34a' : '#0284c7'}
+                size={15}
+                color={copiedId ? Palette.successText : Palette.primary}
               />
-              <Text style={[styles.supportIdCopyText, copiedId && { color: '#16a34a' }]}>
+              <Text style={[styles.supportIdCopyText, copiedId && { color: Palette.successText }]}>
                 {copiedId ? 'Copied' : 'Copy'}
               </Text>
             </TouchableOpacity>
           ) : null}
         </View>
 
-        {/* Quick Help Action Grid */}
         <Text style={styles.sectionHeading}>Quick Help</Text>
         <View style={styles.grid}>
-          {/* Ask Bot */}
           <TouchableOpacity
-            style={[styles.gridCard, { backgroundColor: '#eff6ff', borderColor: '#bfdbfe' }]}
+            style={[styles.gridCard, { backgroundColor: Palette.infoBg, borderColor: Palette.infoBorder }]}
             activeOpacity={0.8}
             onPress={() => navigation.navigate('SupportChat', { initialPrompt: searchQuery })}
+            accessibilityRole="button"
           >
-            <View style={[styles.gridIconWrap, { backgroundColor: '#3b82f6' }]}>
-              <Ionicons name="chatbubbles" size={24} color="#ffffff" />
+            <View style={[styles.gridIconWrap, { backgroundColor: Palette.info }]}>
+              <Ionicons name="chatbubbles" size={22} color={Palette.textInverse} />
             </View>
-            <Text style={styles.gridCardTitle}>Ask Vitlojas AI Bot</Text>
+            <Text style={styles.gridCardTitle}>Support Assistant</Text>
             <Text style={styles.gridCardSub}>
               {isProvider ? 'Registration, bookings & earnings help' : 'Instant answers & active booking help'}
             </Text>
           </TouchableOpacity>
 
-          {/* Call Support */}
           <TouchableOpacity
-            style={[styles.gridCard, { backgroundColor: '#f0fdf4', borderColor: '#bbf7d0' }]}
+            style={[styles.gridCard, { backgroundColor: Palette.successBg, borderColor: Palette.successBorder }]}
             activeOpacity={0.8}
             onPress={() => setCallModalVisible(true)}
+            accessibilityRole="button"
           >
-            <View style={[styles.gridIconWrap, { backgroundColor: '#16a34a' }]}>
-              <Ionicons name="call" size={24} color="#ffffff" />
+            <View style={[styles.gridIconWrap, { backgroundColor: Palette.success }]}>
+              <Ionicons name="call" size={22} color={Palette.textInverse} />
             </View>
             <Text style={styles.gridCardTitle}>Call Support</Text>
             <Text style={styles.gridCardSub}>Connect with a live representative</Text>
           </TouchableOpacity>
 
-          {/* Report Provider / Customer */}
           <TouchableOpacity
-            style={[styles.gridCard, { backgroundColor: '#fef2f2', borderColor: '#fecaca' }]}
+            style={[styles.gridCard, { backgroundColor: Palette.dangerBg, borderColor: Palette.dangerBorder }]}
             activeOpacity={0.8}
             onPress={() =>
               navigation.navigate('ReportIssue', {
                 reportType: isProvider ? 'CUSTOMER_COMPLAINT' : 'PROVIDER_COMPLAINT',
               })
             }
+            accessibilityRole="button"
           >
-            <View style={[styles.gridIconWrap, { backgroundColor: '#dc2626' }]}>
-              <Ionicons name="alert-circle" size={24} color="#ffffff" />
+            <View style={[styles.gridIconWrap, { backgroundColor: Palette.danger }]}>
+              <Ionicons name="alert-circle" size={22} color={Palette.textInverse} />
             </View>
             <Text style={styles.gridCardTitle}>
               {isProvider ? 'Report a Customer' : 'Report a Provider'}
@@ -365,43 +372,42 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
             <Text style={styles.gridCardSub}>Misconduct, no-show, or safety issue</Text>
           </TouchableOpacity>
 
-          {/* My Support Requests */}
           <TouchableOpacity
-            style={[styles.gridCard, { backgroundColor: '#faf5ff', borderColor: '#e9d5ff' }]}
+            style={[styles.gridCard, { backgroundColor: Palette.surface, borderColor: Palette.border }]}
             activeOpacity={0.8}
             onPress={() => navigation.navigate('MySupportRequests')}
+            accessibilityRole="button"
           >
-            <View style={[styles.gridIconWrap, { backgroundColor: '#9333ea' }]}>
-              <Ionicons name="receipt" size={24} color="#ffffff" />
+            <View style={[styles.gridIconWrap, { backgroundColor: Palette.primary }]}>
+              <Ionicons name="receipt" size={22} color={Palette.textInverse} />
             </View>
             <Text style={styles.gridCardTitle}>My Support Requests</Text>
             <Text style={styles.gridCardSub}>Track status of submitted tickets</Text>
           </TouchableOpacity>
         </View>
 
-        {/* AI Support Chat & Previous Chat History */}
         <View style={styles.chatHistoryCard}>
           <View style={styles.chatHistoryHeader}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.chatHistoryTitle}>Vitlojas AI Support Chat</Text>
+              <Text style={styles.chatHistoryTitle}>Vitlojas Support Chat</Text>
               <Text style={styles.chatHistorySub}>
-                Start a new conversation or resume your previous chats
+                Start a new conversation or resume previous chats
               </Text>
             </View>
-            <TouchableOpacity
-              style={styles.newChatPillBtn}
+            <Button
+              title="Start New Chat"
+              variant="primary"
+              size="sm"
+              leftIcon={<Ionicons name="add" size={16} color={Palette.textInverse} />}
               onPress={() => navigation.navigate('SupportChat', { initialPrompt: '' })}
-            >
-              <Ionicons name="add" size={15} color="#ffffff" />
-              <Text style={styles.newChatPillText}>Start New Chat</Text>
-            </TouchableOpacity>
+            />
           </View>
 
           {loadingSessions ? (
-            <ActivityIndicator size="small" color={Colors.primary} style={{ marginVertical: 10 }} />
+            <SkeletonCard />
           ) : chatSessions.length === 0 ? (
             <Text style={styles.chatHistoryEmpty}>
-              No previous chats yet. Tap "Start New Chat" for instant assistance.
+              No previous chats yet. Tap Start New Chat for assistance.
             </Text>
           ) : (
             <View style={styles.chatSessionList}>
@@ -410,9 +416,10 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
                   key={sess._id}
                   style={styles.chatSessionRow}
                   onPress={() => navigation.navigate('SupportChat', { sessionId: sess._id })}
+                  accessibilityRole="button"
                 >
                   <View style={styles.chatSessionIcon}>
-                    <Ionicons name="chatbubble-ellipses-outline" size={16} color={Colors.primary} />
+                    <Ionicons name="chatbubble-ellipses-outline" size={16} color={Palette.primary} />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.chatSessionTitle} numberOfLines={1}>
@@ -428,16 +435,15 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
                         : 'Recent'}
                     </Text>
                   </View>
-                  <Ionicons name="chevron-forward" size={16} color={Colors.textLight} />
+                  <Ionicons name="chevron-forward" size={16} color={Palette.textSubtle} />
                 </TouchableOpacity>
               ))}
             </View>
           )}
         </View>
 
-        {/* Safety & Emergency Notice Banner */}
         <View style={styles.emergencyBanner}>
-          <Ionicons name="shield-checkmark" size={20} color="#0284c7" />
+          <Ionicons name="shield-checkmark" size={20} color={Palette.info} />
           <View style={{ flex: 1 }}>
             <Text style={styles.emergencyBannerTitle}>Zero Tolerance for Harassment</Text>
             <Text style={styles.emergencyBannerDesc}>
@@ -447,25 +453,27 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
           <TouchableOpacity
             style={styles.emergencyBtn}
             onPress={() => Linking.openURL('tel:112')}
+            accessibilityRole="button"
+            accessibilityLabel="Call 112 emergency helpline"
           >
             <Text style={styles.emergencyBtnText}>112</Text>
           </TouchableOpacity>
         </View>
 
-        {/* Share & Invite Banner (Customer Only) */}
         {!isProvider && (
           <TouchableOpacity
             style={styles.shareBanner}
             activeOpacity={0.85}
             onPress={() => navigation.navigate('ShareInvite')}
+            accessibilityRole="button"
           >
             <View style={styles.shareBannerIconWrap}>
-              <Ionicons name="gift" size={24} color="#16a34a" />
+              <Ionicons name="gift" size={22} color={Palette.successText} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.shareBannerTitle}>Invite Friends to Vitlojas</Text>
               <Text style={styles.shareBannerSub}>
-                Share verified home healthcare visits with your family & friends
+                Share home healthcare services with family and friends
               </Text>
             </View>
             <View style={styles.shareBannerBtn}>
@@ -474,7 +482,6 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
           </TouchableOpacity>
         )}
 
-        {/* Categories Chips */}
         <Text style={styles.sectionHeading}>Browse Help Topics</Text>
         <ScrollView
           horizontal
@@ -489,6 +496,7 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
                 selectedCategory === cat && styles.categoryChipActive,
               ]}
               onPress={() => setSelectedCategory(cat)}
+              accessibilityRole="button"
             >
               <Text
                 style={[
@@ -502,23 +510,15 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
           ))}
         </ScrollView>
 
-        {/* FAQs Accordion */}
         <View style={styles.faqList}>
           {filteredFaqs.length === 0 ? (
-            <View style={styles.emptyFaqWrap}>
-              <Ionicons name="help-circle-outline" size={44} color={Colors.textLight} />
-              <Text style={styles.emptyFaqTitle}>No matching answers found</Text>
-              <Text style={styles.emptyFaqSub}>
-                Try asking our Vitlojas AI Bot or report an issue directly.
-              </Text>
-              <TouchableOpacity
-                style={styles.askBotBtn}
-                onPress={() => navigation.navigate('SupportChat', { initialPrompt: searchQuery })}
-              >
-                <Ionicons name="chatbubble-ellipses" size={18} color="#ffffff" />
-                <Text style={styles.askBotBtnText}>Ask Vitlojas Assistant</Text>
-              </TouchableOpacity>
-            </View>
+            <EmptyState
+              icon="help-circle-outline"
+              title="No matching answers found"
+              description="Ask our Vitlojas Assistant or report an issue directly."
+              actionLabel="Ask Vitlojas Assistant"
+              onAction={() => navigation.navigate('SupportChat', { initialPrompt: searchQuery })}
+            />
           ) : (
             filteredFaqs.map((faq) => {
               const isExpanded = expandedFaqId === faq.id;
@@ -528,15 +528,17 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
                     style={styles.faqQuestionRow}
                     activeOpacity={0.7}
                     onPress={() => setExpandedFaqId(isExpanded ? null : faq.id)}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: isExpanded }}
                   >
-                    <View style={{ flex: 1, paddingRight: 8 }}>
+                    <View style={{ flex: 1, paddingRight: Spacing[2] }}>
                       <Text style={styles.faqCategoryTag}>{faq.category}</Text>
                       <Text style={styles.faqQuestionText}>{faq.question}</Text>
                     </View>
                     <Ionicons
                       name={isExpanded ? 'chevron-up' : 'chevron-down'}
                       size={20}
-                      color={Colors.textMuted}
+                      color={Palette.textMuted}
                     />
                   </TouchableOpacity>
                   {isExpanded && (
@@ -550,84 +552,81 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
           )}
         </View>
 
-        {/* Bottom Support Desk Card */}
         <View style={styles.bottomCard}>
           <Text style={styles.bottomCardTitle}>Still need assistance?</Text>
           <Text style={styles.bottomCardDesc}>
-            Our Vitlojas Customer & Provider Care team is on standby 24/7 to help resolve questions.
+            Our Vitlojas Care team is available to help resolve booking or billing questions.
           </Text>
           <View style={styles.bottomBtnRow}>
-            <TouchableOpacity
-              style={styles.bottomCallBtn}
-              onPress={() => setCallModalVisible(true)}
-            >
-              <Ionicons name="call" size={16} color="#ffffff" />
-              <Text style={styles.bottomCallBtnText}>Call Helpline</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.bottomTicketBtn}
-              onPress={() =>
-                navigation.navigate('ReportIssue', {
-                  reportType: 'GENERAL_TICKET',
-                })
-              }
-            >
-              <Ionicons name="document-text-outline" size={16} color={Colors.primary} />
-              <Text style={styles.bottomTicketBtnText}>Create Ticket</Text>
-            </TouchableOpacity>
+            <View style={{ flex: 1 }}>
+              <Button
+                title="Call Helpline"
+                variant="primary"
+                size="md"
+                leftIcon={<Ionicons name="call" size={16} color={Palette.textInverse} />}
+                onPress={() => setCallModalVisible(true)}
+                fullWidth
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Button
+                title="Create Ticket"
+                variant="secondary"
+                size="md"
+                leftIcon={<Ionicons name="document-text-outline" size={16} color={Palette.text} />}
+                onPress={() =>
+                  navigation.navigate('ReportIssue', {
+                    reportType: 'GENERAL_TICKET',
+                  })
+                }
+                fullWidth
+              />
+            </View>
           </View>
         </View>
-
-        <View style={{ height: 40 }} />
       </ScrollView>
 
-      {/* Call Support Modal */}
       <Modal
-        visible={callModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setCallModalVisible(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.callModalCard}>
-            <View style={styles.callModalIconCircle}>
-              <Ionicons name="headset" size={32} color="#16a34a" />
-            </View>
-            <Text style={styles.callModalTitle}>Call Vitlojas Support</Text>
-            <Text style={styles.callModalDesc}>
-              Need immediate assistance from our support team? You will be connected to our official customer care line:
-            </Text>
-
-            <View style={styles.phoneDisplayBox}>
-              <Ionicons name="call-outline" size={18} color={Colors.primary} />
-              <Text style={styles.phoneDisplayText}>{supportPhone}</Text>
-            </View>
-
-            {user?.carePulseId ? (
-              <View style={styles.modalIdNoticeBox}>
-                <Ionicons name="information-circle" size={16} color="#0284c7" />
-                <Text style={styles.modalIdNoticeText}>
-                  Quote your Vitlojas ID <Text style={styles.modalIdHighlight}>{user.carePulseId}</Text> to the support representative.
-                </Text>
-              </View>
-            ) : null}
-
-            <View style={styles.callModalBtnRow}>
-              <TouchableOpacity
-                style={styles.modalCancelBtn}
+        open={callModalVisible}
+        onClose={() => setCallModalVisible(false)}
+        title="Call Vitlojas Support"
+        description="Connect to our official customer care helpline"
+        footer={
+          <View style={styles.callModalBtnRow}>
+            <View style={{ flex: 1 }}>
+              <Button
+                title="Cancel"
+                variant="secondary"
                 onPress={() => setCallModalVisible(false)}
-              >
-                <Text style={styles.modalCancelBtnText}>Cancel</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity style={styles.modalCallBtn} onPress={handleOpenDialer}>
-                <Ionicons name="call" size={18} color="#ffffff" />
-                <Text style={styles.modalCallBtnText}>Call Now</Text>
-              </TouchableOpacity>
+                fullWidth
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Button
+                title="Call Now"
+                variant="primary"
+                leftIcon={<Ionicons name="call" size={18} color={Palette.textInverse} />}
+                onPress={handleOpenDialer}
+                fullWidth
+              />
             </View>
           </View>
+        }
+      >
+        <View style={styles.phoneDisplayBox}>
+          <Ionicons name="call-outline" size={18} color={Palette.primary} />
+          <Text style={styles.phoneDisplayText}>{supportPhone}</Text>
         </View>
+
+        {user?.carePulseId ? (
+          <View style={styles.modalIdNoticeBox}>
+            <Ionicons name="information-circle" size={16} color={Palette.info} />
+            <Text style={styles.modalIdNoticeText}>
+              Quote your Vitlojas ID <Text style={styles.modalIdHighlight}>{user.carePulseId}</Text> to
+              the support representative.
+            </Text>
+          </View>
+        ) : null}
       </Modal>
     </View>
   );
@@ -636,583 +635,476 @@ export const HelpCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: Palette.bg,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingTop: 54,
-    paddingBottom: 14,
-    backgroundColor: '#ffffff',
+    paddingHorizontal: Spacing[4],
+    paddingBottom: Spacing[3],
+    backgroundColor: Palette.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
+    borderBottomColor: Palette.border,
   },
   backButton: {
-    padding: 6,
-    marginRight: 6,
+    minWidth: TouchTarget.minWidth,
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: Palette.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: Spacing[3],
   },
   headerTitleWrap: {
     flex: 1,
   },
   headerTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.lg,
+    fontWeight: '700',
+    color: Palette.text,
   },
   headerSubtitle: {
-    fontSize: 12,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     marginTop: 2,
   },
   myTicketsIconBtn: {
-    padding: 8,
-    backgroundColor: '#f0f9ff',
-    borderRadius: 10,
+    minWidth: TouchTarget.minWidth,
+    minHeight: TouchTarget.minHeight,
+    backgroundColor: Palette.infoBg,
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: '#bae6fd',
+    borderColor: Palette.infoBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   scroll: {
     flex: 1,
   },
   scrollContent: {
-    padding: 16,
+    padding: Spacing[4],
   },
   searchCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#ffffff',
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    minHeight: TouchTarget.minHeight,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
+    paddingHorizontal: Spacing[3],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    marginBottom: 20,
-    shadowColor: '#000',
-    shadowOpacity: 0.04,
-    shadowOffset: { width: 0, height: 2 },
-    shadowRadius: 6,
-    elevation: 2,
+    borderColor: Palette.borderStrong,
+    marginBottom: Spacing[4],
   },
   searchIcon: {
-    marginRight: 10,
+    marginRight: Spacing[2],
   },
   searchInput: {
     flex: 1,
-    fontSize: 14,
-    color: Colors.textMain,
-    paddingVertical: 2,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    color: Palette.text,
+    paddingVertical: Spacing[2],
+  },
+  clearBtn: {
+    minWidth: TouchTarget.minWidth,
+    minHeight: TouchTarget.minHeight,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   supportIdBanner: {
-    backgroundColor: '#f0f9ff',
-    borderRadius: 14,
+    backgroundColor: Palette.infoBg,
+    borderRadius: Radius.md,
     borderWidth: 1,
-    borderColor: '#bae6fd',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    marginBottom: 20,
+    borderColor: Palette.infoBorder,
+    paddingHorizontal: Spacing[3],
+    paddingVertical: Spacing[3],
+    marginBottom: Spacing[4],
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    shadowColor: '#0284c7',
-    shadowOpacity: 0.05,
-    shadowOffset: { width: 0, height: 2 },
-    shadowRadius: 4,
-    elevation: 1,
   },
   supportIdLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: Spacing[2],
     flex: 1,
   },
   supportIdIconWrap: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#e0f2fe',
+    width: 36,
+    height: 36,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
   supportIdLabel: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#0284c7',
+    fontFamily: FontFamily,
+    fontSize: 10,
+    fontWeight: '700',
+    color: Palette.infoText,
     letterSpacing: 0.5,
   },
   supportIdValue: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: '#0369a1',
-    letterSpacing: 0.8,
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    marginTop: 1,
+    fontSize: FontSize.sm,
+    fontWeight: '800',
+    color: Palette.text,
+    letterSpacing: 0.8,
+    marginTop: 2,
   },
   supportIdCopyBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#ffffff',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
+    gap: Spacing[1],
+    minHeight: TouchTarget.minHeight,
+    backgroundColor: Palette.surface,
+    paddingHorizontal: Spacing[3],
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: '#bae6fd',
+    borderColor: Palette.infoBorder,
   },
   supportIdCopyText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#0284c7',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.primary,
   },
   modalIdNoticeBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#f0f9ff',
-    padding: 10,
-    borderRadius: 10,
+    gap: Spacing[2],
+    backgroundColor: Palette.infoBg,
+    padding: Spacing[3],
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: '#bae6fd',
-    marginBottom: 16,
+    borderColor: Palette.infoBorder,
   },
   modalIdNoticeText: {
-    fontSize: 12,
-    color: '#0369a1',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.infoText,
     flex: 1,
   },
   modalIdHighlight: {
     fontWeight: '800',
-    color: '#0284c7',
+    color: Palette.primary,
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
   },
   sectionHeading: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: Colors.textMain,
-    marginBottom: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
+    marginBottom: Spacing[3],
   },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 12,
-    marginBottom: 20,
+    gap: Spacing[3],
+    marginBottom: Spacing[4],
   },
   gridCard: {
     width: '48%',
-    padding: 14,
-    borderRadius: 16,
+    padding: Spacing[3],
+    borderRadius: Radius.md,
     borderWidth: 1,
     justifyContent: 'space-between',
   },
   gridIconWrap: {
     width: 44,
     height: 44,
-    borderRadius: 12,
+    borderRadius: Radius.md,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 10,
+    marginBottom: Spacing[2],
   },
   gridCardTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Palette.text,
     marginBottom: 4,
   },
   gridCardSub: {
-    fontSize: 11,
-    color: Colors.textMuted,
-    lineHeight: 15,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    lineHeight: 16,
   },
   emergencyBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    backgroundColor: '#f0f9ff',
+    gap: Spacing[3],
+    backgroundColor: Palette.infoBg,
     borderWidth: 1,
-    borderColor: '#bae6fd',
-    borderRadius: 14,
-    padding: 12,
-    marginBottom: 20,
+    borderColor: Palette.infoBorder,
+    borderRadius: Radius.md,
+    padding: Spacing[3],
+    marginBottom: Spacing[4],
   },
   emergencyBannerTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#0369a1',
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Palette.infoText,
   },
   emergencyBannerDesc: {
-    fontSize: 11,
-    color: '#0c4a6e',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textSecondary,
     marginTop: 2,
-    lineHeight: 15,
+    lineHeight: 16,
   },
   emergencyBtn: {
-    backgroundColor: '#dc2626',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
+    backgroundColor: Palette.danger,
+    minWidth: TouchTarget.minWidth,
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing[3],
+    borderRadius: Radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   emergencyBtnText: {
-    color: '#ffffff',
+    fontFamily: FontFamily,
+    color: Palette.textInverse,
     fontWeight: '800',
-    fontSize: 13,
+    fontSize: FontSize.sm,
   },
   shareBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    backgroundColor: '#f0fdf4',
+    gap: Spacing[3],
+    backgroundColor: Palette.successBg,
     borderWidth: 1,
-    borderColor: '#bbf7d0',
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 20,
+    borderColor: Palette.successBorder,
+    borderRadius: Radius.md,
+    padding: Spacing[3],
+    marginBottom: Spacing[4],
   },
   shareBannerIconWrap: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    backgroundColor: '#dcfce7',
+    width: 44,
+    height: 44,
+    borderRadius: Radius.md,
+    backgroundColor: Palette.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
   shareBannerTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#15803d',
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Palette.successText,
   },
   shareBannerSub: {
-    fontSize: 11,
-    color: '#166534',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.successText,
     marginTop: 2,
-    lineHeight: 15,
+    lineHeight: 16,
   },
   shareBannerBtn: {
-    backgroundColor: '#16a34a',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 8,
+    backgroundColor: Palette.success,
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing[3],
+    borderRadius: Radius.sm,
+    justifyContent: 'center',
   },
   shareBannerBtnText: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '800',
+    fontFamily: FontFamily,
+    color: Palette.textInverse,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
   },
   categoryChipsRow: {
-    gap: 8,
-    paddingBottom: 14,
+    gap: Spacing[2],
+    paddingBottom: Spacing[3],
   },
   categoryChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing[4],
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.full,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: Palette.borderStrong,
+    justifyContent: 'center',
   },
   categoryChipActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
+    backgroundColor: Palette.primary,
+    borderColor: Palette.primary,
   },
   categoryChipText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '700',
-    color: Colors.textMuted,
+    color: Palette.textSecondary,
   },
   categoryChipTextActive: {
-    color: '#ffffff',
+    color: Palette.textInverse,
   },
   faqList: {
-    gap: 10,
-    marginBottom: 24,
+    gap: Spacing[2],
+    marginBottom: Spacing[6],
   },
   faqCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 14,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: Palette.border,
     overflow: 'hidden',
   },
   faqQuestionRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 14,
+    minHeight: TouchTarget.minHeight,
+    padding: Spacing[3],
   },
   faqCategoryTag: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: Colors.primary,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.primary,
     textTransform: 'uppercase',
     marginBottom: 2,
   },
   faqQuestionText: {
-    fontSize: 13,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '700',
-    color: Colors.textMain,
-    lineHeight: 18,
+    color: Palette.text,
+    lineHeight: 20,
   },
   faqAnswerWrap: {
-    paddingHorizontal: 14,
-    paddingBottom: 14,
-    paddingTop: 4,
+    paddingHorizontal: Spacing[3],
+    paddingBottom: Spacing[3],
+    paddingTop: Spacing[2],
     borderTopWidth: 1,
-    borderTopColor: '#f1f5f9',
-    backgroundColor: '#fafafa',
+    borderTopColor: Palette.border,
+    backgroundColor: Palette.surfaceSubtle,
   },
   faqAnswerText: {
-    fontSize: 12,
-    color: Colors.textMuted,
-    lineHeight: 18,
-  },
-  emptyFaqWrap: {
-    alignItems: 'center',
-    padding: 24,
-    backgroundColor: '#ffffff',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-  },
-  emptyFaqTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: Colors.textMain,
-    marginTop: 8,
-  },
-  emptyFaqSub: {
-    fontSize: 12,
-    color: Colors.textMuted,
-    textAlign: 'center',
-    marginTop: 4,
-    marginBottom: 14,
-  },
-  askBotBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 10,
-  },
-  askBotBtnText: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '700',
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.textSecondary,
+    lineHeight: 20,
   },
   bottomCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 16,
-    padding: 18,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
+    padding: Spacing[4],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    gap: 8,
+    borderColor: Palette.border,
+    gap: Spacing[2],
   },
   bottomCardTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
   },
   bottomCardDesc: {
-    fontSize: 12,
-    color: Colors.textMuted,
-    lineHeight: 17,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    lineHeight: 18,
   },
   bottomBtnRow: {
     flexDirection: 'row',
-    gap: 10,
-    marginTop: 8,
-  },
-  bottomCallBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#16a34a',
-    paddingVertical: 10,
-    borderRadius: 10,
-  },
-  bottomCallBtnText: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  bottomTicketBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#f0f9ff',
-    borderWidth: 1,
-    borderColor: '#bae6fd',
-    paddingVertical: 10,
-    borderRadius: 10,
-  },
-  bottomTicketBtnText: {
-    color: Colors.primary,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  callModalCard: {
-    width: '100%',
-    maxWidth: 340,
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
-    padding: 24,
-    alignItems: 'center',
-  },
-  callModalIconCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: '#dcfce7',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  callModalTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: Colors.textMain,
-    marginBottom: 8,
-  },
-  callModalDesc: {
-    fontSize: 13,
-    color: Colors.textMuted,
-    textAlign: 'center',
-    lineHeight: 19,
-    marginBottom: 16,
+    gap: Spacing[2],
+    marginTop: Spacing[2],
   },
   phoneDisplayBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#f1f5f9',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 12,
-    marginBottom: 20,
+    justifyContent: 'center',
+    gap: Spacing[2],
+    backgroundColor: Palette.surfaceSubtle,
+    paddingHorizontal: Spacing[4],
+    paddingVertical: Spacing[3],
+    borderRadius: Radius.md,
+    marginBottom: Spacing[3],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: Palette.border,
   },
   phoneDisplayText: {
-    fontSize: 16,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
     fontWeight: '800',
-    color: Colors.primary,
+    color: Palette.primary,
   },
   callModalBtnRow: {
     flexDirection: 'row',
-    gap: 12,
-    width: '100%',
-  },
-  modalCancelBtn: {
-    flex: 1,
-    backgroundColor: '#f1f5f9',
-    paddingVertical: 12,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  modalCancelBtnText: {
-    color: Colors.textMuted,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  modalCallBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#16a34a',
-    paddingVertical: 12,
-    borderRadius: 12,
-  },
-  modalCallBtnText: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '700',
+    gap: Spacing[2],
   },
   chatHistoryCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 16,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
+    padding: Spacing[4],
+    marginBottom: Spacing[4],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: Palette.border,
   },
   chatHistoryHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
-    marginBottom: 10,
+    gap: Spacing[2],
+    marginBottom: Spacing[3],
   },
   chatHistoryTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
   },
   chatHistorySub: {
-    fontSize: 11,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     marginTop: 2,
   },
-  newChatPillBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 18,
-  },
-  newChatPillText: {
-    color: '#ffffff',
-    fontSize: 11,
-    fontWeight: '800',
-  },
   chatHistoryEmpty: {
-    fontSize: 12,
-    color: Colors.textMuted,
-    paddingVertical: 4,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    paddingVertical: Spacing[1],
   },
   chatSessionList: {
     borderTopWidth: 1,
-    borderTopColor: '#f1f5f9',
-    paddingTop: 6,
+    borderTopColor: Palette.border,
+    paddingTop: Spacing[2],
   },
   chatSessionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingVertical: 9,
+    gap: Spacing[3],
+    minHeight: TouchTarget.minHeight,
+    paddingVertical: Spacing[2],
     borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
+    borderBottomColor: Palette.border,
   },
   chatSessionIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#eff6ff',
+    width: 34,
+    height: 34,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.infoBg,
     alignItems: 'center',
     justifyContent: 'center',
   },
   chatSessionTitle: {
-    fontSize: 13,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '700',
-    color: Colors.textMain,
+    color: Palette.text,
   },
   chatSessionMeta: {
-    fontSize: 11,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     marginTop: 2,
   },
 });

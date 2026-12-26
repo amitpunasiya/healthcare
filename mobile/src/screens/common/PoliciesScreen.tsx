@@ -5,16 +5,15 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  ActivityIndicator,
   TextInput,
   RefreshControl,
-  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
-import { Colors } from '../../theme/colors';
 import api from '../../api/client';
+import { FontFamily, FontSize, Palette, Radius, Spacing, TouchTarget } from '../../theme/tokens';
+import { Badge, Button, EmptyState, OfflineBanner, SkeletonCard, useToast } from '../../components/ui';
 
 interface PolicyItem {
   _id: string;
@@ -98,6 +97,8 @@ const mapIonicon = (iconName: string): keyof typeof Ionicons.glyphMap => {
 };
 
 export const PoliciesScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
+  const insets = useSafeAreaInsets();
+  const toast = useToast();
   const { user } = useAuth();
   const routeAudience = route?.params?.audience;
   const userRole = String(user?.role || '').toUpperCase();
@@ -114,12 +115,14 @@ export const PoliciesScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
   const [summary, setSummary] = useState<PolicySummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
   const [acceptingAll, setAcceptingAll] = useState(false);
 
   const fetchPolicies = useCallback(async () => {
+    setErrorMsg(null);
     try {
       const endpoint = isPatient ? '/policies/patient' : isLab ? '/policies/lab' : '/policies/provider';
       const res = await api.get(endpoint);
@@ -133,6 +136,7 @@ export const PoliciesScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
       }
     } catch (err: any) {
       console.warn('Failed to load policies on mobile:', err?.response?.data || err?.message);
+      setErrorMsg(err?.response?.data?.message || 'Unable to load policies. Check your connection.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -153,11 +157,11 @@ export const PoliciesScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
     try {
       const res = await api.post(`/policies/${policy._id}/accept`);
       if (res.data?.success) {
-        Alert.alert('Policy Accepted', `${policy.title} (v${policy.version}) has been recorded.`);
+        toast.success(`${policy.title} (v${policy.version}) accepted.`);
         fetchPolicies();
       }
     } catch (err: any) {
-      Alert.alert('Error', err?.response?.data?.message || 'Failed to record acceptance.');
+      toast.error(err?.response?.data?.message || 'Failed to record acceptance.');
     } finally {
       setAcceptingId(null);
     }
@@ -169,11 +173,11 @@ export const PoliciesScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
       const res = await api.post('/policies/accept-all', { audience });
       if (res.data?.success) {
         const roleLabel = isPatient ? 'Patient' : isLab ? 'Lab Owner' : 'Provider';
-        Alert.alert('All Policies Accepted', `Accepted all ${policies.length} ${roleLabel} policies.`);
+        toast.success(`Accepted all ${policies.length} ${roleLabel} policies.`);
         fetchPolicies();
       }
     } catch (err: any) {
-      Alert.alert('Error', err?.response?.data?.message || 'Failed to accept policies.');
+      toast.error(err?.response?.data?.message || 'Failed to accept policies.');
     } finally {
       setAcceptingAll(false);
     }
@@ -193,14 +197,16 @@ export const PoliciesScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
-      {/* Top Header Bar */}
+      <OfflineBanner visible={Boolean(errorMsg)} onRetry={fetchPolicies} />
       <View style={styles.topHeader}>
         <TouchableOpacity
           testID="mobile-policies-back-btn"
           onPress={() => navigation.goBack()}
           style={styles.backBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
         >
-          <Ionicons name="arrow-back" size={22} color="#0f172a" />
+          <Ionicons name="arrow-back" size={20} color={Palette.text} />
         </TouchableOpacity>
 
         <View style={styles.headerTitleBox}>
@@ -210,26 +216,28 @@ export const PoliciesScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
           <Text style={styles.headerSubtitle}>VITLOJAS Policies &amp; Terms</Text>
         </View>
 
-        <View style={styles.brandPill}>
-          <Text style={styles.brandPillText}>VITLOJAS</Text>
-        </View>
+        <Badge label="VITLOJAS" variant="info" />
       </View>
 
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom + Spacing[6], Spacing[8]) },
+        ]}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[Colors.primary]} />}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[Palette.primary]} />
+        }
       >
-        {/* Hero Card */}
         <View style={styles.heroCard}>
           <View style={styles.heroTopRow}>
             <View style={styles.shieldIconBox}>
-              <Ionicons name="shield-checkmark" size={24} color="#ffffff" />
+              <Ionicons name="shield-checkmark" size={22} color={Palette.textInverse} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.heroTitle}>
                 {isPatient
-                  ? 'Transparent Patient Policies'
+                  ? 'Patient Policies'
                   : isLab
                   ? 'Diagnostic Laboratory Rules'
                   : 'Healthcare Partner Rules'}
@@ -244,10 +252,9 @@ export const PoliciesScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
             </View>
           </View>
 
-          {/* Acceptance Summary / Action */}
           {summary && summary.totalPolicies > 0 && (
             <View style={styles.acceptanceBox}>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, paddingRight: Spacing[2] }}>
                 <Text style={styles.acceptanceStat}>
                   {summary.acceptedCount} of {summary.totalPolicies} Accepted
                 </Text>
@@ -259,42 +266,43 @@ export const PoliciesScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
               </View>
 
               {summary.unacceptedCount > 0 && (
-                <TouchableOpacity
-                  testID="mobile-accept-all-policies-btn"
-                  disabled={acceptingAll}
+                <Button
+                  title={acceptingAll ? 'Accepting...' : 'Accept All'}
+                  variant="primary"
+                  size="sm"
+                  loading={acceptingAll}
                   onPress={handleAcceptAll}
-                  style={styles.acceptAllBtn}
-                >
-                  <Text style={styles.acceptAllBtnText}>
-                    {acceptingAll ? 'Accepting...' : 'Accept All'}
-                  </Text>
-                </TouchableOpacity>
+                  testID="mobile-accept-all-policies-btn"
+                />
               )}
             </View>
           )}
 
-          {/* Search Box */}
           <View style={styles.searchBox}>
-            <Ionicons name="search-outline" size={18} color="#64748b" style={{ marginRight: 8 }} />
+            <Ionicons name="search-outline" size={18} color={Palette.textMuted} style={{ marginRight: Spacing[2] }} />
             <TextInput
               value={searchQuery}
               onChangeText={setSearchQuery}
               placeholder={`Search ${isPatient ? 'patient' : 'provider'} policies...`}
-              placeholderTextColor="#94a3b8"
+              placeholderTextColor={Palette.textSubtle}
               style={styles.searchInput}
             />
             {searchQuery.length > 0 && (
-              <TouchableOpacity onPress={() => setSearchQuery('')}>
-                <Ionicons name="close-circle" size={18} color="#94a3b8" />
+              <TouchableOpacity
+                style={styles.clearSearchBtn}
+                onPress={() => setSearchQuery('')}
+                accessibilityRole="button"
+                accessibilityLabel="Clear policy search"
+              >
+                <Ionicons name="close-circle" size={18} color={Palette.textSubtle} />
               </TouchableOpacity>
             )}
           </View>
         </View>
 
-        {/* Re-acceptance Alert Banner */}
         {summary?.needsReacceptance && (
           <View style={styles.reacceptBanner}>
-            <Ionicons name="sparkles" size={20} color="#d97706" style={{ marginRight: 8 }} />
+            <Ionicons name="alert-circle-outline" size={20} color={Palette.warningText} style={{ marginRight: Spacing[2] }} />
             <View style={{ flex: 1 }}>
               <Text style={styles.reacceptTitle}>Updated Policy Confirmation Required</Text>
               <Text style={styles.reacceptText}>
@@ -304,17 +312,25 @@ export const PoliciesScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
           </View>
         )}
 
-        {/* Loading Spinner */}
         {loading ? (
-          <View style={styles.loadingBox}>
-            <ActivityIndicator size="large" color={Colors.primary} />
-            <Text style={styles.loadingText}>Loading policies...</Text>
+          <View style={{ gap: Spacing[3] }}>
+            <SkeletonCard />
+            <SkeletonCard />
           </View>
+        ) : errorMsg && policies.length === 0 ? (
+          <EmptyState
+            icon="cloud-offline-outline"
+            title="Could not load policies"
+            description={errorMsg}
+            actionLabel="Try again"
+            onAction={fetchPolicies}
+          />
         ) : filteredPolicies.length === 0 ? (
-          <View style={styles.emptyBox}>
-            <Ionicons name="document-text-outline" size={40} color="#cbd5e1" />
-            <Text style={styles.emptyText}>No policies match your search.</Text>
-          </View>
+          <EmptyState
+            icon="document-text-outline"
+            title="No policies match"
+            description="No policies match your search."
+          />
         ) : (
           filteredPolicies.map((policy, idx) => {
             const isExpanded = expandedId === policy._id;
@@ -330,17 +346,18 @@ export const PoliciesScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
                   needsReaccept && styles.policyCardNeedsReaccept,
                 ]}
               >
-                {/* Header Row */}
                 <TouchableOpacity
                   activeOpacity={0.8}
                   onPress={() => setExpandedId(isExpanded ? null : policy._id)}
                   style={styles.cardHeader}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: isExpanded }}
                 >
                   <View style={[styles.cardIconBox, isExpanded && styles.cardIconBoxExpanded]}>
                     <Ionicons
                       name={mapIonicon(policy.icon)}
                       size={20}
-                      color={isExpanded ? Colors.primary : '#475569'}
+                      color={isExpanded ? Palette.primary : Palette.textSecondary}
                     />
                   </View>
 
@@ -348,9 +365,7 @@ export const PoliciesScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
                     <View style={styles.titleRow}>
                       <Text style={styles.orderNumber}>{String(idx + 1).padStart(2, '0')}</Text>
                       <Text style={styles.cardTitle}>{policy.title}</Text>
-                      <View style={styles.versionBadge}>
-                        <Text style={styles.versionBadgeText}>v{policy.version}</Text>
-                      </View>
+                      <Badge label={`v${policy.version}`} variant="info" />
                     </View>
 
                     <Text style={styles.cardSummary} numberOfLines={isExpanded ? undefined : 2}>
@@ -361,12 +376,11 @@ export const PoliciesScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
                   <Ionicons
                     name={isExpanded ? 'chevron-up' : 'chevron-down'}
                     size={20}
-                    color="#64748b"
-                    style={{ marginLeft: 6 }}
+                    color={Palette.textMuted}
+                    style={{ marginLeft: Spacing[2] }}
                   />
                 </TouchableOpacity>
 
-                {/* Expanded Details */}
                 {isExpanded && (
                   <View style={styles.cardBody}>
                     <View style={styles.metaRow}>
@@ -377,14 +391,7 @@ export const PoliciesScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
                       <Text style={styles.metaText}>
                         Updated: <Text style={{ fontWeight: '700' }}>{formatDate(policy.lastUpdatedAt)}</Text>
                       </Text>
-                      {isAccepted && (
-                        <>
-                          <Text style={styles.metaText}>•</Text>
-                          <Text style={[styles.metaText, { color: '#15803d', fontWeight: '700' }]}>
-                            ✓ Accepted
-                          </Text>
-                        </>
-                      )}
+                      {isAccepted && <Badge label="Accepted" variant="success" />}
                     </View>
 
                     <Text style={styles.cardContent}>{policy.content}</Text>
@@ -401,16 +408,16 @@ export const PoliciesScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
                     )}
 
                     {!isAccepted && (
-                      <TouchableOpacity
-                        disabled={acceptingId === policy._id}
-                        onPress={() => handleAcceptSingle(policy)}
-                        style={styles.singleAcceptBtn}
-                      >
-                        <Ionicons name="checkmark-circle-outline" size={16} color="#ffffff" style={{ marginRight: 6 }} />
-                        <Text style={styles.singleAcceptBtnText}>
-                          {acceptingId === policy._id ? 'Accepting...' : `Accept v${policy.version}`}
-                        </Text>
-                      </TouchableOpacity>
+                      <View style={{ marginTop: Spacing[2], alignSelf: 'flex-start' }}>
+                        <Button
+                          title={acceptingId === policy._id ? 'Accepting...' : `Accept v${policy.version}`}
+                          variant="primary"
+                          size="sm"
+                          loading={acceptingId === policy._id}
+                          leftIcon={<Ionicons name="checkmark-circle-outline" size={16} color={Palette.textInverse} />}
+                          onPress={() => handleAcceptSingle(policy)}
+                        />
+                      </View>
                     )}
                   </View>
                 )}
@@ -426,314 +433,259 @@ export const PoliciesScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: Palette.bg,
   },
   topHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: '#ffffff',
+    paddingHorizontal: Spacing[4],
+    paddingVertical: Spacing[3],
+    backgroundColor: Palette.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
+    borderBottomColor: Palette.border,
   },
   backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
-    backgroundColor: '#f1f5f9',
+    minWidth: TouchTarget.minWidth,
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: Palette.border,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
+    marginRight: Spacing[3],
   },
   headerTitleBox: {
     flex: 1,
   },
   headerTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#0f172a',
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
   },
   headerSubtitle: {
-    fontSize: 11,
-    color: '#64748b',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     fontWeight: '600',
   },
-  brandPill: {
-    backgroundColor: '#e0f2fe',
-    borderWidth: 1,
-    borderColor: '#bae6fd',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
-  brandPillText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#0369a1',
-    letterSpacing: 0.5,
-  },
   scrollContent: {
-    padding: 16,
-    paddingBottom: 40,
+    padding: Spacing[4],
   },
   heroCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 14,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
+    padding: Spacing[4],
+    marginBottom: Spacing[3],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    shadowColor: '#000',
-    shadowOpacity: 0.03,
-    shadowRadius: 6,
-    elevation: 2,
+    borderColor: Palette.border,
   },
   heroTopRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    marginBottom: 12,
+    marginBottom: Spacing[3],
   },
   shieldIconBox: {
     width: 44,
     height: 44,
-    borderRadius: 12,
-    backgroundColor: '#0284c7',
+    borderRadius: Radius.md,
+    backgroundColor: Palette.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
+    marginRight: Spacing[3],
   },
   heroTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0f172a',
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
     marginBottom: 2,
   },
   heroDesc: {
-    fontSize: 12,
-    color: '#475569',
-    lineHeight: 17,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textSecondary,
+    lineHeight: 18,
   },
   acceptanceBox: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#f0fdf4',
+    backgroundColor: Palette.successBg,
     borderWidth: 1,
-    borderColor: '#bbf7d0',
-    borderRadius: 12,
-    padding: 10,
-    marginBottom: 12,
+    borderColor: Palette.successBorder,
+    borderRadius: Radius.md,
+    padding: Spacing[3],
+    marginBottom: Spacing[3],
   },
   acceptanceStat: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#15803d',
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Palette.successText,
   },
   acceptanceNote: {
-    fontSize: 11,
-    color: '#166534',
-    marginTop: 1,
-  },
-  acceptAllBtn: {
-    backgroundColor: '#15803d',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 8,
-  },
-  acceptAllBtnText: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '800',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.successText,
+    marginTop: 2,
   },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#f8fafc',
+    minHeight: TouchTarget.minHeight,
+    backgroundColor: Palette.surfaceSubtle,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    borderColor: Palette.borderStrong,
+    borderRadius: Radius.sm,
+    paddingHorizontal: Spacing[3],
   },
   searchInput: {
     flex: 1,
-    fontSize: 13,
-    color: '#0f172a',
-    paddingVertical: 0,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    color: Palette.text,
+    paddingVertical: Spacing[2],
+  },
+  clearSearchBtn: {
+    minWidth: TouchTarget.minWidth,
+    minHeight: TouchTarget.minHeight,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   reacceptBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#fffbeb',
+    backgroundColor: Palette.warningBg,
     borderWidth: 1,
-    borderColor: '#fcd34d',
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 14,
+    borderColor: Palette.warningBorder,
+    borderRadius: Radius.md,
+    padding: Spacing[3],
+    marginBottom: Spacing[3],
   },
   reacceptTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#92400e',
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Palette.warningText,
   },
   reacceptText: {
-    fontSize: 11,
-    color: '#b45309',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.warningText,
     marginTop: 2,
-    lineHeight: 16,
-  },
-  loadingBox: {
-    padding: 40,
-    alignItems: 'center',
-  },
-  loadingText: {
-    fontSize: 13,
-    color: '#64748b',
-    marginTop: 10,
-  },
-  emptyBox: {
-    padding: 40,
-    alignItems: 'center',
-    backgroundColor: '#ffffff',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-  },
-  emptyText: {
-    fontSize: 13,
-    color: '#64748b',
-    marginTop: 8,
+    lineHeight: 18,
   },
   policyCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 14,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    marginBottom: 10,
+    borderColor: Palette.border,
+    marginBottom: Spacing[3],
     overflow: 'hidden',
   },
   policyCardExpanded: {
-    borderColor: '#0284c7',
+    borderColor: Palette.primary,
     borderWidth: 1.5,
   },
   policyCardNeedsReaccept: {
-    borderColor: '#f59e0b',
+    borderColor: Palette.warning,
     borderWidth: 1.5,
   },
   cardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
+    minHeight: TouchTarget.minHeight,
+    padding: Spacing[3],
   },
   cardIconBox: {
     width: 36,
     height: 36,
-    borderRadius: 10,
-    backgroundColor: '#f1f5f9',
+    borderRadius: Radius.sm,
+    backgroundColor: Palette.surfaceSubtle,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 10,
+    marginRight: Spacing[3],
   },
   cardIconBoxExpanded: {
-    backgroundColor: '#e0f2fe',
+    backgroundColor: Palette.infoBg,
   },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
-    gap: 4,
+    gap: Spacing[1],
   },
   orderNumber: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#94a3b8',
-    marginRight: 4,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.textSubtle,
+    marginRight: Spacing[1],
   },
   cardTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#0f172a',
-  },
-  versionBadge: {
-    backgroundColor: '#e0f2fe',
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 4,
-    marginLeft: 4,
-  },
-  versionBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#0369a1',
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Palette.text,
   },
   cardSummary: {
-    fontSize: 12,
-    color: '#64748b',
-    marginTop: 3,
-    lineHeight: 16,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    marginTop: 2,
+    lineHeight: 18,
   },
   cardBody: {
     borderTopWidth: 1,
-    borderTopColor: '#f1f5f9',
-    padding: 12,
-    backgroundColor: '#fcfdff',
+    borderTopColor: Palette.border,
+    padding: Spacing[3],
+    backgroundColor: Palette.surfaceSubtle,
   },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
-    gap: 6,
-    paddingBottom: 8,
+    gap: Spacing[2],
+    paddingBottom: Spacing[2],
     borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
-    marginBottom: 8,
+    borderBottomColor: Palette.border,
+    marginBottom: Spacing[2],
   },
   metaText: {
-    fontSize: 11,
-    color: '#64748b',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
   },
   cardContent: {
-    fontSize: 13,
-    color: '#1e293b',
-    lineHeight: 19,
-    marginBottom: 8,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.text,
+    lineHeight: 20,
+    marginBottom: Spacing[2],
   },
   bulletList: {
-    marginTop: 4,
-    marginBottom: 10,
+    marginTop: Spacing[1],
+    marginBottom: Spacing[2],
   },
   bulletRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    marginBottom: 4,
+    marginBottom: Spacing[1],
   },
   bulletDot: {
-    fontSize: 14,
-    color: '#0284c7',
-    marginRight: 6,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.primary,
+    marginRight: Spacing[2],
     lineHeight: 18,
   },
   bulletText: {
     flex: 1,
-    fontSize: 12,
-    color: '#334155',
-    lineHeight: 17,
-  },
-  singleAcceptBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#0284c7',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    marginTop: 4,
-    alignSelf: 'flex-start',
-  },
-  singleAcceptBtnText: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '800',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textSecondary,
+    lineHeight: 18,
   },
 });

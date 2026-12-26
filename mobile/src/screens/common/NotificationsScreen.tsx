@@ -6,17 +6,15 @@ import {
   FlatList,
   TouchableOpacity,
   RefreshControl,
-  ActivityIndicator,
   Linking,
-  Platform,
-  StatusBar,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors } from '../../theme/colors';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../api/client';
 import { getSocket, connectSocket } from '../../api/socket';
+import { FontFamily, FontSize, Palette, Radius, Spacing, TouchTarget } from '../../theme/tokens';
+import { EmptyState, OfflineBanner, SkeletonCard } from '../../components/ui';
 
 export interface MobileNotificationItem {
   _id: string;
@@ -38,22 +36,21 @@ export const NotificationsScreen: React.FC<{ navigation: any }> = ({ navigation 
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
-
-  const statusBarOffset = Platform.select({
-    ios: Math.max(insets.top, 44),
-    android: Math.max(insets.top, StatusBar.currentHeight || 24),
-    default: insets.top || 16,
-  });
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const fetchNotifications = useCallback(async () => {
+    setErrorMsg(null);
     try {
       const res = await api.get('/notifications');
       if (res.data?.success) {
         setNotifications(res.data.notifications || []);
         setUnreadCount(res.data.unreadCount || 0);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn('[NotificationsScreen] Fetch error:', err);
+      setErrorMsg(
+        err?.response?.data?.message || 'Unable to load notifications. Check your connection.'
+      );
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -63,7 +60,6 @@ export const NotificationsScreen: React.FC<{ navigation: any }> = ({ navigation 
   useEffect(() => {
     fetchNotifications();
 
-    // Socket real-time listener for incoming notification pushes
     let activeSocket = getSocket();
     if (!activeSocket) {
       connectSocket().then((s) => {
@@ -127,7 +123,6 @@ export const NotificationsScreen: React.FC<{ navigation: any }> = ({ navigation 
       return;
     }
 
-    // Role-aware internal destination mapping
     const isProvider = user?.role === 'PROVIDER';
 
     if (url.includes('/book') || url === 'book') {
@@ -157,7 +152,6 @@ export const NotificationsScreen: React.FC<{ navigation: any }> = ({ navigation 
     } else if (url.includes('/support') || url.includes('/help')) {
       navigation.navigate('HelpCenter');
     } else {
-      // Safe fallback: navigate back or to main screen
       navigation.goBack();
     }
   };
@@ -181,14 +175,12 @@ export const NotificationsScreen: React.FC<{ navigation: any }> = ({ navigation 
 
   const renderItem = ({ item }: { item: MobileNotificationItem }) => (
     <TouchableOpacity
-      style={[
-        styles.card,
-        !item.read ? styles.cardUnread : styles.cardRead,
-      ]}
+      style={[styles.card, !item.read ? styles.cardUnread : styles.cardRead]}
       activeOpacity={0.8}
       onPress={() => {
         if (!item.read) handleMarkAsRead(item._id);
       }}
+      accessibilityRole="button"
     >
       <View style={styles.cardHeader}>
         <View style={styles.cardTitleRow}>
@@ -200,9 +192,7 @@ export const NotificationsScreen: React.FC<{ navigation: any }> = ({ navigation 
         <Text style={styles.timeText}>{formatRelativeTime(item.createdAt)}</Text>
       </View>
 
-      <Text style={[styles.message, !item.read && styles.messageUnread]}>
-        {item.message}
-      </Text>
+      <Text style={[styles.message, !item.read && styles.messageUnread]}>{item.message}</Text>
 
       {item.actionLabel && item.actionUrl && (
         <View style={styles.actionRow}>
@@ -210,9 +200,10 @@ export const NotificationsScreen: React.FC<{ navigation: any }> = ({ navigation 
             style={styles.actionBtn}
             onPress={() => handleActionPress(item)}
             activeOpacity={0.7}
+            accessibilityRole="button"
           >
             <Text style={styles.actionBtnText}>{item.actionLabel}</Text>
-            <Ionicons name="arrow-forward" size={14} color="#ffffff" />
+            <Ionicons name="arrow-forward" size={14} color={Palette.textInverse} />
           </TouchableOpacity>
         </View>
       )}
@@ -221,22 +212,30 @@ export const NotificationsScreen: React.FC<{ navigation: any }> = ({ navigation 
 
   return (
     <View style={styles.container}>
-      {/* Top Header */}
-      <View style={[styles.header, { paddingTop: statusBarOffset + 8 }]}>
+      <OfflineBanner visible={Boolean(errorMsg)} onRetry={fetchNotifications} />
+      <View
+        style={[
+          styles.header,
+          { paddingTop: Math.max(insets.top + Spacing[2], Spacing[4]) },
+        ]}
+      >
         <View style={styles.headerLeft}>
           <TouchableOpacity
             style={styles.backBtn}
             onPress={() => navigation.goBack()}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
           >
-            <Ionicons name="arrow-back" size={24} color={Colors.textMain} />
+            <Ionicons name="arrow-back" size={20} color={Palette.text} />
           </TouchableOpacity>
           <View>
             <Text style={styles.headerTitle}>Notifications</Text>
             {unreadCount > 0 ? (
-              <Text style={styles.headerSubtitle}>{unreadCount} unread update{unreadCount > 1 ? 's' : ''}</Text>
+              <Text style={styles.headerSubtitle}>
+                {unreadCount} unread update{unreadCount > 1 ? 's' : ''}
+              </Text>
             ) : (
-              <Text style={styles.headerSubtitle}>Stay up to date</Text>
+              <Text style={styles.headerSubtitle}>All caught up</Text>
             )}
           </View>
         </View>
@@ -246,41 +245,53 @@ export const NotificationsScreen: React.FC<{ navigation: any }> = ({ navigation 
             style={styles.markAllBtn}
             onPress={handleMarkAllAsRead}
             activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="Mark all notifications as read"
           >
-            <Ionicons name="checkmark-done" size={16} color={Colors.primary} />
+            <Ionicons name="checkmark-done" size={16} color={Palette.primary} />
             <Text style={styles.markAllText}>Mark all read</Text>
           </TouchableOpacity>
         )}
       </View>
 
-      {/* Main Content */}
       {loading ? (
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color={Colors.primary} />
-          <Text style={styles.loadingText}>Loading notifications...</Text>
+        <View style={{ padding: Spacing[4], gap: Spacing[3] }}>
+          <SkeletonCard />
+          <SkeletonCard />
+        </View>
+      ) : errorMsg && notifications.length === 0 ? (
+        <View style={styles.emptyContainer}>
+          <EmptyState
+            icon="cloud-offline-outline"
+            title="Could not load notifications"
+            description={errorMsg}
+            actionLabel="Try again"
+            onAction={fetchNotifications}
+          />
         </View>
       ) : notifications.length === 0 ? (
         <View style={styles.emptyContainer}>
-          <View style={styles.emptyIconCircle}>
-            <Ionicons name="notifications-outline" size={38} color={Colors.textLight} />
-          </View>
-          <Text style={styles.emptyTitle}>No Notifications Yet</Text>
-          <Text style={styles.emptyDesc}>
-            You will receive updates on booking statuses, health announcements, and specialist alerts right here.
-          </Text>
+          <EmptyState
+            icon="notifications-outline"
+            title="No Notifications Yet"
+            description="Booking updates, health announcements, and specialist alerts appear here."
+          />
         </View>
       ) : (
         <FlatList
           data={notifications}
           keyExtractor={(item) => item._id}
           renderItem={renderItem}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: Math.max(insets.bottom + Spacing[6], Spacing[8]) },
+          ]}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
               onRefresh={onRefresh}
-              colors={[Colors.primary]}
-              tintColor={Colors.primary}
+              colors={[Palette.primary]}
+              tintColor={Palette.primary}
             />
           }
         />
@@ -292,179 +303,144 @@ export const NotificationsScreen: React.FC<{ navigation: any }> = ({ navigation 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: Colors.background,
+    backgroundColor: Palette.bg,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingBottom: 14,
-    backgroundColor: Colors.surface,
+    paddingHorizontal: Spacing[4],
+    paddingBottom: Spacing[3],
+    backgroundColor: Palette.surface,
     borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 2,
+    borderBottomColor: Palette.border,
   },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: Spacing[3],
   },
   backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: Colors.borderLight,
+    minWidth: TouchTarget.minWidth,
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: Palette.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.lg,
+    fontWeight: '700',
+    color: Palette.text,
   },
   headerSubtitle: {
-    fontSize: 12,
-    color: Colors.textMuted,
-    fontWeight: '500',
-    marginTop: 1,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    marginTop: 2,
   },
   markAllBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    backgroundColor: '#e0f2fe',
-    borderRadius: 8,
+    gap: Spacing[1],
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing[3],
+    backgroundColor: Palette.infoBg,
+    borderRadius: Radius.sm,
   },
   markAllText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '700',
-    color: Colors.primary,
+    color: Palette.primary,
   },
   listContent: {
-    padding: 16,
-    gap: 12,
+    padding: Spacing[4],
+    gap: Spacing[3],
   },
   card: {
-    padding: 14,
-    borderRadius: 14,
+    padding: Spacing[4],
+    borderRadius: Radius.md,
     borderWidth: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 3,
-    elevation: 1,
   },
   cardUnread: {
-    backgroundColor: '#f0f9ff',
-    borderColor: '#bae6fd',
+    backgroundColor: Palette.infoBg,
+    borderColor: Palette.infoBorder,
   },
   cardRead: {
-    backgroundColor: Colors.surface,
-    borderColor: Colors.border,
+    backgroundColor: Palette.surface,
+    borderColor: Palette.border,
   },
   cardHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    gap: 8,
-    marginBottom: 6,
+    gap: Spacing[2],
+    marginBottom: Spacing[1],
   },
   cardTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
-    gap: 6,
+    gap: Spacing[2],
   },
   unreadDot: {
     width: 8,
     height: 8,
-    borderRadius: 4,
-    backgroundColor: Colors.primary,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.primary,
   },
   title: {
-    fontSize: 15,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
     fontWeight: '600',
-    color: Colors.textMain,
+    color: Palette.text,
     flex: 1,
   },
   titleUnread: {
-    fontWeight: '800',
-    color: '#0f172a',
+    fontWeight: '700',
   },
   timeText: {
-    fontSize: 11,
-    color: Colors.textLight,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textSubtle,
     fontWeight: '500',
   },
   message: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    lineHeight: 20,
+    color: Palette.textMuted,
   },
   messageUnread: {
-    color: '#334155',
-    fontWeight: '500',
+    color: Palette.textSecondary,
   },
   actionRow: {
-    marginTop: 10,
+    marginTop: Spacing[3],
     flexDirection: 'row',
   },
   actionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: Colors.primary,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 8,
+    gap: Spacing[2],
+    minHeight: TouchTarget.minHeight,
+    backgroundColor: Palette.primary,
+    paddingHorizontal: Spacing[4],
+    borderRadius: Radius.sm,
   },
   actionBtnText: {
-    color: '#ffffff',
-    fontSize: 12,
+    fontFamily: FontFamily,
+    color: Palette.textInverse,
+    fontSize: FontSize.xs,
     fontWeight: '700',
-  },
-  centerContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  loadingText: {
-    marginTop: 10,
-    fontSize: 13,
-    color: Colors.textMuted,
   },
   emptyContainer: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 32,
-  },
-  emptyIconCircle: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: Colors.borderLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-  },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: Colors.textMain,
-    marginBottom: 6,
-  },
-  emptyDesc: {
-    fontSize: 13,
-    color: Colors.textMuted,
-    textAlign: 'center',
-    lineHeight: 19,
+    padding: Spacing[6],
   },
 });

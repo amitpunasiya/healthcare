@@ -7,13 +7,13 @@ import {
   Linking,
   Animated,
   Easing,
-  Alert,
   Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors } from '../../theme/colors';
 import { SocketConnectionStatus } from '../../api/socket';
 import { getProviderPhotoUrl } from '../../utils/photoUtils';
+import { FontFamily, FontSize, Palette, Radius, Spacing, TouchTarget } from '../../theme/tokens';
+import { useToast } from '../ui';
 
 export interface LiveLocationCoord {
   latitude: number;
@@ -64,14 +64,18 @@ export const LiveTrackingMap: React.FC<LiveTrackingMapProps> = ({
   locationPermissionDenied = false,
   onRequestPermission,
 }) => {
+  const toast = useToast();
   const isCustomer = userRole === 'CUSTOMER';
+  const [avatarFailed, setAvatarFailed] = useState(false);
 
-  // Animation values for radar sweep and pulsing marker
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const carDriveAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    // Subtle pulsating effect on live specialist indicator
+    setAvatarFailed(false);
+  }, [contactPhoto]);
+
+  useEffect(() => {
     const pulse = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, {
@@ -90,7 +94,6 @@ export const LiveTrackingMap: React.FC<LiveTrackingMapProps> = ({
     );
     pulse.start();
 
-    // Gentle vehicle motion simulation on progress route
     const carLoop = Animated.loop(
       Animated.sequence([
         Animated.timing(carDriveAnim, {
@@ -113,9 +116,8 @@ export const LiveTrackingMap: React.FC<LiveTrackingMapProps> = ({
       pulse.stop();
       carLoop.stop();
     };
-  }, []);
+  }, [pulseAnim, carDriveAnim]);
 
-  // Format last updated seconds ago
   const [secondsAgo, setSecondsAgo] = useState<number>(0);
   useEffect(() => {
     if (!lastUpdatedAt) return;
@@ -128,19 +130,17 @@ export const LiveTrackingMap: React.FC<LiveTrackingMapProps> = ({
     return () => clearInterval(interval);
   }, [lastUpdatedAt]);
 
-  // Open native dialer
   const handleCall = () => {
     if (!contactPhone) {
-      Alert.alert('Phone Unavailable', 'Phone number is not available yet.');
+      toast.info('Phone number is not available yet.');
       return;
     }
     const cleanPhone = contactPhone.replace(/[^\d+]/g, '');
     Linking.openURL(`tel:${cleanPhone}`).catch(() => {
-      Alert.alert('Unable to Call', 'Please verify your device phone application.');
+      toast.error('Unable to open phone dialer on this device.');
     });
   };
 
-  // Open Google Maps Navigation
   const handleOpenGoogleMaps = () => {
     const targetCoord = isCustomer
       ? providerLocation
@@ -164,61 +164,63 @@ export const LiveTrackingMap: React.FC<LiveTrackingMapProps> = ({
       ]
         .filter(Boolean)
         .join(', ');
-      Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(fullText || 'Indore')}`);
+      Linking.openURL(
+        `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(fullText || 'Indore')}`
+      );
       return;
     }
 
-    Alert.alert('Navigation', 'GPS destination coordinates are not available.');
+    toast.info('GPS destination coordinates are not available.');
   };
 
-  // Open Device App Settings
   const handleOpenSettings = () => {
     Linking.openSettings().catch(() => {
-      Alert.alert('Notice', 'Please enable location permissions in device settings.');
+      toast.info('Enable location permissions in device settings.');
     });
   };
 
   const statusLabel =
     bookingStatus === 'IN_PROGRESS'
-      ? 'Specialist In Session'
+      ? 'Specialist in session'
       : isCustomer
       ? 'Provider is on the way'
       : 'Navigate to customer';
 
-  const displayDistance = distanceFormatted || (distanceMeters ? `${distanceMeters} m away` : 'Connecting GPS...');
+  const displayDistance =
+    distanceFormatted || (distanceMeters ? `${distanceMeters} m away` : 'Connecting GPS...');
+
+  const photoUri = !avatarFailed && contactPhoto ? getProviderPhotoUrl(contactPhoto) : null;
 
   return (
     <View style={styles.container}>
-      {/* Location Permission Denied Warning Banner */}
       {locationPermissionDenied && (
         <View style={styles.permissionBanner}>
-          <Ionicons name="warning" size={18} color="#92400e" />
+          <Ionicons name="warning" size={18} color={Palette.warningText} />
           <Text style={styles.permissionText}>
-            Live location share karne ke liye location permission allow karein.
+            Allow location permission to share live location updates.
           </Text>
           <TouchableOpacity
             style={styles.settingsBtn}
             onPress={onRequestPermission || handleOpenSettings}
             activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel="Open location settings"
           >
             <Text style={styles.settingsBtnText}>Settings</Text>
           </TouchableOpacity>
         </View>
       )}
 
-      {/* Connection State Bar (Shows reconnecting if socket is temporarily lost) */}
       {connectionStatus === 'RECONNECTING' && (
         <View style={styles.reconnectingBar}>
-          <Ionicons name="sync" size={13} color="#b45309" />
+          <Ionicons name="sync" size={14} color={Palette.warningText} />
           <Text style={styles.reconnectingText}>
-            Reconnecting real-time stream... (Using backup GPS polling)
+            Reconnecting live stream... Using backup GPS polling.
           </Text>
         </View>
       )}
 
-      {/* Main Interactive Visual Map Canvas */}
       <View style={styles.mapCanvas}>
-        {/* Background Grid Pattern */}
         <View style={styles.gridOverlay}>
           <View style={styles.gridLineHorizontal} />
           <View style={[styles.gridLineHorizontal, { top: '50%' }]} />
@@ -228,15 +230,13 @@ export const LiveTrackingMap: React.FC<LiveTrackingMapProps> = ({
           <View style={[styles.gridLineVertical, { left: '75%' }]} />
         </View>
 
-        {/* Dynamic Route Line */}
         <View style={styles.routeTrack}>
           <View style={styles.routeLine} />
         </View>
 
-        {/* Marker 1: Customer Destination (Visit Address) */}
         <View style={[styles.markerContainer, styles.customerMarkerPos]}>
           <View style={styles.customerMarkerPin}>
-            <Ionicons name="location" size={24} color="#dc2626" />
+            <Ionicons name="location" size={22} color={Palette.dangerText} />
           </View>
           <View style={styles.markerBadge}>
             <Text style={styles.markerBadgeText}>
@@ -245,7 +245,6 @@ export const LiveTrackingMap: React.FC<LiveTrackingMapProps> = ({
           </View>
         </View>
 
-        {/* Marker 2: Moving Specialist / Provider */}
         <Animated.View
           style={[
             styles.markerContainer,
@@ -270,81 +269,82 @@ export const LiveTrackingMap: React.FC<LiveTrackingMapProps> = ({
         >
           <Animated.View
             style={[
-              styles.pulseGlow,
+              styles.pulseRing,
               {
                 transform: [{ scale: pulseAnim }],
                 opacity: pulseAnim.interpolate({
                   inputRange: [1, 1.25],
-                  outputRange: [0.6, 0],
+                  outputRange: [0.35, 0],
                 }),
               },
             ]}
           />
           <View style={styles.providerMarkerPin}>
-            <Ionicons name="car" size={20} color="#ffffff" />
+            <Ionicons name="car" size={20} color={Palette.textInverse} />
           </View>
-          <View style={[styles.markerBadge, { backgroundColor: Colors.primary }]}>
-            <Text style={[styles.markerBadgeText, { color: '#ffffff' }]}>
-              {isCustomer ? '🚗 Provider is moving' : 'Your Position'}
+          <View style={[styles.markerBadge, { backgroundColor: Palette.primary, borderColor: Palette.primary }]}>
+            <Text style={[styles.markerBadgeText, { color: Palette.textInverse }]}>
+              {isCustomer ? 'Provider moving' : 'Your Position'}
             </Text>
           </View>
         </Animated.View>
 
-        {/* Floating Top Distance Pill */}
         <View style={styles.topStatusPill}>
           <View style={styles.liveGreenDot} />
-          <Text style={styles.topStatusText}>{statusLabel}</Text>
+          <Text style={styles.topStatusText} numberOfLines={1}>
+            {statusLabel}
+          </Text>
           <View style={styles.distanceDivider} />
-          <Ionicons name="navigate-outline" size={13} color={Colors.primary} />
+          <Ionicons name="navigate-outline" size={14} color={Palette.primary} />
           <Text style={styles.topDistanceText}>{displayDistance}</Text>
         </View>
 
-        {/* Bottom Floating Navigation Action */}
         <TouchableOpacity
           style={styles.openMapsBtn}
           onPress={handleOpenGoogleMaps}
           activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel="Open turn-by-turn navigation in Maps"
         >
-          <Ionicons name="navigate" size={14} color="#ffffff" />
-          <Text style={styles.openMapsBtnText}>Turn-by-turn Navigation</Text>
+          <Ionicons name="navigate" size={15} color={Palette.textInverse} />
+          <Text style={styles.openMapsBtnText}>Navigate</Text>
         </TouchableOpacity>
 
-        {/* Stale / Timestamp Indicator */}
         <View style={styles.staleNoticePill}>
           <Ionicons
             name={isStale || secondsAgo > 90 ? 'alert-circle' : 'time-outline'}
             size={12}
-            color={isStale || secondsAgo > 90 ? '#d97706' : Colors.textMuted}
+            color={isStale || secondsAgo > 90 ? Palette.warningText : Palette.textMuted}
           />
           <Text
             style={[
               styles.staleNoticeText,
-              (isStale || secondsAgo > 90) && { color: '#b45309' },
+              (isStale || secondsAgo > 90) && { color: Palette.warningText },
             ]}
           >
             {isStale || secondsAgo > 120
-              ? 'Location temporarily unavailable'
+              ? 'Location unavailable'
               : secondsAgo > 0
-              ? `Last updated ${secondsAgo}s ago`
+              ? `Updated ${secondsAgo}s ago`
               : 'Live stream active'}
           </Text>
         </View>
       </View>
 
-      {/* Participant Connected Contact Card */}
       <View style={styles.contactCard}>
         <View style={styles.contactAvatarCircle}>
-          {contactPhoto ? (
+          {photoUri ? (
             <Image
-              source={{ uri: getProviderPhotoUrl(contactPhoto) }}
-              style={{ width: '100%', height: '100%', borderRadius: 22 }}
+              source={{ uri: photoUri }}
+              style={styles.contactAvatarImg}
               resizeMode="cover"
+              onError={() => setAvatarFailed(true)}
             />
           ) : (
             <Ionicons
               name={isCustomer ? 'medkit' : 'person'}
-              size={24}
-              color={Colors.primary}
+              size={22}
+              color={Palette.primary}
             />
           )}
         </View>
@@ -356,7 +356,7 @@ export const LiveTrackingMap: React.FC<LiveTrackingMapProps> = ({
             </Text>
             {contactRating ? (
               <View style={styles.ratingBadge}>
-                <Ionicons name="star" size={11} color="#eab308" />
+                <Ionicons name="star" size={12} color={Palette.warningText} />
                 <Text style={styles.ratingText}>{contactRating.toFixed(1)}</Text>
               </View>
             ) : null}
@@ -371,14 +371,15 @@ export const LiveTrackingMap: React.FC<LiveTrackingMapProps> = ({
           </Text>
         </View>
 
-        {/* Native Call Button */}
         {contactPhone ? (
           <TouchableOpacity
             style={styles.callButton}
             onPress={handleCall}
             activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel={`Call ${contactName || 'contact'}`}
           >
-            <Ionicons name="call" size={18} color="#ffffff" />
+            <Ionicons name="call" size={18} color={Palette.textInverse} />
             <Text style={styles.callButtonText}>Call</Text>
           </TouchableOpacity>
         ) : null}
@@ -389,64 +390,63 @@ export const LiveTrackingMap: React.FC<LiveTrackingMapProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: '#ffffff',
-    borderRadius: 16,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 10,
-    elevation: 4,
-    marginVertical: 10,
+    borderColor: Palette.border,
+    marginVertical: Spacing[2],
   },
   permissionBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#fef3c7',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    backgroundColor: Palette.warningBg,
+    paddingHorizontal: Spacing[3],
+    paddingVertical: Spacing[2],
     borderBottomWidth: 1,
-    borderBottomColor: '#fde68a',
+    borderBottomColor: Palette.warningBorder,
   },
   permissionText: {
     flex: 1,
-    fontSize: 12,
-    color: '#92400e',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.warningText,
     fontWeight: '600',
-    marginLeft: 8,
+    marginLeft: Spacing[2],
   },
   settingsBtn: {
-    backgroundColor: '#b45309',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 6,
-    marginLeft: 6,
+    backgroundColor: Palette.warningText,
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing[3],
+    justifyContent: 'center',
+    borderRadius: Radius.xs,
+    marginLeft: Spacing[2],
   },
   settingsBtnText: {
-    color: '#ffffff',
-    fontSize: 11,
+    fontFamily: FontFamily,
+    color: Palette.textInverse,
+    fontSize: FontSize.xs,
     fontWeight: '700',
   },
   reconnectingBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#fffbeb',
-    paddingVertical: 4,
+    backgroundColor: Palette.warningBg,
+    paddingVertical: Spacing[1],
     borderBottomWidth: 1,
-    borderBottomColor: '#fef3c7',
+    borderBottomColor: Palette.warningBorder,
   },
   reconnectingText: {
-    fontSize: 11,
-    color: '#b45309',
-    marginLeft: 6,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.warningText,
+    marginLeft: Spacing[1],
     fontWeight: '600',
   },
   mapCanvas: {
-    height: 220,
-    backgroundColor: '#f8fafc',
+    height: 224,
+    backgroundColor: Palette.surfaceSubtle,
     position: 'relative',
     overflow: 'hidden',
   },
@@ -459,7 +459,7 @@ const styles = StyleSheet.create({
     right: 0,
     top: '25%',
     height: 1,
-    backgroundColor: '#e2e8f0',
+    backgroundColor: Palette.border,
     opacity: 0.7,
   },
   gridLineVertical: {
@@ -468,7 +468,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: '25%',
     width: 1,
-    backgroundColor: '#e2e8f0',
+    backgroundColor: Palette.border,
     opacity: 0.7,
   },
   routeTrack: {
@@ -481,8 +481,8 @@ const styles = StyleSheet.create({
   },
   routeLine: {
     height: 4,
-    backgroundColor: '#cbd5e1',
-    borderRadius: 2,
+    backgroundColor: Palette.borderStrong,
+    borderRadius: Radius.full,
     borderStyle: 'dashed',
   },
   markerContainer: {
@@ -490,208 +490,213 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   customerMarkerPos: {
-    bottom: 35,
-    right: 35,
+    bottom: 52,
+    right: 32,
   },
   customerMarkerPin: {
     width: 44,
     height: 44,
-    borderRadius: 22,
-    backgroundColor: '#fee2e2',
+    borderRadius: Radius.full,
+    backgroundColor: Palette.dangerBg,
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 2,
-    borderColor: '#ef4444',
+    borderColor: Palette.danger,
   },
   providerMarkerPos: {
-    top: 45,
-    left: 45,
+    top: 52,
+    left: 36,
   },
-  pulseGlow: {
+  pulseRing: {
     position: 'absolute',
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: Colors.primary,
-    top: -8,
-    left: -8,
+    width: 58,
+    height: 58,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.primary,
+    top: -7,
+    left: -7,
   },
   providerMarkerPin: {
     width: 44,
     height: 44,
-    borderRadius: 22,
-    backgroundColor: Colors.primary,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.primary,
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 2,
-    borderColor: '#ffffff',
-    shadowColor: Colors.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 6,
-    elevation: 6,
+    borderColor: Palette.surface,
   },
   markerBadge: {
-    marginTop: 4,
-    backgroundColor: '#ffffff',
-    paddingHorizontal: 8,
+    marginTop: Spacing[1],
+    backgroundColor: Palette.surface,
+    paddingHorizontal: Spacing[2],
     paddingVertical: 2,
-    borderRadius: 10,
+    borderRadius: Radius.full,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: Palette.border,
   },
   markerBadgeText: {
-    fontSize: 10,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '700',
-    color: Colors.textMain,
+    color: Palette.text,
   },
   topStatusPill: {
     position: 'absolute',
-    top: 12,
-    left: 12,
-    right: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.95)',
-    borderRadius: 20,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    top: Spacing[2],
+    left: Spacing[2],
+    right: Spacing[2],
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.full,
+    paddingHorizontal: Spacing[3],
+    paddingVertical: Spacing[2],
     flexDirection: 'row',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
-    elevation: 2,
+    borderColor: Palette.border,
   },
   liveGreenDot: {
     width: 8,
     height: 8,
-    borderRadius: 4,
-    backgroundColor: '#10b981',
-    marginRight: 6,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.success,
+    marginRight: Spacing[2],
   },
   topStatusText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '700',
-    color: Colors.textMain,
+    color: Palette.text,
     flex: 1,
   },
   distanceDivider: {
     width: 1,
     height: 14,
-    backgroundColor: '#cbd5e1',
-    marginHorizontal: 8,
+    backgroundColor: Palette.borderStrong,
+    marginHorizontal: Spacing[2],
   },
   topDistanceText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '800',
-    color: Colors.primary,
-    marginLeft: 4,
+    color: Palette.primary,
+    marginLeft: Spacing[1],
   },
   openMapsBtn: {
     position: 'absolute',
-    bottom: 12,
-    right: 12,
-    backgroundColor: '#1e293b',
+    bottom: Spacing[2],
+    right: Spacing[2],
+    minHeight: TouchTarget.minHeight,
+    backgroundColor: Palette.brandObsidian,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    gap: 4,
+    paddingHorizontal: Spacing[3],
+    borderRadius: Radius.sm,
+    gap: Spacing[1],
   },
   openMapsBtnText: {
-    color: '#ffffff',
-    fontSize: 11,
+    fontFamily: FontFamily,
+    color: Palette.textInverse,
+    fontSize: FontSize.xs,
     fontWeight: '700',
   },
   staleNoticePill: {
     position: 'absolute',
-    bottom: 12,
-    left: 12,
+    bottom: Spacing[2],
+    left: Spacing[2],
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.9)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
-    gap: 4,
+    backgroundColor: Palette.surface,
+    borderWidth: 1,
+    borderColor: Palette.border,
+    paddingHorizontal: Spacing[2],
+    paddingVertical: Spacing[1],
+    borderRadius: Radius.full,
+    gap: Spacing[1],
   },
   staleNoticeText: {
-    fontSize: 10,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     fontWeight: '600',
   },
   contactCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 14,
-    backgroundColor: '#ffffff',
+    padding: Spacing[3],
+    backgroundColor: Palette.surface,
+    borderTopWidth: 1,
+    borderTopColor: Palette.border,
   },
   contactAvatarCircle: {
     width: 44,
     height: 44,
-    borderRadius: 22,
-    backgroundColor: '#ecfdf5',
+    borderRadius: Radius.full,
+    backgroundColor: Palette.primaryLight,
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#a7f3d0',
+    borderColor: Palette.primaryBorder,
+    overflow: 'hidden',
+  },
+  contactAvatarImg: {
+    width: '100%',
+    height: '100%',
+    borderRadius: Radius.full,
   },
   contactInfoCol: {
     flex: 1,
-    marginLeft: 12,
+    marginLeft: Spacing[3],
   },
   contactName: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
     maxWidth: 160,
   },
   ratingBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#fef9c3',
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 6,
-    marginLeft: 6,
+    backgroundColor: Palette.warningBg,
+    paddingHorizontal: Spacing[2],
+    paddingVertical: 2,
+    borderRadius: Radius.xs,
+    marginLeft: Spacing[2],
     gap: 2,
   },
   ratingText: {
-    fontSize: 11,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '700',
-    color: '#854d0e',
+    color: Palette.warningText,
   },
   carePulseIdText: {
-    fontSize: 11,
-    color: Colors.primary,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.primary,
     fontWeight: '700',
-    marginTop: 1,
+    marginTop: 2,
   },
   contactRoleSub: {
-    fontSize: 11,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     marginTop: 2,
   },
   callButton: {
-    backgroundColor: '#16a34a',
+    backgroundColor: Palette.primary,
+    minHeight: TouchTarget.minHeight,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 10,
-    gap: 6,
-    shadowColor: '#16a34a',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 3,
+    paddingHorizontal: Spacing[4],
+    borderRadius: Radius.sm,
+    gap: Spacing[1],
   },
   callButtonText: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '800',
+    fontFamily: FontFamily,
+    color: Palette.textInverse,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
   },
 });

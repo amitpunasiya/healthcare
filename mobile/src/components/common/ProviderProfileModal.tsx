@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -9,10 +9,12 @@ import {
   Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors } from '../../theme/colors';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PreviousProvider } from '../../types';
 import { formatProviderName, formatCategoryName } from '../../utils/nameUtils';
 import { getProviderPhotoUrl } from '../../utils/photoUtils';
+import { FontFamily, FontSize, Palette, Radius, Spacing, TouchTarget } from '../../theme/tokens';
+import { Badge, Button } from '../ui';
 
 interface ProviderProfileModalProps {
   provider: PreviousProvider | null;
@@ -31,28 +33,41 @@ export const ProviderProfileModal: React.FC<ProviderProfileModalProps> = ({
   currentServicePrice,
   showSelectButton = true,
 }) => {
+  const insets = useSafeAreaInsets();
   const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [provider?.providerId]);
 
   if (!visible || !provider) return null;
 
   const photoUri = !imgError ? getProviderPhotoUrl(provider.photo) : null;
   const isAvailable = Boolean(provider.isAvailable);
-  const ratingVal = provider.rating ? provider.rating.toFixed(1) : '5.0';
+  const hasRating = typeof provider.rating === 'number' && provider.rating > 0;
+  const ratingVal = hasRating ? Number(provider.rating).toFixed(1) : null;
   const reviewCount = provider.reviewCount || 0;
-  const displayPrice = currentServicePrice || provider.chargesPerSession || provider.lastService?.basePrice || 450;
+  const displayPrice =
+    currentServicePrice || provider.chargesPerSession || provider.lastService?.basePrice || 450;
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.overlay}>
-        <View style={styles.sheet}>
+        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, Spacing[3]) }]}>
           {/* Header */}
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
               <Text style={styles.headerTitle}>Specialist Profile Details</Text>
               <Text style={styles.headerSub}>Verified healthcare credentials</Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.7}>
-              <Ionicons name="close" size={22} color={Colors.textMuted} />
+            <TouchableOpacity
+              onPress={onClose}
+              style={styles.closeBtn}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel="Close specialist details"
+            >
+              <Ionicons name="close" size={22} color={Palette.textSecondary} />
             </TouchableOpacity>
           </View>
 
@@ -72,39 +87,47 @@ export const ProviderProfileModal: React.FC<ProviderProfileModalProps> = ({
                   />
                 ) : (
                   <View style={styles.avatarPlaceholder}>
-                    <Ionicons name="person" size={44} color={Colors.primary} />
+                    <Ionicons name="person" size={40} color={Palette.primary} />
                   </View>
                 )}
                 {provider.isVerified && (
                   <View style={styles.verifiedIconBadge}>
-                    <Ionicons name="checkmark-circle" size={20} color="#15803d" />
+                    <Ionicons name="checkmark-circle" size={20} color={Palette.successText} />
                   </View>
                 )}
               </View>
 
               <Text style={styles.providerName}>{formatProviderName(provider.fullName)}</Text>
 
-              <View style={styles.verifiedBadgeRow}>
-                <Ionicons name="shield-checkmark" size={14} color="#15803d" />
-                <Text style={styles.verifiedBadgeText}>VERIFIED HEALTHCARE SPECIALIST ✓</Text>
-              </View>
+              {provider.isVerified ? (
+                <View style={styles.verifiedBadgeRow}>
+                  <Ionicons name="shield-checkmark" size={14} color={Palette.successText} />
+                  <Text style={styles.verifiedBadgeText}>VERIFIED SPECIALIST</Text>
+                </View>
+              ) : null}
 
               <Text style={styles.categoryText}>
                 {formatCategoryName(provider.category?.name, 'Healthcare Specialist')}
               </Text>
 
               {provider.qualification ? (
-                <Text style={styles.degreeText}>🎓 {provider.qualification}</Text>
+                <View style={styles.degreeRow}>
+                  <Ionicons name="school-outline" size={14} color={Palette.textMuted} />
+                  <Text style={styles.degreeText}>{provider.qualification}</Text>
+                </View>
               ) : null}
 
-              {/* Status and Rating Pills */}
               <View style={styles.pillsRow}>
-                <View style={styles.ratingPill}>
-                  <Ionicons name="star" size={14} color="#f59e0b" />
-                  <Text style={styles.ratingText}>
-                    {ratingVal} <Text style={styles.reviewSubText}>({reviewCount} reviews)</Text>
-                  </Text>
-                </View>
+                {ratingVal ? (
+                  <View style={styles.ratingPill}>
+                    <Ionicons name="star" size={14} color={Palette.warningText} />
+                    <Text style={styles.ratingText}>
+                      {ratingVal} <Text style={styles.reviewSubText}>({reviewCount} reviews)</Text>
+                    </Text>
+                  </View>
+                ) : (
+                  <Badge label="Newly Listed" variant="neutral" />
+                )}
 
                 <View
                   style={[
@@ -115,13 +138,13 @@ export const ProviderProfileModal: React.FC<ProviderProfileModalProps> = ({
                   <View
                     style={[
                       styles.availDot,
-                      { backgroundColor: isAvailable ? '#16a34a' : '#94a3b8' },
+                      { backgroundColor: isAvailable ? Palette.success : Palette.textSubtle },
                     ]}
                   />
                   <Text
                     style={[
                       styles.availText,
-                      { color: isAvailable ? '#16a34a' : '#64748b' },
+                      { color: isAvailable ? Palette.successText : Palette.textMuted },
                     ]}
                   >
                     {isAvailable ? 'Available Now' : 'Offline'}
@@ -130,7 +153,7 @@ export const ProviderProfileModal: React.FC<ProviderProfileModalProps> = ({
 
                 {provider.distanceKm !== undefined ? (
                   <View style={styles.distancePill}>
-                    <Ionicons name="location-outline" size={13} color="#0284c7" />
+                    <Ionicons name="location-outline" size={13} color={Palette.infoText} />
                     <Text style={styles.distanceText}>{provider.distanceKm} km away</Text>
                   </View>
                 ) : null}
@@ -140,7 +163,7 @@ export const ProviderProfileModal: React.FC<ProviderProfileModalProps> = ({
             {/* Highlights Grid */}
             <View style={styles.highlightsRow}>
               <View style={styles.highlightCard}>
-                <Ionicons name="briefcase-outline" size={20} color={Colors.primary} />
+                <Ionicons name="briefcase-outline" size={20} color={Palette.primary} />
                 <Text style={styles.highlightLabel}>Experience</Text>
                 <Text style={styles.highlightVal}>
                   {provider.experienceYears ? `${provider.experienceYears}+ Years` : 'Specialist'}
@@ -148,13 +171,13 @@ export const ProviderProfileModal: React.FC<ProviderProfileModalProps> = ({
               </View>
 
               <View style={styles.highlightCard}>
-                <Ionicons name="ribbon-outline" size={20} color="#059669" />
+                <Ionicons name="ribbon-outline" size={20} color={Palette.successText} />
                 <Text style={styles.highlightLabel}>Background</Text>
-                <Text style={[styles.highlightVal, { color: '#059669' }]}>100% Checked</Text>
+                <Text style={[styles.highlightVal, { color: Palette.successText }]}>ID Checked</Text>
               </View>
 
               <View style={styles.highlightCard}>
-                <Ionicons name="time-outline" size={20} color="#d97706" />
+                <Ionicons name="time-outline" size={20} color={Palette.warningText} />
                 <Text style={styles.highlightLabel}>Session</Text>
                 <Text style={styles.highlightVal}>45-60 Mins</Text>
               </View>
@@ -165,7 +188,7 @@ export const ProviderProfileModal: React.FC<ProviderProfileModalProps> = ({
               <Text style={styles.sectionTitle}>About Specialist</Text>
               <Text style={styles.bioText}>
                 {provider.bio ||
-                  `Dedicated and certified healthcare practitioner in ${formatCategoryName(
+                  `Certified healthcare practitioner in ${formatCategoryName(
                     provider.category?.name
                   )}. Clinical background, identity credentials, and professional licensing verified by Vitlojas.`}
               </Text>
@@ -180,7 +203,7 @@ export const ProviderProfileModal: React.FC<ProviderProfileModalProps> = ({
                   const sPrice = typeof srv === 'object' ? srv.basePrice : provider.chargesPerSession;
                   return (
                     <View key={idx} style={styles.serviceItem}>
-                      <Ionicons name="checkmark-circle-outline" size={18} color="#059669" />
+                      <Ionicons name="checkmark-circle-outline" size={18} color={Palette.successText} />
                       <Text style={styles.serviceItemName}>{sName}</Text>
                       {sPrice ? <Text style={styles.serviceItemPrice}>₹{sPrice}</Text> : null}
                     </View>
@@ -191,11 +214,11 @@ export const ProviderProfileModal: React.FC<ProviderProfileModalProps> = ({
 
             {/* Trust and Safety Banner */}
             <View style={styles.safetyBox}>
-              <Ionicons name="shield-checkmark" size={20} color="#059669" />
-              <View style={{ flex: 1, marginLeft: 10 }}>
-                <Text style={styles.safetyTitle}>Vitlojas Safe Matching</Text>
+              <Ionicons name="shield-checkmark" size={20} color={Palette.successText} />
+              <View style={{ flex: 1, marginLeft: Spacing[2] }}>
+                <Text style={styles.safetyTitle}>Vitlojas Verified Matching</Text>
                 <Text style={styles.safetySub}>
-                  No pre-payment required. Identity verified and privacy safeguarded.
+                  Payment is due only after service completion. Identity verified and privacy safeguarded.
                 </Text>
               </View>
             </View>
@@ -209,28 +232,20 @@ export const ProviderProfileModal: React.FC<ProviderProfileModalProps> = ({
             </View>
 
             <View style={styles.footerButtons}>
-              <TouchableOpacity style={styles.cancelBtn} onPress={onClose} activeOpacity={0.8}>
-                <Text style={styles.cancelBtnText}>Back</Text>
-              </TouchableOpacity>
+              <Button title="Back" variant="secondary" size="md" onPress={onClose} />
 
               {showSelectButton && onSelectProvider && (
-                <TouchableOpacity
-                  style={[
-                    styles.selectBtn,
-                    !isAvailable && styles.selectBtnDisabled,
-                  ]}
+                <Button
+                  title={isAvailable ? 'Select Provider' : 'Offline'}
+                  variant="primary"
+                  size="md"
                   disabled={!isAvailable}
+                  leftIcon={<Ionicons name="checkmark-circle" size={18} color={Palette.textInverse} />}
                   onPress={() => {
                     onClose();
                     onSelectProvider(provider);
                   }}
-                  activeOpacity={0.85}
-                >
-                  <Ionicons name="checkmark-circle" size={18} color="#ffffff" />
-                  <Text style={styles.selectBtnText}>
-                    {isAvailable ? 'Select Provider' : 'Offline'}
-                  </Text>
-                </TouchableOpacity>
+                />
               )}
             </View>
           </View>
@@ -247,74 +262,76 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
-    backgroundColor: '#ffffff',
-    borderTopLeftRadius: 26,
-    borderTopRightRadius: 26,
+    backgroundColor: Palette.surface,
+    borderTopLeftRadius: Radius.lg,
+    borderTopRightRadius: Radius.lg,
     maxHeight: '92%',
     minHeight: '70%',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 16,
-    elevation: 20,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 16,
+    paddingHorizontal: Spacing[4],
+    paddingVertical: Spacing[4],
     borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
+    borderBottomColor: Palette.border,
   },
   headerTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
   },
   headerSub: {
-    fontSize: 12,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     marginTop: 2,
   },
   closeBtn: {
-    padding: 6,
-    borderRadius: 20,
-    backgroundColor: '#f8fafc',
+    minWidth: TouchTarget.minWidth,
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: Palette.border,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   scroll: {
     flex: 1,
   },
   scrollContent: {
-    padding: 20,
-    paddingBottom: 30,
+    padding: Spacing[4],
+    paddingBottom: Spacing[6],
   },
   heroCard: {
     alignItems: 'center',
-    backgroundColor: '#f8fafc',
-    borderRadius: 20,
-    padding: 18,
+    backgroundColor: Palette.surfaceSubtle,
+    borderRadius: Radius.lg,
+    padding: Spacing[4],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    marginBottom: 16,
+    borderColor: Palette.border,
+    marginBottom: Spacing[4],
   },
   avatarContainer: {
     position: 'relative',
-    marginBottom: 12,
+    marginBottom: Spacing[3],
   },
   avatarImg: {
-    width: 90,
-    height: 90,
-    borderRadius: 45,
-    borderWidth: 3,
-    borderColor: Colors.primary,
+    width: 88,
+    height: 88,
+    borderRadius: Radius.full,
+    borderWidth: 2,
+    borderColor: Palette.primary,
   },
   avatarPlaceholder: {
-    width: 90,
-    height: 90,
-    borderRadius: 45,
-    backgroundColor: Colors.primaryLight,
-    borderWidth: 3,
-    borderColor: Colors.primary,
+    width: 88,
+    height: 88,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.primaryLight,
+    borderWidth: 2,
+    borderColor: Palette.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -322,241 +339,235 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 0,
     right: 0,
-    backgroundColor: '#ffffff',
-    borderRadius: 12,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.full,
   },
   providerName: {
-    fontSize: 20,
+    fontFamily: FontFamily,
+    fontSize: FontSize.lg,
     fontWeight: '800',
-    color: Colors.textMain,
+    color: Palette.text,
     textAlign: 'center',
   },
   verifiedBadgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#dcfce7',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    marginTop: 6,
-    gap: 4,
+    backgroundColor: Palette.successBg,
+    paddingHorizontal: Spacing[2],
+    paddingVertical: Spacing[1],
+    borderRadius: Radius.xs,
+    marginTop: Spacing[1],
+    gap: Spacing[1],
   },
   verifiedBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#15803d',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.successText,
   },
   categoryText: {
-    fontSize: 14,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '700',
-    color: Colors.primary,
-    marginTop: 6,
+    color: Palette.primary,
+    marginTop: Spacing[2],
+  },
+  degreeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing[1],
+    marginTop: Spacing[1],
   },
   degreeText: {
-    fontSize: 12,
-    color: Colors.textMuted,
-    marginTop: 2,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
   },
   pillsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 12,
+    gap: Spacing[2],
+    marginTop: Spacing[3],
   },
   ratingPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#fef3c7',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 8,
-    gap: 4,
+    backgroundColor: Palette.warningBg,
+    paddingHorizontal: Spacing[2],
+    paddingVertical: Spacing[1],
+    borderRadius: Radius.xs,
+    gap: Spacing[1],
   },
   ratingText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '800',
-    color: '#92400e',
+    color: Palette.warningText,
   },
   reviewSubText: {
-    fontSize: 10,
-    color: '#b45309',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.warningText,
     fontWeight: '600',
   },
   availabilityPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 8,
-    gap: 5,
+    paddingHorizontal: Spacing[2],
+    paddingVertical: Spacing[1],
+    borderRadius: Radius.xs,
+    gap: Spacing[1],
   },
   availGreen: {
-    backgroundColor: '#dcfce7',
+    backgroundColor: Palette.successBg,
   },
   availGray: {
-    backgroundColor: '#f1f5f9',
+    backgroundColor: Palette.surfaceSubtle,
   },
   availDot: {
     width: 6,
     height: 6,
-    borderRadius: 3,
+    borderRadius: Radius.full,
   },
   availText: {
-    fontSize: 11,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '700',
   },
   distancePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#e0f2fe',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-    gap: 3,
+    backgroundColor: Palette.infoBg,
+    paddingHorizontal: Spacing[2],
+    paddingVertical: Spacing[1],
+    borderRadius: Radius.xs,
+    gap: Spacing[1],
   },
   distanceText: {
-    fontSize: 11,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '700',
-    color: '#0369a1',
+    color: Palette.infoText,
   },
   highlightsRow: {
     flexDirection: 'row',
-    gap: 10,
-    marginBottom: 16,
+    gap: Spacing[2],
+    marginBottom: Spacing[4],
   },
   highlightCard: {
     flex: 1,
-    backgroundColor: '#ffffff',
+    backgroundColor: Palette.surface,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 14,
-    padding: 10,
+    borderColor: Palette.border,
+    borderRadius: Radius.md,
+    padding: Spacing[3],
     alignItems: 'center',
   },
   highlightLabel: {
-    fontSize: 11,
-    color: Colors.textMuted,
-    marginTop: 4,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    marginTop: Spacing[1],
   },
   highlightVal: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '800',
-    color: Colors.textMain,
+    color: Palette.text,
     marginTop: 2,
+    textAlign: 'center',
   },
   sectionCard: {
-    backgroundColor: '#ffffff',
+    backgroundColor: Palette.surface,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 14,
+    borderColor: Palette.border,
+    borderRadius: Radius.md,
+    padding: Spacing[4],
+    marginBottom: Spacing[3],
   },
   sectionTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: Colors.textMain,
-    marginBottom: 8,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Palette.text,
+    marginBottom: Spacing[2],
   },
   bioText: {
-    fontSize: 13,
-    color: '#475569',
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.textSecondary,
     lineHeight: 20,
   },
   serviceItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#f8fafc',
-    borderRadius: 10,
-    padding: 10,
-    marginBottom: 6,
+    backgroundColor: Palette.surfaceSubtle,
+    borderRadius: Radius.sm,
+    padding: Spacing[3],
+    marginBottom: Spacing[2],
   },
   serviceItemName: {
     flex: 1,
-    fontSize: 13,
-    fontWeight: '700',
-    color: Colors.textMain,
-    marginLeft: 8,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '600',
+    color: Palette.text,
+    marginLeft: Spacing[2],
   },
   serviceItemPrice: {
-    fontSize: 13,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '800',
-    color: Colors.primary,
+    color: Palette.primary,
   },
   safetyBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#f0fdf4',
+    backgroundColor: Palette.successBg,
     borderWidth: 1,
-    borderColor: '#bbf7d0',
-    borderRadius: 14,
-    padding: 12,
-    marginTop: 4,
+    borderColor: Palette.successBorder,
+    borderRadius: Radius.md,
+    padding: Spacing[3],
+    marginTop: Spacing[1],
   },
   safetyTitle: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#166534',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.successText,
   },
   safetySub: {
-    fontSize: 11,
-    color: '#15803d',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.successText,
     marginTop: 2,
   },
   footer: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingVertical: 14,
+    paddingHorizontal: Spacing[4],
+    paddingVertical: Spacing[3],
     borderTopWidth: 1,
-    borderTopColor: '#f1f5f9',
-    backgroundColor: '#ffffff',
+    borderTopColor: Palette.border,
+    backgroundColor: Palette.surface,
   },
   footerFeeLabel: {
-    fontSize: 11,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     fontWeight: '600',
   },
   footerFeeVal: {
-    fontSize: 18,
+    fontFamily: FontFamily,
+    fontSize: FontSize.lg,
     fontWeight: '800',
-    color: Colors.primary,
+    color: Palette.primary,
   },
   footerButtons: {
     flexDirection: 'row',
-    gap: 10,
-  },
-  cancelBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    backgroundColor: '#ffffff',
-  },
-  cancelBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: Colors.textMuted,
-  },
-  selectBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 12,
-  },
-  selectBtnDisabled: {
-    backgroundColor: '#94a3b8',
-  },
-  selectBtnText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#ffffff',
+    gap: Spacing[2],
   },
 });

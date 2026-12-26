@@ -6,15 +6,14 @@ import {
   ScrollView,
   TouchableOpacity,
   Share,
-  ActivityIndicator,
-  Alert,
   Linking,
   Platform,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors } from '../../theme/colors';
-import { useAuth } from '../../context/AuthContext';
 import api from '../../api/client';
+import { FontFamily, FontSize, Palette, Radius, Spacing, TouchTarget } from '../../theme/tokens';
+import { Badge, Button, SkeletonCard, useToast } from '../../components/ui';
 
 interface InvitedFriend {
   id: string;
@@ -35,7 +34,8 @@ interface InviteInfo {
 }
 
 export const ShareInviteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { user } = useAuth();
+  const insets = useSafeAreaInsets();
+  const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [copiedCode, setCopiedCode] = useState(false);
   const [inviteData, setInviteData] = useState<InviteInfo | null>(null);
@@ -62,10 +62,9 @@ export const ShareInviteScreen: React.FC<{ navigation: any }> = ({ navigation })
     if (!inviteData) return;
 
     try {
-      // Log share trigger asynchronously
       api.post('/invites/track-share', { channel: 'NATIVE_SHARE' }).catch(() => {});
 
-      const result = await Share.share(
+      await Share.share(
         {
           title: inviteData.shareTitle || 'Join Vitlojas Healthcare',
           message: inviteData.shareMessage,
@@ -76,12 +75,8 @@ export const ShareInviteScreen: React.FC<{ navigation: any }> = ({ navigation })
           subject: 'Vitlojas - Home Healthcare Services',
         }
       );
-
-      if (result.action === Share.sharedAction) {
-        // Shared successfully
-      }
     } catch (error: any) {
-      Alert.alert('Share Error', error.message || 'Unable to open share sheet.');
+      toast.error(error.message || 'Unable to open share sheet.');
     }
   };
 
@@ -117,99 +112,102 @@ export const ShareInviteScreen: React.FC<{ navigation: any }> = ({ navigation })
 
   return (
     <View style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
+      <View
+        style={[
+          styles.header,
+          { paddingTop: Math.max(insets.top + Spacing[2], Spacing[4]) },
+        ]}
+      >
         <TouchableOpacity
           style={styles.backBtn}
           onPress={() => navigation.goBack()}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
         >
-          <Ionicons name="arrow-back" size={24} color={Colors.textMain} />
+          <Ionicons name="arrow-back" size={20} color={Palette.text} />
         </TouchableOpacity>
         <View style={styles.headerTitleWrap}>
           <Text style={styles.headerTitle}>Share & Invite</Text>
-          <Text style={styles.headerSubtitle}>Invite Friends & Family to Vitlojas</Text>
+          <Text style={styles.headerSubtitle}>Invite friends & family to Vitlojas</Text>
         </View>
       </View>
 
       {loading ? (
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color={Colors.primary} />
-          <Text style={styles.loadingText}>Loading your unique invite link...</Text>
+        <View style={{ padding: Spacing[4], gap: Spacing[3] }}>
+          <SkeletonCard />
+          <SkeletonCard />
         </View>
       ) : (
-        <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-          {/* Hero Banner Card */}
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: Math.max(insets.bottom + Spacing[6], Spacing[8]) },
+          ]}
+        >
           <View style={styles.heroCard}>
             <View style={styles.heroBadgeCircle}>
-              <Ionicons name="gift" size={38} color="#ffffff" />
+              <Ionicons name="gift" size={34} color={Palette.textInverse} />
             </View>
-            <Text style={styles.heroTitle}>Invite your friends to Vitlojas</Text>
+            <Text style={styles.heroTitle}>Invite friends to Vitlojas</Text>
             <Text style={styles.heroDesc}>
-              Vitlojas par trusted healthcare professionals ke saath home healthcare services book karein. App download karein aur easily service book karein.
+              Share your invite link so friends and family can download Vitlojas and book doorstep healthcare services.
             </Text>
 
-            {/* Referral Code Box */}
             <View style={styles.codeContainer}>
               <Text style={styles.codeLabel}>YOUR UNIQUE INVITE CODE</Text>
               <View style={styles.codeRow}>
-                <Text style={styles.codeText}>{inviteData?.referralCode || 'CAREPULSE'}</Text>
-                <TouchableOpacity
-                  style={[styles.copyCodeBtn, copiedCode && styles.copyCodeBtnSuccess]}
+                <Text style={styles.codeText}>{inviteData?.referralCode || 'VITLOJAS'}</Text>
+                <Button
+                  title={copiedCode ? 'Copied' : 'Share Code'}
+                  variant={copiedCode ? 'secondary' : 'primary'}
+                  size="sm"
+                  leftIcon={
+                    <Ionicons
+                      name={copiedCode ? 'checkmark-circle' : 'copy-outline'}
+                      size={16}
+                      color={copiedCode ? Palette.successText : Palette.textInverse}
+                    />
+                  }
                   onPress={handleShareCodeOnly}
-                  activeOpacity={0.8}
-                >
-                  <Ionicons
-                    name={copiedCode ? 'checkmark-circle' : 'copy-outline'}
-                    size={16}
-                    color="#ffffff"
-                  />
-                  <Text style={styles.copyCodeText}>
-                    {copiedCode ? 'Copied' : 'Share Code'}
-                  </Text>
-                </TouchableOpacity>
+                />
               </View>
             </View>
 
-            {/* Primary Native Share Button */}
-            <TouchableOpacity
-              style={styles.sharePrimaryBtn}
-              activeOpacity={0.85}
-              onPress={handleNativeShare}
-            >
-              <Ionicons name="share-social" size={20} color="#ffffff" />
-              <Text style={styles.sharePrimaryBtnText}>📤 Share Vitlojas</Text>
-            </TouchableOpacity>
-
-            {/* Quick WhatsApp Share Button */}
-            <TouchableOpacity
-              style={styles.whatsAppBtn}
-              activeOpacity={0.85}
-              onPress={handleDirectWhatsApp}
-            >
-              <Ionicons name="logo-whatsapp" size={18} color="#15803d" />
-              <Text style={styles.whatsAppBtnText}>Share via WhatsApp</Text>
-            </TouchableOpacity>
+            <View style={{ width: '100%', gap: Spacing[2] }}>
+              <Button
+                title="Share Vitlojas Invite"
+                variant="primary"
+                size="lg"
+                leftIcon={<Ionicons name="share-social" size={18} color={Palette.textInverse} />}
+                onPress={handleNativeShare}
+                fullWidth
+              />
+              <Button
+                title="Share via WhatsApp"
+                variant="secondary"
+                size="md"
+                leftIcon={<Ionicons name="logo-whatsapp" size={18} color={Palette.successText} />}
+                onPress={handleDirectWhatsApp}
+                fullWidth
+              />
+            </View>
           </View>
 
-          {/* Invite Metrics Section */}
           <View style={styles.statsCard}>
             <View style={styles.statsHeader}>
               <View style={styles.statsIconCircle}>
-                <Ionicons name="people" size={20} color={Colors.primary} />
+                <Ionicons name="people" size={20} color={Palette.primary} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.statsTitle}>People Invited</Text>
                 <Text style={styles.statsSubtitle}>Friends who joined through your invite</Text>
               </View>
               <View style={styles.statsNumberBadge}>
-                <Text style={styles.statsNumberText}>
-                  {inviteData?.totalInvited ?? 0}
-                </Text>
+                <Text style={styles.statsNumberText}>{inviteData?.totalInvited ?? 0}</Text>
               </View>
             </View>
 
-            {/* List of joined friends if any */}
             {inviteData && inviteData.recentInvited && inviteData.recentInvited.length > 0 ? (
               <View style={styles.friendsList}>
                 <Text style={styles.friendsListHeading}>Recently Joined</Text>
@@ -226,23 +224,20 @@ export const ShareInviteScreen: React.FC<{ navigation: any }> = ({ navigation })
                         Joined on {new Date(friend.joinedAt).toLocaleDateString()}
                       </Text>
                     </View>
-                    <View style={styles.friendRoleBadge}>
-                      <Text style={styles.friendRoleBadgeText}>{friend.role}</Text>
-                    </View>
+                    <Badge label={friend.role} variant="neutral" />
                   </View>
                 ))}
               </View>
             ) : (
               <View style={styles.noInvitesYetBox}>
-                <Ionicons name="sparkles-outline" size={24} color={Colors.textLight} />
+                <Ionicons name="people-outline" size={24} color={Palette.textSubtle} />
                 <Text style={styles.noInvitesYetText}>
-                  No friends have joined yet. Share your link to get your first invite!
+                  No friends have joined yet. Share your link to send your first invite.
                 </Text>
               </View>
             )}
           </View>
 
-          {/* How It Works Card */}
           <View style={styles.howItWorksCard}>
             <Text style={styles.howItWorksTitle}>How It Works</Text>
 
@@ -253,7 +248,7 @@ export const ShareInviteScreen: React.FC<{ navigation: any }> = ({ navigation })
               <View style={{ flex: 1 }}>
                 <Text style={styles.stepTitle}>Share Your Link</Text>
                 <Text style={styles.stepDesc}>
-                  Send your personalized Vitlojas invite link via WhatsApp, SMS, or Social Apps.
+                  Send your Vitlojas invite link via WhatsApp, SMS, or messaging apps.
                 </Text>
               </View>
             </View>
@@ -265,36 +260,33 @@ export const ShareInviteScreen: React.FC<{ navigation: any }> = ({ navigation })
               <View style={{ flex: 1 }}>
                 <Text style={styles.stepTitle}>Friends Install Vitlojas</Text>
                 <Text style={styles.stepDesc}>
-                  They install the app and enter your referral code during quick registration.
+                  They install the app and enter your referral code during registration.
                 </Text>
               </View>
             </View>
 
-            <View style={[styles.stepRow, { borderBottomWidth: 0 }]}>
+            <View style={[styles.stepRow, { borderBottomWidth: 0, marginBottom: 0, paddingBottom: 0 }]}>
               <View style={styles.stepNumberCircle}>
                 <Text style={styles.stepNumberText}>3</Text>
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.stepTitle}>Book Home Healthcare</Text>
                 <Text style={styles.stepDesc}>
-                  They receive verified, doorstep physiotherapy, occupational therapy, or elder care sessions.
+                  They book verified doorstep physiotherapy, occupational therapy, or elder care sessions.
                 </Text>
               </View>
             </View>
           </View>
 
-          {/* App Download Link Information Card */}
           <View style={styles.appLinkInfoCard}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Ionicons name="logo-android" size={18} color="#16a34a" />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing[2] }}>
+              <Ionicons name="logo-android" size={18} color={Palette.successText} />
               <Text style={styles.appLinkInfoTitle}>Official App Link</Text>
             </View>
             <Text style={styles.appLinkInfoUrl} numberOfLines={2}>
               {inviteData?.androidAppLink}
             </Text>
           </View>
-
-          <View style={{ height: 40 }} />
         </ScrollView>
       )}
     </View>
@@ -304,353 +296,291 @@ export const ShareInviteScreen: React.FC<{ navigation: any }> = ({ navigation })
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: Palette.bg,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingTop: 54,
-    paddingBottom: 14,
-    backgroundColor: '#ffffff',
+    paddingHorizontal: Spacing[4],
+    paddingBottom: Spacing[3],
+    backgroundColor: Palette.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
+    borderBottomColor: Palette.border,
   },
   backBtn: {
-    padding: 6,
-    marginRight: 6,
+    minWidth: TouchTarget.minWidth,
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: Palette.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: Spacing[3],
   },
   headerTitleWrap: {
     flex: 1,
   },
   headerTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.lg,
+    fontWeight: '700',
+    color: Palette.text,
   },
   headerSubtitle: {
-    fontSize: 12,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     marginTop: 2,
-  },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 12,
-  },
-  loadingText: {
-    fontSize: 13,
-    color: Colors.textMuted,
   },
   scroll: {
     flex: 1,
   },
   scrollContent: {
-    padding: 16,
-    gap: 16,
+    padding: Spacing[4],
+    gap: Spacing[4],
   },
   heroCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 24,
-    padding: 22,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.lg,
+    padding: Spacing[4],
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    shadowColor: '#000',
-    shadowOpacity: 0.04,
-    shadowOffset: { width: 0, height: 3 },
-    shadowRadius: 8,
-    elevation: 2,
+    borderColor: Palette.border,
   },
   heroBadgeCircle: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
-    backgroundColor: Colors.primary,
+    width: 68,
+    height: 68,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 16,
-    shadowColor: Colors.primary,
-    shadowOpacity: 0.3,
-    shadowOffset: { width: 0, height: 4 },
-    shadowRadius: 10,
-    elevation: 4,
+    marginBottom: Spacing[3],
   },
   heroTitle: {
-    fontSize: 20,
+    fontFamily: FontFamily,
+    fontSize: FontSize.lg,
     fontWeight: '800',
-    color: Colors.textMain,
+    color: Palette.text,
     textAlign: 'center',
-    marginBottom: 8,
+    marginBottom: Spacing[2],
   },
   heroDesc: {
-    fontSize: 13,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.textMuted,
     textAlign: 'center',
     lineHeight: 20,
-    marginBottom: 20,
-    paddingHorizontal: 8,
+    marginBottom: Spacing[4],
   },
   codeContainer: {
     width: '100%',
-    backgroundColor: '#f0f9ff',
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1.5,
-    borderColor: '#bae6fd',
+    backgroundColor: Palette.infoBg,
+    borderRadius: Radius.md,
+    padding: Spacing[3],
+    borderWidth: 1,
+    borderColor: Palette.infoBorder,
     alignItems: 'center',
-    marginBottom: 18,
+    marginBottom: Spacing[4],
   },
   codeLabel: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: Colors.primary,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.primary,
     letterSpacing: 1,
-    marginBottom: 6,
+    marginBottom: Spacing[2],
   },
   codeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     width: '100%',
-    paddingHorizontal: 6,
+    gap: Spacing[2],
   },
   codeText: {
-    fontSize: 22,
-    fontWeight: '900',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.lg,
+    fontWeight: '800',
+    color: Palette.text,
     letterSpacing: 2,
   },
-  copyCodeBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 10,
-  },
-  copyCodeBtnSuccess: {
-    backgroundColor: '#16a34a',
-  },
-  copyCodeText: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  sharePrimaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    width: '100%',
-    backgroundColor: Colors.primary,
-    paddingVertical: 14,
-    borderRadius: 14,
-    marginBottom: 10,
-    shadowColor: Colors.primary,
-    shadowOpacity: 0.25,
-    shadowOffset: { width: 0, height: 3 },
-    shadowRadius: 6,
-    elevation: 3,
-  },
-  sharePrimaryBtnText: {
-    color: '#ffffff',
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  whatsAppBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    width: '100%',
-    backgroundColor: '#f0fdf4',
-    borderWidth: 1,
-    borderColor: '#bbf7d0',
-    paddingVertical: 12,
-    borderRadius: 14,
-  },
-  whatsAppBtnText: {
-    color: '#15803d',
-    fontSize: 14,
-    fontWeight: '700',
-  },
   statsCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
-    padding: 18,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
+    padding: Spacing[4],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: Palette.border,
   },
   statsHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: Spacing[3],
   },
   statsIconCircle: {
     width: 44,
     height: 44,
-    borderRadius: 14,
-    backgroundColor: '#eff6ff',
+    borderRadius: Radius.md,
+    backgroundColor: Palette.infoBg,
     alignItems: 'center',
     justifyContent: 'center',
   },
   statsTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
   },
   statsSubtitle: {
-    fontSize: 12,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     marginTop: 2,
   },
   statsNumberBadge: {
-    backgroundColor: '#eff6ff',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 12,
+    backgroundColor: Palette.infoBg,
+    paddingHorizontal: Spacing[3],
+    paddingVertical: Spacing[2],
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: '#bfdbfe',
+    borderColor: Palette.infoBorder,
   },
   statsNumberText: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: Colors.primary,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '800',
+    color: Palette.primary,
   },
   friendsList: {
-    marginTop: 16,
+    marginTop: Spacing[4],
     borderTopWidth: 1,
-    borderTopColor: '#f1f5f9',
-    paddingTop: 12,
-    gap: 10,
+    borderTopColor: Palette.border,
+    paddingTop: Spacing[3],
+    gap: Spacing[2],
   },
   friendsListHeading: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.textMuted,
     textTransform: 'uppercase',
     letterSpacing: 0.5,
-    marginBottom: 4,
   },
   friendRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    backgroundColor: '#f8fafc',
-    padding: 10,
-    borderRadius: 12,
+    gap: Spacing[3],
+    backgroundColor: Palette.surfaceSubtle,
+    padding: Spacing[3],
+    borderRadius: Radius.sm,
   },
   friendAvatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: Colors.primary,
+    width: 34,
+    height: 34,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
   friendAvatarText: {
-    color: '#ffffff',
+    fontFamily: FontFamily,
+    color: Palette.textInverse,
     fontWeight: '800',
-    fontSize: 13,
+    fontSize: FontSize.sm,
   },
   friendName: {
-    fontSize: 13,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '700',
-    color: Colors.textMain,
+    color: Palette.text,
   },
   friendMeta: {
-    fontSize: 11,
-    color: Colors.textLight,
-  },
-  friendRoleBadge: {
-    backgroundColor: '#f1f5f9',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  friendRoleBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textSubtle,
   },
   noInvitesYetBox: {
     alignItems: 'center',
-    paddingVertical: 18,
-    gap: 8,
+    paddingVertical: Spacing[4],
+    gap: Spacing[2],
   },
   noInvitesYetText: {
-    fontSize: 12,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     textAlign: 'center',
-    lineHeight: 17,
+    lineHeight: 18,
   },
   howItWorksCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
-    padding: 18,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
+    padding: Spacing[4],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: Palette.border,
   },
   howItWorksTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: Colors.textMain,
-    marginBottom: 16,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
+    marginBottom: Spacing[4],
   },
   stepRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: 12,
-    paddingBottom: 14,
-    marginBottom: 14,
+    gap: Spacing[3],
+    paddingBottom: Spacing[3],
+    marginBottom: Spacing[3],
     borderBottomWidth: 1,
-    borderBottomColor: '#f8fafc',
+    borderBottomColor: Palette.border,
   },
   stepNumberCircle: {
     width: 28,
     height: 28,
-    borderRadius: 14,
-    backgroundColor: '#eff6ff',
+    borderRadius: Radius.full,
+    backgroundColor: Palette.infoBg,
     borderWidth: 1.5,
-    borderColor: Colors.primary,
+    borderColor: Palette.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
   stepNumberText: {
-    fontSize: 13,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '800',
-    color: Colors.primary,
+    color: Palette.primary,
   },
   stepTitle: {
-    fontSize: 14,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '700',
-    color: Colors.textMain,
+    color: Palette.text,
   },
   stepDesc: {
-    fontSize: 12,
-    color: Colors.textMuted,
-    lineHeight: 17,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    lineHeight: 18,
     marginTop: 2,
   },
   appLinkInfoCard: {
-    backgroundColor: '#f8fafc',
-    borderRadius: 14,
-    padding: 14,
+    backgroundColor: Palette.surfaceSubtle,
+    borderRadius: Radius.md,
+    padding: Spacing[3],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    gap: 6,
+    borderColor: Palette.border,
+    gap: Spacing[1],
   },
   appLinkInfoTitle: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.text,
   },
   appLinkInfoUrl: {
-    fontSize: 11,
-    color: Colors.textMuted,
-    lineHeight: 16,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    lineHeight: 18,
   },
 });

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -7,15 +7,17 @@ import {
   TouchableOpacity,
   TextInput,
   Image,
-  ActivityIndicator,
-  Alert,
   Linking,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { Colors } from '../../theme/colors';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../api/client';
+import { FontFamily, FontSize, Palette, Radius, Spacing, TouchTarget } from '../../theme/tokens';
+import { Badge, Button, SkeletonCard, useToast } from '../../components/ui';
 
 interface TargetItem {
   id: string;
@@ -33,6 +35,8 @@ export const ReportIssueScreen: React.FC<{ navigation: any; route: any }> = ({
   navigation,
   route,
 }) => {
+  const insets = useSafeAreaInsets();
+  const toast = useToast();
   const { user } = useAuth();
   const isProvider = user?.role === 'PROVIDER';
   const reportType =
@@ -43,7 +47,6 @@ export const ReportIssueScreen: React.FC<{ navigation: any; route: any }> = ({
   const prefilledReportedUserId = route?.params?.reportedUserId || '';
   const prefilledCategory = route?.params?.category || '';
 
-  // Form states
   const [targets, setTargets] = useState<TargetItem[]>([]);
   const [loadingTargets, setLoadingTargets] = useState(true);
   const [selectedTarget, setSelectedTarget] = useState<TargetItem | null>(null);
@@ -52,8 +55,14 @@ export const ReportIssueScreen: React.FC<{ navigation: any; route: any }> = ({
   const [description, setDescription] = useState<string>('');
   const [attachments, setAttachments] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [formErrors, setFormErrors] = useState<{
+    target?: string;
+    category?: string;
+    description?: string;
+  }>({});
 
-  // Success state
+  const descRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+
   const [submittedData, setSubmittedData] = useState<{
     complaintNumber: string;
     status: string;
@@ -73,7 +82,7 @@ export const ReportIssueScreen: React.FC<{ navigation: any; route: any }> = ({
       if (res.data?.success && res.data.config?.supportPhoneNumber) {
         setSupportPhone(res.data.config.supportPhoneNumber);
       }
-    } catch (e) {
+    } catch {
       // ignore
     }
   };
@@ -148,7 +157,7 @@ export const ReportIssueScreen: React.FC<{ navigation: any; route: any }> = ({
     try {
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permission.granted) {
-        Alert.alert('Permission Denied', 'Please allow gallery access to upload evidence.');
+        toast.error('Allow photo library access to upload supporting evidence.');
         return;
       }
 
@@ -162,8 +171,8 @@ export const ReportIssueScreen: React.FC<{ navigation: any; route: any }> = ({
         const uri = result.assets[0].uri;
         setAttachments((prev) => [...prev, uri]);
       }
-    } catch (e) {
-      Alert.alert('Upload Error', 'Failed to pick evidence image.');
+    } catch {
+      toast.error('Failed to pick evidence image.');
     }
   };
 
@@ -172,21 +181,27 @@ export const ReportIssueScreen: React.FC<{ navigation: any; route: any }> = ({
   };
 
   const handleSubmit = async () => {
+    const errors: { target?: string; category?: string; description?: string } = {};
     if (reportType !== 'GENERAL_TICKET' && !selectedTarget) {
-      Alert.alert('Selection Required', `Please select the ${isProvider ? 'customer' : 'provider'} involved.`);
-      return;
+      errors.target = `Select the ${isProvider ? 'customer' : 'provider'} booking involved.`;
     }
-
     if (!category) {
-      Alert.alert('Category Required', 'Please select a complaint category.');
-      return;
+      errors.category = 'Select a complaint category.';
     }
-
     if (!description.trim() || description.trim().length < 10) {
-      Alert.alert('Details Required', 'Please describe what happened with at least 10 characters.');
+      errors.description = 'Describe what happened using at least 10 characters.';
+    }
+
+    if (errors.target || errors.category || errors.description) {
+      setFormErrors(errors);
+      if (errors.description && !errors.target && !errors.category) {
+        descRef.current?.focus();
+      }
+      toast.error('Fix the highlighted fields before submitting.');
       return;
     }
 
+    setFormErrors({});
     setSubmitting(true);
     try {
       const payload: any = {
@@ -212,26 +227,22 @@ export const ReportIssueScreen: React.FC<{ navigation: any; route: any }> = ({
         throw new Error(res.data?.message || 'Failed to submit complaint.');
       }
     } catch (err: any) {
-      Alert.alert(
-        'Submission Error',
-        err.response?.data?.message || err.message || 'Unable to submit report. Please try again.'
-      );
+      toast.error(err.response?.data?.message || err.message || 'Unable to submit report. Please retry.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  // Render Success Screen after submission
   if (submittedData) {
     return (
-      <View style={styles.successContainer}>
+      <View style={[styles.successContainer, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
         <View style={styles.successCard}>
           <View style={styles.successIconCircle}>
-            <Ionicons name="shield-checkmark" size={44} color="#16a34a" />
+            <Ionicons name="shield-checkmark" size={40} color={Palette.successText} />
           </View>
-          <Text style={styles.successTitle}>Report Submitted Successfully</Text>
+          <Text style={styles.successTitle}>Report Submitted</Text>
           <Text style={styles.successSub}>
-            Your complaint has been logged and assigned to the CarePulse Trust & Safety team.
+            Your complaint has been logged and assigned to the Vitlojas Trust &amp; Safety team.
           </Text>
 
           <View style={styles.ticketDetailsBox}>
@@ -241,9 +252,7 @@ export const ReportIssueScreen: React.FC<{ navigation: any; route: any }> = ({
             </View>
             <View style={styles.ticketRow}>
               <Text style={styles.ticketRowLabel}>Current Status</Text>
-              <View style={styles.statusPill}>
-                <Text style={styles.statusPillText}>{submittedData.status}</Text>
-              </View>
+              <Badge label={submittedData.status} variant="warning" />
             </View>
             <View style={styles.ticketRow}>
               <Text style={styles.ticketRowLabel}>Submitted At</Text>
@@ -252,22 +261,21 @@ export const ReportIssueScreen: React.FC<{ navigation: any; route: any }> = ({
           </View>
 
           <View style={styles.successBtnRow}>
-            <TouchableOpacity
-              style={styles.trackBtn}
-              onPress={() => {
-                navigation.replace('MySupportRequests');
-              }}
-            >
-              <Ionicons name="folder-open-outline" size={18} color="#ffffff" />
-              <Text style={styles.trackBtnText}>Track Complaint</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.doneBtn}
+            <Button
+              title="Track Complaint"
+              variant="primary"
+              size="md"
+              leftIcon={<Ionicons name="folder-open-outline" size={18} color={Palette.textInverse} />}
+              onPress={() => navigation.replace('MySupportRequests')}
+              fullWidth
+            />
+            <Button
+              title="Back to Help Center"
+              variant="secondary"
+              size="md"
               onPress={() => navigation.goBack()}
-            >
-              <Text style={styles.doneBtnText}>Back to Help Center</Text>
-            </TouchableOpacity>
+              fullWidth
+            />
           </View>
         </View>
       </View>
@@ -275,15 +283,23 @@ export const ReportIssueScreen: React.FC<{ navigation: any; route: any }> = ({
   }
 
   return (
-    <View style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
+      <View
+        style={[
+          styles.header,
+          { paddingTop: Math.max(insets.top + Spacing[2], Spacing[4]) },
+        ]}
+      >
         <TouchableOpacity
           style={styles.backBtn}
           onPress={() => navigation.goBack()}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
         >
-          <Ionicons name="arrow-back" size={24} color={Colors.textMain} />
+          <Ionicons name="arrow-back" size={20} color={Palette.text} />
         </TouchableOpacity>
         <View style={styles.headerTitleWrap}>
           <Text style={styles.headerTitle}>
@@ -293,29 +309,30 @@ export const ReportIssueScreen: React.FC<{ navigation: any; route: any }> = ({
               ? 'Report a Customer'
               : 'Report a Provider'}
           </Text>
-          <Text style={styles.headerSubtitle}>Confidential Trust & Safety Resolution</Text>
+          <Text style={styles.headerSubtitle}>Confidential Trust &amp; Safety Resolution</Text>
         </View>
       </View>
 
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-        {/* Section 1: Who are you reporting? */}
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom + Spacing[6], Spacing[8]) },
+        ]}
+        keyboardShouldPersistTaps="handled"
+      >
         {reportType !== 'GENERAL_TICKET' && (
           <View style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>
-              1. Who are you reporting?
-            </Text>
+            <Text style={styles.sectionTitle}>1. Who are you reporting?</Text>
             <Text style={styles.sectionSubtitle}>
               Select the appointment and {isProvider ? 'customer' : 'specialist'} linked to this issue.
             </Text>
 
             {loadingTargets ? (
-              <View style={styles.loaderWrap}>
-                <ActivityIndicator size="small" color={Colors.primary} />
-                <Text style={styles.loaderText}>Loading your appointments...</Text>
-              </View>
+              <SkeletonCard />
             ) : targets.length === 0 ? (
               <View style={styles.emptyTargetWrap}>
-                <Ionicons name="information-circle-outline" size={26} color={Colors.textLight} />
+                <Ionicons name="information-circle-outline" size={26} color={Palette.textSubtle} />
                 <Text style={styles.emptyTargetText}>
                   No recent bookings found to file a report against.
                 </Text>
@@ -329,9 +346,14 @@ export const ReportIssueScreen: React.FC<{ navigation: any; route: any }> = ({
                       key={item.bookingId}
                       style={[styles.targetCard, isSelected && styles.targetCardSelected]}
                       activeOpacity={0.7}
-                      onPress={() => setSelectedTarget(item)}
+                      onPress={() => {
+                        setSelectedTarget(item);
+                        setFormErrors((p) => ({ ...p, target: undefined }));
+                      }}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: isSelected }}
                     >
-                      <View style={styles.targetRadio}>
+                      <View style={[styles.targetRadio, isSelected && styles.targetRadioSelected]}>
                         {isSelected && <View style={styles.targetRadioDot} />}
                       </View>
                       <View style={{ flex: 1 }}>
@@ -346,10 +368,10 @@ export const ReportIssueScreen: React.FC<{ navigation: any; route: any }> = ({
                 })}
               </View>
             )}
+            {formErrors.target ? <Text style={styles.fieldError}>{formErrors.target}</Text> : null}
           </View>
         )}
 
-        {/* Section 2: What happened? */}
         <View style={styles.sectionCard}>
           <Text style={styles.sectionTitle}>
             {reportType === 'GENERAL_TICKET' ? '1. Select Category' : '2. What happened?'}
@@ -363,7 +385,11 @@ export const ReportIssueScreen: React.FC<{ navigation: any; route: any }> = ({
                 <TouchableOpacity
                   key={cat}
                   style={[styles.categoryBadge, isSelected && styles.categoryBadgeSelected]}
-                  onPress={() => setCategory(cat)}
+                  onPress={() => {
+                    setCategory(cat);
+                    setFormErrors((p) => ({ ...p, category: undefined }));
+                  }}
+                  accessibilityRole="button"
                 >
                   <Text
                     style={[
@@ -377,44 +403,50 @@ export const ReportIssueScreen: React.FC<{ navigation: any; route: any }> = ({
               );
             })}
           </View>
+          {formErrors.category ? (
+            <Text style={styles.fieldError}>{formErrors.category}</Text>
+          ) : null}
         </View>
 
-        {/* Emergency Safety Alert if safety category chosen */}
         {isSafetyIssue && (
           <View style={styles.emergencyBox}>
             <View style={styles.emergencyHeaderRow}>
-              <Ionicons name="warning" size={22} color="#dc2626" />
+              <Ionicons name="warning" size={22} color={Palette.dangerText} />
               <Text style={styles.emergencyTitle}>Immediate Safety Alert</Text>
             </View>
             <Text style={styles.emergencyNotice}>
-              If you are in immediate physical danger, please contact local emergency police services first. Vitlojas takes safety allegations with zero tolerance.
+              If you are in immediate physical danger, contact local emergency police services first. Vitlojas enforces zero tolerance for misconduct.
             </Text>
             <View style={styles.emergencyBtnRow}>
-              <TouchableOpacity
-                style={styles.emergencyDialBtn}
-                onPress={() => Linking.openURL('tel:112')}
-              >
-                <Ionicons name="call" size={16} color="#ffffff" />
-                <Text style={styles.emergencyDialText}>Dial 112 (Emergency)</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.emergencyHelplineBtn}
-                onPress={() => {
-                  const cleaned = supportPhone.replace(/[^0-9+]/g, '');
-                  Linking.openURL(`tel:${cleaned}`).catch(() => {
-                    Alert.alert('Support', supportPhone);
-                  });
-                }}
-              >
-                <Ionicons name="headset" size={16} color="#1e293b" />
-                <Text style={styles.emergencyHelplineText}>Call Helpline</Text>
-              </TouchableOpacity>
+              <View style={{ flex: 1 }}>
+                <Button
+                  title="Dial 112"
+                  variant="danger"
+                  size="sm"
+                  leftIcon={<Ionicons name="call" size={16} color={Palette.textInverse} />}
+                  onPress={() => Linking.openURL('tel:112')}
+                  fullWidth
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Button
+                  title="Call Helpline"
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<Ionicons name="headset" size={16} color={Palette.text} />}
+                  onPress={() => {
+                    const cleaned = supportPhone.replace(/[^0-9+]/g, '');
+                    Linking.openURL(`tel:${cleaned}`).catch(() => {
+                      toast.info(`Support helpline: ${supportPhone}`);
+                    });
+                  }}
+                  fullWidth
+                />
+              </View>
             </View>
           </View>
         )}
 
-        {/* Section 3: Describe the problem */}
         <View style={styles.sectionCard}>
           <Text style={styles.sectionTitle}>
             {reportType === 'GENERAL_TICKET' ? '2. Describe your request' : '3. Describe the problem'}
@@ -423,18 +455,34 @@ export const ReportIssueScreen: React.FC<{ navigation: any; route: any }> = ({
             Provide specific dates, facts, or context to help our investigation:
           </Text>
           <TextInput
-            style={styles.descInput}
-            placeholder="Type detailed description here (minimum 10 characters)..."
-            placeholderTextColor={Colors.textLight}
+            ref={descRef}
+            style={[styles.descInput, formErrors.description && styles.descInputError]}
+            placeholder="Describe what happened (minimum 10 characters)..."
+            placeholderTextColor={Palette.textSubtle}
             value={description}
-            onChangeText={setDescription}
+            onChangeText={(v) => {
+              setDescription(v);
+              if (formErrors.description && v.trim().length >= 10) {
+                setFormErrors((p) => ({ ...p, description: undefined }));
+              }
+            }}
+            onBlur={() => {
+              if (!description.trim() || description.trim().length < 10) {
+                setFormErrors((p) => ({
+                  ...p,
+                  description: 'Describe what happened using at least 10 characters.',
+                }));
+              }
+            }}
             multiline
             numberOfLines={5}
             textAlignVertical="top"
           />
+          {formErrors.description ? (
+            <Text style={styles.fieldError}>{formErrors.description}</Text>
+          ) : null}
         </View>
 
-        {/* Section 4: Attachments */}
         <View style={styles.sectionCard}>
           <Text style={styles.sectionTitle}>
             {reportType === 'GENERAL_TICKET' ? '3. Attach Evidence (Optional)' : '4. Attach Evidence (Optional)'}
@@ -450,8 +498,10 @@ export const ReportIssueScreen: React.FC<{ navigation: any; route: any }> = ({
                 <TouchableOpacity
                   style={styles.removeAttachmentBtn}
                   onPress={() => handleRemoveAttachment(index)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove attachment ${index + 1}`}
                 >
-                  <Ionicons name="close" size={14} color="#ffffff" />
+                  <Ionicons name="close" size={16} color={Palette.textInverse} />
                 </TouchableOpacity>
               </View>
             ))}
@@ -460,276 +510,259 @@ export const ReportIssueScreen: React.FC<{ navigation: any; route: any }> = ({
               <TouchableOpacity
                 style={styles.addAttachmentBtn}
                 onPress={handlePickAttachment}
+                accessibilityRole="button"
+                accessibilityLabel="Add supporting photo"
               >
-                <Ionicons name="camera-outline" size={24} color={Colors.primary} />
+                <Ionicons name="camera-outline" size={24} color={Palette.primary} />
                 <Text style={styles.addAttachmentText}>Add Photo</Text>
               </TouchableOpacity>
             )}
           </View>
         </View>
 
-        {/* Submit Button */}
-        <TouchableOpacity
-          style={[styles.submitButton, submitting && styles.submitButtonDisabled]}
+        <Button
+          title={reportType === 'GENERAL_TICKET' ? 'Submit Ticket' : 'Submit Official Report'}
+          variant="danger"
+          size="lg"
+          loading={submitting}
+          loadingText="Submitting report..."
+          leftIcon={<Ionicons name="shield-checkmark-outline" size={20} color={Palette.textInverse} />}
           onPress={handleSubmit}
-          disabled={submitting}
-        >
-          {submitting ? (
-            <ActivityIndicator size="small" color="#ffffff" />
-          ) : (
-            <>
-              <Ionicons name="shield-checkmark-outline" size={20} color="#ffffff" />
-              <Text style={styles.submitButtonText}>
-                {reportType === 'GENERAL_TICKET' ? 'Submit Ticket' : 'Submit Official Report'}
-              </Text>
-            </>
-          )}
-        </TouchableOpacity>
-
-        <View style={{ height: 40 }} />
+          fullWidth
+        />
       </ScrollView>
-    </View>
+    </KeyboardAvoidingView>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: Palette.bg,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingTop: 54,
-    paddingBottom: 14,
-    backgroundColor: '#ffffff',
+    paddingHorizontal: Spacing[4],
+    paddingBottom: Spacing[3],
+    backgroundColor: Palette.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
+    borderBottomColor: Palette.border,
   },
   backBtn: {
-    padding: 6,
-    marginRight: 6,
+    minWidth: TouchTarget.minWidth,
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: Palette.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: Spacing[3],
   },
   headerTitleWrap: {
     flex: 1,
   },
   headerTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.lg,
+    fontWeight: '700',
+    color: Palette.text,
   },
   headerSubtitle: {
-    fontSize: 12,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     marginTop: 2,
   },
   scroll: {
     flex: 1,
   },
   scrollContent: {
-    padding: 16,
-    gap: 16,
+    padding: Spacing[4],
+    gap: Spacing[4],
   },
   sectionCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 16,
-    padding: 16,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
+    padding: Spacing[4],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: Palette.border,
   },
   sectionTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: Colors.textMain,
-    marginBottom: 4,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
+    marginBottom: Spacing[1],
   },
   sectionSubtitle: {
-    fontSize: 12,
-    color: Colors.textMuted,
-    marginBottom: 12,
-    lineHeight: 16,
-  },
-  loaderWrap: {
-    padding: 20,
-    alignItems: 'center',
-    gap: 8,
-  },
-  loaderText: {
-    fontSize: 12,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    marginBottom: Spacing[3],
+    lineHeight: 18,
   },
   emptyTargetWrap: {
     alignItems: 'center',
-    padding: 16,
-    backgroundColor: '#f8fafc',
-    borderRadius: 12,
+    padding: Spacing[4],
+    backgroundColor: Palette.surfaceSubtle,
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: Palette.border,
   },
   emptyTargetText: {
-    fontSize: 12,
-    color: Colors.textMuted,
-    marginTop: 6,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    marginTop: Spacing[2],
     textAlign: 'center',
   },
   targetsList: {
-    gap: 10,
+    gap: Spacing[2],
   },
   targetCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
-    borderRadius: 12,
-    backgroundColor: '#f8fafc',
+    minHeight: TouchTarget.minHeight,
+    padding: Spacing[3],
+    borderRadius: Radius.sm,
+    backgroundColor: Palette.surfaceSubtle,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    gap: 12,
+    borderColor: Palette.border,
+    gap: Spacing[3],
   },
   targetCardSelected: {
-    backgroundColor: '#eff6ff',
-    borderColor: Colors.primary,
+    backgroundColor: Palette.infoBg,
+    borderColor: Palette.primary,
   },
   targetRadio: {
     width: 20,
     height: 20,
-    borderRadius: 10,
+    borderRadius: Radius.full,
     borderWidth: 2,
-    borderColor: Colors.borderLight,
+    borderColor: Palette.borderStrong,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  targetRadioSelected: {
+    borderColor: Palette.primary,
   },
   targetRadioDot: {
     width: 10,
     height: 10,
-    borderRadius: 5,
-    backgroundColor: Colors.primary,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.primary,
   },
   targetName: {
-    fontSize: 14,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '700',
-    color: Colors.textMain,
+    color: Palette.text,
   },
   targetService: {
-    fontSize: 12,
-    color: Colors.primary,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.primary,
     fontWeight: '600',
     marginTop: 2,
   },
   targetMeta: {
-    fontSize: 11,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     marginTop: 2,
   },
   categoriesWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: Spacing[2],
   },
   categoryBadge: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: '#f1f5f9',
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing[3],
+    justifyContent: 'center',
+    borderRadius: Radius.full,
+    backgroundColor: Palette.surfaceSubtle,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: Palette.borderStrong,
   },
   categoryBadgeSelected: {
-    backgroundColor: '#eff6ff',
-    borderColor: Colors.primary,
+    backgroundColor: Palette.infoBg,
+    borderColor: Palette.primary,
   },
   categoryBadgeText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '600',
-    color: Colors.textMain,
+    color: Palette.text,
   },
   categoryBadgeTextSelected: {
-    color: Colors.primary,
+    color: Palette.primary,
     fontWeight: '700',
   },
   emergencyBox: {
-    backgroundColor: '#fef2f2',
+    backgroundColor: Palette.dangerBg,
     borderWidth: 1,
-    borderColor: '#fca5a5',
-    borderRadius: 16,
-    padding: 14,
-    gap: 10,
+    borderColor: Palette.dangerBorder,
+    borderRadius: Radius.md,
+    padding: Spacing[4],
+    gap: Spacing[3],
   },
   emergencyHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: Spacing[2],
   },
   emergencyTitle: {
-    fontSize: 14,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '800',
-    color: '#dc2626',
+    color: Palette.dangerText,
   },
   emergencyNotice: {
-    fontSize: 12,
-    color: '#991b1b',
-    lineHeight: 17,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.dangerText,
+    lineHeight: 18,
   },
   emergencyBtnRow: {
     flexDirection: 'row',
-    gap: 10,
-    marginTop: 4,
-  },
-  emergencyDialBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#dc2626',
-    paddingVertical: 9,
-    borderRadius: 10,
-  },
-  emergencyDialText: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  emergencyHelplineBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
-    paddingVertical: 9,
-    borderRadius: 10,
-  },
-  emergencyHelplineText: {
-    color: '#1e293b',
-    fontSize: 12,
-    fontWeight: '700',
+    gap: Spacing[2],
   },
   descInput: {
-    backgroundColor: '#f8fafc',
-    borderRadius: 12,
-    padding: 14,
+    backgroundColor: Palette.surfaceSubtle,
+    borderRadius: Radius.sm,
+    padding: Spacing[3],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    fontSize: 13,
-    color: Colors.textMain,
+    borderColor: Palette.borderStrong,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    color: Palette.text,
     minHeight: 120,
+  },
+  descInputError: {
+    borderColor: Palette.danger,
+  },
+  fieldError: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.dangerText,
+    marginTop: Spacing[2],
   },
   attachmentsRow: {
     flexDirection: 'row',
-    gap: 12,
+    gap: Spacing[3],
     flexWrap: 'wrap',
   },
   attachmentThumbWrap: {
     position: 'relative',
-    width: 72,
-    height: 72,
-    borderRadius: 10,
+    width: 80,
+    height: 80,
+    borderRadius: Radius.sm,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: Palette.borderStrong,
   },
   attachmentThumb: {
     width: '100%',
@@ -737,103 +770,83 @@ const styles = StyleSheet.create({
   },
   removeAttachmentBtn: {
     position: 'absolute',
-    top: 4,
-    right: 4,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: 'rgba(0,0,0,0.6)',
+    top: 2,
+    right: 2,
+    width: 28,
+    height: 28,
+    borderRadius: Radius.full,
+    backgroundColor: 'rgba(15, 23, 42, 0.7)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   addAttachmentBtn: {
-    width: 72,
-    height: 72,
-    borderRadius: 10,
+    width: 80,
+    height: 80,
+    borderRadius: Radius.sm,
     borderWidth: 1.5,
-    borderColor: '#93c5fd',
+    borderColor: Palette.infoBorder,
     borderStyle: 'dashed',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#f0f9ff',
-    gap: 4,
+    backgroundColor: Palette.infoBg,
+    gap: Spacing[1],
   },
   addAttachmentText: {
-    fontSize: 10,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '700',
-    color: Colors.primary,
-  },
-  submitButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: '#dc2626',
-    paddingVertical: 14,
-    borderRadius: 14,
-    marginTop: 8,
-  },
-  submitButtonDisabled: {
-    opacity: 0.6,
-  },
-  submitButtonText: {
-    color: '#ffffff',
-    fontSize: 15,
-    fontWeight: '800',
+    color: Palette.primary,
   },
   successContainer: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: Palette.bg,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    padding: Spacing[4],
   },
   successCard: {
     width: '100%',
-    backgroundColor: '#ffffff',
-    borderRadius: 24,
-    padding: 24,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.lg,
+    padding: Spacing[6],
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    shadowColor: '#000',
-    shadowOpacity: 0.05,
-    shadowOffset: { width: 0, height: 4 },
-    shadowRadius: 10,
-    elevation: 3,
+    borderColor: Palette.border,
   },
   successIconCircle: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: '#dcfce7',
+    width: 72,
+    height: 72,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.successBg,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 16,
+    marginBottom: Spacing[4],
   },
   successTitle: {
-    fontSize: 18,
+    fontFamily: FontFamily,
+    fontSize: FontSize.lg,
     fontWeight: '800',
-    color: Colors.textMain,
+    color: Palette.text,
     textAlign: 'center',
-    marginBottom: 8,
+    marginBottom: Spacing[2],
   },
   successSub: {
-    fontSize: 13,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.textMuted,
     textAlign: 'center',
-    lineHeight: 19,
-    marginBottom: 20,
+    lineHeight: 20,
+    marginBottom: Spacing[4],
   },
   ticketDetailsBox: {
     width: '100%',
-    backgroundColor: '#f8fafc',
-    borderRadius: 14,
-    padding: 14,
+    backgroundColor: Palette.surfaceSubtle,
+    borderRadius: Radius.md,
+    padding: Spacing[3],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    marginBottom: 24,
-    gap: 10,
+    borderColor: Palette.border,
+    marginBottom: Spacing[6],
+    gap: Spacing[2],
   },
   ticketRow: {
     flexDirection: 'row',
@@ -841,55 +854,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   ticketRowLabel: {
-    fontSize: 12,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     fontWeight: '600',
   },
   ticketRowLabelSub: {
-    fontSize: 11,
-    color: Colors.textLight,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textSubtle,
   },
   ticketRowValue: {
-    fontSize: 13,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '800',
-    color: Colors.primary,
-  },
-  statusPill: {
-    backgroundColor: '#fef3c7',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  statusPillText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#d97706',
+    color: Palette.primary,
   },
   successBtnRow: {
     width: '100%',
-    gap: 10,
-  },
-  trackBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: Colors.primary,
-    paddingVertical: 13,
-    borderRadius: 12,
-  },
-  trackBtnText: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  doneBtn: {
-    alignItems: 'center',
-    paddingVertical: 11,
-  },
-  doneBtnText: {
-    color: Colors.textMuted,
-    fontSize: 13,
-    fontWeight: '700',
+    gap: Spacing[2],
   },
 });

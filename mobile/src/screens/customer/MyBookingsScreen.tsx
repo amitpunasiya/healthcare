@@ -6,22 +6,24 @@ import {
   FlatList,
   TouchableOpacity,
   RefreshControl,
-  ActivityIndicator,
   Image,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { useAuth } from '../../context/AuthContext';
-import { Colors } from '../../theme/colors';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import api from '../../api/client';
 import { Booking, BookingStatus } from '../../types';
-import { Ionicons } from '@expo/vector-icons';
+import { FontFamily, FontSize, Palette, Radius, Spacing, TouchTarget } from '../../theme/tokens';
+import { Badge, Button, EmptyState, OfflineBanner, SkeletonCard } from '../../components/ui';
 
 export const MyBookingsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { user } = useAuth();
+  const insets = useSafeAreaInsets();
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
+  const [filterTab, setFilterTab] = useState<'ALL' | 'COMPLETED' | 'CANCELLED' | 'REJECTED'>('ALL');
 
   const fetchBookings = async () => {
     setErrorMsg(null);
@@ -35,7 +37,7 @@ export const MyBookingsScreen: React.FC<{ navigation: any }> = ({ navigation }) 
       const msg =
         err.response?.data?.message ||
         (err.message?.includes('Network Error')
-          ? 'Cannot connect to server. Check Wi-Fi or update IP in Profile.'
+          ? 'Cannot connect to server. Check Wi-Fi or update Server URL in Profile.'
           : 'Could not load bookings.');
       setErrorMsg(msg);
     } finally {
@@ -44,14 +46,11 @@ export const MyBookingsScreen: React.FC<{ navigation: any }> = ({ navigation }) 
     }
   };
 
-  // Re-fetch automatically whenever this screen comes into focus
   useFocusEffect(
     useCallback(() => {
       fetchBookings();
     }, [])
   );
-
-  const [filterTab, setFilterTab] = useState<'ALL' | 'COMPLETED' | 'CANCELLED' | 'REJECTED'>('ALL');
 
   const filteredBookings = bookings.filter((b) => {
     if (filterTab === 'ALL') return true;
@@ -61,33 +60,35 @@ export const MyBookingsScreen: React.FC<{ navigation: any }> = ({ navigation }) 
     return true;
   });
 
-  const getStatusColor = (status: BookingStatus) => {
+  const getStatusMeta = (
+    status: BookingStatus
+  ): { variant: 'success' | 'warning' | 'danger' | 'info' | 'neutral'; label: string } => {
     switch (status) {
       case 'COMPLETED':
       case 'PAID':
-        return { bg: Colors.successLight, text: Colors.success, label: 'COMPLETED' };
+        return { variant: 'success', label: 'COMPLETED' };
       case 'PAYMENT_PENDING':
-        return { bg: '#fff7ed', text: '#ea580c', label: 'PAYMENT DUE' };
+        return { variant: 'warning', label: 'PAYMENT DUE' };
       case 'IN_PROGRESS':
-        return { bg: '#e0f2fe', text: '#0284c7', label: 'IN PROGRESS' };
+        return { variant: 'info', label: 'IN PROGRESS' };
       case 'ACCEPTED':
-        return { bg: '#fef3c7', text: '#d97706', label: 'STAFF ASSIGNED' };
+        return { variant: 'warning', label: 'STAFF ASSIGNED' };
       case 'REQUESTED':
       case 'SEARCHING':
       case 'PENDING':
-        return { bg: '#f1f5f9', text: '#0284c7', label: 'REQUESTED' };
+        return { variant: 'info', label: 'REQUESTED' };
       case 'CANCELLED':
-        return { bg: Colors.dangerLight, text: Colors.danger, label: 'CANCELLED BY PATIENT' };
+        return { variant: 'danger', label: 'CANCELLED BY PATIENT' };
       case 'REJECTED':
       case 'NO_PROVIDER_FOUND':
-        return { bg: '#fef2f2', text: '#dc2626', label: 'REJECTED' };
+        return { variant: 'danger', label: 'REJECTED' };
       default:
-        return { bg: '#f1f5f9', text: '#64748b', label: status };
+        return { variant: 'neutral', label: status };
     }
   };
 
   const renderBookingCard = ({ item }: { item: Booking }) => {
-    const statusCfg = getStatusColor(item.status);
+    const statusCfg = getStatusMeta(item.status);
     const serviceTitle =
       typeof item.serviceId === 'object' && item.serviceId?.name
         ? item.serviceId.name
@@ -98,7 +99,9 @@ export const MyBookingsScreen: React.FC<{ navigation: any }> = ({ navigation }) 
     const addressText =
       item.serviceAddress?.addressLine1 ||
       item.address?.addressLine1 ||
-      (item.serviceAddress?.city ? `${item.serviceAddress.city}, ${item.serviceAddress.pincode || ''}` : 'Home Visit');
+      (item.serviceAddress?.city
+        ? `${item.serviceAddress.city}, ${item.serviceAddress.pincode || ''}`
+        : 'Home Visit');
 
     const displayPrice =
       item.pricing?.totalAmount ||
@@ -107,6 +110,11 @@ export const MyBookingsScreen: React.FC<{ navigation: any }> = ({ navigation }) 
       0;
 
     const otpCode = item.serviceOtp || item.startOtp;
+    const providerPhoto =
+      !failedAvatars[item._id]
+        ? item.providerPhotoSnapshot ||
+          (typeof item.providerId === 'object' ? (item.providerId as any).photo : null)
+        : null;
 
     return (
       <TouchableOpacity
@@ -129,132 +137,130 @@ export const MyBookingsScreen: React.FC<{ navigation: any }> = ({ navigation }) 
           }
         }}
         activeOpacity={0.8}
+        accessibilityRole="button"
+        accessibilityLabel={`Open booking ${item.bookingNumber || ''} for ${serviceTitle}`}
       >
-        {/* Header with status badge */}
         <View style={styles.cardHeader}>
           <Text style={styles.bookingNumber}>
             #{item.bookingNumber || item._id.slice(-6).toUpperCase()}
           </Text>
-          <View style={[styles.statusBadge, { backgroundColor: statusCfg.bg }]}>
-            <Text style={[styles.statusText, { color: statusCfg.text }]}>{statusCfg.label}</Text>
-          </View>
+          <Badge label={statusCfg.label} variant={statusCfg.variant} />
         </View>
 
-        {/* Service Title */}
         <Text style={styles.cardTitle}>{serviceTitle}</Text>
 
         {item.providerId ? (
           <View style={styles.providerSnippetRow}>
             <View style={styles.providerSnippetAvatar}>
-              {item.providerPhotoSnapshot || (typeof item.providerId === 'object' && (item.providerId as any).photo) ? (
+              {providerPhoto ? (
                 <Image
-                  source={{ uri: item.providerPhotoSnapshot || (item.providerId as any).photo }}
+                  source={{ uri: providerPhoto }}
                   style={styles.providerSnippetImg}
+                  onError={() =>
+                    setFailedAvatars((prev) => ({ ...prev, [item._id]: true }))
+                  }
                 />
               ) : (
-                <Ionicons name="person" size={13} color={Colors.primary} />
+                <Ionicons name="person" size={13} color={Palette.primary} />
               )}
             </View>
             <Text style={styles.providerSnippetName} numberOfLines={1}>
-              {typeof item.providerId === 'object' ? (item.providerId as any).fullName || 'Specialist' : 'Assigned Specialist'}
+              {typeof item.providerId === 'object'
+                ? (item.providerId as any).fullName || 'Specialist'
+                : 'Assigned Specialist'}
             </Text>
           </View>
         ) : null}
 
-        {/* Address and Date */}
         <View style={styles.metaRow}>
-          <Ionicons name="calendar-outline" size={14} color={Colors.textMuted} />
+          <Ionicons name="calendar-outline" size={14} color={Palette.textMuted} />
           <Text style={styles.metaText}>
             {new Date(item.bookingDate).toLocaleDateString('en-IN', {
               day: 'numeric',
               month: 'short',
               year: 'numeric',
             })}
+            {item.timeSlot?.startTime
+              ? ` • ${item.timeSlot.startTime} - ${item.timeSlot.endTime || ''}`
+              : ''}
           </Text>
-          {item.timeSlot?.startTime ? (
-            <>
-              <Text style={{ color: Colors.textLight }}>•</Text>
-              <Text style={styles.metaText}>{item.timeSlot.startTime} - {item.timeSlot.endTime || ''}</Text>
-            </>
-          ) : null}
         </View>
 
         <View style={styles.metaRow}>
-          <Ionicons name="location-outline" size={14} color={Colors.textMuted} />
+          <Ionicons name="location-outline" size={14} color={Palette.textMuted} />
           <Text style={styles.metaText} numberOfLines={1}>
             {addressText}
           </Text>
         </View>
 
-        {/* Rejection Note Banner */}
         {['REJECTED', 'NO_PROVIDER_FOUND'].includes(item.status) && (
           <View style={styles.rejectionNoticeBanner}>
-            <Ionicons name="close-circle-outline" size={14} color="#dc2626" />
+            <Ionicons name="close-circle-outline" size={14} color={Palette.dangerText} />
             <Text style={styles.rejectionNoticeText}>
-              {item.rejectionReason || 'Provider declined this request. Choose another available provider.'}
+              {item.rejectionReason ||
+                'Provider declined this request. Choose another available provider.'}
             </Text>
           </View>
         )}
 
-        {/* Searching Status Banner for requested/searching visits */}
         {['REQUESTED', 'SEARCHING'].includes(item.status) && (
           <View style={styles.searchingBanner}>
-            <View style={styles.pulseDotGreen} />
+            <View style={styles.pulseDot} />
             <Text style={styles.searchingBannerText}>
               Finding nearby provider... ({item.nearbyProviderCount || 8} verified providers nearby)
             </Text>
           </View>
         )}
 
-        {/* Start OTP Banner - ONLY for accepted / in-progress visits */}
         {otpCode && ['ACCEPTED', 'IN_PROGRESS'].includes(item.status) && (
           <View style={styles.otpBanner}>
-            <Ionicons name="key" size={14} color={Colors.warning} />
+            <Ionicons name="key" size={14} color={Palette.warningText} />
             <Text style={styles.otpLabel}>Service Start OTP:</Text>
             <Text style={styles.otpCode}>{otpCode}</Text>
-            <Text style={styles.otpHint}>(Share with staff upon arrival)</Text>
+            <Text style={styles.otpHint}>(Share upon arrival)</Text>
           </View>
         )}
 
-        {/* Rating prompt banner for completed visits */}
         {['COMPLETED', 'PAID'].includes(item.status) && (
           <View style={styles.reviewPromptBanner}>
-            <Ionicons name="star" size={13} color="#d97706" />
+            <Ionicons name="star" size={14} color={Palette.warningText} />
             <Text style={styles.reviewPromptText}>
-              {item.hasReview ? 'Specialist Rated ⭐' : 'Rate & Review Specialist'}
+              {item.hasReview ? 'Specialist Rated' : 'Rate & Review Specialist'}
             </Text>
-            <Ionicons name="chevron-forward" size={12} color="#b45309" />
+            <Ionicons name="chevron-forward" size={14} color={Palette.warningText} />
           </View>
         )}
 
         {item.status === 'CANCELLED' && (
-          <View style={{ backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fecaca', borderRadius: 8, padding: 8, marginBottom: 8 }}>
-            <Text style={{ fontSize: 12, fontWeight: '700', color: '#b91c1c' }}>
+          <View style={styles.cancelledBanner}>
+            <Text style={styles.cancelledTitle}>
               Cancelled by Patient
-              {item.cancelledAt ? ` • ${new Date(item.cancelledAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+              {item.cancelledAt
+                ? ` • ${new Date(item.cancelledAt).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}`
+                : ''}
             </Text>
-            {item.cancellationReason && (
-              <Text style={{ fontSize: 11, color: '#4b5563', fontStyle: 'italic', marginTop: 2 }}>
-                Reason: "{item.cancellationReason}"
-              </Text>
-            )}
+            {item.cancellationReason ? (
+              <Text style={styles.cancelledReason}>Reason: "{item.cancellationReason}"</Text>
+            ) : null}
           </View>
         )}
 
-        {/* Footer */}
         <View style={styles.cardFooter}>
           <Text style={styles.priceLabel}>
             Amount: <Text style={styles.priceValue}>₹{displayPrice}</Text>
           </Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            {/* Book Again for Completed or Cancelled bookings */}
+          <View style={styles.footerActions}>
             {['COMPLETED', 'PAID', 'CANCELLED'].includes(item.status) && (
               <TouchableOpacity
                 style={styles.rebookCardBtn}
                 onPress={(e) => {
                   e.stopPropagation();
                   const srv = typeof item.serviceId === 'object' ? item.serviceId : undefined;
-                  const cat = typeof item.serviceCategoryId === 'object' ? item.serviceCategoryId : undefined;
+                  const cat =
+                    typeof item.serviceCategoryId === 'object' ? item.serviceCategoryId : undefined;
                   const prov = typeof item.providerId === 'object' ? item.providerId : undefined;
                   const provId = prov?._id || item.providerId;
                   navigation.navigate('BookService', {
@@ -271,21 +277,26 @@ export const MyBookingsScreen: React.FC<{ navigation: any }> = ({ navigation }) 
                   });
                 }}
                 activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Book this service again"
               >
-                <Ionicons name="repeat" size={13} color={Colors.primary} />
+                <Ionicons name="repeat" size={14} color={Palette.primary} />
                 <Text style={styles.rebookCardBtnText}>Book Again</Text>
               </TouchableOpacity>
             )}
 
-            {/* Try Another Provider for Rejected / No Provider Found */}
             {['REJECTED', 'NO_PROVIDER_FOUND'].includes(item.status) && (
               <TouchableOpacity
                 style={styles.tryAnotherCardBtn}
                 onPress={(e) => {
                   e.stopPropagation();
                   const srv = typeof item.serviceId === 'object' ? item.serviceId : undefined;
-                  const cat = typeof item.serviceCategoryId === 'object' ? item.serviceCategoryId : undefined;
-                  const provId = typeof item.providerId === 'object' ? (item.providerId as any)?._id : item.providerId;
+                  const cat =
+                    typeof item.serviceCategoryId === 'object' ? item.serviceCategoryId : undefined;
+                  const provId =
+                    typeof item.providerId === 'object'
+                      ? (item.providerId as any)?._id
+                      : item.providerId;
                   navigation.navigate('BookService', {
                     service: srv,
                     category: cat,
@@ -299,15 +310,17 @@ export const MyBookingsScreen: React.FC<{ navigation: any }> = ({ navigation }) 
                   });
                 }}
                 activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Try another specialist"
               >
-                <Ionicons name="search" size={13} color="#059669" />
-                <Text style={styles.tryAnotherCardBtnText}>Try Another Provider</Text>
+                <Ionicons name="search" size={14} color={Palette.successText} />
+                <Text style={styles.tryAnotherCardBtnText}>Try Another</Text>
               </TouchableOpacity>
             )}
 
             <View style={styles.viewDetailsBtn}>
-              <Text style={styles.viewDetailsText}>View Details</Text>
-              <Ionicons name="chevron-forward" size={14} color={Colors.primary} />
+              <Text style={styles.viewDetailsText}>Details</Text>
+              <Ionicons name="chevron-forward" size={14} color={Palette.primary} />
             </View>
           </View>
         </View>
@@ -317,7 +330,14 @@ export const MyBookingsScreen: React.FC<{ navigation: any }> = ({ navigation }) 
 
   return (
     <View style={styles.container}>
-      <View style={styles.headerBar}>
+      <OfflineBanner visible={Boolean(errorMsg)} onRetry={fetchBookings} />
+
+      <View
+        style={[
+          styles.headerBar,
+          { paddingTop: Math.max(insets.top + Spacing[2], Spacing[4]) },
+        ]}
+      >
         <Text style={styles.headerTitle}>My Healthcare Bookings</Text>
         <TouchableOpacity
           style={styles.refreshIconBtn}
@@ -325,12 +345,13 @@ export const MyBookingsScreen: React.FC<{ navigation: any }> = ({ navigation }) 
             setRefreshing(true);
             fetchBookings();
           }}
+          accessibilityRole="button"
+          accessibilityLabel="Refresh bookings"
         >
-          <Ionicons name="refresh" size={18} color={Colors.primary} />
+          <Ionicons name="refresh" size={20} color={Palette.primary} />
         </TouchableOpacity>
       </View>
 
-      {/* Filter Tabs */}
       <View style={styles.tabsRow}>
         {(['ALL', 'COMPLETED', 'CANCELLED', 'REJECTED'] as const).map((tab) => {
           const isActive = filterTab === tab;
@@ -341,6 +362,8 @@ export const MyBookingsScreen: React.FC<{ navigation: any }> = ({ navigation }) 
               style={[styles.tabBtn, isActive && styles.tabBtnActive]}
               onPress={() => setFilterTab(tab)}
               activeOpacity={0.75}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: isActive }}
             >
               <Text style={[styles.tabBtnText, isActive && styles.tabBtnTextActive]}>
                 {label}
@@ -350,18 +373,21 @@ export const MyBookingsScreen: React.FC<{ navigation: any }> = ({ navigation }) 
         })}
       </View>
 
-      {errorMsg ? (
-        <View style={styles.errorBanner}>
-          <Ionicons name="alert-circle" size={18} color={Colors.danger} />
-          <Text style={styles.errorText}>{errorMsg}</Text>
-          <TouchableOpacity onPress={fetchBookings}>
-            <Text style={styles.retryText}>Retry</Text>
-          </TouchableOpacity>
-        </View>
-      ) : null}
-
       {loading && !refreshing ? (
-        <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} />
+        <View style={{ padding: Spacing[4], gap: Spacing[3] }}>
+          <SkeletonCard />
+          <SkeletonCard />
+        </View>
+      ) : errorMsg && bookings.length === 0 ? (
+        <View style={{ padding: Spacing[4] }}>
+          <EmptyState
+            icon="cloud-offline-outline"
+            title="Could not load bookings"
+            description={errorMsg}
+            actionLabel="Try again"
+            onAction={fetchBookings}
+          />
+        </View>
       ) : (
         <FlatList
           data={[...filteredBookings].sort((a, b) => {
@@ -373,7 +399,10 @@ export const MyBookingsScreen: React.FC<{ navigation: any }> = ({ navigation }) 
           })}
           keyExtractor={(item) => item._id}
           renderItem={renderBookingCard}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: Math.max(insets.bottom + Spacing[6], Spacing[8]) },
+          ]}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -381,29 +410,20 @@ export const MyBookingsScreen: React.FC<{ navigation: any }> = ({ navigation }) 
                 setRefreshing(true);
                 fetchBookings();
               }}
+              colors={[Palette.primary]}
             />
           }
           ListEmptyComponent={
-            <View style={styles.emptyContainer}>
-              <Ionicons name="calendar-outline" size={54} color={Colors.textLight} />
-              <Text style={styles.emptyTitle}>No Bookings Found</Text>
-              <Text style={styles.emptySubtitle}>
-                You haven't scheduled any home healthcare visits yet.
-              </Text>
-              <View style={{ flexDirection: 'row', gap: 12, marginTop: 16 }}>
-                <TouchableOpacity
-                  style={styles.refreshBtn}
-                  onPress={fetchBookings}
-                >
-                  <Ionicons name="refresh" size={16} color={Colors.primary} />
-                  <Text style={styles.refreshBtnText}>Refresh</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.bookNowBtn}
-                  onPress={() => navigation.navigate('HomeTab')}
-                >
-                  <Text style={styles.bookNowBtnText}>Explore Services</Text>
-                </TouchableOpacity>
+            <View style={{ paddingTop: Spacing[4] }}>
+              <EmptyState
+                icon="calendar-outline"
+                title="No Bookings Found"
+                description="You have not scheduled any home healthcare visits yet."
+                actionLabel="Explore Services"
+                onAction={() => navigation.navigate('HomeTab')}
+              />
+              <View style={{ marginTop: Spacing[3], alignItems: 'center' }}>
+                <Button title="Refresh" variant="secondary" size="md" onPress={fetchBookings} />
               </View>
             </View>
           }
@@ -416,362 +436,118 @@ export const MyBookingsScreen: React.FC<{ navigation: any }> = ({ navigation }) 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: Colors.background,
+    backgroundColor: Palette.bg,
   },
   headerBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 50,
-    paddingBottom: 16,
-    backgroundColor: Colors.surface,
+    paddingHorizontal: Spacing[4],
+    paddingBottom: Spacing[3],
+    backgroundColor: Palette.surface,
     borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
+    borderBottomColor: Palette.border,
   },
   headerTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.lg,
+    fontWeight: '700',
+    color: Palette.text,
   },
   refreshIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: Colors.primaryLight,
+    minWidth: TouchTarget.minWidth,
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  errorBanner: {
+  tabsRow: {
     flexDirection: 'row',
+    paddingHorizontal: Spacing[4],
+    paddingVertical: Spacing[2],
+    backgroundColor: Palette.surface,
+    gap: Spacing[2],
+    borderBottomWidth: 1,
+    borderBottomColor: Palette.border,
+  },
+  tabBtn: {
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing[3],
+    borderRadius: Radius.full,
+    backgroundColor: Palette.surfaceSubtle,
+    justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: Colors.dangerLight,
-    padding: 12,
-    marginHorizontal: 16,
-    marginTop: 10,
-    borderRadius: 10,
-    gap: 8,
   },
-  errorText: {
-    color: Colors.danger,
-    fontSize: 13,
-    flex: 1,
-    fontWeight: '500',
+  tabBtnActive: {
+    backgroundColor: Palette.primary,
   },
-  retryText: {
-    color: Colors.danger,
-    fontWeight: '800',
-    fontSize: 13,
-    textDecorationLine: 'underline',
+  tabBtnText: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.textSecondary,
+  },
+  tabBtnTextActive: {
+    color: Palette.textInverse,
   },
   listContent: {
-    padding: 16,
-    gap: 12,
+    padding: Spacing[4],
+    gap: Spacing[3],
   },
   card: {
-    backgroundColor: Colors.surface,
-    borderRadius: 16,
-    padding: 16,
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.md,
+    padding: Spacing[4],
     borderWidth: 1,
-    borderColor: Colors.border,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
-    elevation: 2,
+    borderColor: Palette.border,
+  },
+  activeSearchingCard: {
+    borderColor: Palette.infoBorder,
+    borderWidth: 1.5,
+    backgroundColor: Palette.infoBg,
+  },
+  rejectedHistoryCard: {
+    borderColor: Palette.dangerBorder,
+    borderWidth: 1.5,
+    backgroundColor: Palette.dangerBg,
   },
   cardHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: Spacing[2],
+    gap: Spacing[2],
   },
   bookingNumber: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '700',
-    color: Colors.textMuted,
-  },
-  statusBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  statusText: {
-    fontSize: 11,
-    fontWeight: '800',
+    color: Palette.textMuted,
   },
   cardTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: Colors.textMain,
-    marginBottom: 8,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 4,
-  },
-  metaText: {
-    fontSize: 13,
-    color: Colors.textMuted,
-    flex: 1,
-  },
-  otpBanner: {
-    backgroundColor: Colors.warningLight,
-    padding: 10,
-    borderRadius: 10,
-    marginTop: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexWrap: 'wrap',
-  },
-  otpLabel: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
     fontWeight: '700',
-    color: Colors.warning,
-  },
-  otpCode: {
-    fontSize: 16,
-    fontWeight: '900',
-    color: Colors.textMain,
-    letterSpacing: 3,
-  },
-  otpHint: {
-    fontSize: 11,
-    color: Colors.textMuted,
-  },
-  payPendingBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#fff7ed',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-    gap: 8,
-    marginTop: 10,
-    borderWidth: 1,
-    borderColor: '#fed7aa',
-  },
-  payPendingText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#c2410c',
-  },
-  cardFooter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderTopWidth: 1,
-    borderTopColor: Colors.borderLight,
-    marginTop: 12,
-    paddingTop: 12,
-  },
-  priceLabel: {
-    fontSize: 13,
-    color: Colors.textMuted,
-  },
-  priceValue: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: Colors.textMain,
-  },
-  viewDetailsBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-  },
-  viewDetailsText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: Colors.primary,
-  },
-  emptyContainer: {
-    alignItems: 'center',
-    padding: 40,
-    marginTop: 40,
-  },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: Colors.textMain,
-    marginTop: 14,
-  },
-  emptySubtitle: {
-    fontSize: 13,
-    color: Colors.textMuted,
-    textAlign: 'center',
-    marginTop: 6,
-  },
-  refreshBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  refreshBtnText: {
-    color: Colors.primary,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  bookNowBtn: {
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    borderRadius: 12,
-  },
-  bookNowBtnText: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  activeSearchingCard: {
-    borderColor: '#38bdf8',
-    borderWidth: 1.5,
-    backgroundColor: '#f0f9ff',
-  },
-  searchingBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#e0f2fe',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    marginTop: 10,
-  },
-  pulseDotGreen: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#0284c7',
-  },
-  searchingBannerText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#0369a1',
-  },
-  reviewPromptBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#fef3c7',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    marginTop: 10,
-    borderWidth: 1,
-    borderColor: '#fde68a',
-  },
-  reviewPromptText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#92400e',
-    flex: 1,
-  },
-  rebookCardBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#e0f2fe',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#bae6fd',
-  },
-  rebookCardBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: Colors.primary,
-  },
-  tryAnotherCardBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#ecfdf5',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#a7f3d0',
-  },
-  tryAnotherCardBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#059669',
-  },
-  tabsRow: {
-    flexDirection: 'row',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    backgroundColor: Colors.surface,
-    gap: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
-  },
-  tabBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 20,
-    backgroundColor: '#f1f5f9',
-  },
-  tabBtnActive: {
-    backgroundColor: Colors.primary,
-  },
-  tabBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#64748b',
-  },
-  tabBtnTextActive: {
-    color: '#ffffff',
-  },
-  rejectedHistoryCard: {
-    borderColor: '#fca5a5',
-    borderWidth: 1.5,
-    backgroundColor: '#fffafb',
-  },
-  rejectionNoticeBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#fef2f2',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    marginTop: 10,
-    borderWidth: 1,
-    borderColor: '#fee2e2',
-  },
-  rejectionNoticeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#b91c1c',
-    flex: 1,
+    color: Palette.text,
+    marginBottom: Spacing[2],
   },
   providerSnippetRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    marginTop: 6,
-    marginBottom: 2,
-    backgroundColor: '#f8fafc',
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: 8,
+    gap: Spacing[2],
+    marginBottom: Spacing[2],
+    backgroundColor: Palette.surfaceSubtle,
+    paddingVertical: Spacing[1],
+    paddingHorizontal: Spacing[2],
+    borderRadius: Radius.sm,
     alignSelf: 'flex-start',
   },
   providerSnippetAvatar: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: '#e2e8f0',
+    width: 24,
+    height: 24,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.border,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
@@ -781,8 +557,209 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   providerSnippetName: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '600',
-    color: Colors.textMain,
+    color: Palette.text,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing[2],
+    marginTop: Spacing[1],
+  },
+  metaText: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.textSecondary,
+    flex: 1,
+  },
+  rejectionNoticeBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing[2],
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.sm,
+    paddingHorizontal: Spacing[3],
+    paddingVertical: Spacing[2],
+    marginTop: Spacing[3],
+    borderWidth: 1,
+    borderColor: Palette.dangerBorder,
+  },
+  rejectionNoticeText: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '600',
+    color: Palette.dangerText,
+    flex: 1,
+  },
+  searchingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing[2],
+    backgroundColor: Palette.surface,
+    borderRadius: Radius.sm,
+    paddingHorizontal: Spacing[3],
+    paddingVertical: Spacing[2],
+    marginTop: Spacing[3],
+    borderWidth: 1,
+    borderColor: Palette.infoBorder,
+  },
+  pulseDot: {
+    width: 8,
+    height: 8,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.info,
+  },
+  searchingBannerText: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.infoText,
+    flex: 1,
+  },
+  otpBanner: {
+    backgroundColor: Palette.warningBg,
+    borderWidth: 1,
+    borderColor: Palette.warningBorder,
+    padding: Spacing[3],
+    borderRadius: Radius.sm,
+    marginTop: Spacing[3],
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing[2],
+    flexWrap: 'wrap',
+  },
+  otpLabel: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.warningText,
+  },
+  otpCode: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '800',
+    color: Palette.text,
+    letterSpacing: 3,
+  },
+  otpHint: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+  },
+  reviewPromptBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing[2],
+    backgroundColor: Palette.warningBg,
+    borderRadius: Radius.sm,
+    paddingHorizontal: Spacing[3],
+    paddingVertical: Spacing[2],
+    marginTop: Spacing[3],
+    borderWidth: 1,
+    borderColor: Palette.warningBorder,
+  },
+  reviewPromptText: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.warningText,
+    flex: 1,
+  },
+  cancelledBanner: {
+    backgroundColor: Palette.dangerBg,
+    borderWidth: 1,
+    borderColor: Palette.dangerBorder,
+    borderRadius: Radius.sm,
+    padding: Spacing[2],
+    marginTop: Spacing[3],
+  },
+  cancelledTitle: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.dangerText,
+  },
+  cancelledReason: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textSecondary,
+    fontStyle: 'italic',
+    marginTop: 2,
+  },
+  cardFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: Spacing[2],
+    borderTopWidth: 1,
+    borderTopColor: Palette.border,
+    marginTop: Spacing[3],
+    paddingTop: Spacing[3],
+  },
+  priceLabel: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    color: Palette.textMuted,
+  },
+  priceValue: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '800',
+    color: Palette.text,
+  },
+  footerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing[2],
+  },
+  rebookCardBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing[1],
+    minHeight: TouchTarget.minHeight,
+    backgroundColor: Palette.infoBg,
+    paddingHorizontal: Spacing[3],
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    borderColor: Palette.infoBorder,
+  },
+  rebookCardBtnText: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.primary,
+  },
+  tryAnotherCardBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing[1],
+    minHeight: TouchTarget.minHeight,
+    backgroundColor: Palette.successBg,
+    paddingHorizontal: Spacing[3],
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    borderColor: Palette.successBorder,
+  },
+  tryAnotherCardBtnText: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.successText,
+  },
+  viewDetailsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing[2],
+  },
+  viewDetailsText: {
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
+    fontWeight: '700',
+    color: Palette.primary,
   },
 });

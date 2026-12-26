@@ -10,12 +10,13 @@ import {
   Platform,
   ActivityIndicator,
   Linking,
-  Alert,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors } from '../../theme/colors';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../api/client';
+import { FontFamily, FontSize, Palette, Radius, Spacing, TouchTarget } from '../../theme/tokens';
+import { useToast } from '../../components/ui';
 
 interface ChatAction {
   type: string;
@@ -36,6 +37,8 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
   navigation,
   route,
 }) => {
+  const insets = useSafeAreaInsets();
+  const toast = useToast();
   const { user } = useAuth();
   const isProvider = String(user?.role || '').toUpperCase() === 'PROVIDER';
   const initialPrompt = route?.params?.initialPrompt || '';
@@ -43,8 +46,8 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
 
   const welcomeMessage = () =>
     isProvider
-      ? `Namaste ${user?.fullName ? user.fullName.split(' ')[0] : 'Partner'}! 👋 I am Vitlojas Provider Assistant. Ask me about registration progress, document verification, bookings, ONLINE/OFFLINE availability, earnings, settlements, or bank details.`
-      : `Namaste ${user?.fullName ? user.fullName.split(' ')[0] : 'there'}! 👋 I am Vitlojas Assistant. How can I help you with bookings, lab reports, payments, or your account today?`;
+      ? `Namaste ${user?.fullName ? user.fullName.split(' ')[0] : 'Partner'}. I am Vitlojas Provider Assistant. Ask me about registration progress, document verification, bookings, availability, earnings, settlements, or bank details.`
+      : `Namaste ${user?.fullName ? user.fullName.split(' ')[0] : 'there'}. I am Vitlojas Assistant. Ask about bookings, lab reports, payments, or your account.`;
 
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -91,8 +94,8 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
         setMessages(mapped);
         setShowHistory(false);
       }
-    } catch (_) {
-      Alert.alert('Error', 'Unable to load previous conversation.');
+    } catch {
+      toast.error('Unable to load previous conversation.');
     } finally {
       setLoadingHistory(false);
     }
@@ -136,7 +139,7 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
       if (res.data?.success && res.data.config?.supportPhoneNumber) {
         setSupportPhone(res.data.config.supportPhoneNumber);
       }
-    } catch (e) {
+    } catch {
       // ignore
     }
   };
@@ -175,20 +178,24 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
           text: res.data.reply,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           action: res.data.action,
-          actions: Array.isArray(res.data.actions) ? res.data.actions : res.data.action ? [res.data.action] : [],
+          actions: Array.isArray(res.data.actions)
+            ? res.data.actions
+            : res.data.action
+            ? [res.data.action]
+            : [],
         };
         setMessages((prev) => [...prev, botMsg]);
         fetchChatSessions();
       } else {
         throw new Error(res.data?.message || 'Chatbot service error');
       }
-    } catch (err: any) {
+    } catch {
       const fallbackMsg: ChatMessage = {
         id: `msg-${Date.now()}-err`,
         sender: 'BOT',
-        text: "I'm having trouble retrieving details right now. Would you like to speak to our support desk directly?",
+        text: "I am having trouble retrieving details right now. Contact our support desk directly for assistance.",
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        actions: [{ type: 'CALL_SUPPORT', label: '📞 Call Vitlojas Support' }],
+        actions: [{ type: 'CALL_SUPPORT', label: 'Call Vitlojas Support' }],
       };
       setMessages((prev) => [...prev, fallbackMsg]);
     } finally {
@@ -204,7 +211,7 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
       case 'CALL_SUPPORT': {
         const cleaned = (action.payload?.number || supportPhone).replace(/[^0-9+]/g, '');
         Linking.openURL(`tel:${cleaned}`).catch(() => {
-          Alert.alert('Helpline', `Please call: ${supportPhone}`);
+          toast.info(`Helpline: ${supportPhone}`);
         });
         break;
       }
@@ -293,29 +300,36 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 44 : 0}
     >
-      {/* Top Header */}
-      <View style={styles.header}>
+      <View
+        style={[
+          styles.header,
+          { paddingTop: Math.max(insets.top + Spacing[2], Spacing[4]) },
+        ]}
+      >
         <TouchableOpacity
           style={styles.backBtn}
           onPress={() => navigation.goBack()}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
         >
-          <Ionicons name="arrow-back" size={24} color={Colors.textMain} />
+          <Ionicons name="arrow-back" size={20} color={Palette.text} />
         </TouchableOpacity>
 
         <View style={styles.botAvatar}>
-          <Ionicons name="fitness" size={20} color="#ffffff" />
+          <Ionicons name="fitness" size={20} color={Palette.textInverse} />
         </View>
 
         <View style={styles.headerTitleWrap}>
-          <Text style={styles.headerTitle} numberOfLines={1}>Vitlojas Assistant</Text>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            Vitlojas Assistant
+          </Text>
           <View style={styles.onlineStatusRow}>
             <View style={styles.onlineDot} />
             <Text style={styles.onlineStatusText} numberOfLines={1}>
-              {isProvider ? 'Partner Support • Online' : 'Online • Instant Help'}
+              {isProvider ? 'Partner Support • Online' : 'Online • Support Help'}
             </Text>
           </View>
         </View>
@@ -324,9 +338,10 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
           <TouchableOpacity
             style={styles.headerActionPill}
             onPress={handleStartNewChat}
+            accessibilityRole="button"
             accessibilityLabel="Start New Chat"
           >
-            <Ionicons name="add" size={14} color={Colors.primary} />
+            <Ionicons name="add" size={14} color={Palette.primary} />
             <Text style={styles.headerActionPillText}>New</Text>
           </TouchableOpacity>
 
@@ -337,17 +352,18 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
               setShowHistory(next);
               if (next) fetchChatSessions();
             }}
+            accessibilityRole="button"
             accessibilityLabel="Previous Chat History"
           >
             <Ionicons
               name="time-outline"
               size={14}
-              color={showHistory ? '#ffffff' : Colors.primary}
+              color={showHistory ? Palette.textInverse : Palette.primary}
             />
             <Text
               style={[
                 styles.headerActionPillText,
-                showHistory && { color: '#ffffff' },
+                showHistory && { color: Palette.textInverse },
               ]}
             >
               {chatSessions.length}
@@ -359,29 +375,30 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
             onPress={() => {
               const cleaned = supportPhone.replace(/[^0-9+]/g, '');
               Linking.openURL(`tel:${cleaned}`).catch(() => {
-                Alert.alert('Support Helpline', supportPhone);
+                toast.info(`Support helpline: ${supportPhone}`);
               });
             }}
+            accessibilityRole="button"
+            accessibilityLabel="Call Vitlojas support helpline"
           >
-            <Ionicons name="call" size={17} color="#16a34a" />
+            <Ionicons name="call" size={18} color={Palette.successText} />
           </TouchableOpacity>
         </View>
       </View>
 
-      {/* Previous Chat History Panel (User-Isolated) */}
       {showHistory && (
         <View style={styles.historyPanel}>
           <View style={styles.historyHeader}>
             <Text style={styles.historyTitle}>Previous Chat History</Text>
-            <TouchableOpacity onPress={handleStartNewChat}>
+            <TouchableOpacity style={styles.historyNewBtn} onPress={handleStartNewChat}>
               <Text style={styles.historyNewLink}>+ Start New Chat</Text>
             </TouchableOpacity>
           </View>
           {loadingHistory ? (
-            <ActivityIndicator size="small" color={Colors.primary} style={{ marginVertical: 10 }} />
+            <ActivityIndicator size="small" color={Palette.primary} style={{ marginVertical: Spacing[2] }} />
           ) : chatSessions.length === 0 ? (
             <Text style={styles.historyEmptyText}>
-              No previous chats yet. Send a message below to start a saved conversation.
+              No previous chats yet. Send a message below to start a conversation.
             </Text>
           ) : (
             <ScrollView style={{ maxHeight: 168 }} showsVerticalScrollIndicator={false}>
@@ -392,11 +409,12 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
                     key={sess._id}
                     style={[styles.historyItem, isActive && styles.historyItemActive]}
                     onPress={() => handleOpenSession(sess._id)}
+                    accessibilityRole="button"
                   >
                     <Ionicons
                       name="chatbubble-ellipses-outline"
                       size={16}
-                      color={isActive ? Colors.primary : Colors.textMuted}
+                      color={isActive ? Palette.primary : Palette.textMuted}
                     />
                     <View style={{ flex: 1 }}>
                       <Text style={styles.historyItemTitle} numberOfLines={1}>
@@ -412,7 +430,7 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
                           : 'Recent'}
                       </Text>
                     </View>
-                    <Ionicons name="chevron-forward" size={15} color={Colors.textLight} />
+                    <Ionicons name="chevron-forward" size={16} color={Palette.textSubtle} />
                   </TouchableOpacity>
                 );
               })}
@@ -421,7 +439,6 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
         </View>
       )}
 
-      {/* Quick Topic Chips */}
       <View style={styles.chipsContainer}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsScroll}>
           {quickQuestions.map((q) => (
@@ -430,6 +447,7 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
               style={styles.chipButton}
               onPress={() => sendMessage(q)}
               disabled={isTyping}
+              accessibilityRole="button"
             >
               <Text style={styles.chipText}>{q}</Text>
             </TouchableOpacity>
@@ -437,7 +455,6 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
         </ScrollView>
       </View>
 
-      {/* Messages Scroll View */}
       <ScrollView
         ref={scrollViewRef}
         style={styles.messagesScroll}
@@ -457,7 +474,7 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
             >
               {!isUser && (
                 <View style={styles.botMsgAvatar}>
-                  <Ionicons name="fitness" size={14} color="#ffffff" />
+                  <Ionicons name="fitness" size={14} color={Palette.textInverse} />
                 </View>
               )}
 
@@ -476,7 +493,6 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
                   {msg.text}
                 </Text>
 
-                {/* Optional Action Buttons (supports both actions[] and legacy singular action) */}
                 {(() => {
                   const actionList =
                     msg.actions && msg.actions.length > 0
@@ -499,6 +515,7 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
                               : styles.actionPrimary,
                           ]}
                           onPress={() => handleActionClick(act)}
+                          accessibilityRole="button"
                         >
                           <Text style={styles.actionButtonText}>{act.label}</Text>
                         </TouchableOpacity>
@@ -520,26 +537,29 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
           );
         })}
 
-        {/* Typing indicator */}
         {isTyping && (
           <View style={[styles.messageRow, styles.messageRowBot]}>
             <View style={styles.botMsgAvatar}>
-              <Ionicons name="fitness" size={14} color="#ffffff" />
+              <Ionicons name="fitness" size={14} color={Palette.textInverse} />
             </View>
             <View style={[styles.messageBubble, styles.bubbleBot, styles.typingBubble]}>
-              <ActivityIndicator size="small" color={Colors.primary} />
+              <ActivityIndicator size="small" color={Palette.primary} />
               <Text style={styles.typingText}>Vitlojas Assistant is typing...</Text>
             </View>
           </View>
         )}
       </ScrollView>
 
-      {/* Input Box */}
-      <View style={styles.inputBar}>
+      <View
+        style={[
+          styles.inputBar,
+          { paddingBottom: Math.max(insets.bottom + Spacing[2], Spacing[3]) },
+        ]}
+      >
         <TextInput
           style={styles.inputField}
           placeholder="Type your question..."
-          placeholderTextColor={Colors.textMuted}
+          placeholderTextColor={Palette.textSubtle}
           value={inputText}
           onChangeText={setInputText}
           multiline
@@ -552,11 +572,13 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
           ]}
           onPress={() => sendMessage(inputText)}
           disabled={!inputText.trim() || isTyping}
+          accessibilityRole="button"
+          accessibilityLabel="Send message"
         >
           <Ionicons
             name="send"
             size={18}
-            color={!inputText.trim() || isTyping ? Colors.textLight : '#ffffff'}
+            color={!inputText.trim() || isTyping ? Palette.textSubtle : Palette.textInverse}
           />
         </TouchableOpacity>
       </View>
@@ -567,38 +589,45 @@ export const SupportChatScreen: React.FC<{ navigation: any; route: any }> = ({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: Palette.bg,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingTop: 54,
-    paddingBottom: 14,
-    backgroundColor: '#ffffff',
+    paddingHorizontal: Spacing[4],
+    paddingBottom: Spacing[3],
+    backgroundColor: Palette.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
+    borderBottomColor: Palette.border,
   },
   backBtn: {
-    padding: 6,
-    marginRight: 6,
+    minWidth: TouchTarget.minWidth,
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: Palette.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: Spacing[2],
   },
   botAvatar: {
     width: 36,
     height: 36,
-    borderRadius: 18,
-    backgroundColor: Colors.primary,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.primary,
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: 10,
+    marginRight: Spacing[2],
   },
   headerTitleWrap: {
     flex: 1,
   },
   headerTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: Colors.textMain,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    fontWeight: '700',
+    color: Palette.text,
   },
   onlineStatusRow: {
     flexDirection: 'row',
@@ -609,140 +638,154 @@ const styles = StyleSheet.create({
   onlineDot: {
     width: 7,
     height: 7,
-    borderRadius: 3.5,
-    backgroundColor: '#16a34a',
+    borderRadius: Radius.full,
+    backgroundColor: Palette.success,
   },
   onlineStatusText: {
-    fontSize: 11,
-    color: '#16a34a',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.successText,
     fontWeight: '600',
   },
   headerActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: Spacing[2],
   },
   headerActionPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 16,
-    backgroundColor: '#eff6ff',
+    gap: 4,
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing[3],
+    borderRadius: Radius.full,
+    backgroundColor: Palette.infoBg,
     borderWidth: 1,
-    borderColor: '#bfdbfe',
+    borderColor: Palette.infoBorder,
   },
   headerActionPillActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
+    backgroundColor: Palette.primary,
+    borderColor: Palette.primary,
   },
   headerActionPillText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: Colors.primary,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.primary,
   },
   callSupportBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#dcfce7',
+    minWidth: TouchTarget.minWidth,
+    minHeight: TouchTarget.minHeight,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.successBg,
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#bbf7d0',
+    borderColor: Palette.successBorder,
   },
   historyPanel: {
-    backgroundColor: '#ffffff',
+    backgroundColor: Palette.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    borderBottomColor: Palette.border,
+    paddingHorizontal: Spacing[4],
+    paddingVertical: Spacing[3],
   },
   historyHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 8,
+    marginBottom: Spacing[2],
   },
   historyTitle: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.textMuted,
     textTransform: 'uppercase',
     letterSpacing: 0.4,
   },
+  historyNewBtn: {
+    minHeight: TouchTarget.minHeight,
+    justifyContent: 'center',
+  },
   historyNewLink: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: Colors.primary,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
+    color: Palette.primary,
   },
   historyEmptyText: {
-    fontSize: 12,
-    color: Colors.textMuted,
-    paddingVertical: 6,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    paddingVertical: Spacing[2],
   },
   historyItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingVertical: 9,
-    paddingHorizontal: 10,
-    borderRadius: 10,
+    gap: Spacing[2],
+    minHeight: TouchTarget.minHeight,
+    paddingVertical: Spacing[2],
+    paddingHorizontal: Spacing[3],
+    borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: '#f1f5f9',
-    marginBottom: 6,
-    backgroundColor: '#f8fafc',
+    borderColor: Palette.border,
+    marginBottom: Spacing[2],
+    backgroundColor: Palette.surfaceSubtle,
   },
   historyItemActive: {
-    backgroundColor: '#eff6ff',
-    borderColor: '#bfdbfe',
+    backgroundColor: Palette.infoBg,
+    borderColor: Palette.infoBorder,
   },
   historyItemTitle: {
-    fontSize: 13,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '700',
-    color: Colors.textMain,
+    color: Palette.text,
   },
   historyItemMeta: {
-    fontSize: 11,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     marginTop: 2,
   },
   chipsContainer: {
-    backgroundColor: '#ffffff',
-    paddingVertical: 10,
+    backgroundColor: Palette.surface,
+    paddingVertical: Spacing[2],
     borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
+    borderBottomColor: Palette.border,
   },
   chipsScroll: {
-    paddingHorizontal: 16,
-    gap: 8,
+    paddingHorizontal: Spacing[4],
+    gap: Spacing[2],
   },
   chipButton: {
-    backgroundColor: '#eff6ff',
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 18,
+    minHeight: TouchTarget.minHeight,
+    backgroundColor: Palette.infoBg,
+    paddingHorizontal: Spacing[3],
+    justifyContent: 'center',
+    borderRadius: Radius.full,
     borderWidth: 1,
-    borderColor: '#bfdbfe',
+    borderColor: Palette.infoBorder,
   },
   chipText: {
-    fontSize: 12,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
     fontWeight: '700',
-    color: Colors.primary,
+    color: Palette.primary,
   },
   messagesScroll: {
     flex: 1,
   },
   messagesContent: {
-    padding: 16,
-    gap: 14,
-    paddingBottom: 20,
+    padding: Spacing[4],
+    gap: Spacing[3],
+    paddingBottom: Spacing[6],
   },
   messageRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    gap: 8,
+    gap: Spacing[2],
   },
   messageRowUser: {
     justifyContent: 'flex-end',
@@ -751,124 +794,126 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-start',
   },
   botMsgAvatar: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: Colors.primary,
+    width: 28,
+    height: 28,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.primary,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 4,
   },
   messageBubble: {
     maxWidth: '82%',
-    borderRadius: 18,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    borderRadius: Radius.lg,
+    paddingHorizontal: Spacing[3],
+    paddingVertical: Spacing[3],
   },
   bubbleUser: {
-    backgroundColor: Colors.primary,
+    backgroundColor: Palette.primary,
     borderBottomRightRadius: 4,
   },
   bubbleBot: {
-    backgroundColor: '#ffffff',
+    backgroundColor: Palette.surface,
     borderBottomLeftRadius: 4,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    shadowColor: '#000',
-    shadowOpacity: 0.03,
-    shadowOffset: { width: 0, height: 1 },
-    shadowRadius: 3,
-    elevation: 1,
+    borderColor: Palette.border,
   },
   messageText: {
-    fontSize: 14,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     lineHeight: 20,
   },
   messageTextUser: {
-    color: '#ffffff',
+    color: Palette.textInverse,
     fontWeight: '500',
   },
   messageTextBot: {
-    color: Colors.textMain,
+    color: Palette.text,
     fontWeight: '400',
   },
   actionWrap: {
-    marginTop: 10,
-    gap: 6,
+    marginTop: Spacing[3],
+    gap: Spacing[2],
   },
   actionButton: {
-    paddingVertical: 9,
-    paddingHorizontal: 14,
-    borderRadius: 10,
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing[3],
+    borderRadius: Radius.sm,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   actionPrimary: {
-    backgroundColor: Colors.primary,
+    backgroundColor: Palette.primary,
   },
   actionDanger: {
-    backgroundColor: '#dc2626',
+    backgroundColor: Palette.danger,
   },
   actionEmergency: {
-    backgroundColor: '#991b1b',
+    backgroundColor: Palette.dangerText,
   },
   actionButtonText: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '800',
+    fontFamily: FontFamily,
+    color: Palette.textInverse,
+    fontSize: FontSize.xs,
+    fontWeight: '700',
   },
   timestampText: {
-    fontSize: 10,
-    marginTop: 4,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    marginTop: Spacing[1],
     alignSelf: 'flex-end',
   },
   timestampUser: {
-    color: 'rgba(255, 255, 255, 0.75)',
+    color: 'rgba(255, 255, 255, 0.8)',
   },
   timestampBot: {
-    color: Colors.textLight,
+    color: Palette.textSubtle,
   },
   typingBubble: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingVertical: 10,
+    gap: Spacing[2],
+    paddingVertical: Spacing[3],
   },
   typingText: {
-    fontSize: 12,
-    color: Colors.textMuted,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
     fontStyle: 'italic',
   },
   inputBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#ffffff',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    backgroundColor: Palette.surface,
+    paddingHorizontal: Spacing[4],
+    paddingTop: Spacing[3],
     borderTopWidth: 1,
-    borderTopColor: '#e2e8f0',
-    gap: 10,
+    borderTopColor: Palette.border,
+    gap: Spacing[2],
   },
   inputField: {
     flex: 1,
-    maxHeight: 100,
-    fontSize: 14,
-    color: Colors.textMain,
-    backgroundColor: '#f8fafc',
-    borderRadius: 20,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    minHeight: TouchTarget.minHeight,
+    maxHeight: 110,
+    fontFamily: FontFamily,
+    fontSize: FontSize.base,
+    color: Palette.text,
+    backgroundColor: Palette.surfaceSubtle,
+    borderRadius: Radius.lg,
+    paddingHorizontal: Spacing[3],
+    paddingVertical: Spacing[2],
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: Palette.borderStrong,
   },
   sendButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: Colors.primary,
+    width: TouchTarget.minWidth,
+    height: TouchTarget.minHeight,
+    borderRadius: Radius.full,
+    backgroundColor: Palette.primary,
     justifyContent: 'center',
     alignItems: 'center',
   },
   sendButtonDisabled: {
-    backgroundColor: '#e2e8f0',
+    backgroundColor: Palette.border,
   },
 });

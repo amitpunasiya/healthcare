@@ -6,13 +6,13 @@ import {
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
-  Alert,
   Platform,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors } from '../../theme/colors';
 import { uploadDocument } from '../../api/client';
+import { FontFamily, FontSize, Palette, Radius, Spacing, TouchTarget } from '../../theme/tokens';
+import { Badge, useToast } from '../ui';
 
 interface DocumentUploaderProps {
   label: string;
@@ -37,7 +37,9 @@ export const DocumentUploader: React.FC<DocumentUploaderProps> = ({
   onDocumentRemoved,
   disabled = false,
 }) => {
+  const toast = useToast();
   const [fileUri, setFileUri] = useState<string | null>(initialUri || null);
+  const [thumbFailed, setThumbFailed] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -46,10 +48,9 @@ export const DocumentUploader: React.FC<DocumentUploaderProps> = ({
     if (Platform.OS !== 'web') {
       const { status } = await ImagePicker.requestCameraPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert(
-          'Camera Permission',
-          'Camera access is needed to photograph documents. Please allow access in settings.'
-        );
+        const msg = 'Camera permission is required to photograph documents. Enable access in device settings.';
+        setErrorMessage(msg);
+        toast.error(msg);
         return false;
       }
     }
@@ -60,10 +61,9 @@ export const DocumentUploader: React.FC<DocumentUploaderProps> = ({
     if (Platform.OS !== 'web') {
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert(
-          'Photo Library Permission',
-          'Gallery access is needed to upload document images. Please allow access in settings.'
-        );
+        const msg = 'Photo library permission is required to upload document images. Enable access in device settings.';
+        setErrorMessage(msg);
+        toast.error(msg);
         return false;
       }
     }
@@ -72,6 +72,7 @@ export const DocumentUploader: React.FC<DocumentUploaderProps> = ({
 
   const processAndUpload = async (asset: ImagePicker.ImagePickerAsset) => {
     setErrorMessage(null);
+    setThumbFailed(false);
 
     if (asset.fileSize && asset.fileSize > 10 * 1024 * 1024) {
       setErrorMessage('File size exceeds 10MB limit. Please choose a smaller file.');
@@ -85,7 +86,8 @@ export const DocumentUploader: React.FC<DocumentUploaderProps> = ({
     try {
       const extension = asset.uri.split('.').pop()?.toLowerCase() || 'jpg';
       const cleanExt = ['jpg', 'jpeg', 'png', 'pdf'].includes(extension) ? extension : 'jpg';
-      const mimeType = asset.mimeType || (cleanExt === 'pdf' ? 'application/pdf' : `image/${cleanExt === 'jpg' ? 'jpeg' : cleanExt}`);
+      const mimeType =
+        asset.mimeType || (cleanExt === 'pdf' ? 'application/pdf' : `image/${cleanExt === 'jpg' ? 'jpeg' : cleanExt}`);
       const fileName = asset.fileName || `${documentType.toLowerCase()}_${Date.now()}.${cleanExt}`;
 
       const res = await uploadDocument(
@@ -126,7 +128,7 @@ export const DocumentUploader: React.FC<DocumentUploaderProps> = ({
       if (!result.canceled && result.assets && result.assets.length > 0) {
         await processAndUpload(result.assets[0]);
       }
-    } catch (e: any) {
+    } catch {
       setErrorMessage('Could not open camera.');
     }
   };
@@ -146,7 +148,7 @@ export const DocumentUploader: React.FC<DocumentUploaderProps> = ({
       if (!result.canceled && result.assets && result.assets.length > 0) {
         await processAndUpload(result.assets[0]);
       }
-    } catch (e: any) {
+    } catch {
       setErrorMessage('Could not open photo library.');
     }
   };
@@ -154,6 +156,7 @@ export const DocumentUploader: React.FC<DocumentUploaderProps> = ({
   const handleRemove = () => {
     if (uploading || disabled) return;
     setFileUri(null);
+    setThumbFailed(false);
     setErrorMessage(null);
     setProgress(0);
     onDocumentRemoved();
@@ -166,32 +169,32 @@ export const DocumentUploader: React.FC<DocumentUploaderProps> = ({
           {label} {required && <Text style={styles.requiredStar}>*</Text>}
         </Text>
         {docId ? (
-          <View style={styles.uploadedBadge}>
-            <Ionicons name="checkmark-circle" size={12} color="#059669" />
-            <Text style={styles.uploadedBadgeText}>Attached</Text>
-          </View>
+          <Badge label="Attached" variant="success" />
         ) : (
-          <Text style={styles.pendingText}>
-            {required ? 'Required' : 'Optional'}
-          </Text>
+          <Text style={styles.pendingText}>{required ? 'Required' : 'Optional'}</Text>
         )}
       </View>
       {sublabel ? <Text style={styles.sublabel}>{sublabel}</Text> : null}
 
       <View style={[styles.card, docId ? styles.cardUploaded : null]}>
         <View style={styles.contentRow}>
-          {fileUri ? (
+          {fileUri && !thumbFailed ? (
             <View style={styles.thumbWrapper}>
-              <Image source={{ uri: fileUri }} style={styles.thumbImage} resizeMode="cover" />
+              <Image
+                source={{ uri: fileUri }}
+                style={styles.thumbImage}
+                resizeMode="cover"
+                onError={() => setThumbFailed(true)}
+              />
               {uploading && (
                 <View style={styles.uploadOverlay}>
-                  <ActivityIndicator size="small" color="#ffffff" />
+                  <ActivityIndicator size="small" color={Palette.textInverse} />
                 </View>
               )}
             </View>
           ) : (
             <View style={styles.placeholderIcon}>
-              <Ionicons name="document-text-outline" size={24} color={Colors.textMuted} />
+              <Ionicons name="document-text-outline" size={24} color={Palette.textMuted} />
             </View>
           )}
 
@@ -201,24 +204,34 @@ export const DocumentUploader: React.FC<DocumentUploaderProps> = ({
                 style={[styles.smallBtn, styles.primaryBtn, (uploading || disabled) && styles.btnDisabled]}
                 onPress={handleCapturePhoto}
                 disabled={uploading || disabled}
+                accessibilityRole="button"
+                accessibilityLabel={`Scan or take photo for ${label}`}
               >
-                <Ionicons name="camera-outline" size={14} color="#ffffff" />
-                <Text style={styles.primaryBtnText}>Scan / Camera</Text>
+                <Ionicons name="camera-outline" size={16} color={Palette.textInverse} />
+                <Text style={styles.primaryBtnText}>Camera</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 style={[styles.smallBtn, styles.secondaryBtn, (uploading || disabled) && styles.btnDisabled]}
                 onPress={handleSelectGallery}
                 disabled={uploading || disabled}
+                accessibilityRole="button"
+                accessibilityLabel={`Choose gallery file for ${label}`}
               >
-                <Ionicons name="image-outline" size={14} color={Colors.primary} />
+                <Ionicons name="image-outline" size={16} color={Palette.primary} />
                 <Text style={styles.secondaryBtnText}>Gallery</Text>
               </TouchableOpacity>
             </View>
 
             {fileUri && !uploading && (
-              <TouchableOpacity style={styles.removeBtn} onPress={handleRemove} disabled={disabled}>
-                <Ionicons name="trash-outline" size={12} color={Colors.danger} />
+              <TouchableOpacity
+                style={styles.removeBtn}
+                onPress={handleRemove}
+                disabled={disabled}
+                accessibilityRole="button"
+                accessibilityLabel={`Remove ${label}`}
+              >
+                <Ionicons name="trash-outline" size={14} color={Palette.dangerText} />
                 <Text style={styles.removeBtnText}>Remove</Text>
               </TouchableOpacity>
             )}
@@ -236,7 +249,7 @@ export const DocumentUploader: React.FC<DocumentUploaderProps> = ({
 
         {errorMessage ? (
           <View style={styles.errorBox}>
-            <Ionicons name="alert-circle" size={14} color={Colors.danger} />
+            <Ionicons name="alert-circle" size={14} color={Palette.dangerText} />
             <Text style={styles.errorText}>{errorMessage}</Text>
           </View>
         ) : null}
@@ -247,75 +260,63 @@ export const DocumentUploader: React.FC<DocumentUploaderProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    marginVertical: 8,
+    marginVertical: Spacing[2],
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 4,
+    marginBottom: Spacing[1],
+    gap: Spacing[2],
   },
   label: {
-    fontSize: 13,
+    fontFamily: FontFamily,
+    fontSize: FontSize.sm,
     fontWeight: '700',
-    color: Colors.textMain,
+    color: Palette.text,
     flex: 1,
   },
   requiredStar: {
-    color: Colors.danger,
+    color: Palette.dangerText,
     fontWeight: '800',
   },
   sublabel: {
-    fontSize: 11,
-    color: Colors.textMuted,
-    marginBottom: 8,
-    lineHeight: 15,
-  },
-  uploadedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#ecfdf5',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#a7f3d0',
-  },
-  uploadedBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#059669',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    marginBottom: Spacing[2],
+    lineHeight: 16,
   },
   pendingText: {
-    fontSize: 11,
-    color: Colors.textMuted,
-    fontWeight: '500',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    fontWeight: '600',
   },
   card: {
-    backgroundColor: Colors.surface,
+    backgroundColor: Palette.surface,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 12,
-    padding: 12,
+    borderColor: Palette.border,
+    borderRadius: Radius.md,
+    padding: Spacing[3],
   },
   cardUploaded: {
-    borderColor: '#a7f3d0',
-    backgroundColor: '#fafefb',
+    borderColor: Palette.successBorder,
+    backgroundColor: Palette.successBg,
   },
   contentRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: Spacing[3],
   },
   thumbWrapper: {
     width: 52,
     height: 52,
-    borderRadius: 8,
+    borderRadius: Radius.sm,
     overflow: 'hidden',
     position: 'relative',
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: Palette.border,
   },
   thumbImage: {
     width: '100%',
@@ -323,55 +324,57 @@ const styles = StyleSheet.create({
   },
   uploadOverlay: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   placeholderIcon: {
     width: 52,
     height: 52,
-    borderRadius: 8,
-    backgroundColor: '#f1f5f9',
+    borderRadius: Radius.sm,
+    backgroundColor: Palette.surfaceSubtle,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: Palette.borderStrong,
     borderStyle: 'dashed',
   },
   actionsBox: {
     flex: 1,
-    gap: 6,
+    gap: Spacing[2],
   },
   btnRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: Spacing[2],
   },
   smallBtn: {
     flex: 1,
+    minHeight: TouchTarget.minHeight,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
-    paddingVertical: 7,
-    paddingHorizontal: 8,
-    borderRadius: 8,
+    gap: Spacing[1],
+    paddingHorizontal: Spacing[2],
+    borderRadius: Radius.sm,
   },
   primaryBtn: {
-    backgroundColor: Colors.primary,
+    backgroundColor: Palette.primary,
   },
   primaryBtnText: {
-    color: '#ffffff',
-    fontSize: 11,
+    fontFamily: FontFamily,
+    color: Palette.textInverse,
+    fontSize: FontSize.xs,
     fontWeight: '700',
   },
   secondaryBtn: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: Palette.surfaceSubtle,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: Palette.borderStrong,
   },
   secondaryBtnText: {
-    color: Colors.primary,
-    fontSize: 11,
+    fontFamily: FontFamily,
+    color: Palette.primary,
+    fontSize: FontSize.xs,
     fontWeight: '700',
   },
   btnDisabled: {
@@ -380,47 +383,51 @@ const styles = StyleSheet.create({
   removeBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: Spacing[1],
     alignSelf: 'flex-start',
-    paddingVertical: 2,
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing[2],
   },
   removeBtnText: {
-    fontSize: 11,
-    color: Colors.danger,
-    fontWeight: '600',
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.dangerText,
+    fontWeight: '700',
   },
   progressSection: {
-    marginTop: 8,
+    marginTop: Spacing[2],
   },
   progressBar: {
-    height: 3,
-    backgroundColor: '#e2e8f0',
-    borderRadius: 2,
+    height: 4,
+    backgroundColor: Palette.border,
+    borderRadius: Radius.full,
     overflow: 'hidden',
   },
   progressFill: {
     height: '100%',
-    backgroundColor: Colors.primary,
+    backgroundColor: Palette.primary,
   },
   progressPercent: {
-    fontSize: 10,
-    color: Colors.textMuted,
-    marginTop: 2,
+    fontFamily: FontFamily,
+    fontSize: FontSize.xs,
+    color: Palette.textMuted,
+    marginTop: Spacing[1],
     textAlign: 'right',
   },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: Colors.dangerLight,
-    padding: 6,
-    borderRadius: 6,
-    marginTop: 8,
+    gap: Spacing[2],
+    backgroundColor: Palette.dangerBg,
+    padding: Spacing[2],
+    borderRadius: Radius.sm,
+    marginTop: Spacing[2],
   },
   errorText: {
-    color: Colors.danger,
-    fontSize: 11,
-    fontWeight: '500',
+    fontFamily: FontFamily,
+    color: Palette.dangerText,
+    fontSize: FontSize.xs,
+    fontWeight: '600',
     flex: 1,
   },
 });

@@ -1,19 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import api, { getApiBaseUrl } from '../api/client';
 import { io, Socket } from 'socket.io-client';
 import { RazorpayCheckoutModal } from '../components/payment/RazorpayCheckoutModal';
 import { AssignedProfessionalCard } from '../components/AssignedProfessionalCard';
+import { Badge, Button, Card, EmptyState, Input, Modal, Select, SkeletonCard } from '../components/ui';
+import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import {
   ShieldCheck,
   CheckCircle2,
   Clock,
   MapPin,
   AlertCircle,
-  Phone,
   RefreshCw,
-  Home,
-  User,
   CreditCard,
   Key,
   Play,
@@ -21,10 +20,19 @@ import {
   ArrowLeft,
   XCircle,
   HelpCircle,
+  Check,
+  Lock,
 } from 'lucide-react';
-
 import { useAuth } from '../context/AuthContext';
-import { getProviderPhotoUrl } from '../utils/photoUtils';
+
+const CANCELLATION_REASONS = [
+  { value: 'Changed my plans', label: 'Changed my plans' },
+  { value: 'Need to reschedule', label: 'Need to reschedule' },
+  { value: 'Booked by mistake', label: 'Booked by mistake' },
+  { value: 'Waiting time too long', label: 'Waiting time too long' },
+  { value: 'Found alternative care', label: 'Found alternative care' },
+  { value: 'Other', label: 'Other' },
+];
 
 export const BookingLiveStatusPage: React.FC = () => {
   const { user } = useAuth();
@@ -38,14 +46,16 @@ export const BookingLiveStatusPage: React.FC = () => {
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState('');
-  const [cancellationReasonInput, setCancellationReasonInput] = useState('Changed my plans');
+  const [cancelReasonChoice, setCancelReasonChoice] = useState('Changed my plans');
+  const [customCancelReason, setCustomCancelReason] = useState('');
 
-  const fetchLiveStatus = async () => {
+  const fetchLiveStatus = useCallback(async () => {
     if (!bookingId) return;
     try {
       const res = await api.get(`/bookings/${bookingId}/live-status`);
       if (res.data.success) {
         setBooking(res.data.booking);
+        setErrorMsg('');
       }
     } catch (err: any) {
       console.error('Error fetching live status:', err);
@@ -53,16 +63,21 @@ export const BookingLiveStatusPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [bookingId]);
 
   const handleConfirmCancel = async () => {
     if (!bookingId) return;
+    const finalReason =
+      cancelReasonChoice === 'Other'
+        ? customCancelReason.trim() || 'Other'
+        : cancelReasonChoice.trim() || 'Cancelled by patient';
+
     setCancelling(true);
     setCancelError('');
     try {
       const res = await api.patch(`/bookings/${bookingId}/cancel`, {
-        cancellationReason: cancellationReasonInput.trim() || 'Cancelled by patient',
-        reason: cancellationReasonInput.trim() || 'Cancelled by patient',
+        cancellationReason: finalReason,
+        reason: finalReason,
       });
       if (res.data.success) {
         setShowCancelModal(false);
@@ -80,11 +95,9 @@ export const BookingLiveStatusPage: React.FC = () => {
       navigate(`/auth/login?redirect=/booking-live/${bookingId}`);
       return;
     }
-    fetchLiveStatus();
-    // Real-Time Polling every 3 seconds as resilient fallback
-    const interval = setInterval(fetchLiveStatus, 3000);
+    void fetchLiveStatus();
+    const interval = setInterval(() => void fetchLiveStatus(), 3000);
 
-    // Real-Time Socket Connection for immediate state transitions
     const token = localStorage.getItem('token');
     let socket: Socket | null = null;
     if (token && bookingId) {
@@ -100,7 +113,7 @@ export const BookingLiveStatusPage: React.FC = () => {
       });
 
       const handleLiveEvent = () => {
-        fetchLiveStatus();
+        void fetchLiveStatus();
       };
 
       socket.on('booking:accepted', handleLiveEvent);
@@ -116,26 +129,28 @@ export const BookingLiveStatusPage: React.FC = () => {
         socket.disconnect();
       }
     };
-  }, [user, bookingId]);
+  }, [user, bookingId, navigate, fetchLiveStatus]);
 
   if (loading) {
     return (
-      <div className="container" style={{ padding: '5rem 1.5rem', textAlign: 'center' }}>
-        <RefreshCw size={36} className="spin" style={{ color: 'var(--primary)', marginBottom: '1rem' }} />
-        <h2 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Connecting to Live Specialist Dispatch...</h2>
+      <div className="vit-page vit-page--narrow" style={{ maxWidth: '720px' }}>
+        <SkeletonCard lines={4} />
       </div>
     );
   }
 
   if (errorMsg || !booking) {
     return (
-      <div className="container" style={{ padding: '4rem 1.5rem', maxWidth: '600px', textAlign: 'center' }}>
-        <AlertCircle size={48} color="#dc2626" style={{ margin: '0 auto 1rem' }} />
-        <h2 style={{ fontSize: '1.5rem', fontWeight: 800 }}>Booking Request Error</h2>
-        <p style={{ color: 'var(--text-muted)', marginTop: '0.5rem' }}>{errorMsg || 'Booking not found'}</p>
-        <Link to="/" className="btn btn-primary" style={{ marginTop: '1.5rem', display: 'inline-flex' }}>
-          Return to Home
-        </Link>
+      <div className="vit-page vit-page--narrow" style={{ maxWidth: '720px' }}>
+        <EmptyState
+          variant="error"
+          title="Booking Status Unavailable"
+          description={errorMsg || 'Booking record could not be found.'}
+          actionLabel="Retry"
+          onAction={() => void fetchLiveStatus()}
+          secondaryActionLabel="Return Home"
+          onSecondaryAction={() => navigate('/')}
+        />
       </div>
     );
   }
@@ -146,17 +161,13 @@ export const BookingLiveStatusPage: React.FC = () => {
     paymentStatus,
     serviceId,
     serviceCategoryId,
-    serviceAddress,
     pricing,
     nearbyProviderCount = 0,
     acceptedCount = 0,
-    rejectedCount = 0,
     waitingCount = 0,
-    assignedProvider,
     serviceOtp,
     serviceStartedAt,
     serviceCompletedAt,
-    paidAt,
     cancelledAt,
     cancellationReason,
   } = booking;
@@ -173,136 +184,152 @@ export const BookingLiveStatusPage: React.FC = () => {
   const categoryName = serviceCategoryId?.name || 'Healthcare';
 
   return (
-    <div className="container" style={{ padding: '3.5rem 1.5rem', maxWidth: '720px' }}>
-      {/* Top Header Card */}
-      <div style={{ textAlign: 'center', marginBottom: '2rem' }}>
-        <span style={{ fontSize: '0.85rem', color: 'var(--primary)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-          Live Service Dispatch • India 🇮🇳
-        </span>
-        <h1 style={{ fontSize: '2rem', fontWeight: 800, color: 'var(--text-main)', marginTop: '0.25rem' }}>
-          {serviceName} Request
-        </h1>
-        <p style={{ color: 'var(--text-muted)', fontSize: '0.925rem' }}>
+    <div className="vit-page vit-page--narrow" style={{ maxWidth: '740px' }}>
+      <div style={{ marginBottom: spacing[4] }}>
+        <Button variant="ghost" size="sm" leftIcon={<ArrowLeft size={16} />} onClick={() => navigate('/my-bookings')}>
+          My Bookings
+        </Button>
+      </div>
+
+      {/* Top Header */}
+      <div className="vit-page-header vit-page-header--center">
+        <span className="vit-eyebrow">Live Service Dispatch</span>
+        <h1 className="vit-h1">{serviceName} Request</h1>
+        <p className="vit-subtitle" style={{ fontSize: fontSize.sm }}>
           Reference ID: <strong>#{bookingNumber}</strong>
         </p>
       </div>
 
-      {/* =========================================================================
-          STATE 1: SEARCHING FOR NEARBY PROVIDERS (0 upfront payment)
-         ========================================================================= */}
-      {isSearching && (
-        <div className="card" style={{ padding: '2.5rem', textAlign: 'center', border: '2px solid var(--primary-light)' }}>
+      {/* STATE 1: SEARCHING */}
+      {isSearching ? (
+        <Card padding="lg" style={{ textAlign: 'center', borderColor: colors.primaryBorder }}>
           <div
             style={{
-              width: '72px',
-              height: '72px',
-              borderRadius: '50%',
-              backgroundColor: 'var(--primary-light)',
-              color: 'var(--primary)',
+              width: '64px',
+              height: '64px',
+              borderRadius: radius.full,
+              backgroundColor: colors.primaryLight,
+              color: colors.primary,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              margin: '0 auto 1.25rem',
-              animation: 'pulse 1.8s infinite ease-in-out',
+              margin: `0 auto ${spacing[4]}`,
             }}
           >
-            <RefreshCw size={36} className="spin" />
+            <span className="ui-spinner" aria-hidden="true" style={{ width: '28px', height: '28px', borderWidth: '3px' }} />
           </div>
 
-          <h2 style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.4rem' }}>
-            Finding a {categoryName} Specialist near you...
-          </h2>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem', marginBottom: '1.75rem' }}>
-            Broadcasting request to verified specialists within 5 KM radius of your address.
+          <h2 className="vit-h2">Finding a {categoryName} Specialist Nearby</h2>
+          <p className="vit-subtitle" style={{ fontSize: fontSize.sm, marginBottom: spacing[6] }}>
+            Broadcasting your visit request to verified specialists within 5 km of your address.
           </p>
 
-          {/* Live Request Status Counts */}
+          {/* Status Counts */}
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(90px, 1fr))',
-              gap: '0.75rem',
-              backgroundColor: '#f8fafc',
-              padding: '1rem',
-              borderRadius: '16px',
-              border: '1px solid var(--border)',
-              marginBottom: '1.75rem',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))',
+              gap: spacing[3],
+              backgroundColor: colors.surfaceSubtle,
+              padding: spacing[4],
+              borderRadius: radius.md,
+              border: `1px solid ${colors.border}`,
+              marginBottom: spacing[6],
             }}
           >
             <div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>Nearby Found</div>
-              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--primary)', marginTop: '0.2rem' }}>
+              <div style={{ fontSize: fontSize.xs, color: colors.textMuted, fontWeight: 700, textTransform: 'uppercase' }}>
+                Nearby Found
+              </div>
+              <div style={{ fontSize: fontSize.xl, fontWeight: 800, color: colors.primary, marginTop: spacing[1] }}>
                 {nearbyProviderCount}
               </div>
-              <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>📍 Within 5 KM</span>
+              <span style={{ fontSize: fontSize.xs, color: colors.textMuted, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                <MapPin size={12} strokeWidth={2} aria-hidden="true" /> Within 5 km
+              </span>
             </div>
+
             <div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>Accepted</div>
-              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#16a34a', marginTop: '0.2rem' }}>
+              <div style={{ fontSize: fontSize.xs, color: colors.textMuted, fontWeight: 700, textTransform: 'uppercase' }}>
+                Accepted
+              </div>
+              <div style={{ fontSize: fontSize.xl, fontWeight: 800, color: colors.successText, marginTop: spacing[1] }}>
                 {acceptedCount}
               </div>
-              <span style={{ fontSize: '0.7rem', color: '#16a34a' }}>✓ Specialist Ready</span>
+              <span style={{ fontSize: fontSize.xs, color: colors.successText, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                <Check size={12} strokeWidth={2} aria-hidden="true" /> Specialist Ready
+              </span>
             </div>
+
             <div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>Waiting</div>
-              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#eab308', marginTop: '0.2rem' }}>
+              <div style={{ fontSize: fontSize.xs, color: colors.textMuted, fontWeight: 700, textTransform: 'uppercase' }}>
+                Waiting
+              </div>
+              <div style={{ fontSize: fontSize.xl, fontWeight: 800, color: colors.warningText, marginTop: spacing[1] }}>
                 {waitingCount}
               </div>
-              <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>⌛ Responding...</span>
+              <span style={{ fontSize: fontSize.xs, color: colors.textMuted, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                <Clock size={12} strokeWidth={2} aria-hidden="true" /> Responding
+              </span>
             </div>
           </div>
 
-          {/* Cancel Request Button — below status card and above payment protection */}
-          <div style={{ marginBottom: '1.25rem' }}>
-            <button
+          <div style={{ marginBottom: spacing[4] }}>
+            <Button
               type="button"
               id="cancel-request-btn"
+              variant="danger"
+              fullWidth
+              leftIcon={<XCircle size={18} strokeWidth={2} />}
               onClick={() => {
-                setCancellationReasonInput('Changed my plans');
+                setCancelReasonChoice('Changed my plans');
+                setCustomCancelReason('');
                 setCancelError('');
                 setShowCancelModal(true);
               }}
-              style={{
-                width: '100%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '0.5rem',
-                padding: '0.75rem 1rem',
-                borderRadius: '12px',
-                fontWeight: 700,
-                fontSize: '0.925rem',
-                border: '1.5px solid #ef4444',
-                color: '#dc2626',
-                backgroundColor: '#fef2f2',
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-              }}
             >
-              <XCircle size={18} /> Cancel Request
-            </button>
+              Cancel Request
+            </Button>
           </div>
 
-          <div style={{ backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', color: '#166534', padding: '0.75rem 1rem', borderRadius: '10px', fontSize: '0.875rem', fontWeight: 600 }}>
-            🛡️ <strong>Post-Service Payment Protection:</strong> No payment is required right now. You pay only after the specialist completes your service session.
+          <div
+            style={{
+              backgroundColor: colors.successBg,
+              border: `1px solid ${colors.successBorder}`,
+              color: colors.successText,
+              padding: `${spacing[3]} ${spacing[4]}`,
+              borderRadius: radius.sm,
+              fontSize: fontSize.sm,
+              fontWeight: 600,
+              display: 'flex',
+              alignItems: 'center',
+              gap: spacing[2],
+              textAlign: 'left',
+            }}
+          >
+            <ShieldCheck size={18} strokeWidth={2} aria-hidden="true" style={{ flexShrink: 0 }} />
+            <span>
+              <strong>Post-Service Payment Protection:</strong> No upfront payment is required. You pay only after the visit completes.
+            </span>
           </div>
-        </div>
-      )}
+        </Card>
+      ) : null}
 
-      {/* =========================================================================
-          STATE 2: PROVIDER ACCEPTED & FIXED OTP GENERATED
-         ========================================================================= */}
-      {isAccepted && (
-        <div className="card" style={{ padding: '2.5rem', border: '2px solid #16a34a' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem', color: '#15803d' }}>
-            <CheckCircle2 size={32} />
+      {/* STATE 2: ACCEPTED */}
+      {isAccepted ? (
+        <Card padding="lg" style={{ borderColor: colors.successBorder }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: spacing[3], marginBottom: spacing[4], color: colors.successText }}>
+            <CheckCircle2 size={28} strokeWidth={2} aria-hidden="true" />
             <div>
-              <h2 style={{ fontSize: '1.35rem', fontWeight: 800 }}>Specialist Assigned & On The Way!</h2>
-              <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', margin: 0 }}>Your verified healthcare provider has accepted the request.</p>
+              <h2 className="vit-h2" style={{ color: colors.successText, margin: 0 }}>
+                Specialist Assigned &amp; On The Way
+              </h2>
+              <p style={{ fontSize: fontSize.sm, color: colors.textMuted, margin: 0 }}>
+                Your verified healthcare provider has accepted the request.
+              </p>
             </div>
           </div>
 
-          {/* WHO IS COMING — Verified Assigned Healthcare Professional Card */}
           <AssignedProfessionalCard
             booking={{
               ...booking,
@@ -310,450 +337,386 @@ export const BookingLiveStatusPage: React.FC = () => {
             }}
           />
 
-          {/* Fixed Single-Booking OTP Card */}
+          {/* Fixed Start OTP Card */}
           <div
             style={{
-              backgroundColor: '#eff6ff',
-              border: '2px dashed #3b82f6',
-              padding: '1.75rem',
-              borderRadius: '16px',
+              backgroundColor: colors.infoBg,
+              border: `2px dashed ${colors.primary}`,
+              padding: spacing[6],
+              borderRadius: radius.md,
               textAlign: 'center',
-              marginBottom: '1.5rem',
+              marginBottom: spacing[4],
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', color: '#1d4ed8', fontWeight: 700, fontSize: '0.9rem', marginBottom: '0.5rem' }}>
-              <Key size={20} /> YOUR SERVICE START OTP
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: spacing[2],
+                color: colors.infoText,
+                fontWeight: 700,
+                fontSize: fontSize.sm,
+                marginBottom: spacing[2],
+              }}
+            >
+              <Key size={18} strokeWidth={2} aria-hidden="true" />
+              SERVICE START OTP
             </div>
-            <div style={{ fontSize: '3rem', fontWeight: 900, letterSpacing: '0.25em', color: '#1e40af', margin: '0.25rem 0' }}>
+            <div
+              style={{
+                fontSize: fontSize['2xl'],
+                fontWeight: 800,
+                letterSpacing: '0.25em',
+                color: colors.primary,
+                margin: `${spacing[1]} 0`,
+              }}
+            >
               {serviceOtp || '----'}
             </div>
-            <p style={{ fontSize: '0.85rem', color: '#1e40af', fontWeight: 600, margin: 0 }}>
-              🔒 Share this 4-digit OTP with your specialist when they arrive at your home to start your session.
+            <p
+              style={{
+                fontSize: fontSize.sm,
+                color: colors.infoText,
+                fontWeight: 600,
+                margin: 0,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: spacing[1],
+              }}
+            >
+              <Lock size={14} strokeWidth={2} aria-hidden="true" />
+              Share this 4-digit OTP with your specialist on arrival to start your session.
             </p>
           </div>
 
-          <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', textAlign: 'center' }}>
-            Status: <strong>Provider Arriving • Payment Pending After Completion</strong>
+          <div style={{ fontSize: fontSize.sm, color: colors.textMuted, textAlign: 'center' }}>
+            Status: <strong>Provider Arriving • Payment Due After Completion</strong>
           </div>
 
-          {/* Cancel Booking Button for Accepted booking */}
-          <div style={{ marginTop: '1.5rem', paddingTop: '1.25rem', borderTop: '1px solid var(--border)' }}>
-            <button
+          <div style={{ marginTop: spacing[6], paddingTop: spacing[4], borderTop: `1px solid ${colors.border}` }}>
+            <Button
               type="button"
               id="cancel-booking-btn"
+              variant="danger"
+              fullWidth
+              leftIcon={<XCircle size={18} strokeWidth={2} />}
               onClick={() => {
-                setCancellationReasonInput('Need to reschedule');
+                setCancelReasonChoice('Need to reschedule');
+                setCustomCancelReason('');
                 setCancelError('');
                 setShowCancelModal(true);
               }}
-              style={{
-                width: '100%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '0.5rem',
-                padding: '0.75rem 1rem',
-                borderRadius: '12px',
-                fontWeight: 700,
-                fontSize: '0.925rem',
-                border: '1.5px solid #ef4444',
-                color: '#dc2626',
-                backgroundColor: '#fef2f2',
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-              }}
             >
-              <XCircle size={18} /> Cancel Booking
-            </button>
+              Cancel Booking
+            </Button>
           </div>
-        </div>
-      )}
+        </Card>
+      ) : null}
 
-      {/* =========================================================================
-          STATE 3: SERVICE IN PROGRESS
-         ========================================================================= */}
-      {isInProgress && (
-        <div className="card" style={{ padding: '2.5rem', border: '2px solid #0284c7' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem', color: '#0369a1' }}>
-            <Play size={32} />
+      {/* STATE 3: SERVICE IN PROGRESS */}
+      {isInProgress ? (
+        <Card padding="lg" style={{ borderColor: colors.primaryBorder }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: spacing[3], marginBottom: spacing[4], color: colors.primary }}>
+            <Play size={28} strokeWidth={2} aria-hidden="true" />
             <div>
-              <h2 style={{ fontSize: '1.35rem', fontWeight: 800 }}>Service Session In Progress</h2>
-              <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', margin: 0 }}>Specialist verified OTP and started your session.</p>
+              <h2 className="vit-h2" style={{ margin: 0 }}>Service Session In Progress</h2>
+              <p style={{ fontSize: fontSize.sm, color: colors.textMuted, margin: 0 }}>
+                Specialist verified your OTP and started the session.
+              </p>
             </div>
           </div>
 
-          <div style={{ backgroundColor: '#f0f9ff', padding: '1.25rem', borderRadius: '12px', border: '1px solid #bae6fd', marginBottom: '1.5rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem', fontSize: '0.9rem' }}>
-              <span>Requested Service:</span>
+          <div
+            style={{
+              backgroundColor: colors.surfaceSubtle,
+              padding: spacing[4],
+              borderRadius: radius.md,
+              border: `1px solid ${colors.border}`,
+              marginBottom: spacing[4],
+            }}
+          >
+            <div className="vit-kv-row">
+              <span style={{ color: colors.textMuted }}>Requested Service</span>
               <strong>{serviceName}</strong>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem', fontSize: '0.9rem' }}>
-              <span>Started Timestamp:</span>
+            <div className="vit-kv-row">
+              <span style={{ color: colors.textMuted }}>Started At</span>
               <strong>{serviceStartedAt ? new Date(serviceStartedAt).toLocaleTimeString() : 'In Progress'}</strong>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem' }}>
-              <span>Payment Status:</span>
-              <strong style={{ color: '#d97706' }}>Due After Service Completion (₹{pricing?.totalAmount})</strong>
+            <div className="vit-kv-row">
+              <span style={{ color: colors.textMuted }}>Payment Status</span>
+              <strong style={{ color: colors.warningText }}>Due After Completion (₹{pricing?.totalAmount})</strong>
             </div>
           </div>
 
-          <div style={{ backgroundColor: '#fffbeb', border: '1px solid #fde68a', borderRadius: '12px', padding: '0.85rem 1rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
-            <div style={{ fontSize: '0.85rem', color: '#92400e' }}>
-              <strong>🔒 Active Service Session:</strong> Service has started after OTP verification. Direct cancellation is locked.
+          <div
+            style={{
+              backgroundColor: colors.warningBg,
+              border: `1px solid ${colors.warningBorder}`,
+              borderRadius: radius.md,
+              padding: spacing[4],
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: spacing[3],
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ fontSize: fontSize.sm, color: colors.warningText, display: 'flex', alignItems: 'center', gap: spacing[2] }}>
+              <Lock size={16} strokeWidth={2} aria-hidden="true" />
+              <span>
+                <strong>Active Session:</strong> Service started after OTP verification; direct cancellation is locked.
+              </span>
             </div>
-            <Link
-              to="/support"
-              className="btn btn-outline btn-sm"
-              style={{ fontSize: '0.75rem', fontWeight: 700, borderColor: '#d97706', color: '#b45309' }}
-            >
-              <HelpCircle size={14} style={{ display: 'inline', marginRight: '0.25rem' }} /> Contact Support
+            <Link to="/support" className="ui-btn ui-btn--secondary ui-btn--sm" style={{ textDecoration: 'none' }}>
+              <HelpCircle size={15} strokeWidth={2} aria-hidden="true" />
+              <span>Contact Support</span>
             </Link>
           </div>
-        </div>
-      )}
+        </Card>
+      ) : null}
 
-      {/* =========================================================================
-          STATE 4: SERVICE COMPLETED -> PAYMENT DUE (Pay Now button)
-         ========================================================================= */}
-      {isCompletedPendingPayment && !isPaid && (
-        <div className="card" style={{ padding: '2.5rem', border: '2px solid #eab308' }}>
-          <div style={{ textAlign: 'center', marginBottom: '1.75rem' }}>
-            <CheckCircle2 size={52} color="#ca8a04" style={{ margin: '0 auto 0.75rem' }} />
-            <h2 style={{ fontSize: '1.5rem', fontWeight: 800, color: '#854d0e' }}>Service Completed!</h2>
-            <p style={{ fontSize: '0.95rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-              Your specialist has marked the service session as finished. Please complete your payment below.
+      {/* STATE 4: COMPLETED -> PAYMENT DUE */}
+      {isCompletedPendingPayment && !isPaid ? (
+        <Card padding="lg" style={{ borderColor: colors.warningBorder }}>
+          <div style={{ textAlign: 'center', marginBottom: spacing[6] }}>
+            <CheckCircle2 size={44} strokeWidth={2} color={colors.warning} style={{ margin: `0 auto ${spacing[3]}` }} aria-hidden="true" />
+            <h2 className="vit-h2" style={{ color: colors.warningText }}>Service Completed</h2>
+            <p className="vit-subtitle" style={{ fontSize: fontSize.sm }}>
+              Your specialist marked this session as complete. Complete your payment below.
             </p>
           </div>
 
-          <div style={{ backgroundColor: '#fffbeb', border: '1px solid #fde68a', padding: '1.5rem', borderRadius: '16px', marginBottom: '1.75rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-              <span style={{ fontWeight: 600, color: '#92400e' }}>Service Amount Due:</span>
-              <span style={{ fontSize: '1.75rem', fontWeight: 900, color: '#b45309' }}>₹{pricing?.totalAmount}</span>
+          <div
+            style={{
+              backgroundColor: colors.warningBg,
+              border: `1px solid ${colors.warningBorder}`,
+              padding: spacing[4],
+              borderRadius: radius.md,
+              marginBottom: spacing[6],
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing[2] }}>
+              <span style={{ fontWeight: 600, color: colors.warningText }}>Service Amount Due:</span>
+              <span style={{ fontSize: fontSize.xl, fontWeight: 800, color: colors.warningText }}>
+                ₹{pricing?.totalAmount}
+              </span>
             </div>
-            <div style={{ fontSize: '0.8rem', color: '#92400e', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <ShieldCheck size={16} /> 100% Secure Payment via Razorpay Gateway (UPI, Cards, NetBanking)
+            <div style={{ fontSize: fontSize.xs, color: colors.warningText, display: 'flex', alignItems: 'center', gap: spacing[1] }}>
+              <ShieldCheck size={15} strokeWidth={2} aria-hidden="true" />
+              <span>Secure checkout via Razorpay (UPI, Cards, NetBanking) or Cash</span>
             </div>
           </div>
 
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            size="lg"
+            fullWidth
+            leftIcon={<CreditCard size={20} strokeWidth={2} />}
             onClick={() => setShowPaymentModal(true)}
-            className="btn btn-primary btn-lg"
-            style={{ width: '100%', fontSize: '1.1rem', fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', boxShadow: '0 4px 14px rgba(2, 132, 199, 0.4)' }}
           >
-            <CreditCard size={22} /> PAY ₹{pricing?.totalAmount} NOW
-          </button>
-        </div>
-      )}
+            Pay ₹{pricing?.totalAmount} Now
+          </Button>
+        </Card>
+      ) : null}
 
-      {/* =========================================================================
-          STATE 5: PAYMENT COMPLETED & CLOSED
-         ========================================================================= */}
-      {isPaid && (
-        <div className="card" style={{ padding: '2.5rem', textAlign: 'center', border: '2px solid #16a34a' }}>
-          <CheckCircle2 size={56} color="#16a34a" style={{ margin: '0 auto 1rem' }} />
-          <h2 style={{ fontSize: '1.6rem', fontWeight: 800, color: '#15803d' }}>Payment Successful & Booking Closed!</h2>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem', marginTop: '0.35rem', marginBottom: '1.75rem' }}>
-            Thank you for using Vitlojas. Your payment has been verified and settled.
+      {/* STATE 5: PAID */}
+      {isPaid ? (
+        <Card padding="lg" style={{ textAlign: 'center', borderColor: colors.successBorder }}>
+          <CheckCircle2 size={48} strokeWidth={2} color={colors.success} style={{ margin: `0 auto ${spacing[3]}` }} aria-hidden="true" />
+          <h2 className="vit-h2" style={{ color: colors.successText }}>Payment Successful &amp; Booking Closed</h2>
+          <p className="vit-subtitle" style={{ fontSize: fontSize.sm, marginBottom: spacing[6] }}>
+            Thank you for choosing Vitlojas. Your payment has been verified and settled.
           </p>
 
-          <div style={{ backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', padding: '1.25rem', borderRadius: '12px', textAlign: 'left', marginBottom: '1.75rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.9rem' }}>
-              <span>Total Amount Paid:</span>
+          <div
+            style={{
+              backgroundColor: colors.successBg,
+              border: `1px solid ${colors.successBorder}`,
+              padding: spacing[4],
+              borderRadius: radius.md,
+              textAlign: 'left',
+              marginBottom: spacing[6],
+            }}
+          >
+            <div className="vit-kv-row">
+              <span>Total Amount Paid</span>
               <strong>₹{pricing?.totalAmount}</strong>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem', fontSize: '0.9rem' }}>
-              <span>Payment Status:</span>
-              <strong style={{ color: '#15803d' }}>PAID ✓</strong>
+            <div className="vit-kv-row">
+              <span>Payment Status</span>
+              <Badge variant="success">PAID</Badge>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem' }}>
-              <span>Completion Time:</span>
+            <div className="vit-kv-row">
+              <span>Completion Time</span>
               <strong>{serviceCompletedAt ? new Date(serviceCompletedAt).toLocaleString() : 'Completed'}</strong>
             </div>
           </div>
 
-          <Link to="/customer/dashboard" className="btn btn-primary">
-            Go to My Dashboard <ArrowRight size={18} />
+          <Link to="/customer/dashboard" className="ui-btn ui-btn--primary ui-btn--md" style={{ textDecoration: 'none' }}>
+            <span>Go to My Dashboard</span>
+            <ArrowRight size={16} strokeWidth={2} aria-hidden="true" />
           </Link>
-        </div>
-      )}
+        </Card>
+      ) : null}
 
-      {/* =========================================================================
-          STATE 6: NO PROVIDERS FOUND / ALL REJECTED
-         ========================================================================= */}
-      {isNoProvider && (
-        <div className="card" style={{ padding: '2.5rem', textAlign: 'center' }}>
-          <AlertCircle size={48} color="#dc2626" style={{ margin: '0 auto 1rem' }} />
-          <h2 style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--text-main)' }}>
-            No Available Specialist Nearby
-          </h2>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem', marginTop: '0.4rem', marginBottom: '1.75rem' }}>
-            We could not find an available verified {categoryName} specialist within 5 km right now. You were <strong>not charged</strong> any fee.
+      {/* STATE 6: NO PROVIDER FOUND */}
+      {isNoProvider ? (
+        <Card padding="lg" style={{ textAlign: 'center' }}>
+          <AlertCircle size={42} strokeWidth={2} color={colors.danger} style={{ margin: `0 auto ${spacing[3]}` }} aria-hidden="true" />
+          <h2 className="vit-h2">No Available Specialist Nearby</h2>
+          <p className="vit-subtitle" style={{ fontSize: fontSize.sm, marginBottom: spacing[6] }}>
+            No verified {categoryName} specialist within 5 km accepted this slot. You were <strong>not charged</strong> any fee.
           </p>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', maxWidth: '360px', margin: '0 auto' }}>
-            <button onClick={() => navigate('/book?mode=HOME_VISIT')} className="btn btn-primary">
-              🔄 Try Again (Search Home Visit)
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================================
-          STATE 7: BOOKING CANCELLED BY PATIENT
-         ========================================================================= */}
-      {isCancelled && (
-        <div className="card" style={{ padding: '2.5rem', textAlign: 'center', border: '2px solid #ef4444' }}>
-          <div
-            style={{
-              width: '68px',
-              height: '68px',
-              borderRadius: '50%',
-              backgroundColor: '#fee2e2',
-              color: '#dc2626',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              margin: '0 auto 1.25rem',
-            }}
+          <Button
+            variant="primary"
+            leftIcon={<RefreshCw size={16} strokeWidth={2} />}
+            onClick={() => navigate('/book?mode=HOME_VISIT')}
           >
-            <XCircle size={40} />
-          </div>
-          <h2 style={{ fontSize: '1.5rem', fontWeight: 800, color: '#991b1b', marginBottom: '0.4rem' }}>
-            Your booking request has been cancelled.
-          </h2>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem', marginBottom: '1.75rem' }}>
-            {cancellationReason ? `Reason: "${cancellationReason}"` : 'This booking request was cancelled by you.'}
+            Try Again
+          </Button>
+        </Card>
+      ) : null}
+
+      {/* STATE 7: CANCELLED */}
+      {isCancelled ? (
+        <Card padding="lg" style={{ textAlign: 'center', borderColor: colors.dangerBorder }}>
+          <XCircle size={44} strokeWidth={2} color={colors.danger} style={{ margin: `0 auto ${spacing[3]}` }} aria-hidden="true" />
+          <h2 className="vit-h2" style={{ color: colors.dangerText }}>Booking Request Cancelled</h2>
+          <p className="vit-subtitle" style={{ fontSize: fontSize.sm, marginBottom: spacing[6] }}>
+            {cancellationReason ? `Reason: "${cancellationReason}"` : 'This booking request was cancelled.'}
           </p>
 
           <div
             style={{
-              backgroundColor: '#fef2f2',
-              border: '1px solid #fecaca',
-              padding: '1.25rem',
-              borderRadius: '14px',
+              backgroundColor: colors.dangerBg,
+              border: `1px solid ${colors.dangerBorder}`,
+              padding: spacing[4],
+              borderRadius: radius.md,
               textAlign: 'left',
-              marginBottom: '2rem',
+              margin: `0 auto ${spacing[6]}`,
               maxWidth: '460px',
-              margin: '0 auto 2rem',
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem', fontSize: '0.9rem' }}>
-              <span style={{ color: '#7f1d1d' }}>Status:</span>
-              <strong style={{ color: '#dc2626', fontWeight: 700 }}>Cancelled by Patient</strong>
+            <div className="vit-kv-row">
+              <span>Status</span>
+              <Badge variant="danger">Cancelled</Badge>
             </div>
-            {cancelledAt && (
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem', fontSize: '0.9rem' }}>
-                <span style={{ color: '#7f1d1d' }}>Cancelled At:</span>
-                <strong style={{ color: '#1f2937' }}>{new Date(cancelledAt).toLocaleString()}</strong>
+            {cancelledAt ? (
+              <div className="vit-kv-row">
+                <span>Cancelled At</span>
+                <strong>{new Date(cancelledAt).toLocaleString()}</strong>
               </div>
-            )}
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem' }}>
-              <span style={{ color: '#7f1d1d' }}>Cancellation Fee:</span>
-              <strong style={{ color: '#16a34a' }}>₹0 (No Charges Incurred)</strong>
+            ) : null}
+            <div className="vit-kv-row">
+              <span>Cancellation Fee</span>
+              <strong style={{ color: colors.successText }}>₹0</strong>
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: '0.85rem', justifyContent: 'center', flexWrap: 'wrap' }}>
-            <Link
-              to="/customer/dashboard"
-              className="btn btn-outline"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontWeight: 700 }}
-            >
-              <ArrowLeft size={18} /> Return to Home
+          <div style={{ display: 'flex', gap: spacing[3], justifyContent: 'center', flexWrap: 'wrap' }}>
+            <Link to="/customer/dashboard" className="ui-btn ui-btn--secondary ui-btn--md" style={{ textDecoration: 'none' }}>
+              <ArrowLeft size={16} strokeWidth={2} aria-hidden="true" />
+              <span>Return to Home</span>
             </Link>
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              leftIcon={<RefreshCw size={16} strokeWidth={2} />}
               onClick={() => navigate('/book')}
-              className="btn btn-primary"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontWeight: 700 }}
             >
-              🔄 Book Again
-            </button>
+              Book Again
+            </Button>
           </div>
-        </div>
-      )}
+        </Card>
+      ) : null}
 
-      {/* Cancellation Confirmation Modal */}
-      {showCancelModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.65)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: '1rem',
-          }}
-        >
-          <div
-            className="card"
-            style={{
-              maxWidth: '460px',
-              width: '100%',
-              padding: '2rem',
-              borderRadius: '20px',
-              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2)',
-              animation: 'modalSlideUp 0.2s ease-out',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem', color: '#dc2626' }}>
-              <div
-                style={{
-                  width: '42px',
-                  height: '42px',
-                  borderRadius: '50%',
-                  backgroundColor: '#fee2e2',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                }}
-              >
-                <AlertCircle size={24} />
-              </div>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0, color: '#111827' }}>
-                {isAccepted ? 'Cancel Booking' : 'Cancel Request'}
-              </h3>
-            </div>
-
-            <p style={{ fontSize: '0.95rem', color: '#4b5563', lineHeight: 1.5, marginBottom: '1.25rem' }}>
-              {isAccepted
-                ? 'Are you sure you want to cancel this booking? The assigned specialist will be notified immediately.'
-                : 'Are you sure you want to cancel this request? We will stop searching for nearby specialists.'}
-            </p>
-
-            <div style={{ marginBottom: '1.25rem' }}>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, color: '#374151', marginBottom: '0.4rem' }}>
-                Reason for Cancellation (optional):
-              </label>
-              <select
-                value={cancellationReasonInput}
-                onChange={(e) => setCancellationReasonInput(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '0.65rem 0.75rem',
-                  borderRadius: '10px',
-                  border: '1px solid #d1d5db',
-                  fontSize: '0.875rem',
-                  backgroundColor: '#fff',
-                  marginBottom: '0.5rem',
-                }}
-              >
-                <option value="Changed my plans">Changed my plans</option>
-                <option value="Need to reschedule">Need to reschedule</option>
-                <option value="Booked by mistake">Booked by mistake</option>
-                <option value="Waiting time too long">Waiting time too long</option>
-                <option value="Found alternative care">Found alternative care</option>
-                <option value="Other">Other</option>
-              </select>
-
-              {cancellationReasonInput === 'Other' && (
-                <input
-                  type="text"
-                  placeholder="Please specify your reason..."
-                  onChange={(e) => setCancellationReasonInput(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '0.65rem 0.75rem',
-                    borderRadius: '10px',
-                    border: '1px solid #d1d5db',
-                    fontSize: '0.875rem',
-                    marginTop: '0.25rem',
-                  }}
-                />
-              )}
-            </div>
-
-            {cancelError && (
-              <div
-                style={{
-                  backgroundColor: '#fef2f2',
-                  border: '1px solid #fecaca',
-                  color: '#dc2626',
-                  padding: '0.65rem 0.85rem',
-                  borderRadius: '10px',
-                  fontSize: '0.825rem',
-                  marginBottom: '1.25rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                }}
-              >
-                <AlertCircle size={16} /> {cancelError}
-              </div>
-            )}
-
-            <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                onClick={() => setShowCancelModal(false)}
-                disabled={cancelling}
-                className="btn btn-outline"
-                style={{
-                  flex: 1,
-                  padding: '0.7rem 1rem',
-                  fontWeight: 700,
-                  fontSize: '0.9rem',
-                }}
-              >
-                {isAccepted ? 'Keep Booking' : 'Keep Request'}
-              </button>
-              <button
-                type="button"
-                id="confirm-cancel-btn"
-                onClick={handleConfirmCancel}
-                disabled={cancelling}
-                style={{
-                  flex: 1,
-                  padding: '0.7rem 1rem',
-                  borderRadius: '10px',
-                  backgroundColor: '#dc2626',
-                  color: '#fff',
-                  border: 'none',
-                  fontWeight: 700,
-                  fontSize: '0.9rem',
-                  cursor: cancelling ? 'not-allowed' : 'pointer',
-                  opacity: cancelling ? 0.7 : 1,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '0.4rem',
-                  boxShadow: '0 2px 8px rgba(220, 38, 38, 0.3)',
-                }}
-              >
-                {cancelling ? (
-                  <>
-                    <RefreshCw size={16} className="spin" /> Cancelling...
-                  </>
-                ) : isAccepted ? (
-                  'Yes, Cancel Booking'
-                ) : (
-                  'Yes, Cancel Request'
-                )}
-              </button>
-            </div>
+      {/* Accessible Cancellation Confirmation Modal */}
+      <Modal
+        open={showCancelModal}
+        onClose={() => !cancelling && setShowCancelModal(false)}
+        closeOnBackdrop={!cancelling}
+        title={isAccepted ? 'Cancel Booking?' : 'Cancel Request?'}
+        description={
+          isAccepted
+            ? 'Are you sure you want to cancel this booking? The assigned specialist will be notified immediately.'
+            : 'Are you sure you want to cancel this request? We will stop searching for nearby specialists.'
+        }
+        size="sm"
+        footer={
+          <div style={{ display: 'flex', gap: spacing[2], justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <Button
+              variant="secondary"
+              disabled={cancelling}
+              onClick={() => setShowCancelModal(false)}
+            >
+              {isAccepted ? 'Keep Booking' : 'Keep Request'}
+            </Button>
+            <Button
+              id="confirm-cancel-btn"
+              variant="danger"
+              loading={cancelling}
+              loadingText="Cancelling..."
+              onClick={() => void handleConfirmCancel()}
+            >
+              {isAccepted ? 'Yes, Cancel Booking' : 'Yes, Cancel Request'}
+            </Button>
           </div>
-        </div>
-      )}
+        }
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[3] }}>
+          <Select
+            label="Reason for cancellation (optional)"
+            value={cancelReasonChoice}
+            onChange={(e) => setCancelReasonChoice(e.target.value)}
+            options={CANCELLATION_REASONS}
+          />
 
-      {/* Razorpay Checkout Modal for Post-Service Payment */}
-      {showPaymentModal && (
+          {cancelReasonChoice === 'Other' ? (
+            <Input
+              label="Specify cancellation reason"
+              type="text"
+              placeholder="Enter your reason..."
+              value={customCancelReason}
+              onChange={(e) => setCustomCancelReason(e.target.value)}
+            />
+          ) : null}
+
+          {cancelError ? (
+            <div
+              role="alert"
+              style={{
+                backgroundColor: colors.dangerBg,
+                border: `1px solid ${colors.dangerBorder}`,
+                color: colors.dangerText,
+                padding: `${spacing[2]} ${spacing[3]}`,
+                borderRadius: radius.sm,
+                fontSize: fontSize.xs,
+                fontWeight: 600,
+                display: 'flex',
+                alignItems: 'center',
+                gap: spacing[2],
+              }}
+            >
+              <AlertCircle size={15} strokeWidth={2} aria-hidden="true" />
+              <span>{cancelError}</span>
+            </div>
+          ) : null}
+        </div>
+      </Modal>
+
+      {/* Post-Service Razorpay / Cash Checkout Modal */}
+      {showPaymentModal ? (
         <RazorpayCheckoutModal
           bookingId={booking._id}
           bookingNumber={bookingNumber}
           totalAmount={pricing?.totalAmount || 0}
           onSuccess={() => {
             setShowPaymentModal(false);
-            fetchLiveStatus();
+            void fetchLiveStatus();
           }}
           onClose={() => setShowPaymentModal(false)}
         />
-      )}
+      ) : null}
     </div>
   );
 };
-

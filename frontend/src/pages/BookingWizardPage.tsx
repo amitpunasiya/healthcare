@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { useParams, useSearchParams, useNavigate, useLocation, Link } from 'react-router-dom';
+import { useParams, useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -7,7 +7,7 @@ import {
   Service,
   ProviderProfile,
 } from '../types';
-import { formatProviderName, formatCategoryName } from '../utils/nameUtils';
+import { formatCategoryName } from '../utils/nameUtils';
 import { fetchVerifiedCatalog } from '../utils/catalogApi';
 import {
   extractCatalogErrorMessage,
@@ -23,7 +23,6 @@ import {
   validateIndoreLocation,
   INDORE_UNAVAILABLE_MESSAGE,
 } from '../utils/location';
-import { showValidationAlert } from '../utils/formValidationAlert';
 import {
   BookingStep,
   buildBookingStepUrl,
@@ -32,6 +31,19 @@ import {
   parseBookingStepFromSearch,
   resolveWebBackAction,
 } from '../utils/bookingBackNavigation';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  Modal,
+  Select,
+  SkeletonCard,
+  focusFirstInvalidField,
+  useToast,
+} from '../components/ui';
+import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import {
   Calendar,
   Clock,
@@ -53,8 +65,6 @@ import {
   ShoppingCart,
   Star,
   CheckCircle2,
-  Trash2,
-  Plus,
 } from 'lucide-react';
 
 const DEFAULT_CATEGORIES: ServiceCategory[] = [
@@ -126,15 +136,14 @@ export const BookingWizardPage: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const toast = useToast();
 
-  // Exactly 4 Steps:
-  // Step 1: Select Service / Blood Tests (Blood test selection FIRST)
-  // Step 2: Confirm Location in Indore
-  // Step 3: Select Laboratory (Nearby <= 5 KM + Search Outside 5 KM) & Slot
-  // Step 4: Review & Confirm
   const [step, setStep] = useState<number>(1);
   const stepRef = useRef<number>(1);
   const backGuardRef = useRef(createWebBackGuard(220));
+  const step2FormRef = useRef<HTMLDivElement>(null);
+  const step3FormRef = useRef<HTMLDivElement>(null);
+
   const queryCategoryParam = searchParams.get('category') || '';
   const queryServiceId = readBookingTargetServiceId(undefined, location.search);
   const targetServiceId = readBookingTargetServiceId(paramServiceId, location.search);
@@ -144,18 +153,18 @@ export const BookingWizardPage: React.FC = () => {
   const [categories, setCategories] = useState<ServiceCategory[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [labs, setLabs] = useState<any[]>([]);
-  const [providers, setProviders] = useState<ProviderProfile[]>([]);
+  const [, setProviders] = useState<ProviderProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [bookingSuccessData, setBookingSuccessData] = useState<any>(null);
 
-  // Step 1 State: Category & Tests Selection
+  // Step 1 State
   const [selectedCategory, setSelectedCategory] = useState<ServiceCategory | null>(null);
   const [selectedService, setSelectedService] = useState<Service | null>(null);
   const [serviceSearch, setServiceSearch] = useState('');
 
-  // Selected Blood Tests Cart (Persistent State)
+  // Selected Blood Tests Cart
   const [selectedTests, setSelectedTests] = useState<Service[]>([]);
   const [testSearch, setTestSearch] = useState('');
   const [testCategoryFilter, setTestCategoryFilter] = useState('ALL');
@@ -171,23 +180,23 @@ export const BookingWizardPage: React.FC = () => {
   const [pincode, setPincode] = useState('452001');
   const [userCoords, setUserCoords] = useState<{ latitude: number; longitude: number } | null>(null);
   const [locLoading, setLocLoading] = useState(false);
-  const [locStatusMsg, setLocStatusMsg] = useState('');
+  const [locStatus, setLocStatus] = useState<{ text: string; tone: 'info' | 'danger' } | null>(null);
+  const [step2Errors, setStep2Errors] = useState<Record<string, string>>({});
 
-  // Step 3 State: Laboratory Selection & Schedule
+  // Step 3 State
   const [selectedLab, setSelectedLab] = useState<any | null>(null);
   const [labSearchQuery, setLabSearchQuery] = useState('');
   const [labSort, setLabSort] = useState<'nearest' | 'rating'>('nearest');
-  const [nearbyOnly, setNearbyOnly] = useState<boolean>(true); // Default <= 5 KM nearby view
-  const [labSwitchNotice, setLabSwitchNotice] = useState('');
+  const [nearbyOnly, setNearbyOnly] = useState<boolean>(true);
   const [loadingLabs, setLoadingLabs] = useState(false);
 
-  // Non-lab: Plan & Provider
+  // Non-lab Plan & Provider
   const [bookingPlan, setBookingPlan] = useState<'SINGLE' | 'WEEKLY' | 'MONTHLY'>('SINGLE');
-  const [planScheduleType, setPlanScheduleType] = useState<'WEEKDAYS' | 'ALL_DAYS'>('WEEKDAYS');
+  const [planScheduleType] = useState<'WEEKDAYS' | 'ALL_DAYS'>('WEEKDAYS');
   const [selectedProviderId, setSelectedProviderId] = useState<string>('');
-  const [bookingFor, setBookingFor] = useState<'SELF' | 'SOMEONE_ELSE'>('SELF');
-  const [patientType, setPatientType] = useState<'MALE' | 'FEMALE' | 'CHILD'>('MALE');
-  const [preferredProviderGender, setPreferredProviderGender] = useState<'MALE' | 'FEMALE' | 'NO_PREFERENCE'>('NO_PREFERENCE');
+  const [bookingFor] = useState<'SELF' | 'SOMEONE_ELSE'>('SELF');
+  const [patientType] = useState<'MALE' | 'FEMALE' | 'CHILD'>('MALE');
+  const [preferredProviderGender] = useState<'MALE' | 'FEMALE' | 'NO_PREFERENCE'>('NO_PREFERENCE');
   const [bookingDate, setBookingDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 1);
@@ -195,14 +204,13 @@ export const BookingWizardPage: React.FC = () => {
   });
   const [selectedSlot, setSelectedSlot] = useState<{ startTime: string; endTime: string }>(DEFAULT_SLOTS[1]);
   const [notes, setNotes] = useState('');
+  const [step3DateError, setStep3DateError] = useState('');
   const [showAuthModal, setShowAuthModal] = useState(false);
 
-  // Check if current category is Lab Tests
   const isLabCategory = useMemo(() => {
     return isLabCategoryLike(selectedCategory);
   }, [selectedCategory]);
 
-  // Load Catalog Data (runs once on mount or explicit retry — independent of category tab switches)
   const loadCatalog = useCallback(async () => {
     setLoading(true);
     setErrorMsg('');
@@ -213,7 +221,7 @@ export const BookingWizardPage: React.FC = () => {
       ]);
 
       const deduplicated = deduplicateCategories(verifiedCategories);
-      setCategories(deduplicated);
+      setCategories(deduplicated.length > 0 ? deduplicated : DEFAULT_CATEGORIES);
       setServices(verifiedServices);
 
       if (pRes.data?.providers?.length > 0) {
@@ -236,15 +244,13 @@ export const BookingWizardPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    loadCatalog();
+    void loadCatalog();
   }, [loadCatalog]);
 
-  // Synchronize initial / deep-linked ?category=, ?serviceId=, or /book/:serviceId once catalog is loaded
   useEffect(() => {
     if (categories.length === 0) return;
     const routeKey = `${paramServiceId || ''}|${queryServiceId}|${queryCategoryParam}`;
-    const needsSync =
-      !selectedCategory || lastAppliedRouteKeyRef.current !== routeKey;
+    const needsSync = !selectedCategory || lastAppliedRouteKeyRef.current !== routeKey;
     if (!needsSync) return;
     if (targetServiceId && services.length === 0) return;
 
@@ -304,7 +310,6 @@ export const BookingWizardPage: React.FC = () => {
     [location.pathname, location.search, navigate]
   );
 
-  // Filter Regular Services for non-lab categories
   const filteredServices = useMemo(() => {
     if (!selectedCategory) return [];
     const catId = selectedCategory._id;
@@ -333,7 +338,6 @@ export const BookingWizardPage: React.FC = () => {
     });
   }, [selectedCategory, services, serviceSearch]);
 
-  // All Blood Tests Available across catalog for Lab Tests (Displayed FIRST in Step 1)
   const allBloodTests = useMemo(() => {
     return services.filter((s) => isLaboratoryTestService(s) || s.testCategory === 'Blood Test');
   }, [services]);
@@ -349,7 +353,6 @@ export const BookingWizardPage: React.FC = () => {
     });
   }, [allBloodTests, testSearch, testCategoryFilter]);
 
-  // Selected Tests Helpers (Toggle Add / Remove)
   const isTestSelected = useCallback(
     (testId: string) => selectedTests.some((t) => t._id === testId),
     [selectedTests]
@@ -363,16 +366,10 @@ export const BookingWizardPage: React.FC = () => {
     }
   };
 
-  const removeSelectedTest = (testId: string) => {
-    setSelectedTests((prev) => prev.filter((t) => t._id !== testId));
-  };
-
-  // Subtotal for Selected Tests
   const testsSubtotal = useMemo(() => {
     return selectedTests.reduce((sum, t) => sum + (Number(t.basePrice) || 0), 0);
   }, [selectedTests]);
 
-  // Current Constructed Address
   const fullAddressObject = useMemo(() => {
     const { singleLine } = buildReadableAddress({
       houseNumber,
@@ -395,16 +392,14 @@ export const BookingWizardPage: React.FC = () => {
     };
   }, [houseNumber, street, area, landmark, city, district, state, pincode, userCoords]);
 
-  // Live Indore Boundary Check
   const indoreCheck = useMemo(() => {
     return validateIndoreLocation(fullAddressObject, userCoords?.latitude, userCoords?.longitude);
   }, [fullAddressObject, userCoords]);
 
-  // GPS Location Fetch
   const handleUseCurrentLocation = () => {
-    setLocStatusMsg('');
+    setLocStatus(null);
     if (!navigator.geolocation) {
-      setLocStatusMsg('Geolocation is not supported by your browser.');
+      setLocStatus({ text: 'Geolocation is not supported by your browser.', tone: 'danger' });
       return;
     }
     setLocLoading(true);
@@ -424,24 +419,31 @@ export const BookingWizardPage: React.FC = () => {
           if (parsed.district) setDistrict(parsed.district);
           if (parsed.state) setState(parsed.state);
           if (parsed.pincode) setPincode(parsed.pincode);
-          setLocStatusMsg('✓ Location detected via GPS');
-        } catch (e) {
-          setLocStatusMsg('GPS coordinates captured.');
+          setStep2Errors({});
+          setLocStatus({ text: 'Location detected via GPS.', tone: 'info' });
+        } catch {
+          setLocStatus({ text: 'GPS coordinates captured. Review your address fields below.', tone: 'info' });
         } finally {
           setLocLoading(false);
         }
       },
-      (err) => {
+      () => {
         setLocLoading(false);
-        setLocStatusMsg('Location access denied or unavailable. Please enter address manually.');
+        setLocStatus({ text: 'Location access denied or unavailable. Enter your Indore address manually.', tone: 'danger' });
       }
     );
   };
 
-  // Pincode Lookup
   const handlePincodeChange = async (val: string) => {
     const clean = val.replace(/\D/g, '').slice(0, 6);
     setPincode(clean);
+    if (step2Errors.pincode && clean.length === 6) {
+      setStep2Errors((prev) => {
+        const next = { ...prev };
+        delete next.pincode;
+        return next;
+      });
+    }
     if (clean.length === 6) {
       try {
         const res = await lookupIndianPincode(clean);
@@ -450,11 +452,12 @@ export const BookingWizardPage: React.FC = () => {
           setDistrict(res.district || 'Indore');
           setState(res.state || 'Madhya Pradesh');
         }
-      } catch (_) {}
+      } catch {
+        // ignore lookup failure
+      }
     }
   };
 
-  // STEP 3: Fetch Verified Laboratories Offering ALL Selected Blood Tests
   const fetchEligibleLabs = useCallback(async () => {
     if (!isLabCategory || selectedTests.length === 0) return;
     setLoadingLabs(true);
@@ -475,7 +478,6 @@ export const BookingWizardPage: React.FC = () => {
         params.lng = userCoords.longitude;
       }
 
-      // Default nearby view: <= 5 KM if nearbyOnly is true AND no search query is active
       if (nearbyOnly && !labSearchQuery.trim()) {
         params.nearbyOnly = 'true';
         params.radius = 5.0;
@@ -484,7 +486,6 @@ export const BookingWizardPage: React.FC = () => {
       const res = await api.get('/labs', { params });
       if (res.data?.success && Array.isArray(res.data.labs)) {
         setLabs(res.data.labs);
-        // Auto-select first lab if none selected or previous selection no longer present
         if (!selectedLab && res.data.labs.length > 0) {
           setSelectedLab(res.data.labs[0]);
         } else if (selectedLab) {
@@ -501,20 +502,32 @@ export const BookingWizardPage: React.FC = () => {
 
   useEffect(() => {
     if (step === 3 && isLabCategory) {
-      fetchEligibleLabs();
+      void fetchEligibleLabs();
     }
   }, [step, isLabCategory, fetchEligibleLabs]);
 
-  // Handle Lab Selection & Explain Availability Check
   const handleSelectLab = (lab: any) => {
     if (selectedLab && selectedLab._id !== lab._id) {
-      setLabSwitchNotice(`Switched to "${lab.labName}". All ${selectedTests.length} selected tests are verified for availability and pricing with this laboratory.`);
-      setTimeout(() => setLabSwitchNotice(''), 5000);
+      toast.info(`Switched to "${lab.labName}". All ${selectedTests.length} selected tests are available here.`);
     }
     setSelectedLab(lab);
   };
 
-  // Step 4 Pricing Summary
+  // Care plan unit pricing aligned across Step 3 and Step 4
+  const nonLabUnitRates = useMemo(() => {
+    const baseP = selectedService?.basePrice || 450;
+    const isPhysio = (selectedCategory?.slug || '').includes('physio');
+    const isOT = (selectedCategory?.slug || '').includes('occupational');
+    const isElder = (selectedCategory?.slug || '').includes('elder');
+
+    return {
+      single: isPhysio ? 450 : isOT ? 550 : baseP,
+      weekly: isPhysio ? 440 : isOT ? 540 : Math.round(baseP * 0.95),
+      monthly: isPhysio ? 430 : isOT ? 530 : Math.round(baseP * 0.92),
+      isElder,
+    };
+  }, [selectedService, selectedCategory]);
+
   const pricingSummary = useMemo(() => {
     if (isLabCategory) {
       const subtotal = testsSubtotal;
@@ -534,26 +547,21 @@ export const BookingWizardPage: React.FC = () => {
       };
     }
 
-    const baseP = selectedService?.basePrice || 450;
-    const isPhysio = (selectedCategory?.slug || '').includes('physio');
-    const isOT = (selectedCategory?.slug || '').includes('occupational');
-    const isElder = (selectedCategory?.slug || '').includes('elder');
-
     let visitCount = 1;
-    let pricePerVisit = baseP;
+    let pricePerVisit = nonLabUnitRates.single;
     let discountStr = '';
 
     if (bookingPlan === 'SINGLE') {
       visitCount = 1;
-      pricePerVisit = isPhysio ? 450 : isOT ? 550 : baseP;
+      pricePerVisit = nonLabUnitRates.single;
     } else if (bookingPlan === 'WEEKLY') {
       visitCount = planScheduleType === 'WEEKDAYS' ? 5 : 7;
-      pricePerVisit = isPhysio ? 440 : isOT ? 540 : Math.round(baseP * 0.95);
-      discountStr = isElder ? '5% OFF' : '₹10 OFF/visit';
+      pricePerVisit = nonLabUnitRates.weekly;
+      discountStr = nonLabUnitRates.isElder ? '5% OFF' : '₹10 OFF/visit';
     } else if (bookingPlan === 'MONTHLY') {
       visitCount = planScheduleType === 'WEEKDAYS' ? 20 : 28;
-      pricePerVisit = isPhysio ? 430 : isOT ? 530 : Math.round(baseP * 0.92);
-      discountStr = isElder ? '8% OFF' : '₹20 OFF/visit';
+      pricePerVisit = nonLabUnitRates.monthly;
+      discountStr = nonLabUnitRates.isElder ? '8% OFF' : '₹20 OFF/visit';
     }
 
     const subtotal = pricePerVisit * visitCount;
@@ -568,9 +576,8 @@ export const BookingWizardPage: React.FC = () => {
       isFreeVisit: true,
       total: subtotal,
     };
-  }, [isLabCategory, testsSubtotal, selectedLab, selectedTests, bookingPlan, planScheduleType, selectedCategory, selectedService]);
+  }, [isLabCategory, testsSubtotal, selectedLab, selectedTests, bookingPlan, planScheduleType, selectedService, nonLabUnitRates]);
 
-  // Centralized 4-Step Forward & Back Navigation (Synced with Browser History for Mobile & Desktop Back)
   const hasStep1Selection = isLabCategory ? selectedTests.length > 0 : Boolean(selectedService?._id);
   const hasValidLocation = indoreCheck.isIndore && Boolean(houseNumber.trim()) && Boolean(area.trim());
   const hasSelectedLab = !isLabCategory || Boolean(selectedLab);
@@ -579,7 +586,6 @@ export const BookingWizardPage: React.FC = () => {
     stepRef.current = step;
   }, [step]);
 
-  // Keep UI step synchronized with URL ?step=2|3|4 across mobile hardware/browser back, iOS swipe-back & desktop Back/Forward
   useEffect(() => {
     if (bookingSuccessData) return;
     const urlStep = parseBookingStepFromSearch(location.search);
@@ -641,7 +647,6 @@ export const BookingWizardPage: React.FC = () => {
     [location.pathname, location.search, location.state, navigate]
   );
 
-  // Clean ?step= param after booking succeeds so Back from Confirmation never re-enters Step 4
   useEffect(() => {
     if (!bookingSuccessData) return;
     if (parseBookingStepFromSearch(location.search) > 1) {
@@ -650,7 +655,6 @@ export const BookingWizardPage: React.FC = () => {
     }
   }, [bookingSuccessData, location.pathname, location.search, navigate]);
 
-  // Back Navigation Helper (Preserves all entered form state and keeps history in sync)
   const handleGoBack = useCallback(() => {
     if (!backGuardRef.current.tryAcquire()) {
       return;
@@ -676,7 +680,85 @@ export const BookingWizardPage: React.FC = () => {
     navigate('/', { replace: true });
   }, [location.pathname, location.search, navigate]);
 
-  // Final Consolidated Booking Submission
+  const validateStep2Field = (field: 'houseNumber' | 'street' | 'area' | 'city' | 'pincode', val: string): string => {
+    if (field === 'houseNumber' && !val.trim()) return 'Enter house, flat, or building number.';
+    if (field === 'street' && !val.trim()) return 'Enter street or lane name.';
+    if (field === 'area' && !val.trim()) return 'Enter your Indore locality / area.';
+    if (field === 'city' && !val.trim()) return 'Enter city name.';
+    if (field === 'pincode') {
+      if (!val.trim()) return 'Enter a 6-digit PIN code.';
+      if (!/^\d{6}$/.test(val.trim())) return 'PIN code must be 6 digits.';
+    }
+    return '';
+  };
+
+  const handleStep2Blur = (field: 'houseNumber' | 'street' | 'area' | 'city' | 'pincode', val: string) => {
+    const err = validateStep2Field(field, val);
+    setStep2Errors((prev) => {
+      if (!err && !prev[field]) return prev;
+      const next = { ...prev };
+      if (err) next[field] = err;
+      else delete next[field];
+      return next;
+    });
+  };
+
+  const handleContinueFromStep2 = () => {
+    setErrorMsg('');
+    const nextErrors: Record<string, string> = {};
+    const eHouse = validateStep2Field('houseNumber', houseNumber);
+    if (eHouse) nextErrors.houseNumber = eHouse;
+    const eStreet = validateStep2Field('street', street);
+    if (eStreet) nextErrors.street = eStreet;
+    const eArea = validateStep2Field('area', area);
+    if (eArea) nextErrors.area = eArea;
+    const eCity = validateStep2Field('city', city);
+    if (eCity) nextErrors.city = eCity;
+    const ePin = validateStep2Field('pincode', pincode);
+    if (ePin) nextErrors.pincode = ePin;
+
+    setStep2Errors(nextErrors);
+
+    if (Object.keys(nextErrors).length > 0) {
+      setErrorMsg('Please fill in all required Indore address fields below.');
+      window.setTimeout(() => {
+        focusFirstInvalidField(step2FormRef.current, ['houseNumber', 'street', 'area', 'city', 'pincode']);
+      }, 0);
+      return;
+    }
+
+    if (!indoreCheck.isIndore) {
+      setErrorMsg(INDORE_UNAVAILABLE_MESSAGE);
+      window.setTimeout(() => {
+        focusFirstInvalidField(step2FormRef.current, ['city', 'pincode']);
+      }, 0);
+      return;
+    }
+
+    goToStep(3);
+  };
+
+  const handleContinueFromStep3 = () => {
+    setErrorMsg('');
+    if (isLabCategory && !selectedLab) {
+      const msg = 'Please select a verified diagnostic laboratory.';
+      setErrorMsg(msg);
+      toast.error(msg);
+      return;
+    }
+    if (!bookingDate.trim()) {
+      const msg = isLabCategory ? 'Please select a sample collection date.' : 'Please select an appointment date.';
+      setStep3DateError(msg);
+      setErrorMsg(msg);
+      window.setTimeout(() => {
+        focusFirstInvalidField(step3FormRef.current, ['bookingDate']);
+      }, 0);
+      return;
+    }
+    setStep3DateError('');
+    goToStep(4);
+  };
+
   const handleConfirmBooking = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) {
@@ -686,14 +768,11 @@ export const BookingWizardPage: React.FC = () => {
 
     if (!indoreCheck.isIndore) {
       setErrorMsg(INDORE_UNAVAILABLE_MESSAGE);
-      showValidationAlert([INDORE_UNAVAILABLE_MESSAGE]);
       return;
     }
 
     if (!bookingDate) {
-      const msg = 'Please select an appointment date before confirming your booking.';
-      setErrorMsg(msg);
-      showValidationAlert([msg]);
+      setErrorMsg('Please select an appointment date before confirming your booking.');
       return;
     }
 
@@ -703,14 +782,11 @@ export const BookingWizardPage: React.FC = () => {
     try {
       if (isLabCategory) {
         if (!selectedLab) {
-          const msg = 'Please select a diagnostic laboratory.';
-          setErrorMsg(msg);
-          showValidationAlert([msg]);
+          setErrorMsg('Please select a diagnostic laboratory.');
           setSubmitting(false);
           return;
         }
 
-        // Set batch items in cart for selected lab and perform checkout
         const batchRes = await api.post('/cart/batch', {
           labId: selectedLab._id,
           serviceIds: selectedTests.map((t) => t._id),
@@ -725,6 +801,7 @@ export const BookingWizardPage: React.FC = () => {
           });
 
           if (checkoutRes.data?.success && checkoutRes.data.booking) {
+            toast.success('Consolidated sample collection booked!');
             setBookingSuccessData({
               booking: checkoutRes.data.booking,
               isLab: true,
@@ -732,20 +809,14 @@ export const BookingWizardPage: React.FC = () => {
               testCount: selectedTests.length,
             });
           } else {
-            const msg = checkoutRes.data?.message || 'Unable to confirm booking. Please verify your details.';
-            setErrorMsg(msg);
-            showValidationAlert([msg]);
+            setErrorMsg(checkoutRes.data?.message || 'Unable to confirm booking. Please verify your details.');
           }
         } else {
-          const msg = batchRes.data?.message || 'Unable to prepare your test cart. Please try again.';
-          setErrorMsg(msg);
-          showValidationAlert([msg]);
+          setErrorMsg(batchRes.data?.message || 'Unable to prepare your test cart. Please try again.');
         }
       } else {
         if (!selectedService?._id) {
-          const msg = 'Please select a service first before confirming your booking.';
-          setErrorMsg(msg);
-          showValidationAlert([msg]);
+          setErrorMsg('Please select a service first before confirming your booking.');
           setSubmitting(false);
           return;
         }
@@ -764,7 +835,6 @@ export const BookingWizardPage: React.FC = () => {
               ? String(rawServiceCatId)
               : matchedRealCat?._id;
 
-        // Non-Lab Service Booking
         const payload: any = {
           serviceId: selectedService._id,
           ...(resolvedCategoryId ? { serviceCategoryId: resolvedCategoryId } : {}),
@@ -786,14 +856,13 @@ export const BookingWizardPage: React.FC = () => {
 
         const res = await api.post('/bookings', payload);
         if (res.data?.success && res.data.booking) {
+          toast.success('Booking request submitted!');
           setBookingSuccessData({
             booking: res.data.booking,
             isLab: false,
           });
         } else {
-          const msg = res.data?.message || 'Unable to place booking request. Please check details and try again.';
-          setErrorMsg(msg);
-          showValidationAlert([msg]);
+          setErrorMsg(res.data?.message || 'Unable to place booking request. Please check details and try again.');
         }
       }
     } catch (err: any) {
@@ -802,151 +871,257 @@ export const BookingWizardPage: React.FC = () => {
           ? INDORE_UNAVAILABLE_MESSAGE
           : err.response?.data?.message || 'Failed to place booking request. Please check details and try again.';
       setErrorMsg(msg);
-      showValidationAlert([msg]);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
   };
 
-  // Confirmation Success View
   if (bookingSuccessData) {
     const { booking, isLab: wasLab, labName, testCount } = bookingSuccessData;
     return (
-      <div className="container" style={{ padding: '3.5rem 1.5rem', maxWidth: '680px', margin: '0 auto' }}>
-        <div className="card" style={{ textAlign: 'center', padding: '2.5rem 2rem', borderRadius: '24px', border: '1px solid #bbf7d0', backgroundColor: '#f0fdf4' }}>
-          <div style={{ width: '72px', height: '72px', borderRadius: '50%', backgroundColor: '#dcfce7', color: '#16a34a', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.25rem' }}>
-            <CheckCircle2 size={40} />
+      <div className="vit-page vit-page--narrow" style={{ maxWidth: '680px' }}>
+        <Card
+          padding="lg"
+          style={{ textAlign: 'center', borderColor: colors.successBorder, backgroundColor: colors.successBg }}
+        >
+          <div
+            style={{
+              width: '64px',
+              height: '64px',
+              borderRadius: radius.full,
+              backgroundColor: colors.surface,
+              color: colors.success,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              margin: `0 auto ${spacing[4]}`,
+            }}
+          >
+            <CheckCircle2 size={36} strokeWidth={2} aria-hidden="true" />
           </div>
-          <h2 style={{ fontSize: '1.75rem', fontWeight: 900, color: '#166534', marginBottom: '0.5rem' }}>
-            {wasLab ? 'Sample Collection Booked!' : 'Booking Request Submitted!'}
-          </h2>
-          <p style={{ fontSize: '0.95rem', color: '#15803d', fontWeight: 700, marginBottom: '1.5rem' }}>
+          <h1 className="vit-h1" style={{ color: colors.successText }}>
+            {wasLab ? 'Sample Collection Booked' : 'Booking Request Submitted'}
+          </h1>
+          <p style={{ fontSize: fontSize.sm, color: colors.successText, fontWeight: 700, marginBottom: spacing[6] }}>
             Consolidated Order #{booking.bookingNumber}
           </p>
 
-          <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '16px', border: '1px solid #e2e8f0', textAlign: 'left', marginBottom: '1.75rem' }}>
-            <h4 style={{ fontWeight: 800, fontSize: '1.05rem', color: '#0f172a', marginBottom: '0.5rem' }}>
-              {wasLab ? `Consolidated Sample Collection with ${labName || 'Diagnostic Centre'}` : 'Home Visit Service Request'}
-            </h4>
-            <p style={{ color: '#475569', fontSize: '0.9rem', lineHeight: '1.5', marginBottom: '0.75rem' }}>
+          <Card padding="md" style={{ textAlign: 'left', marginBottom: spacing[6] }}>
+            <h2 style={{ fontWeight: 700, fontSize: fontSize.base, color: colors.text, margin: `0 0 ${spacing[2]} 0` }}>
+              {wasLab ? `Sample Collection with ${labName || 'Diagnostic Centre'}` : 'Home Visit Service Request'}
+            </h2>
+            <p style={{ color: colors.textMuted, fontSize: fontSize.sm, lineHeight: 1.5, margin: `0 0 ${spacing[3]} 0` }}>
               {wasLab
-                ? `Your consolidated sample collection for ${testCount || selectedTests.length} tests has been booked with ${labName}. A certified phlebotomist will arrive at your address on ${bookingDate} during ${selectedSlot.startTime} - ${selectedSlot.endTime}.`
-                : 'Your booking request has been submitted to nearby verified specialists in Indore.'}
+                ? `Your sample collection for ${testCount || selectedTests.length} tests is booked with ${labName} on ${bookingDate} (${selectedSlot.startTime} - ${selectedSlot.endTime}).`
+                : 'Your booking request has been broadcast to nearby verified specialists in Indore.'}
             </p>
-            <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid #f1f5f9', paddingTop: '0.75rem', fontSize: '0.9rem' }}>
-              <span style={{ color: '#64748b' }}>Total Payable Amount:</span>
-              <strong style={{ color: 'var(--primary)', fontSize: '1.15rem' }}>₹{booking.pricing?.totalAmount || pricingSummary.total}</strong>
+            <div className="vit-kv-row">
+              <span style={{ color: colors.textMuted }}>Total Payable Amount</span>
+              <strong style={{ color: colors.primary, fontSize: fontSize.lg }}>
+                ₹{booking.pricing?.totalAmount || pricingSummary.total}
+              </strong>
             </div>
-            <div style={{ marginTop: '0.5rem', fontSize: '0.8rem', color: '#059669', fontWeight: 700 }}>
-              🛡️ Payment is collected only after service completion.
+            <div
+              style={{
+                marginTop: spacing[2],
+                fontSize: fontSize.xs,
+                color: colors.successText,
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                gap: spacing[1],
+              }}
+            >
+              <ShieldCheck size={14} strokeWidth={2} aria-hidden="true" />
+              <span>Payment is collected only after service completion.</span>
             </div>
-          </div>
+          </Card>
 
-          <div style={{ display: 'flex', gap: '1rem', justifyContent: 'center' }}>
-            <button
-              onClick={() => navigate('/my-bookings')}
-              className="btn btn-primary btn-lg"
-              style={{ padding: '0.85rem 1.75rem', fontWeight: 800 }}
-            >
+          <div style={{ display: 'flex', gap: spacing[3], justifyContent: 'center', flexWrap: 'wrap' }}>
+            <Button variant="primary" size="lg" onClick={() => navigate('/my-bookings')}>
               Track in My Bookings
-            </button>
-            <button
-              onClick={() => navigate('/')}
-              className="btn btn-outline btn-lg"
-              style={{ padding: '0.85rem 1.75rem', fontWeight: 700 }}
-            >
+            </Button>
+            <Button variant="secondary" size="lg" onClick={() => navigate('/')}>
               Return to Home
-            </button>
+            </Button>
           </div>
-        </div>
+        </Card>
       </div>
     );
   }
 
+  const chosenLabel = isLabCategory
+    ? selectedTests.length > 0
+      ? `${selectedTests.length} Blood ${selectedTests.length === 1 ? 'Test' : 'Tests'}`
+      : 'Laboratory Test'
+    : selectedService?.name || selectedCategory?.name || 'Select a service';
+
+  const currentPriceLabel = isLabCategory
+    ? selectedTests.length > 0
+      ? `₹${step >= 3 ? pricingSummary.total : testsSubtotal}`
+      : '—'
+    : selectedService
+    ? `₹${step >= 3 ? pricingSummary.total : selectedService.basePrice}`
+    : '—';
+
   return (
-    <div className="container" style={{ padding: '2rem 1.5rem', maxWidth: '880px', margin: '0 auto' }}>
-      {/* 4-Step Progress Indicator Header */}
-      <div style={{ marginBottom: '2rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-          <button
+    <div
+      className={`vit-page vit-page--narrow ${step === 1 && isLabCategory && selectedTests.length > 0 ? 'vit-page--with-floating-bar' : ''}`}
+      style={{ maxWidth: '900px' }}
+    >
+      {/* Persistent 4-Step Progress Header */}
+      <div style={{ marginBottom: spacing[6] }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: spacing[3],
+            flexWrap: 'wrap',
+            marginBottom: spacing[3],
+          }}
+        >
+          <Button
             type="button"
+            variant="secondary"
+            size="sm"
+            leftIcon={<ArrowLeft size={16} strokeWidth={2} />}
             onClick={handleGoBack}
-            className="btn btn-outline btn-sm"
-            style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontWeight: 700 }}
           >
-            <ArrowLeft size={16} /> Back
-          </button>
+            Back
+          </Button>
           <div style={{ textAlign: 'right' }}>
-            <span style={{ fontSize: '0.775rem', fontWeight: 800, color: 'var(--primary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              Vitlojas Booking • Step {step} of 4
+            <span className="vit-eyebrow" style={{ marginBottom: 0 }}>
+              Step {step} of 4
             </span>
-            <div style={{ fontSize: '1.1rem', fontWeight: 900, color: 'var(--text-main)' }}>
+            <h1 className="vit-h2" style={{ margin: 0, fontSize: fontSize.lg }}>
               {step === 1 && (isLabCategory ? 'Select Blood Tests' : 'Select Service')}
               {step === 2 && 'Confirm Service Location in Indore'}
-              {step === 3 && (isLabCategory ? 'Select Laboratory & Collection Slot' : 'Specialist & Schedule')}
-              {step === 4 && 'Review & Confirm'}
-            </div>
+              {step === 3 && (isLabCategory ? 'Select Laboratory & Collection Slot' : 'Care Plan & Schedule')}
+              {step === 4 && 'Review & Confirm Booking'}
+            </h1>
           </div>
         </div>
 
-        {/* Progress Bar */}
-        <div style={{ backgroundColor: '#e2e8f0', height: '8px', borderRadius: '999px', overflow: 'hidden' }}>
+        {/* 4-Step Bar */}
+        <div
+          role="progressbar"
+          aria-valuenow={step}
+          aria-valuemin={1}
+          aria-valuemax={4}
+          aria-label={`Booking step ${step} of 4`}
+          style={{
+            backgroundColor: colors.border,
+            height: '8px',
+            borderRadius: radius.full,
+            overflow: 'hidden',
+            marginBottom: spacing[3],
+          }}
+        >
           <div
             style={{
               width: `${(step / 4) * 100}%`,
               height: '100%',
-              backgroundColor: 'var(--primary)',
-              transition: 'width 0.3s ease',
+              backgroundColor: colors.primary,
+              transition: 'width 0.25s ease',
             }}
           />
         </div>
-      </div>
 
-      {/* Global Error Banner */}
-      {errorMsg && (
+        {/* Always-visible Context Summary Strip (Chosen Service, Date/Time, Price) */}
         <div
           style={{
-            backgroundColor: '#fef2f2',
-            border: '1px solid #fecaca',
-            color: '#991b1b',
-            padding: '1rem',
-            borderRadius: '12px',
-            marginBottom: '1.5rem',
+            backgroundColor: colors.surfaceSubtle,
+            border: `1px solid ${colors.border}`,
+            borderRadius: radius.sm,
+            padding: `${spacing[2]} ${spacing[3]}`,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: spacing[2],
+            fontSize: fontSize.xs,
+            color: colors.textSecondary,
+          }}
+        >
+          <span>
+            <strong>Service:</strong> {chosenLabel}
+          </span>
+          <span>
+            <strong>Schedule:</strong> {bookingDate} • {selectedSlot.startTime}–{selectedSlot.endTime}
+          </span>
+          <span>
+            <strong>Estimate:</strong>{' '}
+            <strong style={{ color: colors.primary, fontSize: fontSize.sm }}>{currentPriceLabel}</strong>
+          </span>
+        </div>
+      </div>
+
+      {/* Inline Error Banner */}
+      {errorMsg ? (
+        <div
+          role="alert"
+          style={{
+            backgroundColor: colors.dangerBg,
+            border: `1px solid ${colors.dangerBorder}`,
+            color: colors.dangerText,
+            padding: spacing[4],
+            borderRadius: radius.md,
+            marginBottom: spacing[6],
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             flexWrap: 'wrap',
-            gap: '0.75rem',
+            gap: spacing[3],
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem', flex: 1 }}>
-            <AlertCircle size={20} style={{ flexShrink: 0, marginTop: '2px' }} />
-            <div style={{ fontSize: '0.9rem', lineHeight: '1.5' }}>{errorMsg}</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2], flex: 1 }}>
+            <AlertCircle size={18} strokeWidth={2} aria-hidden="true" style={{ flexShrink: 0 }} />
+            <span style={{ fontSize: fontSize.sm, fontWeight: 600 }}>{errorMsg}</span>
           </div>
-          {services.length === 0 && (
-            <button
-              type="button"
-              onClick={() => void loadCatalog()}
-              className="btn btn-primary btn-sm"
-              style={{ borderRadius: '8px', flexShrink: 0 }}
-            >
+          {services.length === 0 ? (
+            <Button variant="primary" size="sm" onClick={() => void loadCatalog()}>
               Retry
-            </button>
-          )}
+            </Button>
+          ) : null}
         </div>
-      )}
+      ) : null}
+
+      {/* Loading / Catalog Failure before rendering steps */}
+      {loading && categories.length === 0 ? (
+        <div className="vit-grid">
+          <SkeletonCard lines={2} />
+          <SkeletonCard lines={2} />
+        </div>
+      ) : !loading && categories.length === 0 ? (
+        <EmptyState
+          variant="error"
+          title="Unable to load booking catalog"
+          description={errorMsg || 'Please retry loading services.'}
+          actionLabel="Retry"
+          onAction={() => void loadCatalog()}
+        />
+      ) : null}
 
       {/* =========================================================================
-          STEP 1: SELECT SERVICE (OR BLOOD TESTS FIRST)
-          ========================================================================= */}
-      {step === 1 && (
+          STEP 1: SELECT SERVICE OR BLOOD TESTS
+         ========================================================================= */}
+      {step === 1 && categories.length > 0 ? (
         <div>
-          {/* Category Tabs */}
-          <div style={{ marginBottom: '1.75rem' }}>
-            <label className="form-label" style={{ fontWeight: 800, fontSize: '1rem', marginBottom: '0.75rem', display: 'block' }}>
+          <div style={{ marginBottom: spacing[6] }}>
+            <div style={{ fontWeight: 700, fontSize: fontSize.sm, color: colors.text, marginBottom: spacing[3] }}>
               Choose Healthcare Category
-            </label>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.75rem' }}>
+            </div>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 170px), 1fr))',
+                gap: spacing[3],
+              }}
+              role="group"
+              aria-label="Healthcare categories"
+            >
               {categories.map((cat) => {
                 const isSelected =
                   selectedCategory?._id === cat._id ||
@@ -955,45 +1130,52 @@ export const BookingWizardPage: React.FC = () => {
                   <button
                     key={cat._id}
                     type="button"
+                    aria-pressed={isSelected}
                     onClick={() => handleSelectCategory(cat)}
                     style={{
                       display: 'flex',
                       flexDirection: 'column',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      gap: '0.5rem',
-                      padding: '1rem 0.75rem',
-                      borderRadius: '16px',
-                      border: isSelected ? '2.5px solid var(--primary)' : '1px solid #e2e8f0',
-                      backgroundColor: isSelected ? '#f0f9ff' : 'white',
-                      boxShadow: isSelected ? '0 4px 12px rgba(2, 132, 199, 0.15)' : 'none',
+                      gap: spacing[2],
+                      padding: spacing[4],
+                      minHeight: '96px',
+                      borderRadius: radius.md,
+                      border: isSelected ? `2px solid ${colors.primary}` : `1px solid ${colors.border}`,
+                      backgroundColor: isSelected ? colors.primaryLight : colors.surface,
                       cursor: 'pointer',
-                      transition: 'all 0.2s ease',
+                      textAlign: 'center',
                     }}
                   >
                     <div
                       style={{
-                        width: '40px',
-                        height: '40px',
-                        borderRadius: '50%',
-                        backgroundColor: isSelected ? '#e0f2fe' : '#f8fafc',
-                        color: isSelected ? 'var(--primary)' : '#64748b',
+                        width: '38px',
+                        height: '38px',
+                        borderRadius: radius.full,
+                        backgroundColor: isSelected ? colors.surface : colors.surfaceSubtle,
+                        color: isSelected ? colors.primary : colors.textSecondary,
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
                       }}
                     >
                       {cat.slug?.includes('physio') ? (
-                        <Activity size={20} />
+                        <Activity size={20} strokeWidth={2} aria-hidden="true" />
                       ) : cat.slug?.includes('occupational') ? (
-                        <HeartHandshake size={20} />
+                        <HeartHandshake size={20} strokeWidth={2} aria-hidden="true" />
                       ) : cat.slug?.includes('elder') ? (
-                        <UserCheck size={20} />
+                        <UserCheck size={20} strokeWidth={2} aria-hidden="true" />
                       ) : (
-                        <FlaskConical size={20} />
+                        <FlaskConical size={20} strokeWidth={2} aria-hidden="true" />
                       )}
                     </div>
-                    <span style={{ fontWeight: isSelected ? 800 : 600, fontSize: '0.9rem', color: isSelected ? '#0369a1' : '#1e293b' }}>
+                    <span
+                      style={{
+                        fontWeight: isSelected ? 800 : 600,
+                        fontSize: fontSize.sm,
+                        color: isSelected ? colors.primary : colors.text,
+                      }}
+                    >
                       {cat.name}
                     </span>
                   </button>
@@ -1002,102 +1184,88 @@ export const BookingWizardPage: React.FC = () => {
             </div>
           </div>
 
-          {/* IF LAB TESTS: BLOOD TEST SELECTION MUST COME FIRST */}
           {isLabCategory ? (
             <div>
-              {/* TOP ACTION & SELECTION SUMMARY (No scrolling required!) */}
+              {/* Sticky Top Action & Test Selection Summary */}
               <div
+                className="vit-sticky-subbar"
                 style={{
-                  position: 'sticky',
-                  top: '12px',
-                  zIndex: 35,
-                  backgroundColor: '#ffffff',
-                  padding: '1.25rem',
-                  borderRadius: '16px',
-                  border: selectedTests.length > 0 ? '2px solid var(--primary)' : '1px solid #e2e8f0',
-                  marginBottom: '1.5rem',
-                  boxShadow: '0 8px 24px rgba(0,0,0,0.08)',
-                  backdropFilter: 'blur(8px)',
+                  backgroundColor: colors.surface,
+                  padding: spacing[4],
+                  borderRadius: radius.md,
+                  border: selectedTests.length > 0 ? `2px solid ${colors.primary}` : `1px solid ${colors.border}`,
+                  boxShadow: 'var(--shadow-sm)',
+                  marginBottom: spacing[4],
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: spacing[3],
+                  }}
+                >
                   <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: '1.15rem', fontWeight: 900, color: '#0f172a' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2], flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: fontSize.base, fontWeight: 800, color: colors.text }}>
                         {selectedTests.length} {selectedTests.length === 1 ? 'Test' : 'Tests'} Selected
                       </span>
-                      <span style={{ fontSize: '1.15rem', fontWeight: 900, color: 'var(--primary)' }}>
+                      <span style={{ fontSize: fontSize.base, fontWeight: 800, color: colors.primary }}>
                         Subtotal: ₹{testsSubtotal}
                       </span>
-                      <span
-                        style={{
-                          fontSize: '0.75rem',
-                          fontWeight: 800,
-                          padding: '0.25rem 0.55rem',
-                          borderRadius: '6px',
-                          backgroundColor: testsSubtotal > 350 ? '#dcfce7' : '#fef3c7',
-                          color: testsSubtotal > 350 ? '#166534' : '#92400e',
-                        }}
-                      >
-                        {testsSubtotal > 350 ? '✓ FREE Home Collection' : `Home Collection ₹50 (Add ₹${351 - testsSubtotal} more for FREE)`}
-                      </span>
+                      <Badge variant={testsSubtotal > 350 ? 'success' : 'warning'}>
+                        {testsSubtotal > 350
+                          ? 'FREE Home Collection'
+                          : `Home Collection ₹50 (Add ₹${351 - testsSubtotal} more for FREE)`}
+                      </Badge>
                     </div>
-                    <p style={{ color: '#64748b', fontSize: '0.8rem', margin: '0.25rem 0 0' }}>
+                    <p style={{ color: colors.textMuted, fontSize: fontSize.xs, margin: `${spacing[1]} 0 0 0` }}>
                       {selectedTests.length === 0
-                        ? 'Select one or more blood tests below to enable the Continue button.'
-                        : 'Review selected tests or continue directly to select location and verified laboratories.'}
+                        ? 'Select one or more blood tests below to continue.'
+                        : 'Continue to confirm your location and select a diagnostic lab.'}
                     </p>
                   </div>
 
-                  {/* PROMINENT TOP CONTINUE BUTTON */}
-                  <button
+                  <Button
                     type="button"
+                    variant="primary"
                     disabled={selectedTests.length === 0}
+                    rightIcon={<ArrowRight size={16} strokeWidth={2} />}
                     onClick={() => goToStep(2)}
-                    className="btn btn-primary"
-                    style={{
-                      padding: '0.75rem 1.5rem',
-                      fontWeight: 800,
-                      fontSize: '0.95rem',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.5rem',
-                      backgroundColor: selectedTests.length === 0 ? '#94a3b8' : 'var(--primary)',
-                      cursor: selectedTests.length === 0 ? 'not-allowed' : 'pointer',
-                      boxShadow: selectedTests.length > 0 ? '0 4px 14px rgba(2, 132, 199, 0.35)' : 'none',
-                    }}
-                    title={selectedTests.length === 0 ? 'Please select at least 1 blood test to proceed' : 'Continue to select location & laboratory'}
                   >
-                    Continue to Select Laboratory (Step 2) →
-                  </button>
+                    Continue to Location (Step 2)
+                  </Button>
                 </div>
 
-                {/* Selected Test Chips with Instant Remove Buttons */}
-                {selectedTests.length > 0 && (
-                  <div style={{ marginTop: '0.85rem', paddingTop: '0.75rem', borderTop: '1px solid #f1f5f9' }}>
-                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', marginBottom: '0.35rem' }}>
+                {selectedTests.length > 0 ? (
+                  <div style={{ marginTop: spacing[3], paddingTop: spacing[3], borderTop: `1px solid ${colors.border}` }}>
+                    <div style={{ fontSize: fontSize.xs, fontWeight: 700, color: colors.textMuted, marginBottom: spacing[2] }}>
                       Selected Tests ({selectedTests.length}):
                     </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', maxHeight: '90px', overflowY: 'auto' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing[2], maxHeight: '96px', overflowY: 'auto' }}>
                       {selectedTests.map((t) => (
                         <span
                           key={t._id}
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
-                            gap: '0.35rem',
-                            backgroundColor: '#f0f9ff',
-                            border: '1px solid #bae6fd',
-                            color: '#0369a1',
-                            fontSize: '0.8rem',
+                            gap: spacing[1],
+                            backgroundColor: colors.primaryLight,
+                            border: `1px solid ${colors.primaryBorder}`,
+                            color: colors.primary,
+                            fontSize: fontSize.xs,
                             fontWeight: 700,
-                            padding: '0.2rem 0.6rem',
-                            borderRadius: '999px',
+                            padding: `2px ${spacing[2]}`,
+                            borderRadius: radius.full,
                           }}
                         >
-                          {t.name} (₹{t.basePrice})
+                          <span>{t.name} (₹{t.basePrice})</span>
                           <button
                             type="button"
+                            aria-label={`Remove ${t.name}`}
+                            title={`Remove ${t.name}`}
                             onClick={(e) => {
                               e.stopPropagation();
                               toggleSelectTest(t);
@@ -1105,1106 +1273,1197 @@ export const BookingWizardPage: React.FC = () => {
                             style={{
                               border: 'none',
                               background: 'none',
-                              color: '#ef4444',
+                              color: colors.dangerText,
                               cursor: 'pointer',
-                              padding: 0,
-                              display: 'flex',
+                              padding: '4px',
+                              display: 'inline-flex',
                               alignItems: 'center',
                             }}
-                            title={`Remove ${t.name}`}
                           >
-                            <X size={13} />
+                            <X size={13} strokeWidth={2} aria-hidden="true" />
                           </button>
                         </span>
                       ))}
                     </div>
                   </div>
-                )}
+                ) : null}
 
-                {/* Search Bar */}
-                <div style={{ position: 'relative', marginTop: '0.85rem' }}>
-                  <Search size={16} style={{ position: 'absolute', left: '10px', top: '11px', color: '#94a3b8' }} />
-                  <input
-                    type="text"
-                    placeholder="Search blood tests by name (e.g. CBC, Thyroid, Sugar, Lipid, Vitamin D)..."
+                <div style={{ marginTop: spacing[3] }}>
+                  <Input
+                    label="Search blood tests"
+                    type="search"
+                    placeholder="Search CBC, Thyroid, Sugar, Lipid, Vitamin D..."
                     value={testSearch}
                     onChange={(e) => setTestSearch(e.target.value)}
-                    className="form-input"
-                    style={{ paddingLeft: '2rem', height: '38px', fontSize: '0.875rem' }}
+                    leftAdornment={<Search size={18} strokeWidth={2} aria-hidden="true" />}
+                    rightAdornment={
+                      testSearch ? (
+                        <button
+                          type="button"
+                          className="ui-icon-btn"
+                          aria-label="Clear test search"
+                          onClick={() => setTestSearch('')}
+                        >
+                          <X size={16} strokeWidth={2} aria-hidden="true" />
+                        </button>
+                      ) : null
+                    }
                   />
-                  {testSearch && (
-                    <button
-                      type="button"
-                      onClick={() => setTestSearch('')}
-                      style={{
-                        position: 'absolute',
-                        right: '10px',
-                        top: '10px',
-                        background: 'none',
-                        border: 'none',
-                        color: '#94a3b8',
-                        cursor: 'pointer',
-                        padding: 0,
-                      }}
-                    >
-                      <X size={16} />
-                    </button>
-                  )}
                 </div>
               </div>
 
               {/* Blood Tests Grid */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem', marginBottom: '2rem' }}>
+              <div className="vit-grid" style={{ marginBottom: spacing[6] }}>
                 {filteredBloodTests.map((test) => {
                   const selected = isTestSelected(test._id);
                   return (
-                    <div
+                    <Card
                       key={test._id}
+                      padding="md"
                       onClick={() => toggleSelectTest(test)}
                       style={{
-                        padding: '1.1rem',
-                        borderRadius: '14px',
-                        border: selected ? '2.5px solid var(--primary)' : '1px solid #e2e8f0',
-                        backgroundColor: selected ? '#f0f9ff' : 'white',
-                        cursor: 'pointer',
                         display: 'flex',
                         flexDirection: 'column',
                         justifyContent: 'space-between',
-                        boxShadow: selected ? '0 4px 12px rgba(2, 132, 199, 0.12)' : 'none',
-                        transition: 'all 0.2s ease',
+                        gap: spacing[3],
+                        border: selected ? `2px solid ${colors.primary}` : undefined,
+                        backgroundColor: selected ? colors.primaryLight : colors.surface,
                       }}
                     >
                       <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.4rem' }}>
-                          <h4 style={{ fontWeight: 800, fontSize: '1rem', color: '#0f172a', margin: 0 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: spacing[2], marginBottom: spacing[2] }}>
+                          <h3 style={{ fontWeight: 700, fontSize: fontSize.base, color: colors.text, margin: 0 }}>
                             {test.name}
-                          </h4>
-                          <div
+                          </h3>
+                          <span
+                            aria-hidden="true"
                             style={{
                               width: '22px',
                               height: '22px',
-                              borderRadius: '6px',
-                              border: selected ? '2px solid var(--primary)' : '2px solid #cbd5e1',
-                              backgroundColor: selected ? 'var(--primary)' : 'white',
-                              display: 'flex',
+                              borderRadius: radius.xs,
+                              border: `2px solid ${selected ? colors.primary : colors.borderStrong}`,
+                              backgroundColor: selected ? colors.primary : colors.surface,
+                              display: 'inline-flex',
                               alignItems: 'center',
                               justifyContent: 'center',
-                              color: 'white',
+                              color: colors.textInverse,
+                              flexShrink: 0,
                             }}
                           >
-                            {selected && <Check size={14} />}
-                          </div>
+                            {selected ? <Check size={14} strokeWidth={2.5} /> : null}
+                          </span>
                         </div>
 
-                        <p style={{ color: '#64748b', fontSize: '0.8rem', lineHeight: '1.4', marginBottom: '0.75rem' }}>
+                        <p style={{ color: colors.textMuted, fontSize: fontSize.xs, lineHeight: 1.45, margin: 0 }}>
                           {test.description || 'Certified pathology blood diagnostic panel.'}
                         </p>
                       </div>
 
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #f1f5f9', paddingTop: '0.65rem' }}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          borderTop: `1px solid ${colors.border}`,
+                          paddingTop: spacing[3],
+                        }}
+                      >
                         <div>
-                          <span style={{ fontSize: '1.2rem', fontWeight: 900, color: 'var(--primary)' }}>
+                          <span style={{ fontSize: fontSize.lg, fontWeight: 800, color: colors.primary }}>
                             ₹{test.basePrice}
                           </span>
-                          {test.originalPrice && test.originalPrice > test.basePrice && (
-                            <span style={{ fontSize: '0.75rem', color: '#94a3b8', textDecoration: 'line-through', marginLeft: '6px' }}>
+                          {test.originalPrice && test.originalPrice > test.basePrice ? (
+                            <span
+                              style={{
+                                fontSize: fontSize.xs,
+                                color: colors.textMuted,
+                                textDecoration: 'line-through',
+                                marginLeft: spacing[2],
+                              }}
+                            >
                               ₹{test.originalPrice}
                             </span>
-                          )}
+                          ) : null}
                         </div>
 
-                        <button
+                        <Button
                           type="button"
+                          size="sm"
+                          variant={selected ? 'secondary' : 'primary'}
                           onClick={(e) => {
                             e.stopPropagation();
                             toggleSelectTest(test);
                           }}
-                          className={`btn btn-sm ${selected ? 'btn-outline' : 'btn-primary'}`}
-                          style={{ fontWeight: 800, fontSize: '0.775rem', padding: '0.35rem 0.8rem' }}
                         >
-                          {selected ? '✓ Remove' : '+ Add Test'}
-                        </button>
+                          {selected ? 'Remove' : 'Add Test'}
+                        </Button>
                       </div>
-                    </div>
+                    </Card>
                   );
                 })}
               </div>
 
-              {/* Persistent Selected Tests Cart Bar */}
-              {selectedTests.length > 0 && (
-                <div
-                  style={{
-                    position: 'sticky',
-                    bottom: '20px',
-                    zIndex: 50,
-                    backgroundColor: '#0f172a',
-                    color: 'white',
-                    padding: '1.1rem 1.5rem',
-                    borderRadius: '20px',
-                    boxShadow: '0 10px 32px rgba(0,0,0,0.35)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
-                    gap: '1rem',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-                    <div style={{ width: '44px', height: '44px', borderRadius: '50%', backgroundColor: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <ShoppingCart size={22} color="white" />
+              {/* Persistent Floating Selection Cart Bar */}
+              {selectedTests.length > 0 ? (
+                <div className="vit-floating-bar" role="region" aria-label="Selected blood tests summary">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: spacing[3] }}>
+                    <div
+                      style={{
+                        width: '40px',
+                        height: '40px',
+                        borderRadius: radius.full,
+                        backgroundColor: colors.primary,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <ShoppingCart size={20} strokeWidth={2} color={colors.textInverse} aria-hidden="true" />
                     </div>
                     <div>
-                      <div style={{ fontWeight: 800, fontSize: '1.05rem' }}>
-                        {selectedTests.length} {selectedTests.length === 1 ? 'Blood Test' : 'Blood Tests'} Selected
+                      <div style={{ fontWeight: 700, fontSize: fontSize.sm }}>
+                        {selectedTests.length} {selectedTests.length === 1 ? 'Blood Test' : 'Blood Tests'} Selected • ₹{testsSubtotal}
                       </div>
-                      <div style={{ fontSize: '0.85rem', color: '#94a3b8', marginTop: '2px' }}>
-                        Tests Subtotal: <strong style={{ color: 'white' }}>₹{testsSubtotal}</strong> • {testsSubtotal > 350 ? (
-                          <span style={{ color: '#4ade80', fontWeight: 800 }}>Qualifies for FREE Home Collection</span>
-                        ) : (
-                          <span style={{ color: '#facc15' }}>Add ₹{351 - testsSubtotal} more for FREE collection</span>
-                        )}
+                      <div style={{ fontSize: fontSize.xs, color: testsSubtotal > 350 ? '#4ade80' : '#fbbf24' }}>
+                        {testsSubtotal > 350
+                          ? 'Qualifies for FREE home collection'
+                          : `Add ₹${351 - testsSubtotal} more for FREE collection`}
                       </div>
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
-                    <button
-                      type="button"
-                      onClick={() => goToStep(2)}
-                      className="btn btn-primary btn-md"
-                      style={{ fontWeight: 900, padding: '0.75rem 1.5rem', fontSize: '0.95rem' }}
-                    >
-                      Continue to Location &amp; Laboratories ({selectedTests.length} Tests) →
-                    </button>
-                  </div>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    rightIcon={<ArrowRight size={16} strokeWidth={2} />}
+                    onClick={() => goToStep(2)}
+                  >
+                    Continue ({selectedTests.length} Tests)
+                  </Button>
                 </div>
-              )}
+              ) : null}
             </div>
           ) : (
-            /* NON-LAB CATEGORIES (Physiotherapy, OT, Elder Care) */
+            /* Non-Lab Categories */
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-                <h3 style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--text-main)', margin: 0 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-end',
+                  marginBottom: spacing[4],
+                  flexWrap: 'wrap',
+                  gap: spacing[3],
+                }}
+              >
+                <h2 className="vit-h2" style={{ margin: 0 }}>
                   Available {selectedCategory?.name} Services
-                </h3>
-                <div style={{ position: 'relative', width: '260px' }}>
-                  <Search size={16} style={{ position: 'absolute', left: '10px', top: '10px', color: '#94a3b8' }} />
-                  <input
-                    type="text"
+                </h2>
+                <div style={{ width: '100%', maxWidth: '300px' }}>
+                  <Input
+                    label="Search services"
+                    type="search"
                     placeholder="Search services..."
                     value={serviceSearch}
                     onChange={(e) => setServiceSearch(e.target.value)}
-                    className="form-input"
-                    style={{ paddingLeft: '2rem', height: '36px', fontSize: '0.85rem' }}
+                    leftAdornment={<Search size={18} strokeWidth={2} aria-hidden="true" />}
+                    rightAdornment={
+                      serviceSearch ? (
+                        <button
+                          type="button"
+                          className="ui-icon-btn"
+                          aria-label="Clear service search"
+                          onClick={() => setServiceSearch('')}
+                        >
+                          <X size={16} strokeWidth={2} aria-hidden="true" />
+                        </button>
+                      ) : null
+                    }
                   />
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem' }}>
-                {filteredServices.map((srv) => (
-                  <div
-                    key={srv._id}
-                    onClick={() => {
-                      setSelectedService(srv);
-                      const srvCatObj = typeof srv.categoryId === 'object' ? srv.categoryId : null;
-                      const srvCatId = srvCatObj ? srvCatObj._id : srv.categoryId;
-                      if (!selectedCategory?._id || !WIZARD_UUID_REGEX.test(selectedCategory._id)) {
-                        const matchedCat = categories.find(
-                          (c) =>
-                            WIZARD_UUID_REGEX.test(String(c._id || '')) &&
-                            (c._id === srvCatId || (srvCatObj?.slug && c.slug === srvCatObj.slug) || c.slug === selectedCategory?.slug)
-                        );
-                        if (matchedCat) {
-                          setSelectedCategory(matchedCat);
-                        } else if (srvCatObj && WIZARD_UUID_REGEX.test(srvCatObj._id)) {
-                          setSelectedCategory(srvCatObj as ServiceCategory);
-                        }
+              <div className="vit-grid">
+                {filteredServices.map((srv) => {
+                  const isChosen = selectedService?._id === srv._id;
+                  const chooseService = () => {
+                    setSelectedService(srv);
+                    const srvCatObj = typeof srv.categoryId === 'object' ? srv.categoryId : null;
+                    const srvCatId = srvCatObj ? srvCatObj._id : srv.categoryId;
+                    if (!selectedCategory?._id || !WIZARD_UUID_REGEX.test(selectedCategory._id)) {
+                      const matchedCat = categories.find(
+                        (c) =>
+                          WIZARD_UUID_REGEX.test(String(c._id || '')) &&
+                          (c._id === srvCatId || (srvCatObj?.slug && c.slug === srvCatObj.slug) || c.slug === selectedCategory?.slug)
+                      );
+                      if (matchedCat) {
+                        setSelectedCategory(matchedCat);
+                      } else if (srvCatObj && WIZARD_UUID_REGEX.test(srvCatObj._id)) {
+                        setSelectedCategory(srvCatObj as ServiceCategory);
                       }
-                      setErrorMsg('');
-                      goToStep(2); // Proceed to Step 2 Location
-                    }}
-                    className="card card-hover"
-                    style={{
-                      borderRadius: '16px',
-                      border: selectedService?._id === srv._id ? '2px solid var(--primary)' : '1px solid #e2e8f0',
-                      backgroundColor: selectedService?._id === srv._id ? '#f0f9ff' : 'white',
-                      cursor: 'pointer',
-                      padding: '1.25rem',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      justifyContent: 'space-between',
-                    }}
-                  >
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.5rem' }}>
-                        <h4 style={{ fontWeight: 800, fontSize: '1.05rem', color: '#0f172a', margin: 0 }}>{srv.name}</h4>
-                        <span style={{ fontSize: '0.75rem', backgroundColor: '#e2e8f0', color: '#475569', padding: '0.15rem 0.5rem', borderRadius: '6px', fontWeight: 700 }}>
-                          {srv.durationMinutes} mins
-                        </span>
+                    }
+                    setErrorMsg('');
+                    goToStep(2);
+                  };
+
+                  return (
+                    <Card
+                      key={srv._id}
+                      padding="md"
+                      onClick={chooseService}
+                      style={{
+                        border: isChosen ? `2px solid ${colors.primary}` : undefined,
+                        backgroundColor: isChosen ? colors.primaryLight : colors.surface,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        gap: spacing[3],
+                      }}
+                    >
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: spacing[2], marginBottom: spacing[2] }}>
+                          <h3 style={{ fontWeight: 700, fontSize: fontSize.base, color: colors.text, margin: 0 }}>
+                            {srv.name}
+                          </h3>
+                          <Badge variant="neutral">{srv.durationMinutes} mins</Badge>
+                        </div>
+                        <p style={{ color: colors.textMuted, fontSize: fontSize.sm, lineHeight: 1.45, margin: 0 }}>
+                          {srv.description}
+                        </p>
                       </div>
-                      <p style={{ color: '#64748b', fontSize: '0.85rem', lineHeight: '1.4', marginBottom: '1rem' }}>
-                        {srv.description}
-                      </p>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #f1f5f9', paddingTop: '0.75rem' }}>
-                      <span style={{ fontSize: '1.25rem', fontWeight: 900, color: 'var(--primary)' }}>
-                        ₹{srv.basePrice}
-                      </span>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        style={{ fontWeight: 800, borderRadius: '8px' }}
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          borderTop: `1px solid ${colors.border}`,
+                          paddingTop: spacing[3],
+                        }}
                       >
-                        Select Service →
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                        <span style={{ fontSize: fontSize.lg, fontWeight: 800, color: colors.primary }}>
+                          ₹{srv.basePrice}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          rightIcon={<ArrowRight size={14} strokeWidth={2} />}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            chooseService();
+                          }}
+                        >
+                          Select Service
+                        </Button>
+                      </div>
+                    </Card>
+                  );
+                })}
               </div>
             </div>
           )}
         </div>
-      )}
+      ) : null}
 
       {/* =========================================================================
           STEP 2: CONFIRM LOCATION IN INDORE
-          ========================================================================= */}
-      {step === 2 && (
-        <div>
-          <div className="card" style={{ padding: '1.75rem', borderRadius: '20px', marginBottom: '1.5rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+         ========================================================================= */}
+      {step === 2 ? (
+        <div ref={step2FormRef}>
+          <Card padding="lg">
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: spacing[4],
+                flexWrap: 'wrap',
+                gap: spacing[3],
+              }}
+            >
               <div>
-                <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-main)', margin: 0 }}>
-                  Service Address in Indore
-                </h3>
-                <p style={{ color: '#64748b', fontSize: '0.85rem', margin: '0.2rem 0 0' }}>
+                <h2 className="vit-h2" style={{ margin: 0 }}>Service Address in Indore</h2>
+                <p style={{ color: colors.textMuted, fontSize: fontSize.sm, margin: `${spacing[1]} 0 0 0` }}>
                   {isLabCategory
-                    ? 'Our certified phlebotomist will arrive at this address to collect your blood samples.'
-                    : 'Our verified healthcare specialist will visit this address.'}
+                    ? 'Our certified phlebotomist will collect your sample at this address.'
+                    : 'Our verified specialist will visit this address.'}
                 </p>
               </div>
 
-              <button
+              <Button
                 type="button"
-                disabled={locLoading}
+                variant="secondary"
+                size="sm"
+                loading={locLoading}
+                loadingText="Locating..."
+                leftIcon={<Navigation size={15} strokeWidth={2} />}
                 onClick={handleUseCurrentLocation}
-                className="btn btn-outline btn-sm"
-                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', borderColor: '#0284c7', color: '#0284c7', fontWeight: 800, backgroundColor: '#f0f9ff' }}
               >
-                <Navigation size={15} />
-                {locLoading ? 'Locating...' : '📍 Use Current Location (GPS)'}
-              </button>
+                Use Current Location (GPS)
+              </Button>
             </div>
 
-            {locStatusMsg && (
-              <div style={{ fontSize: '0.85rem', color: '#0369a1', fontWeight: 700, marginBottom: '1rem' }}>
-                {locStatusMsg}
+            {locStatus ? (
+              <div
+                role={locStatus.tone === 'info' ? 'status' : 'alert'}
+                className={`vit-status-note vit-status-note--${locStatus.tone}`}
+                style={{ marginTop: 0, marginBottom: spacing[4] }}
+              >
+                <MapPin size={15} strokeWidth={2} aria-hidden="true" />
+                <span>{locStatus.text}</span>
               </div>
-            )}
+            ) : null}
 
-            {/* Address Fields */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
-              <div>
-                <label className="form-label" style={{ fontWeight: 700, fontSize: '0.85rem' }}>House / Flat / Building No. *</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Flat 304, Royal Apartments"
-                  value={houseNumber}
-                  onChange={(e) => setHouseNumber(e.target.value)}
-                  className="form-input"
-                  required
-                />
+            <div className="vit-grid">
+              <Input
+                name="houseNumber"
+                label="House / Flat / Building No."
+                type="text"
+                required
+                autoComplete="address-line1"
+                placeholder="e.g. Flat 304, Royal Apartments"
+                value={houseNumber}
+                error={step2Errors.houseNumber}
+                onChange={(e) => {
+                  setHouseNumber(e.target.value);
+                  if (step2Errors.houseNumber) handleStep2Blur('houseNumber', e.target.value);
+                }}
+                onBlur={(e) => handleStep2Blur('houseNumber', e.target.value)}
+              />
+
+              <Input
+                name="street"
+                label="Street / Road / Lane"
+                type="text"
+                required
+                autoComplete="address-line2"
+                placeholder="e.g. Ring Road, MG Road"
+                value={street}
+                error={step2Errors.street}
+                onChange={(e) => {
+                  setStreet(e.target.value);
+                  if (step2Errors.street) handleStep2Blur('street', e.target.value);
+                }}
+                onBlur={(e) => handleStep2Blur('street', e.target.value)}
+              />
+
+              <Input
+                name="area"
+                label="Area / Locality in Indore"
+                type="text"
+                required
+                placeholder="e.g. Vijay Nagar, Palasia, Rajwada"
+                value={area}
+                error={step2Errors.area}
+                onChange={(e) => {
+                  setArea(e.target.value);
+                  if (step2Errors.area) handleStep2Blur('area', e.target.value);
+                }}
+                onBlur={(e) => handleStep2Blur('area', e.target.value)}
+              />
+
+              <Input
+                name="landmark"
+                label="Landmark (Optional)"
+                type="text"
+                placeholder="e.g. Near C21 Mall"
+                value={landmark}
+                onChange={(e) => setLandmark(e.target.value)}
+              />
+
+              <Input
+                name="city"
+                label="City"
+                type="text"
+                required
+                autoComplete="address-level2"
+                placeholder="Indore"
+                value={city}
+                error={step2Errors.city}
+                onChange={(e) => {
+                  setCity(e.target.value);
+                  if (step2Errors.city) handleStep2Blur('city', e.target.value);
+                }}
+                onBlur={(e) => handleStep2Blur('city', e.target.value)}
+              />
+
+              <Input
+                name="pincode"
+                label="6-Digit PIN Code"
+                type="text"
+                required
+                inputMode="numeric"
+                autoComplete="postal-code"
+                maxLength={6}
+                placeholder="452001"
+                value={pincode}
+                error={step2Errors.pincode}
+                onChange={(e) => void handlePincodeChange(e.target.value)}
+                onBlur={(e) => handleStep2Blur('pincode', e.target.value)}
+              />
+            </div>
+
+            <div
+              style={{
+                backgroundColor: colors.surfaceSubtle,
+                padding: spacing[4],
+                borderRadius: radius.sm,
+                marginTop: spacing[4],
+                border: `1px solid ${colors.border}`,
+              }}
+            >
+              <div style={{ fontSize: fontSize.xs, color: colors.textMuted, fontWeight: 700, textTransform: 'uppercase' }}>
+                Confirmed Service Address
               </div>
-
-              <div>
-                <label className="form-label" style={{ fontWeight: 700, fontSize: '0.85rem' }}>Street / Road / Lane *</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Ring Road, MG Road"
-                  value={street}
-                  onChange={(e) => setStreet(e.target.value)}
-                  className="form-input"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="form-label" style={{ fontWeight: 700, fontSize: '0.85rem' }}>Area / Locality in Indore *</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Vijay Nagar, Palasia, Rajwada, Rau"
-                  value={area}
-                  onChange={(e) => setArea(e.target.value)}
-                  className="form-input"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="form-label" style={{ fontWeight: 700, fontSize: '0.85rem' }}>Landmark (Optional)</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Near C21 Mall"
-                  value={landmark}
-                  onChange={(e) => setLandmark(e.target.value)}
-                  className="form-input"
-                />
-              </div>
-
-              <div>
-                <label className="form-label" style={{ fontWeight: 700, fontSize: '0.85rem' }}>City *</label>
-                <input
-                  type="text"
-                  placeholder="Indore"
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  className="form-input"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="form-label" style={{ fontWeight: 700, fontSize: '0.85rem' }}>6-Digit PIN Code *</label>
-                <input
-                  type="text"
-                  placeholder="452001"
-                  value={pincode}
-                  onChange={(e) => handlePincodeChange(e.target.value)}
-                  className="form-input"
-                  maxLength={6}
-                  required
-                />
+              <div style={{ fontSize: fontSize.sm, fontWeight: 700, color: colors.text, marginTop: spacing[1] }}>
+                {fullAddressObject.addressLine1 || 'Enter address fields above'}, {fullAddressObject.city} - {fullAddressObject.pincode}
               </div>
             </div>
 
-            {/* Address Confirmation Box */}
-            <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: '12px', marginTop: '1.25rem', border: '1px solid #e2e8f0' }}>
-              <div style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>
-                Confirmed Service Address:
-              </div>
-              <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#0f172a', marginTop: '0.2rem' }}>
-                {fullAddressObject.addressLine1 || 'Please enter address above'}, {fullAddressObject.city} - {fullAddressObject.pincode}
-              </div>
-            </div>
-
-            {/* INDORE AVAILABILITY VALIDATION CARD */}
             {!indoreCheck.isIndore ? (
               <div
+                role="alert"
                 style={{
-                  backgroundColor: '#fffbeb',
-                  border: '1.5px solid #fde68a',
-                  padding: '1.5rem',
-                  marginTop: '1.25rem',
+                  backgroundColor: colors.warningBg,
+                  border: `1px solid ${colors.warningBorder}`,
+                  padding: spacing[4],
+                  marginTop: spacing[4],
                   textAlign: 'center',
-                  borderRadius: '16px',
+                  borderRadius: radius.md,
                 }}
               >
-                <div
-                  style={{
-                    width: '48px',
-                    height: '48px',
-                    borderRadius: '50%',
-                    backgroundColor: '#fef3c7',
-                    color: '#d97706',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    margin: '0 auto 0.75rem',
-                  }}
-                >
-                  <MapPin size={24} />
-                </div>
-                <h4 style={{ fontWeight: 800, color: '#92400e', marginBottom: '0.5rem', fontSize: '1.1rem' }}>
+                <MapPin size={24} strokeWidth={2} color={colors.warning} style={{ margin: `0 auto ${spacing[2]}` }} aria-hidden="true" />
+                <h3 style={{ fontWeight: 700, color: colors.warningText, margin: `0 0 ${spacing[1]} 0`, fontSize: fontSize.base }}>
                   Service Not Available in Your Area
-                </h4>
-                <p style={{ color: '#78350f', fontSize: '0.95rem', lineHeight: '1.6', maxWidth: '620px', margin: '0 auto' }}>
+                </h3>
+                <p style={{ color: colors.warningText, fontSize: fontSize.sm, lineHeight: 1.5, margin: 0 }}>
                   {INDORE_UNAVAILABLE_MESSAGE}
                 </p>
               </div>
             ) : (
               <div
                 style={{
-                  backgroundColor: '#f0fdf4',
-                  border: '1px solid #bbf7d0',
-                  color: '#166534',
-                  padding: '0.75rem 1rem',
-                  borderRadius: '12px',
-                  marginTop: '1.25rem',
-                  fontSize: '0.875rem',
-                  fontWeight: 700,
+                  backgroundColor: colors.successBg,
+                  border: `1px solid ${colors.successBorder}`,
+                  color: colors.successText,
+                  padding: `${spacing[3]} ${spacing[4]}`,
+                  borderRadius: radius.sm,
+                  marginTop: spacing[4],
+                  fontSize: fontSize.sm,
+                  fontWeight: 600,
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '0.5rem',
+                  gap: spacing[2],
                 }}
               >
-                <CheckCircle2 size={18} />
-                <span>✓ Service is available in Indore! Proceed to select your nearby laboratory.</span>
+                <CheckCircle2 size={18} strokeWidth={2} aria-hidden="true" />
+                <span>Service is available in Indore. Proceed to the next step.</span>
               </div>
             )}
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1.75rem' }}>
-              <button
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: spacing[6] }}>
+              <Button
                 type="button"
-                disabled={!indoreCheck.isIndore || !houseNumber.trim() || !area.trim()}
-                onClick={() => goToStep(3)}
-                className="btn btn-primary btn-lg"
-                style={{ fontWeight: 800, padding: '0.75rem 2rem' }}
+                variant="primary"
+                size="lg"
+                rightIcon={<ArrowRight size={16} strokeWidth={2} />}
+                onClick={handleContinueFromStep2}
               >
-                {isLabCategory ? 'Continue to Select Laboratory (Step 3) →' : 'Continue to Schedule (Step 3) →'}
-              </button>
+                {isLabCategory ? 'Continue to Select Laboratory (Step 3)' : 'Continue to Schedule (Step 3)'}
+              </Button>
             </div>
-          </div>
+          </Card>
         </div>
-      )}
+      ) : null}
 
       {/* =========================================================================
-          STEP 3: SELECT LABORATORY (AFTER TESTS) & COLLECTION SLOT
-          ========================================================================= */}
-      {step === 3 && (
-        <div>
+          STEP 3: SELECT LABORATORY / SCHEDULE
+         ========================================================================= */}
+      {step === 3 ? (
+        <div ref={step3FormRef}>
           {isLabCategory ? (
             <div>
-              {/* Selected Tests Pill Summary Bar */}
-              <div style={{ backgroundColor: '#f0f9ff', padding: '1rem 1.25rem', borderRadius: '16px', border: '1px solid #bae6fd', marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
-                <div>
-                  <div style={{ fontWeight: 800, fontSize: '0.95rem', color: '#0369a1' }}>
-                    Selected Blood Tests ({selectedTests.length})
-                  </div>
-                  <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.35rem' }}>
-                    {selectedTests.map((t) => (
-                      <span key={t._id} style={{ fontSize: '0.75rem', backgroundColor: 'white', color: '#0f172a', fontWeight: 700, padding: '0.2rem 0.6rem', borderRadius: '6px', border: '1px solid #cbd5e1' }}>
-                        {t.name} (₹{t.basePrice})
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                <div style={{ textAlign: 'right' }}>
-                  <span style={{ fontSize: '0.8rem', color: '#64748b' }}>Tests Subtotal:</span>
-                  <div style={{ fontSize: '1.2rem', fontWeight: 900, color: 'var(--primary)' }}>
-                    ₹{testsSubtotal}
-                  </div>
-                </div>
-              </div>
-
-              {/* Lab Switch Notice */}
-              {labSwitchNotice && (
-                <div style={{ backgroundColor: '#dcfce7', border: '1px solid #86efac', color: '#166534', padding: '0.75rem 1rem', borderRadius: '12px', marginBottom: '1.25rem', fontWeight: 700, fontSize: '0.875rem' }}>
-                  {labSwitchNotice}
-                </div>
-              )}
-
-              {/* Diagnostic Discovery Toolbar */}
-              <div style={{ backgroundColor: 'white', padding: '1.25rem', borderRadius: '16px', border: '1px solid #e2e8f0', marginBottom: '1.5rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.75rem' }}>
+              <Card
+                padding="md"
+                style={{
+                  backgroundColor: colors.primaryLight,
+                  borderColor: colors.primaryBorder,
+                  marginBottom: spacing[4],
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: spacing[3] }}>
                   <div>
-                    <h3 style={{ fontSize: '1.15rem', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: fontSize.sm, color: colors.primary }}>
+                      Selected Blood Tests ({selectedTests.length})
+                    </div>
+                    <div style={{ display: 'flex', gap: spacing[1], flexWrap: 'wrap', marginTop: spacing[2] }}>
+                      {selectedTests.map((t) => (
+                        <Badge key={t._id} variant="neutral">
+                          {t.name} (₹{t.basePrice})
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                  <div style={{ textAlign: 'right' }}>
+                    <span style={{ fontSize: fontSize.xs, color: colors.textMuted }}>Tests Subtotal</span>
+                    <div style={{ fontSize: fontSize.lg, fontWeight: 800, color: colors.primary }}>
+                      ₹{testsSubtotal}
+                    </div>
+                  </div>
+                </div>
+              </Card>
+
+              {/* Lab Filter Bar */}
+              <div className="vit-filter-bar">
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'flex-end',
+                    marginBottom: spacing[3],
+                    flexWrap: 'wrap',
+                    gap: spacing[3],
+                  }}
+                >
+                  <div>
+                    <h2 className="vit-h2" style={{ margin: 0, fontSize: fontSize.lg }}>
                       Verified Diagnostic Laboratories in Indore
-                    </h3>
-                    <p style={{ color: '#64748b', fontSize: '0.825rem', margin: '0.2rem 0 0' }}>
-                      Showing laboratories that offer all {selectedTests.length} selected tests
+                    </h2>
+                    <p style={{ color: colors.textMuted, fontSize: fontSize.xs, margin: `${spacing[1]} 0 0 0` }}>
+                      Laboratories offering all {selectedTests.length} selected tests
                     </p>
                   </div>
 
-                  <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                    <select
+                  <div style={{ display: 'flex', gap: spacing[2], alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                    <Select
+                      label="Sort labs"
                       value={labSort}
                       onChange={(e) => setLabSort(e.target.value as any)}
-                      className="form-input"
-                      style={{ height: '36px', fontSize: '0.85rem', padding: '0.2rem 0.5rem' }}
-                    >
-                      <option value="nearest">Nearest First</option>
-                      <option value="rating">Highest Rated</option>
-                    </select>
+                      options={[
+                        { value: 'nearest', label: 'Nearest First' },
+                        { value: 'rating', label: 'Highest Rated' },
+                      ]}
+                    />
 
-                    <button
+                    <Button
                       type="button"
+                      size="sm"
+                      variant={nearbyOnly ? 'primary' : 'secondary'}
                       onClick={() => setNearbyOnly(!nearbyOnly)}
-                      className={`btn btn-sm ${nearbyOnly ? 'btn-primary' : 'btn-outline'}`}
-                      style={{ height: '36px', fontSize: '0.8rem', fontWeight: 700 }}
                     >
-                      {nearbyOnly ? 'Within 5 KM (Nearby)' : 'All Indore (Beyond 5 KM)'}
-                    </button>
+                      {nearbyOnly ? 'Within 5 km (Nearby)' : 'All Indore'}
+                    </Button>
                   </div>
                 </div>
 
-                {/* Prominent Search Bar */}
-                <div style={{ position: 'relative' }}>
-                  <Search size={16} style={{ position: 'absolute', left: '10px', top: '10px', color: '#94a3b8' }} />
-                  <input
-                    type="text"
-                    placeholder="Search laboratories by name or area (e.g. Rau, Palasia, Vijay Nagar)..."
-                    value={labSearchQuery}
-                    onChange={(e) => setLabSearchQuery(e.target.value)}
-                    className="form-input"
-                    style={{ paddingLeft: '2rem', height: '38px', fontSize: '0.875rem' }}
-                  />
-                </div>
+                <Input
+                  label="Search laboratories"
+                  type="search"
+                  placeholder="Search by lab name or area (e.g. Rau, Palasia, Vijay Nagar)..."
+                  value={labSearchQuery}
+                  onChange={(e) => setLabSearchQuery(e.target.value)}
+                  leftAdornment={<Search size={18} strokeWidth={2} aria-hidden="true" />}
+                  rightAdornment={
+                    labSearchQuery ? (
+                      <button
+                        type="button"
+                        className="ui-icon-btn"
+                        aria-label="Clear laboratory search"
+                        onClick={() => setLabSearchQuery('')}
+                      >
+                        <X size={16} strokeWidth={2} aria-hidden="true" />
+                      </button>
+                    ) : null
+                  }
+                />
               </div>
 
-              {/* Laboratories List */}
               {loadingLabs ? (
-                <div className="card" style={{ padding: '3rem', textAlign: 'center', color: '#64748b' }}>
-                  Finding verified laboratories in Indore offering your selected tests...
+                <div className="vit-grid" style={{ marginBottom: spacing[6] }}>
+                  <SkeletonCard lines={3} />
+                  <SkeletonCard lines={3} />
                 </div>
               ) : labs.length === 0 ? (
-                <div className="card" style={{ padding: '3rem', textAlign: 'center', color: '#64748b', borderRadius: '16px' }}>
-                  <MapPin size={32} style={{ color: '#94a3b8', margin: '0 auto 0.5rem' }} />
-                  <h4 style={{ fontWeight: 800, color: '#0f172a' }}>No Laboratories Found</h4>
-                  <p style={{ fontSize: '0.85rem', marginTop: '0.25rem' }}>
-                    No nearby laboratory within 5 KM offers all selected tests. Try searching by area (e.g. "Rau", "Palasia") or switch to "All Indore".
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setNearbyOnly(false)}
-                    className="btn btn-outline btn-sm"
-                    style={{ marginTop: '0.75rem', fontWeight: 800 }}
-                  >
-                    View All Indore Laboratories
-                  </button>
+                <div style={{ marginBottom: spacing[6] }}>
+                  <EmptyState
+                    variant="empty"
+                    title="No laboratories found"
+                    description='No nearby laboratory within 5 km offers all selected tests. Try searching an area or switching to "All Indore".'
+                    actionLabel="View All Indore Laboratories"
+                    onAction={() => setNearbyOnly(false)}
+                  />
                 </div>
               ) : (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem', marginBottom: '2rem' }}>
+                <div className="vit-grid" style={{ marginBottom: spacing[6] }}>
                   {labs.map((l) => {
                     const isSelected = selectedLab?._id === l._id;
                     return (
-                      <div
+                      <Card
                         key={l._id}
+                        padding="md"
                         onClick={() => handleSelectLab(l)}
-                        className="card card-hover"
                         style={{
-                          borderRadius: '16px',
-                          border: isSelected ? '2.5px solid var(--primary)' : '1px solid #e2e8f0',
-                          backgroundColor: isSelected ? '#f0f9ff' : 'white',
-                          cursor: 'pointer',
-                          padding: '1.25rem',
+                          border: isSelected ? `2px solid ${colors.primary}` : undefined,
+                          backgroundColor: isSelected ? colors.primaryLight : colors.surface,
                           display: 'flex',
                           flexDirection: 'column',
                           justifyContent: 'space-between',
-                          boxShadow: isSelected ? '0 4px 14px rgba(2, 132, 199, 0.15)' : 'none',
+                          gap: spacing[3],
                         }}
                       >
                         <div>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.4rem' }}>
-                            <h4 style={{ fontWeight: 800, fontSize: '1.05rem', color: '#0f172a', margin: 0 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: spacing[2], marginBottom: spacing[2] }}>
+                            <h3 style={{ fontWeight: 700, fontSize: fontSize.base, color: colors.text, margin: 0 }}>
                               {l.labName}
-                            </h4>
-                            <span style={{ display: 'flex', alignItems: 'center', gap: '0.2rem', color: '#16a34a', fontSize: '0.75rem', fontWeight: 800, backgroundColor: '#dcfce7', padding: '0.15rem 0.4rem', borderRadius: '6px' }}>
-                              <CheckCircle2 size={12} /> Verified
-                            </span>
+                            </h3>
+                            <Badge variant="success">Verified</Badge>
                           </div>
 
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.6rem', fontSize: '0.8rem', color: '#64748b' }}>
-                            <span style={{ display: 'flex', alignItems: 'center', gap: '0.2rem', color: '#d97706', fontWeight: 700 }}>
-                              <Star size={13} fill="#d97706" /> {l.rating ? Number(l.rating).toFixed(1) : '4.8'} ({l.reviewCount || 15})
-                            </span>
-                            {l.formattedDistance && (
-                              <span style={{ color: '#0369a1', fontWeight: 700 }}>
-                                📍 {l.formattedDistance}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: spacing[3], flexWrap: 'wrap', marginBottom: spacing[2], fontSize: fontSize.xs }}>
+                            {l.rating ? (
+                              <Badge variant="warning" icon={<Star size={12} strokeWidth={2} aria-hidden="true" />}>
+                                {Number(l.rating).toFixed(1)}
+                                {l.reviewCount ? ` (${l.reviewCount})` : ''}
+                              </Badge>
+                            ) : null}
+                            {l.formattedDistance ? (
+                              <span style={{ color: colors.primary, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                <MapPin size={13} strokeWidth={2} aria-hidden="true" />
+                                {l.formattedDistance}
                               </span>
-                            )}
+                            ) : null}
                           </div>
 
-                          <p style={{ fontSize: '0.8rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: '0.3rem', marginBottom: '0.75rem' }}>
-                            <MapPin size={13} /> {l.addressLine1}, {l.city}
+                          <p style={{ fontSize: fontSize.xs, color: colors.textMuted, display: 'flex', alignItems: 'flex-start', gap: spacing[1], margin: `0 0 ${spacing[3]} 0` }}>
+                            <MapPin size={13} strokeWidth={2} aria-hidden="true" style={{ flexShrink: 0, marginTop: '2px' }} />
+                            <span>{l.addressLine1}, {l.city}</span>
                           </p>
 
-                          <div style={{ backgroundColor: '#dcfce7', padding: '0.4rem 0.6rem', borderRadius: '6px', fontSize: '0.75rem', color: '#166534', fontWeight: 700, marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                            <Check size={14} /> All {selectedTests.length} selected tests available
+                          <div style={{ marginBottom: spacing[2] }}>
+                            <Badge variant="success" icon={<Check size={12} strokeWidth={2} aria-hidden="true" />}>
+                              All {selectedTests.length} selected tests available
+                            </Badge>
                           </div>
 
-                          <div style={{ backgroundColor: '#f8fafc', padding: '0.5rem 0.75rem', borderRadius: '8px', fontSize: '0.75rem', color: '#0369a1', fontWeight: 700, marginBottom: '0.75rem', border: '1px dashed #cbd5e1' }}>
-                            Home Collection: {testsSubtotal > 350 ? 'FREE (Orders > ₹350)' : `₹${l.visitingChargeAmount !== undefined ? l.visitingChargeAmount : 50}`}
+                          <div
+                            style={{
+                              backgroundColor: colors.surfaceSubtle,
+                              padding: `${spacing[2]} ${spacing[3]}`,
+                              borderRadius: radius.xs,
+                              fontSize: fontSize.xs,
+                              color: colors.primary,
+                              fontWeight: 700,
+                              border: `1px dashed ${colors.borderStrong}`,
+                            }}
+                          >
+                            Home Collection:{' '}
+                            {testsSubtotal > 350
+                              ? 'FREE (Orders > ₹350)'
+                              : `₹${l.visitingChargeAmount !== undefined ? l.visitingChargeAmount : 50}`}
                           </div>
                         </div>
 
-                        <button
+                        <Button
                           type="button"
+                          size="sm"
+                          fullWidth
+                          variant={isSelected ? 'primary' : 'secondary'}
                           onClick={(e) => {
                             e.stopPropagation();
                             handleSelectLab(l);
                           }}
-                          className={`btn btn-sm ${isSelected ? 'btn-primary' : 'btn-outline'}`}
-                          style={{ width: '100%', justifyContent: 'center', fontWeight: 800, marginTop: '0.5rem' }}
                         >
-                          {isSelected ? '✓ Selected Laboratory' : 'Select This Laboratory'}
-                        </button>
-                      </div>
+                          {isSelected ? 'Selected Laboratory' : 'Select This Laboratory'}
+                        </Button>
+                      </Card>
                     );
                   })}
                 </div>
               )}
 
-              {/* Sample Collection Schedule */}
-              <div className="card" style={{ padding: '1.5rem', borderRadius: '16px', marginBottom: '1.5rem' }}>
-                <h4 style={{ fontWeight: 800, fontSize: '1.05rem', color: '#0f172a', marginBottom: '0.75rem' }}>
-                  Sample Collection Date &amp; 1-Hour Time Slot
-                </h4>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
-                  <div>
-                    <label className="form-label" style={{ fontSize: '0.8rem', fontWeight: 700 }}>Collection Date *</label>
-                    <input
-                      type="date"
-                      value={bookingDate}
-                      min={new Date().toISOString().slice(0, 10)}
-                      onChange={(e) => setBookingDate(e.target.value)}
-                      className="form-input"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="form-label" style={{ fontSize: '0.8rem', fontWeight: 700 }}>Time Slot *</label>
-                    <select
-                      value={selectedSlot.startTime}
-                      onChange={(e) => {
-                        const found = DEFAULT_SLOTS.find((s) => s.startTime === e.target.value);
-                        if (found) setSelectedSlot(found);
-                      }}
-                      className="form-input"
-                    >
-                      {DEFAULT_SLOTS.map((slot) => (
-                        <option key={slot.startTime} value={slot.startTime}>
-                          {slot.startTime} - {slot.endTime} {slot.startTime < '11:00' ? '(Fasting Recommended)' : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+              {/* Collection Schedule */}
+              <Card padding="md" style={{ marginBottom: spacing[6] }}>
+                <h3 className="vit-h2" style={{ fontSize: fontSize.base, marginBottom: spacing[3] }}>
+                  Sample Collection Date &amp; Time Slot
+                </h3>
+                <div className="vit-grid--2" style={{ marginBottom: spacing[3] }}>
+                  <Input
+                    name="bookingDate"
+                    label="Collection Date"
+                    type="date"
+                    required
+                    min={new Date().toISOString().slice(0, 10)}
+                    value={bookingDate}
+                    error={step3DateError}
+                    onChange={(e) => {
+                      setBookingDate(e.target.value);
+                      if (step3DateError && e.target.value) setStep3DateError('');
+                    }}
+                  />
+
+                  <Select
+                    label="Time Slot"
+                    required
+                    value={selectedSlot.startTime}
+                    onChange={(e) => {
+                      const found = DEFAULT_SLOTS.find((s) => s.startTime === e.target.value);
+                      if (found) setSelectedSlot(found);
+                    }}
+                    options={DEFAULT_SLOTS.map((slot) => ({
+                      value: slot.startTime,
+                      label: `${slot.startTime} - ${slot.endTime}${slot.startTime < '11:00' ? ' (Fasting Recommended)' : ''}`,
+                    }))}
+                  />
                 </div>
 
-                <div style={{ marginTop: '1rem' }}>
-                  <label className="form-label" style={{ fontSize: '0.8rem', fontWeight: 700 }}>Special Instructions / Patient Notes (Optional)</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Please call on arrival / Patient requires gentle draw"
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    className="form-input"
+                <Input
+                  label="Special Instructions / Patient Notes (Optional)"
+                  type="text"
+                  placeholder="e.g. Please call on arrival / Patient requires gentle draw"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                />
+              </Card>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="lg"
+                  disabled={!selectedLab}
+                  rightIcon={<ArrowRight size={16} strokeWidth={2} />}
+                  onClick={handleContinueFromStep3}
+                >
+                  Review Consolidated Booking (Step 4)
+                </Button>
+              </div>
+            </div>
+          ) : (
+            /* Non-Lab Care Plan & Schedule */
+            <Card padding="lg">
+              <h2 className="vit-h2" style={{ marginBottom: spacing[4] }}>
+                Select Care Plan &amp; Schedule
+              </h2>
+
+              <div style={{ marginBottom: spacing[6] }}>
+                <div style={{ fontWeight: 700, fontSize: fontSize.sm, color: colors.text, marginBottom: spacing[2] }}>
+                  1. Care Plan Duration
+                </div>
+                <div className="vit-grid">
+                  <Card
+                    padding="md"
+                    onClick={() => setBookingPlan('SINGLE')}
+                    style={{
+                      border: bookingPlan === 'SINGLE' ? `2px solid ${colors.primary}` : undefined,
+                      backgroundColor: bookingPlan === 'SINGLE' ? colors.primaryLight : colors.surface,
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, fontSize: fontSize.sm, color: colors.text }}>Single Visit</div>
+                    <div style={{ fontSize: fontSize.xl, fontWeight: 800, color: colors.primary, margin: `${spacing[1]} 0` }}>
+                      ₹{nonLabUnitRates.single}
+                    </div>
+                    <div style={{ fontSize: fontSize.xs, color: colors.textMuted }}>1 Scheduled Session</div>
+                  </Card>
+
+                  <Card
+                    padding="md"
+                    onClick={() => setBookingPlan('WEEKLY')}
+                    style={{
+                      border: bookingPlan === 'WEEKLY' ? `2px solid ${colors.primary}` : undefined,
+                      backgroundColor: bookingPlan === 'WEEKLY' ? colors.primaryLight : colors.surface,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: spacing[2] }}>
+                      <span style={{ fontWeight: 700, fontSize: fontSize.sm, color: colors.text }}>Weekly Plan</span>
+                      <Badge variant="success">Discounted</Badge>
+                    </div>
+                    <div style={{ fontSize: fontSize.xl, fontWeight: 800, color: colors.primary, margin: `${spacing[1]} 0` }}>
+                      ₹{nonLabUnitRates.weekly} <span style={{ fontSize: fontSize.xs, color: colors.textMuted }}>/ visit</span>
+                    </div>
+                    <div style={{ fontSize: fontSize.xs, color: colors.textMuted }}>5 Scheduled Visits Package</div>
+                  </Card>
+
+                  <Card
+                    padding="md"
+                    onClick={() => setBookingPlan('MONTHLY')}
+                    style={{
+                      border: bookingPlan === 'MONTHLY' ? `2px solid ${colors.primary}` : undefined,
+                      backgroundColor: bookingPlan === 'MONTHLY' ? colors.primaryLight : colors.surface,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: spacing[2] }}>
+                      <span style={{ fontWeight: 700, fontSize: fontSize.sm, color: colors.text }}>Monthly Plan</span>
+                      <Badge variant="warning">Best Value</Badge>
+                    </div>
+                    <div style={{ fontSize: fontSize.xl, fontWeight: 800, color: colors.primary, margin: `${spacing[1]} 0` }}>
+                      ₹{nonLabUnitRates.monthly} <span style={{ fontSize: fontSize.xs, color: colors.textMuted }}>/ visit</span>
+                    </div>
+                    <div style={{ fontSize: fontSize.xs, color: colors.textMuted }}>20 Scheduled Visits Package</div>
+                  </Card>
+                </div>
+              </div>
+
+              <div style={{ marginBottom: spacing[6] }}>
+                <div style={{ fontWeight: 700, fontSize: fontSize.sm, color: colors.text, marginBottom: spacing[2] }}>
+                  2. Specialist Assignment
+                </div>
+                <Card
+                  padding="md"
+                  onClick={() => setSelectedProviderId('')}
+                  style={{
+                    border: !selectedProviderId ? `2px solid ${colors.primary}` : undefined,
+                    backgroundColor: !selectedProviderId ? colors.primaryLight : colors.surface,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: spacing[3] }}>
+                    <div
+                      style={{
+                        width: '38px',
+                        height: '38px',
+                        borderRadius: radius.full,
+                        backgroundColor: colors.surface,
+                        color: colors.primary,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <ShieldCheck size={20} strokeWidth={2} aria-hidden="true" />
+                    </div>
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: fontSize.sm, color: colors.text }}>
+                        Any Available Verified Specialist (Auto-Match)
+                      </div>
+                      <div style={{ fontSize: fontSize.xs, color: colors.textMuted }}>
+                        Automatically matches verified nearby specialists in Indore.
+                      </div>
+                    </div>
+                  </div>
+                </Card>
+              </div>
+
+              <div style={{ marginBottom: spacing[6] }}>
+                <div style={{ fontWeight: 700, fontSize: fontSize.sm, color: colors.text, marginBottom: spacing[2] }}>
+                  3. Appointment Date &amp; Slot
+                </div>
+                <div className="vit-grid--2">
+                  <Input
+                    name="bookingDate"
+                    label="Appointment Date"
+                    type="date"
+                    required
+                    min={new Date().toISOString().slice(0, 10)}
+                    value={bookingDate}
+                    error={step3DateError}
+                    onChange={(e) => {
+                      setBookingDate(e.target.value);
+                      if (step3DateError && e.target.value) setStep3DateError('');
+                    }}
+                  />
+
+                  <Select
+                    label="Preferred Time Slot"
+                    required
+                    value={selectedSlot.startTime}
+                    onChange={(e) => {
+                      const found = DEFAULT_SLOTS.find((s) => s.startTime === e.target.value);
+                      if (found) setSelectedSlot(found);
+                    }}
+                    options={DEFAULT_SLOTS.map((slot) => ({
+                      value: slot.startTime,
+                      label: `${slot.startTime} - ${slot.endTime}`,
+                    }))}
                   />
                 </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1.75rem' }}>
-                <button
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <Button
                   type="button"
-                  disabled={!selectedLab}
-                  onClick={() => {
-                    if (!bookingDate) {
-                      const msg = 'Please select a sample collection date.';
-                      setErrorMsg(msg);
-                      showValidationAlert([msg]);
-                      return;
-                    }
-                    setErrorMsg('');
-                    goToStep(4);
-                  }}
-                  className="btn btn-primary btn-lg"
-                  style={{ fontWeight: 800, padding: '0.75rem 2rem' }}
+                  variant="primary"
+                  size="lg"
+                  rightIcon={<ArrowRight size={16} strokeWidth={2} />}
+                  onClick={handleContinueFromStep3}
                 >
-                  Review Consolidated Booking (Step 4) →
-                </button>
+                  Review Booking (Step 4)
+                </Button>
               </div>
-            </div>
-          ) : (
-            /* NON-LAB (Physio / OT / Elder Care) Step 3 */
-            <div className="card" style={{ padding: '1.75rem', borderRadius: '20px', marginBottom: '1.5rem' }}>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '1.25rem' }}>
-                Select Care Plan &amp; Schedule
-              </h3>
-
-              {/* Care Plan Cards */}
-              <div style={{ marginBottom: '1.75rem' }}>
-                <label className="form-label" style={{ fontWeight: 800, fontSize: '0.9rem', marginBottom: '0.6rem', display: 'block' }}>
-                  1. Care Plan Duration
-                </label>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem' }}>
-                  <div
-                    onClick={() => setBookingPlan('SINGLE')}
-                    style={{
-                      border: bookingPlan === 'SINGLE' ? '2.5px solid var(--primary)' : '1px solid #cbd5e1',
-                      borderRadius: '14px',
-                      padding: '1rem',
-                      cursor: 'pointer',
-                      backgroundColor: bookingPlan === 'SINGLE' ? '#f0f9ff' : 'white',
-                    }}
-                  >
-                    <div style={{ fontWeight: 800, fontSize: '0.95rem', color: '#0f172a' }}>Single Visit</div>
-                    <div style={{ fontSize: '1.3rem', fontWeight: 900, color: 'var(--primary)', margin: '0.25rem 0' }}>
-                      ₹{selectedService?.basePrice || 450}
-                    </div>
-                    <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Standard 1 Scheduled Session</div>
-                  </div>
-
-                  <div
-                    onClick={() => setBookingPlan('WEEKLY')}
-                    style={{
-                      border: bookingPlan === 'WEEKLY' ? '2.5px solid var(--primary)' : '1px solid #cbd5e1',
-                      borderRadius: '14px',
-                      padding: '1rem',
-                      cursor: 'pointer',
-                      backgroundColor: bookingPlan === 'WEEKLY' ? '#f0f9ff' : 'white',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontWeight: 800, fontSize: '0.95rem', color: '#0f172a' }}>Weekly Plan</span>
-                      <span style={{ fontSize: '0.7rem', backgroundColor: '#dcfce7', color: '#166534', fontWeight: 800, padding: '0.1rem 0.4rem', borderRadius: '4px' }}>
-                        Discounted
-                      </span>
-                    </div>
-                    <div style={{ fontSize: '1.3rem', fontWeight: 900, color: 'var(--primary)', margin: '0.25rem 0' }}>
-                      ₹{selectedCategory?.slug?.includes('physio') ? 440 : 540} <span style={{ fontSize: '0.75rem', color: '#64748b' }}>/ visit</span>
-                    </div>
-                    <div style={{ fontSize: '0.75rem', color: '#64748b' }}>5 Scheduled Visits Package</div>
-                  </div>
-
-                  <div
-                    onClick={() => setBookingPlan('MONTHLY')}
-                    style={{
-                      border: bookingPlan === 'MONTHLY' ? '2.5px solid var(--primary)' : '1px solid #cbd5e1',
-                      borderRadius: '14px',
-                      padding: '1rem',
-                      cursor: 'pointer',
-                      backgroundColor: bookingPlan === 'MONTHLY' ? '#f0f9ff' : 'white',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontWeight: 800, fontSize: '0.95rem', color: '#0f172a' }}>Monthly Plan</span>
-                      <span style={{ fontSize: '0.7rem', backgroundColor: '#fef3c7', color: '#92400e', fontWeight: 800, padding: '0.1rem 0.4rem', borderRadius: '4px' }}>
-                        Best Value
-                      </span>
-                    </div>
-                    <div style={{ fontSize: '1.3rem', fontWeight: 900, color: 'var(--primary)', margin: '0.25rem 0' }}>
-                      ₹{selectedCategory?.slug?.includes('physio') ? 430 : 530} <span style={{ fontSize: '0.75rem', color: '#64748b' }}>/ visit</span>
-                    </div>
-                    <div style={{ fontSize: '0.75rem', color: '#64748b' }}>20 Scheduled Visits Package</div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Specialist Preference */}
-              <div style={{ marginBottom: '1.75rem' }}>
-                <label className="form-label" style={{ fontWeight: 800, fontSize: '0.9rem', marginBottom: '0.6rem', display: 'block' }}>
-                  2. Specialist Assignment
-                </label>
-                <div
-                  onClick={() => setSelectedProviderId('')}
-                  style={{
-                    border: !selectedProviderId ? '2.5px solid var(--primary)' : '1px solid #cbd5e1',
-                    borderRadius: '14px',
-                    padding: '1rem',
-                    cursor: 'pointer',
-                    backgroundColor: !selectedProviderId ? '#f0f9ff' : 'white',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.75rem',
-                  }}
-                >
-                  <div style={{ width: '38px', height: '38px', borderRadius: '50%', backgroundColor: '#e0f2fe', color: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <ShieldCheck size={20} />
-                  </div>
-                  <div>
-                    <div style={{ fontWeight: 800, fontSize: '0.95rem', color: '#0f172a' }}>
-                      Any Available Verified Specialist (Auto-Match)
-                    </div>
-                    <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                      Fastest arrival • Automatically matches verified nearby specialists in Indore.
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Appointment Date & Slot */}
-              <div style={{ marginBottom: '1.5rem' }}>
-                <label className="form-label" style={{ fontWeight: 800, fontSize: '0.9rem', marginBottom: '0.6rem', display: 'block' }}>
-                  3. Appointment Date &amp; Slot
-                </label>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
-                  <div>
-                    <input
-                      type="date"
-                      value={bookingDate}
-                      min={new Date().toISOString().slice(0, 10)}
-                      onChange={(e) => setBookingDate(e.target.value)}
-                      className="form-input"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <select
-                      value={selectedSlot.startTime}
-                      onChange={(e) => {
-                        const found = DEFAULT_SLOTS.find((s) => s.startTime === e.target.value);
-                        if (found) setSelectedSlot(found);
-                      }}
-                      className="form-input"
-                    >
-                      {DEFAULT_SLOTS.map((slot) => (
-                        <option key={slot.startTime} value={slot.startTime}>
-                          {slot.startTime} - {slot.endTime}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1.75rem' }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!bookingDate) {
-                      const msg = 'Please select an appointment date.';
-                      setErrorMsg(msg);
-                      showValidationAlert([msg]);
-                      return;
-                    }
-                    setErrorMsg('');
-                    goToStep(4);
-                  }}
-                  className="btn btn-primary btn-lg"
-                  style={{ fontWeight: 800, padding: '0.75rem 2rem' }}
-                >
-                  Review Booking (Step 4) →
-                </button>
-              </div>
-            </div>
+            </Card>
           )}
         </div>
-      )}
+      ) : null}
 
       {/* =========================================================================
           STEP 4: REVIEW & CONFIRM
-          ========================================================================= */}
-      {step === 4 && (
-        <form onSubmit={handleConfirmBooking}>
-          <div className="card" style={{ padding: '1.75rem', borderRadius: '20px', marginBottom: '1.5rem' }}>
-            <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '1.25rem' }}>
-              Review Booking Summary
-            </h3>
+         ========================================================================= */}
+      {step === 4 ? (
+        <form onSubmit={handleConfirmBooking} noValidate>
+          <Card padding="lg">
+            <h2 className="vit-h2" style={{ marginBottom: spacing[4] }}>Review Booking Summary</h2>
 
-            {/* Diagnostic / Service Summary */}
-            <div style={{ backgroundColor: '#f8fafc', padding: '1.25rem', borderRadius: '14px', border: '1px solid #e2e8f0', marginBottom: '1.25rem' }}>
-              <div style={{ fontWeight: 800, fontSize: '1.05rem', color: '#0f172a', marginBottom: '0.25rem' }}>
+            <div
+              style={{
+                backgroundColor: colors.surfaceSubtle,
+                padding: spacing[4],
+                borderRadius: radius.md,
+                border: `1px solid ${colors.border}`,
+                marginBottom: spacing[4],
+              }}
+            >
+              <div style={{ fontWeight: 700, fontSize: fontSize.base, color: colors.text, marginBottom: spacing[1] }}>
                 {isLabCategory ? selectedLab?.labName : selectedService?.name}
               </div>
-              <div style={{ fontSize: '0.85rem', color: '#64748b' }}>
+              <div style={{ fontSize: fontSize.sm, color: colors.textMuted, marginBottom: spacing[2] }}>
                 {isLabCategory
                   ? `Consolidated Home Sample Collection for ${selectedTests.length} tests`
                   : `${bookingPlan} Care Plan (${pricingSummary.visitCount} visits)`}
               </div>
-              <div style={{ fontSize: '0.85rem', color: '#0369a1', fontWeight: 700, marginTop: '0.5rem' }}>
-                📅 Scheduled: {bookingDate} ({selectedSlot.startTime} - {selectedSlot.endTime})
+              <div style={{ fontSize: fontSize.xs, color: colors.primary, fontWeight: 700, display: 'flex', alignItems: 'center', gap: spacing[1], marginBottom: spacing[1] }}>
+                <Calendar size={14} strokeWidth={2} aria-hidden="true" />
+                <span>
+                  Scheduled: {bookingDate} ({selectedSlot.startTime} - {selectedSlot.endTime})
+                </span>
               </div>
-              <div style={{ fontSize: '0.85rem', color: '#475569', marginTop: '0.25rem' }}>
-                📍 Service Address: {fullAddressObject.addressLine1}, {fullAddressObject.city} ({fullAddressObject.pincode})
+              <div style={{ fontSize: fontSize.xs, color: colors.textSecondary, display: 'flex', alignItems: 'flex-start', gap: spacing[1] }}>
+                <MapPin size={14} strokeWidth={2} aria-hidden="true" style={{ flexShrink: 0, marginTop: '2px' }} />
+                <span>
+                  Service Address: {fullAddressObject.addressLine1}, {fullAddressObject.city} ({fullAddressObject.pincode})
+                </span>
               </div>
             </div>
 
-            {/* Itemized Tests List */}
-            {isLabCategory && (
-              <div style={{ marginBottom: '1.25rem' }}>
-                <h4 style={{ fontWeight: 800, fontSize: '0.95rem', color: '#0f172a', marginBottom: '0.5rem' }}>
+            {isLabCategory ? (
+              <div style={{ marginBottom: spacing[4] }}>
+                <h3 style={{ fontWeight: 700, fontSize: fontSize.sm, color: colors.text, margin: `0 0 ${spacing[2]} 0` }}>
                   Included Tests ({selectedTests.length})
-                </h4>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                </h3>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[2] }}>
                   {selectedTests.map((t) => (
                     <div
                       key={t._id}
                       style={{
                         display: 'flex',
                         justifyContent: 'space-between',
-                        padding: '0.65rem 0.9rem',
-                        backgroundColor: 'white',
-                        border: '1px solid #e2e8f0',
-                        borderRadius: '8px',
-                        fontSize: '0.875rem',
+                        padding: `${spacing[2]} ${spacing[3]}`,
+                        backgroundColor: colors.surface,
+                        border: `1px solid ${colors.border}`,
+                        borderRadius: radius.sm,
+                        fontSize: fontSize.sm,
                       }}
                     >
-                      <span style={{ fontWeight: 700, color: '#1e293b' }}>{t.name}</span>
-                      <strong style={{ color: 'var(--primary)' }}>₹{t.basePrice}</strong>
+                      <span style={{ fontWeight: 600, color: colors.text }}>{t.name}</span>
+                      <strong style={{ color: colors.primary }}>₹{t.basePrice}</strong>
                     </div>
                   ))}
                 </div>
               </div>
-            )}
+            ) : null}
 
-            {/* Price Breakdown */}
-            <div style={{ border: '1px solid #e2e8f0', borderRadius: '14px', padding: '1.25rem', marginBottom: '1.5rem' }}>
-              <h4 style={{ fontWeight: 800, fontSize: '0.95rem', color: '#0f172a', marginBottom: '0.75rem' }}>
+            <div style={{ border: `1px solid ${colors.border}`, borderRadius: radius.md, padding: spacing[4], marginBottom: spacing[4] }}>
+              <h3 style={{ fontWeight: 700, fontSize: fontSize.sm, color: colors.text, margin: `0 0 ${spacing[3]} 0` }}>
                 Itemized Price Breakdown
-              </h4>
+              </h3>
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem', fontSize: '0.9rem' }}>
-                <span style={{ color: '#64748b' }}>Tests / Service Subtotal:</span>
-                <span style={{ fontWeight: 700 }}>₹{pricingSummary.subtotal}</span>
+              <div className="vit-kv-row">
+                <span style={{ color: colors.textMuted }}>Tests / Service Subtotal</span>
+                <strong>₹{pricingSummary.subtotal}</strong>
               </div>
 
-              {isLabCategory && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem', fontSize: '0.9rem' }}>
+              {isLabCategory ? (
+                <div className="vit-kv-row">
                   <div>
-                    <span style={{ color: '#64748b' }}>Home Visiting Charges:</span>
-                    <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
-                      (FREE for orders strictly above ₹350 across Indore)
+                    <span style={{ color: colors.textMuted }}>Home Visiting Charges</span>
+                    <div style={{ fontSize: fontSize.xs, color: colors.textMuted }}>
+                      FREE for orders strictly above ₹350 across Indore
                     </div>
                   </div>
-                  <span style={{ fontWeight: 800, color: pricingSummary.isFreeVisit ? '#16a34a' : '#0f172a' }}>
+                  <strong style={{ color: pricingSummary.isFreeVisit ? colors.successText : colors.text }}>
                     {pricingSummary.isFreeVisit ? 'FREE (₹0)' : `₹${pricingSummary.visitingCharge}`}
-                  </span>
+                  </strong>
                 </div>
-              )}
+              ) : null}
 
-              {pricingSummary.discountStr && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem', fontSize: '0.9rem', color: '#16a34a' }}>
-                  <span style={{ fontWeight: 700 }}>Package Discount Applied:</span>
-                  <span style={{ fontWeight: 800 }}>{pricingSummary.discountStr}</span>
+              {pricingSummary.discountStr ? (
+                <div className="vit-kv-row" style={{ color: colors.successText }}>
+                  <span>Package Discount Applied</span>
+                  <strong>{pricingSummary.discountStr}</strong>
                 </div>
-              )}
+              ) : null}
 
-              <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '0.75rem', marginTop: '0.75rem', display: 'flex', justifyContent: 'space-between', fontSize: '1.15rem', fontWeight: 900 }}>
-                <span>Total Amount Payable:</span>
-                <span style={{ color: 'var(--primary)' }}>₹{pricingSummary.total}</span>
+              <div
+                style={{
+                  paddingTop: spacing[3],
+                  marginTop: spacing[2],
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  fontSize: fontSize.lg,
+                  fontWeight: 800,
+                }}
+              >
+                <span>Total Amount Payable</span>
+                <span style={{ color: colors.primary }}>₹{pricingSummary.total}</span>
               </div>
             </div>
 
-            {/* Post-Service Payment Assurance Notice */}
             <div
               style={{
-                backgroundColor: '#f0fdf4',
-                border: '1.5px solid #bbf7d0',
-                color: '#166534',
-                padding: '1rem 1.25rem',
-                borderRadius: '14px',
-                marginBottom: '1rem',
+                backgroundColor: colors.successBg,
+                border: `1px solid ${colors.successBorder}`,
+                color: colors.successText,
+                padding: spacing[4],
+                borderRadius: radius.md,
+                marginBottom: spacing[4],
                 display: 'flex',
                 alignItems: 'center',
-                gap: '0.75rem',
+                gap: spacing[3],
               }}
             >
-              <ShieldCheck size={24} style={{ flexShrink: 0 }} />
+              <ShieldCheck size={22} strokeWidth={2} aria-hidden="true" style={{ flexShrink: 0 }} />
               <div>
-                <strong style={{ display: 'block', fontSize: '0.95rem', marginBottom: '0.2rem' }}>
+                <strong style={{ display: 'block', fontSize: fontSize.sm, marginBottom: '2px' }}>
                   Payment is collected only after service completion.
                 </strong>
-                <span style={{ fontSize: '0.85rem', color: '#15803d' }}>
-                  No upfront advance payment required. You verify the specialist arrival and pay safely once your appointment or sample collection is completed.
+                <span style={{ fontSize: fontSize.xs }}>
+                  No upfront advance payment required. Pay safely after your appointment or sample collection completes.
                 </span>
               </div>
             </div>
 
-            {/* Patient Cancellation & Refund Policy Strip */}
             <div
               data-testid="booking-wizard-policy-strip"
               style={{
-                backgroundColor: '#f8fafc',
-                border: '1px solid #cbd5e1',
-                color: '#1e293b',
-                padding: '0.95rem 1.15rem',
-                borderRadius: '14px',
-                marginBottom: '1.5rem',
-                fontSize: '0.82rem',
+                backgroundColor: colors.surfaceSubtle,
+                border: `1px solid ${colors.borderStrong}`,
+                color: colors.text,
+                padding: spacing[4],
+                borderRadius: radius.md,
+                marginBottom: spacing[4],
+                fontSize: fontSize.xs,
                 lineHeight: 1.55,
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.45rem' }}>
-                <strong style={{ color: '#0369a1', fontSize: '0.86rem' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: spacing[2],
+                  marginBottom: spacing[2],
+                }}
+              >
+                <strong style={{ color: colors.primary, fontSize: fontSize.sm }}>
                   Vitlojas Cancellation &amp; Refund Policy
                 </strong>
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="sm"
                   onClick={() => navigate('/customer/policies')}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    padding: 0,
-                    color: '#0284c7',
-                    fontWeight: 700,
-                    fontSize: '0.78rem',
-                    cursor: 'pointer',
-                    textDecoration: 'underline',
-                  }}
                 >
-                  Read All Patient Policies →
-                </button>
+                  Read All Patient Policies
+                </Button>
               </div>
-              <ul style={{ margin: 0, paddingLeft: '1.1rem', color: '#475569' }}>
-                <li><strong>Free Cancellation (₹0):</strong> Cancel anytime before a healthcare provider accepts your booking.</li>
-                <li><strong>After Acceptance:</strong> Applicable charges &amp; refund eligibility are clearly shown before cancellation, up until the provider arrives at your location.</li>
-                <li><strong>Non-Arrival Protection:</strong> Normal cancellation locks once the provider arrives or starts service, but you can always raise a complaint &amp; request a refund if the provider does not arrive.</li>
+              <ul style={{ margin: 0, paddingLeft: '1.1rem', color: colors.textSecondary }}>
+                <li>
+                  <strong>Free Cancellation (₹0):</strong> Cancel anytime before a healthcare provider accepts your booking.
+                </li>
+                <li>
+                  <strong>After Acceptance:</strong> Applicable charges and refund eligibility are shown before cancellation until the provider arrives.
+                </li>
+                <li>
+                  <strong>Non-Arrival Protection:</strong> Direct cancellation locks once the provider arrives or starts service, but you can raise a complaint and request a refund if a provider does not arrive.
+                </li>
               </ul>
             </div>
 
-            {errorMsg && (
+            {errorMsg ? (
               <div
                 role="alert"
                 style={{
-                  backgroundColor: '#fef2f2',
-                  border: '1px solid #fecaca',
-                  color: '#991b1b',
-                  padding: '0.9rem 1rem',
-                  borderRadius: '12px',
-                  marginBottom: '1rem',
+                  backgroundColor: colors.dangerBg,
+                  border: `1px solid ${colors.dangerBorder}`,
+                  color: colors.dangerText,
+                  padding: spacing[3],
+                  borderRadius: radius.sm,
+                  marginBottom: spacing[4],
                   display: 'flex',
                   alignItems: 'flex-start',
-                  gap: '0.65rem',
-                  fontSize: '0.88rem',
+                  gap: spacing[2],
+                  fontSize: fontSize.sm,
                   fontWeight: 600,
                 }}
               >
-                <AlertCircle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+                <AlertCircle size={18} strokeWidth={2} aria-hidden="true" style={{ flexShrink: 0, marginTop: '2px' }} />
                 <span>{errorMsg}</span>
               </div>
-            )}
+            ) : null}
 
-            <button
+            <Button
               type="submit"
-              disabled={submitting}
-              className="btn btn-primary btn-lg"
-              style={{
-                width: '100%',
-                justifyContent: 'center',
-                fontWeight: 900,
-                fontSize: '1.1rem',
-                padding: '0.9rem',
-                boxShadow: '0 4px 14px rgba(2, 132, 199, 0.35)',
-              }}
+              variant="primary"
+              size="lg"
+              fullWidth
+              loading={submitting}
+              loadingText="Confirming Booking..."
+              leftIcon={<Clock size={18} strokeWidth={2} />}
             >
-              {submitting ? 'Confirming Consolidated Booking...' : '✓ CONFIRM BOOKING'}
-            </button>
-          </div>
+              Confirm Booking
+            </Button>
+          </Card>
         </form>
-      )}
+      ) : null}
 
-      {/* Auth Modal if guest clicks submit */}
-      {showAuthModal && (
-        <div className="modal-overlay" onClick={() => setShowAuthModal(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '400px', textAlign: 'center', padding: '2rem', borderRadius: '20px' }}>
-            <div style={{ width: '56px', height: '56px', borderRadius: '50%', backgroundColor: '#e0f2fe', color: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1rem' }}>
-              <Lock size={26} />
-            </div>
-            <h3 style={{ fontSize: '1.25rem', fontWeight: 800, marginBottom: '0.5rem' }}>Login Required</h3>
-            <p style={{ color: '#64748b', fontSize: '0.9rem', marginBottom: '1.5rem' }}>
-              Please login or create an account to place and track your healthcare booking.
-            </p>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              <button
-                type="button"
-                onClick={() => navigate('/auth/login?redirect=/book')}
-                className="btn btn-primary btn-lg"
-                style={{ width: '100%', justifyContent: 'center', fontWeight: 800 }}
-              >
-                <LogIn size={18} /> Login
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/auth/register?redirect=/book')}
-                className="btn btn-outline btn-lg"
-                style={{ width: '100%', justifyContent: 'center', fontWeight: 700 }}
-              >
-                Create Account
-              </button>
-            </div>
+      {/* Accessible Guest Login Prompt Modal */}
+      <Modal
+        open={showAuthModal}
+        onClose={() => setShowAuthModal(false)}
+        title="Login Required"
+        description="Sign in or create an account to confirm and track your healthcare booking."
+        size="sm"
+      >
+        <div style={{ textAlign: 'center', marginBottom: spacing[4] }}>
+          <div
+            style={{
+              width: '52px',
+              height: '52px',
+              borderRadius: radius.full,
+              backgroundColor: colors.primaryLight,
+              color: colors.primary,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Lock size={24} strokeWidth={2} aria-hidden="true" />
           </div>
         </div>
-      )}
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[3] }}>
+          <Button
+            type="button"
+            variant="primary"
+            size="lg"
+            fullWidth
+            leftIcon={<LogIn size={18} strokeWidth={2} />}
+            onClick={() => navigate('/auth/login?redirect=/book')}
+          >
+            Login
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="lg"
+            fullWidth
+            onClick={() => navigate('/auth/register?redirect=/book')}
+          >
+            Create Account
+          </Button>
+        </div>
+      </Modal>
     </div>
   );
 };

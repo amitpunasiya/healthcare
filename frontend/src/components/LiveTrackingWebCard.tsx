@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import api, { getApiBaseUrl } from '../api/client';
-import { Phone, Navigation, Key, ShieldCheck, Star, Radio } from 'lucide-react';
+import { Badge, Button, Card } from './ui';
+import { colors, fontSize, radius, spacing } from '../theme/tokens';
+import { Phone, Navigation, Key, ShieldCheck, Star, Radio, Clock, AlertTriangle } from 'lucide-react';
 import { getProviderPhotoUrl } from '../utils/photoUtils';
 
 interface LiveTrackingWebCardProps {
@@ -23,20 +25,19 @@ export const LiveTrackingWebCard: React.FC<LiveTrackingWebCardProps> = ({
   const [isStale, setIsStale] = useState<boolean>(false);
   const [secondsAgo, setSecondsAgo] = useState<number>(0);
   const [socketConnected, setSocketConnected] = useState<boolean>(false);
+  const [photoFailed, setPhotoFailed] = useState<boolean>(false);
 
-  // Fetch initial contact details
   const fetchContact = async () => {
     try {
       const res = await api.get(`/bookings/${bookingId}/contact`);
       if (res.data.success && res.data.contact) {
         setContact(res.data.contact);
       }
-    } catch (err) {
-      // ignore
+    } catch {
+      // ignore non-critical contact fetch error
     }
   };
 
-  // Poll live location
   const fetchLocation = async () => {
     try {
       const res = await api.get(`/bookings/${bookingId}/live-location`);
@@ -53,8 +54,8 @@ export const LiveTrackingWebCard: React.FC<LiveTrackingWebCardProps> = ({
           setIsStale(res.data.isStale);
         }
       }
-    } catch (err) {
-      // ignore
+    } catch {
+      // ignore polling hiccup
     }
   };
 
@@ -62,7 +63,6 @@ export const LiveTrackingWebCard: React.FC<LiveTrackingWebCardProps> = ({
     fetchContact();
     fetchLocation();
 
-    // Setup Socket.IO connection
     const token = localStorage.getItem('token');
     const socketUrl = getApiBaseUrl().replace(/\/api(\/v1)?\/?$/, '');
 
@@ -96,7 +96,7 @@ export const LiveTrackingWebCard: React.FC<LiveTrackingWebCardProps> = ({
           setIsStale(false);
         }
       });
-    } catch (e) {
+    } catch {
       // fallback to polling
     }
 
@@ -125,16 +125,15 @@ export const LiveTrackingWebCard: React.FC<LiveTrackingWebCardProps> = ({
     }
   };
 
+  const photoUrl = !photoFailed ? getProviderPhotoUrl(contact?.photo) : null;
+
   return (
-    <div
-      className="card"
+    <Card
+      padding="md"
       style={{
-        padding: '1.75rem',
-        marginBottom: '2rem',
-        border: '2px solid #10b981',
-        background: 'linear-gradient(180deg, #f0fdf4 0%, #ffffff 100%)',
-        borderRadius: '16px',
-        boxShadow: '0 10px 25px -5px rgba(16, 185, 129, 0.1)',
+        marginBottom: spacing[6],
+        borderColor: colors.successBorder,
+        backgroundColor: colors.successBg,
       }}
     >
       {/* Top Banner */}
@@ -144,188 +143,165 @@ export const LiveTrackingWebCard: React.FC<LiveTrackingWebCardProps> = ({
           justifyContent: 'space-between',
           alignItems: 'center',
           flexWrap: 'wrap',
-          gap: '1rem',
-          borderBottom: '1px solid #d1fae5',
-          paddingBottom: '1.25rem',
-          marginBottom: '1.5rem',
+          gap: spacing[3],
+          borderBottom: `1px solid ${colors.successBorder}`,
+          paddingBottom: spacing[3],
+          marginBottom: spacing[4],
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <div
-            style={{
-              width: '12px',
-              height: '12px',
-              borderRadius: '50%',
-              backgroundColor: '#10b981',
-              boxShadow: '0 0 0 4px #d1fae5',
-            }}
-          />
-          <div>
-            <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800, color: '#065f46' }}>
-              {bookingStatus === 'IN_PROGRESS' ? 'Specialist In Session' : '🚗 Provider is on the way'}
-            </h3>
-            <span style={{ fontSize: '0.85rem', color: '#047857' }}>
-              {socketConnected ? 'Live Real-time GPS stream active' : 'GPS connection active (backup polling)'}
-            </span>
-          </div>
+        <div>
+          <h3 style={{ margin: 0, fontSize: fontSize.lg, fontWeight: 800, color: colors.successText }}>
+            {bookingStatus === 'IN_PROGRESS' ? 'Specialist In Session' : 'Specialist On The Way'}
+          </h3>
+          <span style={{ fontSize: fontSize.xs, color: colors.successText, fontWeight: 600 }}>
+            {socketConnected ? 'Real-time GPS tracking active' : 'Location polling active'}
+          </span>
         </div>
 
-        {/* Live Distance Pill */}
-        <div
-          style={{
-            backgroundColor: '#059669',
-            color: '#ffffff',
-            padding: '0.5rem 1rem',
-            borderRadius: '999px',
-            fontSize: '0.95rem',
-            fontWeight: 800,
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.4rem',
-            boxShadow: '0 4px 10px rgba(5, 150, 105, 0.25)',
-          }}
-        >
-          <Radio size={16} />
-          <span>{distanceFormatted}</span>
-        </div>
+        <Badge variant="success" icon={<Radio size={14} strokeWidth={2} aria-hidden="true" />}>
+          {distanceFormatted}
+        </Badge>
       </div>
 
       {/* Provider & Action Details */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-          gap: '1.5rem',
-          alignItems: 'center',
-        }}
-      >
+      <div className="vit-grid">
         {/* Specialist Profile */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: spacing[3] }}>
           <div
             style={{
-              width: '64px',
-              height: '64px',
-              borderRadius: '50%',
-              backgroundColor: '#ecfdf5',
-              border: '2px solid #10b981',
+              width: '56px',
+              height: '56px',
+              borderRadius: radius.full,
+              backgroundColor: colors.surface,
+              border: `2px solid ${colors.success}`,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               overflow: 'hidden',
+              flexShrink: 0,
             }}
           >
-            {getProviderPhotoUrl(contact?.photo) ? (
+            {photoUrl ? (
               <img
-                src={getProviderPhotoUrl(contact.photo)!}
-                alt={contact.name}
+                src={photoUrl}
+                alt={contact?.name || 'Healthcare specialist'}
                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                onError={(e) => {
-                  (e.target as HTMLElement).style.display = 'none';
-                }}
+                onError={() => setPhotoFailed(true)}
               />
             ) : (
-              <ShieldCheck size={32} color="#059669" />
+              <ShieldCheck size={28} strokeWidth={2} color={colors.success} aria-hidden="true" />
             )}
           </div>
 
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <h4 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: 'var(--text-main)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2], flexWrap: 'wrap' }}>
+              <h4 style={{ margin: 0, fontSize: fontSize.base, fontWeight: 800, color: colors.text }}>
                 {contact?.name || 'Verified Healthcare Specialist'}
               </h4>
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', background: '#fef9c3', padding: '2px 6px', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 800, color: '#854d0e' }}>
-                <Star size={11} fill="#eab308" color="#eab308" />
-                {contact?.rating || '4.9'}
-              </div>
+              {contact?.rating ? (
+                <Badge variant="warning" icon={<Star size={11} strokeWidth={2} aria-hidden="true" />}>
+                  {Number(contact.rating).toFixed(1)}
+                </Badge>
+              ) : null}
             </div>
 
-            <div style={{ fontSize: '0.85rem', color: '#059669', fontWeight: 700, marginTop: '2px' }}>
-              Vitlojas ID: {contact?.carePulseId || 'CP-PRV'}
+            <div style={{ fontSize: fontSize.xs, color: colors.successText, fontWeight: 700, marginTop: spacing[1] }}>
+              Vitlojas ID: {contact?.carePulseId || 'Verified Partner'}
             </div>
 
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+            <div style={{ fontSize: fontSize.xs, color: colors.textMuted }}>
               {contact?.qualification || 'Verified Healthcare Specialist'}
             </div>
           </div>
         </div>
 
-        {/* Buttons & Start OTP Box */}
-        <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', justifyContent: 'flex-start' }}>
-          {/* Direct Call Button */}
-          {contact?.phone && (
+        {/* Actions & Start OTP Box */}
+        <div style={{ display: 'flex', gap: spacing[3], flexWrap: 'wrap', alignItems: 'center' }}>
+          {contact?.phone ? (
             <a
               href={`tel:${contact.phone}`}
-              className="btn btn-primary"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                backgroundColor: '#16a34a',
-                borderColor: '#16a34a',
-                padding: '0.65rem 1.25rem',
-                fontWeight: 700,
-                textDecoration: 'none',
-              }}
+              className="ui-btn ui-btn--primary ui-btn--sm"
+              style={{ textDecoration: 'none' }}
             >
-              <Phone size={18} /> Call Specialist
+              <Phone size={16} strokeWidth={2} aria-hidden="true" />
+              <span>Call Specialist</span>
             </a>
-          )}
+          ) : null}
 
-          {/* Navigation Button */}
-          <button
+          <Button
+            variant="secondary"
+            size="sm"
+            leftIcon={<Navigation size={16} strokeWidth={2} />}
             onClick={openNavigation}
-            className="btn btn-outline"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-              borderColor: '#059669',
-              color: '#059669',
-              padding: '0.65rem 1.25rem',
-              fontWeight: 700,
-            }}
           >
-            <Navigation size={18} /> Track on Map
-          </button>
+            Track on Map
+          </Button>
 
-          {/* Start OTP code callout */}
-          {serviceOtp && (
+          {serviceOtp ? (
             <div
               style={{
-                backgroundColor: '#ffffff',
-                border: '1px dashed #059669',
-                borderRadius: '8px',
-                padding: '0.5rem 1rem',
-                display: 'flex',
+                backgroundColor: colors.surface,
+                border: `1px dashed ${colors.success}`,
+                borderRadius: radius.sm,
+                padding: `${spacing[2]} ${spacing[3]}`,
+                display: 'inline-flex',
                 alignItems: 'center',
-                gap: '0.5rem',
+                gap: spacing[2],
               }}
             >
-              <Key size={18} color="#059669" />
+              <Key size={16} strokeWidth={2} color={colors.success} aria-hidden="true" />
               <div>
-                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'block', textTransform: 'uppercase', fontWeight: 700 }}>
+                <span
+                  style={{
+                    fontSize: fontSize.xs,
+                    color: colors.textMuted,
+                    display: 'block',
+                    textTransform: 'uppercase',
+                    fontWeight: 700,
+                  }}
+                >
                   Start Session OTP
                 </span>
-                <span style={{ fontSize: '1.2rem', fontWeight: 900, letterSpacing: '2px', color: '#047857' }}>
+                <span style={{ fontSize: fontSize.lg, fontWeight: 800, letterSpacing: '2px', color: colors.successText }}>
                   {serviceOtp}
                 </span>
               </div>
             </div>
-          )}
+          ) : null}
         </div>
       </div>
 
-      {/* Footer Timestamp Indicator */}
-      <div style={{ marginTop: '1.25rem', paddingTop: '0.75rem', borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-        <span>
-          {isStale || secondsAgo > 120
-            ? '⚠️ Location temporarily unavailable'
-            : secondsAgo > 0
-            ? `⏱️ Last updated ${secondsAgo}s ago`
-            : '● Live tracking stream active'}
+      {/* Footer Timestamp */}
+      <div
+        style={{
+          marginTop: spacing[4],
+          paddingTop: spacing[3],
+          borderTop: `1px solid ${colors.successBorder}`,
+          display: 'flex',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: spacing[2],
+          fontSize: fontSize.xs,
+          color: colors.textMuted,
+        }}
+      >
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: spacing[1] }}>
+          {isStale || secondsAgo > 120 ? (
+            <>
+              <AlertTriangle size={13} strokeWidth={2} color={colors.warning} aria-hidden="true" />
+              Location update paused
+            </>
+          ) : secondsAgo > 0 ? (
+            <>
+              <Clock size={13} strokeWidth={2} aria-hidden="true" />
+              Last updated {secondsAgo}s ago
+            </>
+          ) : (
+            'Live tracking connected'
+          )}
         </span>
-        <span>Secure Two-Way Connection • Privacy Protected</span>
+        <span>Privacy-protected connection</span>
       </div>
-    </div>
+    </Card>
   );
 };

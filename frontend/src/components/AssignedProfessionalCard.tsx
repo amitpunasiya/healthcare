@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { Badge, Card } from './ui';
+import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import { ShieldCheck, Star, User, Calendar, Clock, Award, CheckCircle2 } from 'lucide-react';
 import { getProviderPhotoUrl } from '../utils/photoUtils';
 
@@ -37,8 +39,8 @@ export const resolveAssignedProfessionalFromBooking = (booking: any): AssignedPr
       specialization: booking.assignedEmployeeDetails.specialization || 'Home Blood Sample Collection',
       phone: booking.assignedEmployeeDetails.phone,
       isVerified: booking.assignedEmployeeDetails.verificationStatus !== 'REJECTED',
-      rating: 4.8,
-      reviewCount: 0,
+      rating: booking.assignedEmployeeDetails.rating,
+      reviewCount: booking.assignedEmployeeDetails.reviewCount ?? 0,
       employeeCode: booking.assignedEmployeeDetails.employeeId,
     };
   }
@@ -61,7 +63,7 @@ export const resolveAssignedProfessionalFromBooking = (booking: any): AssignedPr
       experienceYears: p.experienceYears ?? prof.experienceYears ?? 0,
       specialization: catName,
       isVerified: true,
-      rating: p.rating ?? prof.rating ?? 4.9,
+      rating: p.rating ?? prof.rating,
       reviewCount: p.reviewCount ?? prof.reviewCount ?? 0,
     };
   }
@@ -95,15 +97,13 @@ export const AssignedProfessionalCard: React.FC<AssignedProfessionalCardProps> =
   const qualAndExp = [prof.qualification, expText].filter(Boolean).join(' | ');
 
   return (
-    <div
+    <Card
       data-testid="assigned-professional-card"
-      className="card"
+      padding={compact ? 'sm' : 'md'}
       style={{
-        marginBottom: compact ? '1rem' : '1.5rem',
-        border: '1.5px solid #bfdbfe',
-        background: 'linear-gradient(180deg, #f0f9ff 0%, #ffffff 100%)',
-        padding: compact ? '1rem' : '1.35rem',
-        borderRadius: '16px',
+        marginBottom: compact ? spacing[4] : spacing[6],
+        borderColor: colors.primaryBorder,
+        backgroundColor: colors.surfaceSubtle,
       }}
     >
       {/* Top Status Strip */}
@@ -113,54 +113,42 @@ export const AssignedProfessionalCard: React.FC<AssignedProfessionalCardProps> =
           alignItems: 'center',
           justifyContent: 'space-between',
           flexWrap: 'wrap',
-          gap: '0.5rem',
-          marginBottom: '1rem',
-          paddingBottom: '0.65rem',
-          borderBottom: '1px solid #e0f2fe',
+          gap: spacing[2],
+          marginBottom: spacing[4],
+          paddingBottom: spacing[3],
+          borderBottom: `1px solid ${colors.border}`,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-          <CheckCircle2 size={17} color="#0284c7" />
-          <span style={{ fontSize: '0.88rem', fontWeight: 900, color: '#0c4a6e' }}>
-            {prof.source === 'LAB_EMPLOYEE' ? 'YOUR SAMPLE COLLECTION PROFESSIONAL • Assigned to Your Home Visit' : 'Assigned to Your Home Visit'}
+        <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2] }}>
+          <CheckCircle2 size={17} strokeWidth={2} color={colors.primary} aria-hidden="true" />
+          <span style={{ fontSize: fontSize.sm, fontWeight: 700, color: colors.text }}>
+            {prof.source === 'LAB_EMPLOYEE'
+              ? 'Sample Collection Professional Assigned'
+              : 'Assigned to Your Home Visit'}
           </span>
         </div>
 
-        {prof.isVerified !== false && (
-          <span
-            style={{
-              fontSize: '0.72rem',
-              backgroundColor: '#dcfce7',
-              color: '#15803d',
-              border: '1px solid #bbf7d0',
-              padding: '0.2rem 0.6rem',
-              borderRadius: '999px',
-              fontWeight: 800,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.25rem',
-            }}
-          >
-            <ShieldCheck size={13} /> Verified Professional
-          </span>
-        )}
+        {prof.isVerified !== false ? (
+          <Badge variant="success" icon={<ShieldCheck size={13} strokeWidth={2} aria-hidden="true" />}>
+            Verified Professional
+          </Badge>
+        ) : null}
       </div>
 
       {/* Professional Identity Row */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: spacing[4], flexWrap: 'wrap' }}>
         <div
           style={{
-            width: compact ? '66px' : '78px',
-            height: compact ? '66px' : '78px',
-            borderRadius: '50%',
-            backgroundColor: '#e0f2fe',
-            border: '2.5px solid #0284c7',
+            width: compact ? '60px' : '72px',
+            height: compact ? '60px' : '72px',
+            borderRadius: radius.full,
+            backgroundColor: colors.primaryLight,
+            border: `2px solid ${colors.primary}`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             overflow: 'hidden',
             flexShrink: 0,
-            boxShadow: '0 6px 16px rgba(2, 132, 199, 0.18)',
           }}
         >
           {photoUrl ? (
@@ -172,8 +160,8 @@ export const AssignedProfessionalCard: React.FC<AssignedProfessionalCardProps> =
               onError={() => setImgError(true)}
             />
           ) : (
-            <span style={{ fontWeight: 900, color: '#0369a1', fontSize: '1.6rem' }}>
-              {prof.fullName ? prof.fullName.charAt(0).toUpperCase() : <User size={30} />}
+            <span style={{ fontWeight: 800, color: colors.primary, fontSize: fontSize.xl }}>
+              {prof.fullName ? prof.fullName.charAt(0).toUpperCase() : <User size={28} strokeWidth={2} />}
             </span>
           )}
         </div>
@@ -181,67 +169,91 @@ export const AssignedProfessionalCard: React.FC<AssignedProfessionalCardProps> =
         <div style={{ flex: 1, minWidth: '200px' }}>
           <h4
             data-testid="assigned-professional-name"
-            style={{ margin: 0, fontSize: compact ? '1.08rem' : '1.2rem', fontWeight: 900, color: '#0f172a' }}
+            style={{ margin: 0, fontSize: compact ? fontSize.base : fontSize.lg, fontWeight: 800, color: colors.text }}
           >
             {prof.fullName}
           </h4>
-          <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#0284c7', marginTop: '0.15rem' }}>
+          <div style={{ fontSize: fontSize.sm, fontWeight: 700, color: colors.primary, marginTop: spacing[1] }}>
             {roleLabel}
             {prof.employeeCode ? ` • ID: ${prof.employeeCode}` : ''}
           </div>
-          {qualAndExp && (
-            <div style={{ fontSize: '0.83rem', color: '#475569', fontWeight: 600, marginTop: '0.25rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-              <Award size={14} color="#64748b" />
+          {qualAndExp ? (
+            <div
+              style={{
+                fontSize: fontSize.sm,
+                color: colors.textMuted,
+                fontWeight: 600,
+                marginTop: spacing[1],
+                display: 'flex',
+                alignItems: 'center',
+                gap: spacing[1],
+              }}
+            >
+              <Award size={14} strokeWidth={2} aria-hidden="true" />
               <span>{qualAndExp}</span>
             </div>
-          )}
-          {prof.labName && (
-            <div style={{ fontSize: '0.8rem', color: '#0369a1', fontWeight: 700, marginTop: '0.18rem' }}>
+          ) : null}
+          {prof.labName ? (
+            <div style={{ fontSize: fontSize.xs, color: colors.infoText, fontWeight: 700, marginTop: spacing[1] }}>
               Laboratory: {prof.labName}
             </div>
-          )}
-          {prof.specialization && prof.specialization !== prof.category && (
-            <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '0.15rem' }}>
+          ) : null}
+          {prof.specialization && prof.specialization !== prof.category ? (
+            <div style={{ fontSize: fontSize.xs, color: colors.textMuted, marginTop: spacing[1] }}>
               Specialization: <strong>{prof.specialization}</strong>
             </div>
-          )}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.35rem', fontSize: '0.82rem', fontWeight: 800, color: '#854d0e' }}>
-            <Star size={14} fill="#eab308" color="#eab308" />
-            <span>{Number(prof.rating || 4.9).toFixed(1)} Rating</span>
-            {prof.reviewCount != null && prof.reviewCount > 0 && (
-              <span style={{ color: '#a16207', fontWeight: 600 }}>({prof.reviewCount} reviews)</span>
-            )}
-          </div>
+          ) : null}
+          {typeof prof.rating === 'number' && prof.rating > 0 ? (
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: spacing[1],
+                marginTop: spacing[1],
+                fontSize: fontSize.xs,
+                fontWeight: 700,
+                color: colors.warningText,
+              }}
+            >
+              <Star size={13} strokeWidth={2} color={colors.warning} aria-hidden="true" />
+              <span>{Number(prof.rating).toFixed(1)}</span>
+              {prof.reviewCount != null && prof.reviewCount > 0 ? (
+                <span style={{ color: colors.textMuted, fontWeight: 600 }}>({prof.reviewCount} reviews)</span>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </div>
 
       {/* Expected Arrival & Slot Information */}
-      {(booking?.bookingDate || booking?.timeSlot?.startTime) && (
+      {(booking?.bookingDate || booking?.timeSlot?.startTime) ? (
         <div
           style={{
-            marginTop: '0.95rem',
-            paddingTop: '0.75rem',
-            borderTop: '1px solid #e0f2fe',
+            marginTop: spacing[4],
+            paddingTop: spacing[3],
+            borderTop: `1px solid ${colors.border}`,
             display: 'flex',
             flexWrap: 'wrap',
-            gap: '1rem',
-            fontSize: '0.8rem',
-            color: '#334155',
+            gap: spacing[4],
+            fontSize: fontSize.xs,
+            color: colors.textSecondary,
           }}
         >
-          {booking.bookingDate && (
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontWeight: 700 }}>
-              <Calendar size={14} color="#0284c7" /> Visit Date: {booking.bookingDate}
+          {booking.bookingDate ? (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: spacing[1], fontWeight: 600 }}>
+              <Calendar size={14} strokeWidth={2} color={colors.primary} aria-hidden="true" />
+              Visit Date: {booking.bookingDate}
             </span>
-          )}
-          {booking.timeSlot?.startTime && (
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontWeight: 700 }}>
-              <Clock size={14} color="#0284c7" /> Expected Arrival Window: {booking.timeSlot.startTime}
+          ) : null}
+          {booking.timeSlot?.startTime ? (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: spacing[1], fontWeight: 600 }}>
+              <Clock size={14} strokeWidth={2} color={colors.primary} aria-hidden="true" />
+              Expected Arrival: {booking.timeSlot.startTime}
               {booking.timeSlot.endTime ? ` – ${booking.timeSlot.endTime}` : ''}
             </span>
-          )}
+          ) : null}
         </div>
-      )}
-    </div>
+      ) : null}
+    </Card>
   );
 };

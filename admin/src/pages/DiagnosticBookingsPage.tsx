@@ -6,8 +6,10 @@ import {
   User,
   FileText,
   Download,
+  Eye,
 } from 'lucide-react';
 import adminApi from '../api/adminClient';
+import { DocumentViewerModal } from '../components/DocumentViewerModal';
 import {
   Badge,
   Button,
@@ -27,6 +29,7 @@ export const DiagnosticBookingsPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
   const [failedPhotos, setFailedPhotos] = useState<Record<string, boolean>>({});
+  const [previewReport, setPreviewReport] = useState<{ reportId: string; title: string; fileName?: string } | null>(null);
 
   useEffect(() => {
     loadBookings();
@@ -274,27 +277,43 @@ export const DiagnosticBookingsPage: React.FC = () => {
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: tokens.spacing[2] }}>
                       {b.digitalReports.map((r: any, idx: number) => (
-                        <Button
-                          key={idx}
-                          type="button"
-                          variant="primary"
-                          size="sm"
-                          leftIcon={<Download size={14} strokeWidth={2} />}
-                          onClick={async () => {
-                            try {
-                              const res = await adminApi.get(`/reports/${r.reportId}/signed-url`, {
-                                params: { inline: false },
-                              });
-                              if (res.data?.signedUrl) {
-                                window.open(res.data.signedUrl, '_blank', 'noopener,noreferrer');
-                              }
-                            } catch (err: any) {
-                              toast.error(err?.response?.data?.message || 'Failed to generate authorized report URL.');
+                        <div key={r.reportId || idx} style={{ display: 'inline-flex', gap: tokens.spacing[1] }}>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            leftIcon={<Eye size={14} strokeWidth={2} />}
+                            onClick={() =>
+                              setPreviewReport({
+                                reportId: r.reportId,
+                                title: r.reportTitle || r.testName || 'Laboratory Report',
+                                fileName: r.fileName || 'report.pdf',
+                              })
                             }
-                          }}
-                        >
-                          {r.testName || 'Download Report'}
-                        </Button>
+                          >
+                            Preview {r.reportTitle || r.testName || 'Report'}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            leftIcon={<Download size={14} strokeWidth={2} />}
+                            onClick={async () => {
+                              try {
+                                const res = await adminApi.get(`/reports/${r.reportId}/signed-url`, {
+                                  params: { inline: false },
+                                });
+                                if (res.data?.signedUrl) {
+                                  window.open(res.data.signedUrl, '_blank', 'noopener,noreferrer');
+                                }
+                              } catch (err: any) {
+                                toast.error(err?.response?.data?.message || 'Failed to generate authorized report URL.');
+                              }
+                            }}
+                          >
+                            Download
+                          </Button>
+                        </div>
                       ))}
                     </div>
                   </div>
@@ -304,6 +323,16 @@ export const DiagnosticBookingsPage: React.FC = () => {
           })}
         </div>
       )}
+
+      {previewReport ? (
+        <DocumentViewerModal
+          docId={previewReport.reportId}
+          docType={previewReport.title}
+          originalName={previewReport.fileName}
+          endpointPath={`/reports/${previewReport.reportId}/preview`}
+          onClose={() => setPreviewReport(null)}
+        />
+      ) : null}
     </div>
   );
 };

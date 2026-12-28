@@ -19,6 +19,7 @@ import { AdminLoginPage } from './pages/AdminLoginPage';
 import { NotificationManagementPage } from './pages/NotificationManagementPage';
 import { SmartPricingPage } from './pages/SmartPricingPage';
 import { DiagnosticBookingsPage } from './pages/DiagnosticBookingsPage';
+import { LabReportsManagementPage } from './pages/LabReportsManagementPage';
 import { PolicyManagementPage } from './pages/PolicyManagementPage';
 import { VitlojasLogo } from './components/VitlojasLogo';
 import { OfflineBanner, ToastProvider } from './components/ui';
@@ -108,6 +109,7 @@ const NAV_GROUPS: NavGroup[] = [
     label: 'Bookings & Dispatch',
     items: [
       { to: '/diagnostic-bookings', label: 'Diagnostic Orders', icon: <FlaskConical size={18} strokeWidth={2} aria-hidden="true" /> },
+      { to: '/lab-reports', label: 'Laboratory Reports', icon: <FileText size={18} strokeWidth={2} aria-hidden="true" /> },
       { to: '/bookings', label: 'Master Ledger', icon: <CalendarCheck size={18} strokeWidth={2} aria-hidden="true" /> },
       { to: '/manual-booking', label: 'Manual Booking Desk', icon: <PlusCircle size={18} strokeWidth={2} aria-hidden="true" /> },
     ],
@@ -386,6 +388,7 @@ export const App: React.FC = () => {
               <Route path="/smart-pricing" element={<SmartPricingPage />} />
               <Route path="/policies" element={<PolicyManagementPage />} />
               <Route path="/diagnostic-bookings" element={<DiagnosticBookingsPage />} />
+              <Route path="/lab-reports" element={<LabReportsManagementPage />} />
               <Route path="/bookings" element={<BookingLedgerPage />} />
               <Route path="/manual-booking" element={<ManualBookingDeskPage />} />
               <Route path="/payments" element={<AdminPaymentLedgerPage />} />

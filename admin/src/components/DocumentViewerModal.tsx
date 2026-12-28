@@ -20,6 +20,7 @@ export interface DocumentViewerModalProps {
   docId: string;
   docType: string;
   originalName?: string;
+  endpointPath?: string;
   onClose: () => void;
   onVerify?: (docId: string) => Promise<void> | void;
   onReject?: (docId: string, reason: string) => Promise<void> | void;
@@ -29,6 +30,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   docId,
   docType,
   originalName = 'Document',
+  endpointPath,
   onClose,
   onVerify,
   onReject,
@@ -64,7 +66,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     revokeCurrentBlob();
     setBlobUrl(null);
     try {
-      const response = await adminApi.get(`/documents/view/${docId}`, {
+      const targetPath = endpointPath || `/documents/view/${docId}`;
+      const response = await adminApi.get(targetPath, {
         responseType: 'blob',
       });
 
@@ -159,7 +162,9 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     }
     const token = localStorage.getItem('admin_token') || '';
     const baseUrl = getAdminApiBaseUrl();
-    const url = `${baseUrl}/documents/view/${docId}?token=${encodeURIComponent(token)}`;
+    const targetPath = endpointPath || `/documents/view/${docId}`;
+    const sep = targetPath.includes('?') ? '&' : '?';
+    const url = `${baseUrl}${targetPath}${sep}token=${encodeURIComponent(token)}`;
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 

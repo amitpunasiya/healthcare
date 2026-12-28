@@ -227,11 +227,13 @@ export const MyLabReportsScreen: React.FC<{ navigation: any; route?: any }> = ({
     setHistoryState({ report: rep, versions: [rep], loading: true });
     try {
       const res = await api.get(`/reports/${rep.id}/history`);
-      const items = Array.isArray(res.data?.history)
-        ? res.data.history
-        : Array.isArray(res.data?.reports)
-          ? res.data.reports
-          : [rep];
+      const items = Array.isArray(res.data?.versions)
+        ? res.data.versions
+        : Array.isArray(res.data?.history)
+          ? res.data.history
+          : Array.isArray(res.data?.reports)
+            ? res.data.reports
+            : [rep];
       setHistoryState({
         report: rep,
         versions: items.map(normalizeMobileReport),

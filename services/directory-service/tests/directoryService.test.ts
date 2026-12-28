@@ -126,6 +126,19 @@ async function runTests() {
         },
       },
     });
+    await assert.rejects(
+      ctx.identitySync.handleIdentityEvent({
+        eventId: crypto.randomUUID(),
+        eventType: 'identity.user.verification_updated',
+        aggregateId: crypto.randomUUID(),
+        producer: 'identity-service',
+        occurredAt: new Date().toISOString(),
+        payload: {
+          status: 'VERIFIED',
+        },
+      }),
+      /Directory user reference missing/
+    );
     await ctx.identitySync.handleIdentityEvent({
       eventId: crypto.randomUUID(),
       eventType: 'identity.user.verification_updated',
@@ -139,6 +152,13 @@ async function runTests() {
     });
     const syncedProv = await ctx.prisma.directoryUserRef.findUnique({ where: { userId: provId } });
     assert.equal(syncedProv?.verificationStatus, 'VERIFIED');
+    // Replaying an earlier registration event must not regress an already VERIFIED status.
+    await ctx.identitySync.handleIdentityEvent({
+      ...regProvEvt,
+      eventId: crypto.randomUUID(),
+    });
+    const afterReplayProv = await ctx.prisma.directoryUserRef.findUnique({ where: { userId: provId } });
+    assert.equal(afterReplayProv?.verificationStatus, 'VERIFIED');
     await ctx.prisma.directoryUserRef.update({
       where: { userId: provId },
       data: { verificationStatus: 'PENDING_VERIFICATION' },

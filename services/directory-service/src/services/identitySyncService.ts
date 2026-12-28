@@ -114,7 +114,6 @@ export class IdentitySyncService {
                 email: p.email ? String(p.email) : undefined,
                 phone: p.phone ?? undefined,
                 role: p.role ? String(p.role).toUpperCase() : undefined,
-                verificationStatus: p.verificationStatus ? String(p.verificationStatus) : undefined,
               },
             });
 
@@ -299,13 +298,16 @@ export class IdentitySyncService {
         case 'identity.user.verification_updated': {
           const userId = String(p.userId || event.aggregateId);
           if (UUID_REGEX.test(userId) && p.status) {
-            await this.prisma.directoryUserRef.updateMany({
+            const updated = await this.prisma.directoryUserRef.updateMany({
               where: { userId },
               data: {
                 verificationStatus: String(p.status),
                 ...(p.rejectionReason !== undefined ? { rejectionReason: p.rejectionReason } : {}),
               },
             });
+            if (updated.count === 0) {
+              throw new Error(`Directory user reference missing for verification update: ${userId}`);
+            }
           }
           break;
         }
@@ -385,6 +387,7 @@ export class IdentitySyncService {
       retryRoutingKey: 'retry.q.directory.events',
       dlxExchange: 'vitlojas.dlx',
       dlqRoutingKey: 'dlq.q.directory.events',
+      prefetch: 1,
       maxRetries: 3,
       handler: async (evt) => {
         await this.handleIdentityEvent(evt);

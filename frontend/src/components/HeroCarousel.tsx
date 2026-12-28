@@ -219,46 +219,61 @@ export const HeroCarouselBackdrop: React.FC<HeroCarouselBackdropProps> = ({
   );
 };
 
+interface HeroCarouselCaptionProps {
+  controller: HeroCarouselController;
+}
+
+export const HeroCarouselCaption: React.FC<HeroCarouselCaptionProps> = ({ controller }) => {
+  return (
+    <div className="vit-hero-carousel__controls">
+      <span className="vit-hero-carousel__caption" aria-live="off">
+        {controller.activeSlide.label}
+      </span>
+    </div>
+  );
+};
+
 interface HeroCarouselControlsProps {
   slides: readonly HeroSlide[];
   controller: HeroCarouselController;
 }
 
-export const HeroCarouselControls: React.FC<HeroCarouselControlsProps> = ({ slides, controller }) => {
-  const { activeSlide, activeSlideIndex, goToSlide, pause, resume } = controller;
+export const HeroCarouselDots: React.FC<HeroCarouselControlsProps> = ({ slides, controller }) => {
+  const { activeSlideIndex, goToSlide, pause, resume } = controller;
 
   return (
-    <div className="vit-hero-carousel__controls">
-      <span className="vit-hero-carousel__caption" aria-live="off">
-        {activeSlide.label}
-      </span>
-
-      <div
-        className="vit-hero-carousel__dots"
-        role="group"
-        aria-label="Hero showcase slides"
-        onMouseEnter={pause}
-        onMouseLeave={resume}
-        onFocus={pause}
-        onBlur={resume}
-      >
-        {slides.map((slide, idx) => {
-          const isActive = idx === activeSlideIndex;
-          return (
-            <button
-              key={slide.id}
-              type="button"
-              className="vit-hero-carousel__dot-btn"
-              aria-label={`Show ${slide.label} slide`}
-              aria-pressed={isActive}
-              title={slide.label}
-              onClick={() => goToSlide(idx)}
-            >
-              <span className="vit-hero-carousel__dot" aria-hidden="true" />
-            </button>
-          );
-        })}
-      </div>
+    <div
+      className="vit-hero-carousel__dots"
+      role="group"
+      aria-label="Hero showcase slides"
+      onMouseEnter={pause}
+      onMouseLeave={resume}
+      onFocus={pause}
+      onBlur={resume}
+    >
+      {slides.map((slide, idx) => {
+        const isActive = idx === activeSlideIndex;
+        return (
+          <button
+            key={slide.id}
+            type="button"
+            className="vit-hero-carousel__dot-btn"
+            aria-label={`Show ${slide.label} slide`}
+            aria-pressed={isActive}
+            title={slide.label}
+            onClick={() => goToSlide(idx)}
+          >
+            <span className="vit-hero-carousel__dot" aria-hidden="true" />
+          </button>
+        );
+      })}
     </div>
   );
 };
+
+export const HeroCarouselControls: React.FC<HeroCarouselControlsProps> = ({ slides, controller }) => (
+  <>
+    <HeroCarouselCaption controller={controller} />
+    <HeroCarouselDots slides={slides} controller={controller} />
+  </>
+);

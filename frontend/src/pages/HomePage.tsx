@@ -8,7 +8,8 @@ import { extractCatalogErrorMessage, isLaboratoryTestService } from '../utils/ca
 import { Badge, Button, Card, EmptyState, SkeletonCard } from '../components/ui';
 import {
   HeroCarouselBackdrop,
-  HeroCarouselControls,
+  HeroCarouselCaption,
+  HeroCarouselDots,
   HOME_HERO_SLIDES,
   useInfiniteHeroCarousel,
 } from '../components/HeroCarousel';
@@ -289,8 +290,10 @@ export const HomePage: React.FC = () => {
             </div>
           </div>
 
-          <HeroCarouselControls slides={HOME_HERO_SLIDES} controller={heroCarousel} />
+          <HeroCarouselCaption controller={heroCarousel} />
         </div>
+
+        <HeroCarouselDots slides={HOME_HERO_SLIDES} controller={heroCarousel} />
       </section>
 
       <div className="vit-page">

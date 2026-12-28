@@ -28,11 +28,6 @@
   --shadow-lg: var(--shadow-md);
   --shadow-xl: var(--shadow-md);
 
-  --radius-sm: var(--radius-sm);
-  --radius-md: var(--radius-md);
-  --radius-lg: var(--radius-lg);
-  --radius-full: var(--radius-full);
-
   --transition: all var(--transition-fast);
 }
 

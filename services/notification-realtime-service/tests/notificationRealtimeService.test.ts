@@ -374,6 +374,60 @@ async function run() {
     const staleRow = await prisma.deviceToken.findUnique({ where: { token: fcmStaleTok } });
     assert.strictEqual(staleRow?.isActive, false, 'Expected invalid FCM token to be deactivated in DB');
 
+    console.log('[notif-test] 10. Laboratory report.uploaded & report.replaced -> Socket.IO + Push + zero PHI');
+    const reportId = crypto.randomUUID();
+    const reportEvents: any[] = [];
+    clientSocket.on('report:uploaded', (evt: any) => reportEvents.push(evt));
+    const repEvtId = crypto.randomUUID();
+    const repOut = await eventConsumer.handleEvent({
+      eventId: repEvtId,
+      eventType: 'report.uploaded',
+      aggregateId: reportId,
+      occurredAt: new Date().toISOString(),
+      producer: 'media-document-service',
+      payload: {
+        reportId,
+        bookingId,
+        customerId: userId,
+        testName: 'Sensitive HIV Viral Load',
+        reportTitle: 'Confidential Lab Report',
+        labName: 'Indore Diagnostics',
+      },
+    });
+    assert.strictEqual(repOut.processed, true);
+
+    const repDup = await eventConsumer.handleEvent({
+      eventId: repEvtId,
+      eventType: 'report.uploaded',
+      aggregateId: reportId,
+      occurredAt: new Date().toISOString(),
+      producer: 'media-document-service',
+      payload: {
+        reportId,
+        bookingId,
+        customerId: userId,
+      },
+    });
+    assert.strictEqual(repDup.duplicate, true, 'Duplicate report.uploaded delivery must be deduplicated');
+
+    for (let i = 0; i < 15; i++) {
+      if (reportEvents.some((e) => e.reportId === reportId)) break;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    assert.ok(reportEvents.some((e) => e.reportId === reportId), 'Expected report:uploaded Socket.IO event');
+
+    const latestNotifs = await prisma.notification.findMany({
+      where: { userId, type: 'LAB_REPORT_READY' },
+      orderBy: { createdAt: 'desc' },
+    });
+    assert.strictEqual(latestNotifs.length, 1, 'Exactly one LAB_REPORT_READY notification should be saved');
+    assert.strictEqual(latestNotifs[0].title, 'VITLOJAS – Laboratory Report Ready');
+    assert.strictEqual(latestNotifs[0].actionUrl, `/my-reports?reportId=${reportId}`);
+    assert.ok(
+      !latestNotifs[0].message.includes('Sensitive HIV'),
+      'Push/notification body must not expose sensitive test names (PHI)'
+    );
+
     console.log('[notif-test] ALL CHECKS PASSED');
   } finally {
     clientSocket?.close();

@@ -115,7 +115,7 @@ export const registerForPushNotifications = async (): Promise<string | null> => 
         tokenType,
         platform: Platform.OS,
         deviceName: Device.modelName || `${Device.brand || ''} ${Device.osName || ''}`.trim(),
-        appVersion: '1.0.0',
+        appVersion: Constants.expoConfig?.version || '1.0.0',
       });
 
       if (res.data?.success) {
@@ -198,7 +198,10 @@ export const showLocalNotification = async (
         sound: 'default',
         badge: 1,
       },
-      trigger: null,
+      trigger:
+        Platform.OS === 'android'
+          ? { channelId: 'carepulse_default' }
+          : null,
     });
   } catch (err: any) {
     console.warn('[PushNotification] Error scheduling notification banner:', err?.message);

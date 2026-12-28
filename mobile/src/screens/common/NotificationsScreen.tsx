@@ -15,6 +15,7 @@ import api from '../../api/client';
 import { getSocket, connectSocket } from '../../api/socket';
 import { FontFamily, FontSize, Palette, Radius, Spacing, TouchTarget } from '../../theme/tokens';
 import { EmptyState, OfflineBanner, SkeletonCard } from '../../components/ui';
+import { resolveNotificationDeepLink } from '../../utils/labReportHelpers';
 
 export interface MobileNotificationItem {
   _id: string;
@@ -114,42 +115,81 @@ export const NotificationsScreen: React.FC<{ navigation: any }> = ({ navigation 
       handleMarkAsRead(notif._id);
     }
 
-    if (!notif.actionUrl) return;
-
-    const url = notif.actionUrl.trim();
-
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      Linking.openURL(url).catch(() => {});
+    const rawUrl = String(notif.actionUrl || '').trim();
+    if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
+      Linking.openURL(rawUrl).catch(() => {});
       return;
     }
 
-    const isProvider = user?.role === 'PROVIDER';
+    const isProvider = String(user?.role || '').toUpperCase() === 'PROVIDER';
+    const isCustomer = String(user?.role || '').toUpperCase() === 'CUSTOMER';
 
-    if (url.includes('/book') || url === 'book') {
+    const deepLink = resolveNotificationDeepLink(
+      {
+        ...(notif.data || {}),
+        type: notif.type,
+        actionUrl: rawUrl,
+      },
+      user?.role
+    );
+
+    if (deepLink.screen === 'MyLabReports') {
+      navigation.navigate('MyLabReports', deepLink.params);
+      return;
+    }
+
+    if (deepLink.screen === 'ProviderBookingDetails') {
+      navigation.navigate('ProviderBookingDetails', deepLink.params);
+      return;
+    }
+
+    if (deepLink.screen === 'BookingDetail') {
+      if (isCustomer) {
+        navigation.navigate('CustomerTabs', {
+          screen: 'MyBookingsTab',
+          params: { screen: 'BookingDetail', params: deepLink.params },
+        });
+      } else {
+        navigation.navigate('BookingDetail', deepLink.params);
+      }
+      return;
+    }
+
+    if (!rawUrl) return;
+
+    if (rawUrl.includes('/book') || rawUrl === 'book') {
       if (isProvider) {
         navigation.navigate('ProviderPendingBookings');
+      } else if (isCustomer) {
+        navigation.navigate('CustomerTabs', { screen: 'BookTab' });
       } else {
-        navigation.navigate('BookTab');
+        navigation.navigate('BookService');
       }
-    } else if (url.includes('/bookings') || url.includes('/appointments')) {
+    } else if (rawUrl.includes('/bookings') || rawUrl.includes('/appointments')) {
       if (isProvider) {
         navigation.navigate('ProviderBookings');
+      } else if (isCustomer) {
+        navigation.navigate('CustomerTabs', { screen: 'MyBookingsTab' });
       } else {
-        navigation.navigate('MyBookingsTab');
+        navigation.goBack();
       }
-    } else if (url.includes('/profile')) {
+    } else if (rawUrl.includes('/profile')) {
       if (isProvider) {
         navigation.navigate('ProviderProfile');
+      } else if (isCustomer) {
+        navigation.navigate('CustomerTabs', { screen: 'ProfileTab' });
       } else {
-        navigation.navigate('ProfileTab');
+        navigation.goBack();
       }
-    } else if (url.includes('/dashboard') || url === '/') {
+    } else if (rawUrl.includes('/dashboard') || rawUrl === '/') {
       if (isProvider) {
         navigation.navigate('ProviderHome');
+      } else if (isCustomer) {
+        navigation.navigate('CustomerTabs', { screen: 'HomeTab' });
       } else {
-        navigation.navigate('HomeTab');
+        navigation.goBack();
       }
-    } else if (url.includes('/support') || url.includes('/help')) {
+    } else if (rawUrl.includes('/support') || rawUrl.includes('/help')) {
       navigation.navigate('HelpCenter');
     } else {
       navigation.goBack();
@@ -178,7 +218,11 @@ export const NotificationsScreen: React.FC<{ navigation: any }> = ({ navigation 
       style={[styles.card, !item.read ? styles.cardUnread : styles.cardRead]}
       activeOpacity={0.8}
       onPress={() => {
-        if (!item.read) handleMarkAsRead(item._id);
+        if (item.actionUrl || item.data?.reportId || item.data?.bookingId) {
+          handleActionPress(item);
+        } else if (!item.read) {
+          handleMarkAsRead(item._id);
+        }
       }}
       accessibilityRole="button"
     >

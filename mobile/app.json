@@ -2,6 +2,7 @@
   "expo": {
     "name": "Vitlojas",
     "slug": "carepulse-mobile",
+    "scheme": "vitlojas",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",

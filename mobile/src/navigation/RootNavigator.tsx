@@ -14,6 +14,7 @@ import {
   showLocalNotification,
 } from '../services/pushNotificationService';
 import { connectSocket, getSocket, subscribeSocketInstance } from '../api/socket';
+import { resolveNotificationDeepLink } from '../utils/labReportHelpers';
 
 import { LoginScreen } from '../screens/auth/LoginScreen';
 import { RegisterScreen } from '../screens/auth/RegisterScreen';
@@ -316,49 +317,147 @@ export const navigationRef = createNavigationContainerRef();
 export const RootNavigator = () => {
   const { user, token, loading, logout } = useAuth();
   const normalizedRole = String(user?.role || '').toUpperCase().trim();
+  const pendingDeepLinkRef = React.useRef<any>(null);
+  const handledNotifIdsRef = React.useRef<Set<string>>(new Set());
+  const foregroundNotifKeysRef = React.useRef<Set<string>>(new Set());
+
+  const navigateFromNotificationData = React.useCallback(
+    (data: any, roleSnapshot: string) => {
+      if (!data || !navigationRef.isReady()) return false;
+      const target = resolveNotificationDeepLink(data, roleSnapshot);
+      try {
+        if (target.screen === 'MyLabReports') {
+          (navigationRef as any).navigate('MyLabReports', target.params);
+          return true;
+        }
+        if (target.screen === 'ProviderBookingDetails') {
+          (navigationRef as any).navigate('ProviderBookingDetails', target.params);
+          return true;
+        }
+        if (target.screen === 'BookingDetail') {
+          if (roleSnapshot === 'CUSTOMER') {
+            (navigationRef as any).navigate('CustomerTabs', {
+              screen: 'MyBookingsTab',
+              params: {
+                screen: 'BookingDetail',
+                params: target.params,
+              },
+            });
+          } else {
+            (navigationRef as any).navigate('BookingDetail', target.params);
+          }
+          return true;
+        }
+        (navigationRef as any).navigate('Notifications');
+        return true;
+      } catch (err) {
+        console.warn('[PushNotification] Deep link navigation failed:', err);
+        return false;
+      }
+    },
+    []
+  );
+
+  const enqueueOrNavigate = React.useCallback(
+    (data: any, dedupeKey?: string) => {
+      if (!data) return;
+      if (dedupeKey) {
+        if (handledNotifIdsRef.current.has(dedupeKey)) return;
+        handledNotifIdsRef.current.add(dedupeKey);
+        if (handledNotifIdsRef.current.size > 50) {
+          handledNotifIdsRef.current.clear();
+          handledNotifIdsRef.current.add(dedupeKey);
+        }
+      }
+
+      if (token && user && navigationRef.isReady()) {
+        const navigated = navigateFromNotificationData(data, normalizedRole);
+        if (navigated) {
+          pendingDeepLinkRef.current = null;
+          return;
+        }
+      }
+      pendingDeepLinkRef.current = data;
+    },
+    [token, user, normalizedRole, navigateFromNotificationData]
+  );
+
+  const flushPendingDeepLink = React.useCallback(() => {
+    if (!token || !user || !navigationRef.isReady() || !pendingDeepLinkRef.current) {
+      return;
+    }
+    const pending = pendingDeepLinkRef.current;
+    const navigated = navigateFromNotificationData(pending, normalizedRole);
+    if (navigated) {
+      pendingDeepLinkRef.current = null;
+    }
+  }, [token, user, normalizedRole, navigateFromNotificationData]);
+
+  React.useEffect(() => {
+    flushPendingDeepLink();
+  }, [flushPendingDeepLink]);
+
+  React.useEffect(() => {
+    Notifications.getLastNotificationResponseAsync()
+      .then((response) => {
+        const data = response?.notification?.request?.content?.data;
+        if (data) {
+          const reqId = response?.notification?.request?.identifier;
+          enqueueOrNavigate(data, reqId ? `resp:${reqId}` : undefined);
+        }
+      })
+      .catch(() => {});
+  }, [enqueueOrNavigate]);
 
   React.useEffect(() => {
     if (!token || !user) return;
 
     const cleanup = setupPushNotificationListeners(
       (notification) => {
-        console.log('[PushNotification] Foreground notification received:', notification.request.content.title);
+        const content = notification.request.content;
+        const data = (content.data || {}) as Record<string, any>;
+        const dedupeKey = String(
+          data.notificationId ||
+            (data.reportId ? `report:${data.reportId}` : '') ||
+            notification.request.identifier ||
+            ''
+        );
+        if (dedupeKey) {
+          foregroundNotifKeysRef.current.add(dedupeKey);
+        }
+        console.log('[PushNotification] Foreground notification received:', content.title);
       },
       (response) => {
         const data = response.notification.request.content.data;
-        if (navigationRef.isReady()) {
-          if (data?.bookingId) {
-            if (user.role === 'PROVIDER') {
-              (navigationRef as any).navigate('ProviderBookingDetails', { bookingId: data.bookingId });
-            } else {
-              (navigationRef as any).navigate('BookingDetail', { bookingId: data.bookingId });
-            }
-          } else {
-            (navigationRef as any).navigate('Notifications');
-          }
-        }
+        const reqId = response.notification.request.identifier;
+        enqueueOrNavigate(data, reqId ? `resp:${reqId}` : undefined);
       }
     );
 
-    Notifications.getLastNotificationResponseAsync()
-      .then((response) => {
-        if (response && response.notification?.request?.content?.data) {
-          const data = response.notification.request.content.data;
-          if (data?.bookingId && navigationRef.isReady()) {
-            if (user.role === 'PROVIDER') {
-              (navigationRef as any).navigate('ProviderBookingDetails', { bookingId: data.bookingId });
-            } else {
-              (navigationRef as any).navigate('BookingDetail', { bookingId: data.bookingId });
-            }
-          }
-        }
-      })
-      .catch(() => {});
-
     const handleIncomingNotif = (notif: any) => {
-      if (notif?.title && notif?.message) {
-        showLocalNotification(notif.title, notif.message, notif);
+      if (!notif?.title || !notif?.message) return;
+      const notifData = (notif.data && typeof notif.data === 'object' ? notif.data : notif) as Record<
+        string,
+        any
+      >;
+      const dedupeKey = String(
+        notif._id ||
+          notif.id ||
+          (notifData.reportId ? `report:${notifData.reportId}` : '') ||
+          ''
+      );
+      if (dedupeKey && foregroundNotifKeysRef.current.has(dedupeKey)) {
+        return;
       }
+      if (dedupeKey) {
+        foregroundNotifKeysRef.current.add(dedupeKey);
+      }
+      showLocalNotification(notif.title, notif.message, {
+        ...notifData,
+        type: notif.type || notifData.type,
+        actionUrl: notif.actionUrl || notifData.actionUrl,
+        notificationId: notif._id || notif.id,
+      });
     };
 
     let attachedSocket: ReturnType<typeof getSocket> = null;
@@ -380,7 +479,7 @@ export const RootNavigator = () => {
         s.off('notification:new', handleIncomingNotif);
       }
     };
-  }, [token, user]);
+  }, [token, user, enqueueOrNavigate]);
 
   if (loading) {
     return (
@@ -444,7 +543,11 @@ export const RootNavigator = () => {
 
   return (
     <View style={{ flex: 1, backgroundColor: Palette.bg }}>
-      <NavigationContainer key={token && user ? `${normalizedRole}-${user.id}` : 'guest'} ref={navigationRef}>
+      <NavigationContainer
+        key={token && user ? `${normalizedRole}-${user.id}` : 'guest'}
+        ref={navigationRef}
+        onReady={flushPendingDeepLink}
+      >
         {!token || !user ? (
           <AuthStack.Navigator screenOptions={{ headerShown: false }}>
             <AuthStack.Screen name="Login" component={LoginScreen} />

@@ -8,6 +8,7 @@ import {
   Users,
   CalendarCheck,
   CalendarClock,
+  FileText,
   Headphones,
   Wallet,
   ChevronRight,
@@ -214,6 +215,9 @@ export const Navbar: React.FC = () => {
                 </Link>
                 <Link to="/lab/bookings" style={navLinkStyle(isActive('/lab/bookings'))}>
                   <CalendarClock size={16} strokeWidth={2} aria-hidden="true" /> Lab Bookings
+                </Link>
+                <Link to="/lab/reports" style={navLinkStyle(isActive('/lab/reports'))}>
+                  <FileText size={16} strokeWidth={2} aria-hidden="true" /> Laboratory Reports
                 </Link>
               </>
             ) : normalizedRole === 'LAB_EMPLOYEE' ? (

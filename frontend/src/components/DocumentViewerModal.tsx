@@ -17,6 +17,8 @@ export interface DocumentViewerModalProps {
   docType: string;
   originalName?: string;
   mimeTypeHint?: string | null;
+  endpointPath?: string;
+  downloadEndpointPath?: string;
   onClose: () => void;
 }
 
@@ -25,6 +27,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   docType,
   originalName = 'Document',
   mimeTypeHint,
+  endpointPath,
+  downloadEndpointPath,
   onClose,
 }) => {
   const toast = useToast();
@@ -47,13 +51,16 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     }
   };
 
+  const resolvedViewPath = endpointPath || `/documents/view/${docId}`;
+  const resolvedDownloadPath = downloadEndpointPath || `${resolvedViewPath}?download=true`;
+
   const fetchDocumentBlob = useCallback(async () => {
     setLoading(true);
     setError(null);
     revokeCurrentBlob();
     setBlobUrl(null);
     try {
-      const response = await api.get(`/documents/view/${docId}`, {
+      const response = await api.get(resolvedViewPath, {
         responseType: 'blob',
       });
 
@@ -92,7 +99,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [docId, originalName, mimeTypeHint]);
+  }, [resolvedViewPath, originalName, mimeTypeHint]);
 
   useEffect(() => {
     void fetchDocumentBlob();
@@ -137,7 +144,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
         document.body.removeChild(link);
         return;
       }
-      const res = await api.get(`/documents/view/${docId}?download=true`, { responseType: 'blob' });
+      const res = await api.get(resolvedDownloadPath, { responseType: 'blob' });
       const url = URL.createObjectURL(res.data);
       const link = document.createElement('a');
       link.href = url;
@@ -157,7 +164,11 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       return;
     }
     const token = localStorage.getItem('token') || '';
-    const url = `${getApiBaseUrl()}/documents/view/${docId}?token=${encodeURIComponent(token)}`;
+    const baseTarget = resolvedViewPath.startsWith('/reports/')
+      ? `/reports/${docId}/download?inline=true`
+      : `/documents/view/${docId}`;
+    const separator = baseTarget.includes('?') ? '&' : '?';
+    const url = `${getApiBaseUrl()}${baseTarget}${separator}token=${encodeURIComponent(token)}`;
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 

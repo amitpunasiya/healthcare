@@ -30,6 +30,7 @@ import { CustomerSettingsPage } from './pages/CustomerSettingsPage';
 import { ProviderDashboard } from './pages/ProviderDashboard';
 import { ClinicDashboard } from './pages/ClinicDashboard';
 import { LabDashboard } from './pages/LabDashboard';
+import { LabReportsPage } from './pages/LabReportsPage';
 import { ProviderBookingsPage } from './pages/ProviderBookingsPage';
 import { ClinicBookingsPage } from './pages/ClinicBookingsPage';
 import { LabBookingsPage } from './pages/LabBookingsPage';
@@ -525,6 +526,14 @@ export const App: React.FC = () => {
                 element={
                   <ProtectedRoute allowedRoles={['LAB', 'ADMIN']}>
                     <LabBookingsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/lab/reports"
+                element={
+                  <ProtectedRoute allowedRoles={['LAB', 'ADMIN']}>
+                    <LabReportsPage />
                   </ProtectedRoute>
                 }
               />

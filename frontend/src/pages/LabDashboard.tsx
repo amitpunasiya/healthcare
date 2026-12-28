@@ -7,6 +7,8 @@ import {
   Calendar,
   CheckCircle,
   Clock,
+  Eye,
+  FileText,
   FlaskConical,
   Home,
   MapPin,
@@ -21,6 +23,7 @@ import {
 import api from '../api/client';
 import { StatusBadge } from '../components/StatusBadge';
 import { tokens } from '../theme/tokens';
+import { formatReportFileSize, isBookingEligibleForReport, validateReportFile } from '../utils/reportHelpers';
 import {
   Badge,
   Button,
@@ -101,11 +104,23 @@ export const LabDashboard: React.FC = () => {
 
   const [uploadReportBookingId, setUploadReportBookingId] = useState<string | null>(null);
   const [uploadReportCustomerId, setUploadReportCustomerId] = useState<string>('');
+  const [uploadReportLabId, setUploadReportLabId] = useState<string>('');
   const [reportTitle, setReportTitle] = useState('Blood Test Pathology Report');
   const [reportFile, setReportFile] = useState<File | null>(null);
+  const [reportPreviewUrl, setReportPreviewUrl] = useState<string | null>(null);
   const [reportNotes, setReportNotes] = useState('');
   const [uploadingReport, setUploadingReport] = useState(false);
   const [reportErrors, setReportErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!reportFile) {
+      setReportPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(reportFile);
+    setReportPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [reportFile]);
 
   const fetchBookings = useCallback(async () => {
     setLoadingOrders(true);
@@ -302,7 +317,8 @@ export const LabDashboard: React.FC = () => {
     if (!uploadReportBookingId) return;
     const errs: Record<string, string> = {};
     if (!reportTitle.trim()) errs.reportTitle = 'Test or report title is required.';
-    if (!reportFile) errs.reportFile = 'Select a report file (PDF, JPG, PNG, or WEBP).';
+    const fileErr = validateReportFile(reportFile);
+    if (fileErr) errs.reportFile = fileErr;
     if (Object.keys(errs).length > 0) {
       setReportErrors(errs);
       focusFirstInvalidField(reportFormRef.current, ['report-title-input', 'report-file-input']);
@@ -317,8 +333,10 @@ export const LabDashboard: React.FC = () => {
       formData.append('report', reportFile);
       formData.append('bookingId', uploadReportBookingId);
       if (uploadReportCustomerId) formData.append('customerId', uploadReportCustomerId);
+      if (uploadReportLabId) formData.append('labId', uploadReportLabId);
       formData.append('testName', reportTitle.trim());
-      if (reportNotes.trim()) formData.append('notes', reportNotes.trim());
+      formData.append('reportTitle', reportTitle.trim());
+      if (reportNotes.trim()) formData.append('description', reportNotes.trim());
 
       const res = await api.post('/reports/upload', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
@@ -327,6 +345,7 @@ export const LabDashboard: React.FC = () => {
         toast.success('Digital report uploaded and shared with the patient.');
         setUploadReportBookingId(null);
         setUploadReportCustomerId('');
+        setUploadReportLabId('');
         setReportFile(null);
         setReportNotes('');
         fetchBookings();
@@ -618,6 +637,15 @@ export const LabDashboard: React.FC = () => {
             >
               Test catalogue and pricing
             </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => navigate('/lab/reports')}
+              leftIcon={<FileText size={15} aria-hidden="true" />}
+            >
+              Laboratory Reports
+            </Button>
           </div>
         </>
       )}
@@ -668,6 +696,9 @@ export const LabDashboard: React.FC = () => {
                           <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>
                             #{b.bookingNumber}
                           </span>
+                          {b.customerCarePulseId && (
+                            <Badge variant="info">{b.customerCarePulseId}</Badge>
+                          )}
                           <StatusBadge status={b.status} />
                           <Badge
                             variant={isHomeVisit ? 'info' : 'neutral'}
@@ -799,23 +830,27 @@ export const LabDashboard: React.FC = () => {
                           {hasAssigned ? 'Reassign employee' : 'Assign employee'}
                         </Button>
 
-                        <Button
-                          type="button"
-                          variant="primary"
-                          size="sm"
-                          onClick={() => {
-                            setReportErrors({});
-                            setUploadReportBookingId(b._id);
-                            setUploadReportCustomerId(String(b.customerId?._id || b.customerId || ''));
-                            setReportFile(null);
-                            setReportTitle(
-                              b.items?.[0]?.serviceName ? `${b.items[0].serviceName} Report` : 'Pathology Report'
-                            );
-                          }}
-                          leftIcon={<Upload size={14} aria-hidden="true" />}
-                        >
-                          Upload report
-                        </Button>
+                        {isBookingEligibleForReport(b.status) && (
+                          <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            onClick={() => {
+                              setReportErrors({});
+                              setUploadReportBookingId(b._id);
+                              setUploadReportCustomerId(String(b.customerId?._id || b.customerId || ''));
+                              setUploadReportLabId(String(b.labId || profile?._id || profile?.id || ''));
+                              setReportFile(null);
+                              setReportNotes('');
+                              setReportTitle(
+                                b.items?.[0]?.serviceName ? `${b.items[0].serviceName} Report` : 'Pathology Report'
+                              );
+                            }}
+                            leftIcon={<Upload size={14} aria-hidden="true" />}
+                          >
+                            Upload report
+                          </Button>
+                        )}
                       </div>
                     </div>
                   </Card>
@@ -1423,7 +1458,7 @@ export const LabDashboard: React.FC = () => {
         open={Boolean(uploadReportBookingId)}
         onClose={() => !uploadingReport && setUploadReportBookingId(null)}
         title="Upload certified digital report"
-        description="Attach pathology test result document (PDF, JPG, PNG, or WEBP)"
+        description="Attach pathology test result document (PDF, JPG, JPEG, or PNG — max 15 MB)"
         size="sm"
       >
         <form
@@ -1446,53 +1481,88 @@ export const LabDashboard: React.FC = () => {
           />
 
           <div className="ui-field">
-            <label htmlFor="report-file-input" className="ui-label">
-              Select report document (PDF / JPG / PNG / WEBP)
-              <span className="ui-label__req" aria-hidden="true"> *</span>
+            <label htmlFor="report-file-input" className="ui-field__label">
+              Select report document (PDF / JPG / JPEG / PNG)
+              <span className="ui-field__required" aria-hidden="true"> *</span>
             </label>
             <input
               id="report-file-input"
               type="file"
-              accept=".pdf,.jpg,.jpeg,.png,.webp"
+              accept=".pdf,.jpg,.jpeg,.png"
               onChange={(e) => {
-                setReportFile(e.target.files?.[0] || null);
-                if (reportErrors.reportFile) setReportErrors((p) => ({ ...p, reportFile: '' }));
+                const file = e.target.files?.[0] || null;
+                setReportFile(file);
+                const err = file ? validateReportFile(file) : null;
+                setReportErrors((p) => ({ ...p, reportFile: err || '' }));
               }}
             />
+            {reportFile && (
+              <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: '4px' }}>
+                {reportFile.name} ({formatReportFileSize(reportFile.size)})
+              </div>
+            )}
             {reportErrors.reportFile && (
-              <div role="alert" className="ui-field-error">
+              <div role="alert" className="ui-field__error">
                 {reportErrors.reportFile}
               </div>
             )}
           </div>
 
+          {reportPreviewUrl && reportFile && (
+            <div style={{ border: `1px solid ${tokens.colors.border}`, borderRadius: tokens.radius.md, overflow: 'hidden' }}>
+              <div style={{ padding: '6px 10px', fontSize: tokens.fontSize.xs, fontWeight: 700, backgroundColor: tokens.colors.surfaceSubtle, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Eye size={13} aria-hidden="true" /> Preview
+              </div>
+              {reportFile.type === 'application/pdf' || reportFile.name.toLowerCase().endsWith('.pdf') ? (
+                <iframe title="Report PDF preview" src={reportPreviewUrl} style={{ width: '100%', height: '180px', border: 'none' }} />
+              ) : (
+                <div style={{ padding: tokens.spacing[2], textAlign: 'center' }}>
+                  <img src={reportPreviewUrl} alt="Selected report preview" style={{ maxWidth: '100%', maxHeight: '160px', objectFit: 'contain' }} />
+                </div>
+              )}
+            </div>
+          )}
+
           <Input
-            label="Pathologist notes (optional)"
+            label="Description / Pathologist notes (optional)"
             type="text"
             placeholder="e.g. Verified by Dr. Sharma (MD Pathology)"
             value={reportNotes}
             onChange={(e) => setReportNotes(e.target.value)}
           />
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: tokens.spacing[2] }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
             <Button
               type="button"
-              variant="secondary"
+              variant="ghost"
               size="sm"
-              onClick={() => setUploadReportBookingId(null)}
-              disabled={uploadingReport}
+              onClick={() => {
+                setUploadReportBookingId(null);
+                navigate('/lab/reports');
+              }}
             >
-              Cancel
+              History & replace
             </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              loading={uploadingReport}
-              loadingText="Uploading..."
-            >
-              Publish report to patient
-            </Button>
+            <div style={{ display: 'flex', gap: tokens.spacing[2] }}>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setUploadReportBookingId(null)}
+                disabled={uploadingReport}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                loading={uploadingReport}
+                loadingText="Sending..."
+              >
+                Send Report to Patient
+              </Button>
+            </div>
           </div>
         </form>
       </Modal>

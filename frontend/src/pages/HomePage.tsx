@@ -6,6 +6,12 @@ import { ServiceCategory, Service } from '../types';
 import { fetchVerifiedCatalog } from '../utils/catalogApi';
 import { extractCatalogErrorMessage, isLaboratoryTestService } from '../utils/catalogValidation';
 import { Badge, Button, Card, EmptyState, SkeletonCard } from '../components/ui';
+import {
+  HeroCarouselBackdrop,
+  HeroCarouselControls,
+  HOME_HERO_SLIDES,
+  useInfiniteHeroCarousel,
+} from '../components/HeroCarousel';
 import { colors, radius, spacing, fontSize } from '../theme/tokens';
 import {
   Activity,
@@ -25,6 +31,7 @@ import {
 export const HomePage: React.FC = () => {
   const { user, token, loading: authLoading } = useAuth();
   const navigate = useNavigate();
+  const heroCarousel = useInfiniteHeroCarousel(HOME_HERO_SLIDES);
 
   const normalizedRole = String(user?.role || '').toUpperCase().trim();
   const isNonCustomerRole = Boolean(
@@ -172,6 +179,8 @@ export const HomePage: React.FC = () => {
     <div style={{ width: '100%' }}>
       {/* Top Search & Greeting Band */}
       <section className="vit-hero-band">
+        <HeroCarouselBackdrop controller={heroCarousel} />
+
         <div className="vit-hero-band__inner">
           <div
             style={{
@@ -199,7 +208,7 @@ export const HomePage: React.FC = () => {
                 style={{
                   margin: `${spacing[1]} 0 0 0`,
                   fontSize: fontSize.sm,
-                  color: '#cbd5e1',
+                  color: '#e2e8f0',
                   fontWeight: 500,
                 }}
               >
@@ -214,8 +223,9 @@ export const HomePage: React.FC = () => {
                 gap: spacing[1],
                 fontSize: fontSize.xs,
                 fontWeight: 600,
-                color: '#cbd5e1',
-                border: '1px solid rgba(255, 255, 255, 0.2)',
+                color: '#f8fafc',
+                backgroundColor: 'rgba(15, 23, 42, 0.8)',
+                border: '1px solid rgba(255, 255, 255, 0.24)',
                 borderRadius: radius.full,
                 padding: `${spacing[1]} ${spacing[3]}`,
               }}
@@ -225,14 +235,14 @@ export const HomePage: React.FC = () => {
             </span>
           </div>
 
-          <div style={{ maxWidth: '680px' }}>
+          <div style={{ maxWidth: '600px' }}>
             <label
               htmlFor="home-service-search"
               style={{
                 display: 'block',
                 fontSize: fontSize.xs,
                 fontWeight: 600,
-                color: '#cbd5e1',
+                color: '#e2e8f0',
                 marginBottom: spacing[1],
               }}
             >
@@ -278,6 +288,8 @@ export const HomePage: React.FC = () => {
               ) : null}
             </div>
           </div>
+
+          <HeroCarouselControls slides={HOME_HERO_SLIDES} controller={heroCarousel} />
         </div>
       </section>
 

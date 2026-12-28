@@ -5,6 +5,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { mediaConfig, MediaStorageMode } from './config';
 import { MediaController } from './controllers/mediaController';
 import { buildMediaRoutes } from './routes/mediaRoutes';
+import { HttpReportBookingVerifier, ReportBookingVerifier } from './services/reportIntegrationService';
 import { S3StorageService } from './services/s3StorageService';
 
 export interface MediaAppContext {
@@ -16,7 +17,8 @@ export interface MediaAppContext {
 export function createMediaApp(
   prisma = new PrismaClient(),
   s3 = new S3StorageService(),
-  storageMode: MediaStorageMode = mediaConfig.storageMode
+  storageMode: MediaStorageMode = mediaConfig.storageMode,
+  reportVerifier: ReportBookingVerifier = new HttpReportBookingVerifier()
 ): MediaAppContext {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -28,7 +30,7 @@ export function createMediaApp(
     next();
   });
 
-  const controller = new MediaController(prisma, s3, storageMode);
+  const controller = new MediaController(prisma, s3, storageMode, reportVerifier);
 
   app.get('/health', async (_req: Request, res: Response) => {
     try {

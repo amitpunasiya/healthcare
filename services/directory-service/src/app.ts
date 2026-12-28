@@ -80,7 +80,25 @@ export function createDirectoryApp(
   app.use('/api/v1/verifications', buildVerificationRoutes(adminCtrl));
   app.use('/api/v1/admin', buildAdminDirectoryRoutes(adminCtrl));
 
-  // Internal cross-service lookups for booking-dispatch-service & compliance-support-service
+  // Internal cross-service lookups for booking-dispatch-service, media-document-service & compliance-support-service
+  app.get('/api/v1/directory/internal/lab/:id', requireInternalServiceSecret, async (req, res, next) => {
+    try {
+      const lookupId = String(req.params.id || '').trim();
+      if (!lookupId) {
+        return res.status(400).json({ success: false, message: 'Lab identifier is required' });
+      }
+      const lab = await prisma.labProfile.findFirst({
+        where: { OR: [{ id: lookupId }, { userId: lookupId }, { legacyMongoId: lookupId }] },
+      });
+      if (!lab) {
+        return res.status(404).json({ success: false, message: 'Lab profile not found' });
+      }
+      return res.json({ success: true, lab });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
   app.get('/api/v1/directory/internal/actor-summary/:userId', requireInternalServiceSecret, async (req, res, next) => {
     try {
       const uid = req.params.userId;

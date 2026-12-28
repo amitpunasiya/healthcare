@@ -351,8 +351,8 @@ services:
   media-document-service:
     <<: *service-common
     build:
-      context: ./services/media-document-service
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: services/media-document-service/Dockerfile
     container_name: vitlojas-media-document-service
     depends_on:
       postgres:
@@ -372,6 +372,9 @@ services:
       DATABASE_URL: postgresql://svc_media:${MEDIA_DB_PASSWORD:-vitlojas_media_dev_pw}@postgres:5432/db_media?schema=public
       REDIS_URL: redis://:${REDIS_PASSWORD:-vitlojas_redis_dev_pw}@redis:6379
       RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:-vitlojas_rmq_dev_pw}@rabbitmq:5672
+      BOOKING_SERVICE_URL: http://booking-dispatch-service:4004
+      DIRECTORY_SERVICE_URL: http://directory-service:4002
+      MEDIA_STRICT_OWNERSHIP_CHECK: ${MEDIA_STRICT_OWNERSHIP_CHECK:-true}
       S3_REGION: ${S3_REGION:-ap-south-1}
       S3_ENDPOINT: ${S3_ENDPOINT:-http://rustfs:9000}
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-}
@@ -438,6 +441,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_prod}
       INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-dev_internal_secret}
       DIRECTORY_SERVICE_URL: http://directory-service:4002
+      MEDIA_SERVICE_URL: http://media-document-service:4006
     networks:
       - vitlojas-internal
       - vitlojas-egress

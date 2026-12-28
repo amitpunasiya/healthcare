@@ -78,37 +78,50 @@ model Document {
 }
 
 model DiagnosticReport {
-  id                String                    @id @default(uuid()) @db.Uuid
-  legacyMongoId     String?                   @unique @map("legacy_mongo_id") @db.VarChar(24)
-  bookingId         String                    @map("booking_id") @db.Uuid
-  customerId        String                    @map("customer_id") @db.Uuid
-  labId             String                    @map("lab_id") @db.Uuid
-  labOwnerUserId    String?                   @map("lab_owner_user_id") @db.Uuid
-  serviceId         String?                   @map("service_id") @db.Uuid
-  testName          String                    @map("test_name") @db.VarChar(200)
-  fileName          String                    @map("file_name") @db.VarChar(255)
-  s3Bucket          String                    @map("s3_bucket") @db.VarChar(100)
-  s3Key             String                    @map("s3_key") @db.VarChar(512)
-  sha256Checksum    String?                   @map("sha256_checksum") @db.VarChar(64)
-  legacyFilePath    String?                   @map("legacy_file_path")
-  fileData          Bytes?                    @map("file_data")
-  fileType          String                    @map("file_type") @db.VarChar(100)
-  fileSize          Int                       @map("file_size")
-  uploadedByUserId  String                    @map("uploaded_by_user_id") @db.Uuid
-  version           Int                       @default(1)
-  status            ReportStatus              @default(ACTIVE)
-  notes             String?
-  previousReportId  String?                   @map("previous_report_id") @db.Uuid
-  createdAt         DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                 String                    @id @default(uuid()) @db.Uuid
+  legacyMongoId      String?                   @unique @map("legacy_mongo_id") @db.VarChar(24)
+  bookingId          String                    @map("booking_id") @db.Uuid
+  customerId         String                    @map("customer_id") @db.Uuid
+  labId              String                    @map("lab_id") @db.Uuid
+  labOwnerUserId     String?                   @map("lab_owner_user_id") @db.Uuid
+  serviceId          String?                   @map("service_id") @db.Uuid
+  testName           String                    @map("test_name") @db.VarChar(200)
+  reportTitle        String?                   @map("report_title") @db.VarChar(255)
+  patientCarePulseId String?                   @map("patient_care_pulse_id") @db.VarChar(32)
+  patientName        String?                   @map("patient_name") @db.VarChar(150)
+  patientPhone       String?                   @map("patient_phone") @db.VarChar(20)
+  bookingNumber      String?                   @map("booking_number") @db.VarChar(40)
+  labName            String?                   @map("lab_name") @db.VarChar(200)
+  fileName           String                    @map("file_name") @db.VarChar(255)
+  s3Bucket           String                    @map("s3_bucket") @db.VarChar(100)
+  s3Key              String                    @map("s3_key") @db.VarChar(512)
+  sha256Checksum     String?                   @map("sha256_checksum") @db.VarChar(64)
+  legacyFilePath     String?                   @map("legacy_file_path")
+  fileData           Bytes?                    @map("file_data")
+  fileType           String                    @map("file_type") @db.VarChar(100)
+  fileSize           Int                       @map("file_size")
+  uploadedByUserId   String                    @map("uploaded_by_user_id") @db.Uuid
+  version            Int                       @default(1)
+  status             ReportStatus              @default(ACTIVE)
+  deliveryStatus     String                    @default("SENT") @map("delivery_status") @db.VarChar(32)
+  deliveredAt        DateTime?                 @map("delivered_at") @db.Timestamptz(6)
+  viewedAt           DateTime?                 @map("viewed_at") @db.Timestamptz(6)
+  notes              String?
+  previousReportId   String?                   @map("previous_report_id") @db.Uuid
+  createdAt          DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  previousReport    DiagnosticReport?         @relation("ReportRevisionChain", fields: [previousReportId], references: [id])
-  nextRevisions     DiagnosticReport[]        @relation("ReportRevisionChain")
-  correctionHistory ReportCorrectionHistory[]
+  previousReport     DiagnosticReport?         @relation("ReportRevisionChain", fields: [previousReportId], references: [id])
+  nextRevisions      DiagnosticReport[]        @relation("ReportRevisionChain")
+  correctionHistory  ReportCorrectionHistory[]
 
   @@index([bookingId])
   @@index([customerId, status])
   @@index([labId])
+  @@index([labOwnerUserId, createdAt(sort: Desc)])
+  @@index([patientCarePulseId])
+  @@index([bookingNumber])
+  @@index([viewedAt])
   @@map("diagnostic_reports")
 }
 
@@ -141,4 +154,16 @@ model MediaAccessAuditLog {
   @@index([resourceId, createdAt(sort: Desc)])
   @@index([actorUserId, createdAt(sort: Desc)])
   @@map("media_access_audit_logs")
+}
+
+model OutboxEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  eventType   String    @map("event_type") @db.VarChar(100)
+  aggregateId String    @map("aggregate_id") @db.VarChar(64)
+  payload     Json
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([publishedAt, createdAt])
+  @@map("outbox_events")
 }

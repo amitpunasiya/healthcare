@@ -116,6 +116,7 @@ export const notificationConfig = {
     : ['http://localhost', 'http://localhost:5173', 'http://localhost:5174', 'http://127.0.0.1:5173', 'http://127.0.0.1:5174'],
   identityServiceUrl: (process.env.IDENTITY_SERVICE_URL || 'http://127.0.0.1:4001').replace(/\/$/, ''),
   directoryServiceUrl: (process.env.DIRECTORY_SERVICE_URL || 'http://127.0.0.1:4002').replace(/\/$/, ''),
+  mediaServiceUrl: (process.env.MEDIA_SERVICE_URL || '').replace(/\/$/, ''),
   blackSmsApiKey: process.env.BLACKSMS_API_KEY || '',
   blackSmsSenderId: process.env.BLACKSMS_SENDER_ID || 'VITLJS',
   blackSmsBaseUrl: process.env.BLACKSMS_BASE_URL || 'https://blacksms.in',

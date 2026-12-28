@@ -65,6 +65,8 @@ export function createGatewayApp(overrides: Partial<GatewayConfig> = {}): Gatewa
     [
       '/api/v1/auth/internal',
       '/api/v1/directory/internal',
+      '/api/v1/documents/internal',
+      '/api/v1/reports/internal',
       '/api/v1/labs/internal',
       '/api/v1/services/internal',
       '/api/v1/pricing/internal',
@@ -120,6 +122,9 @@ export function createGatewayApp(overrides: Partial<GatewayConfig> = {}): Gatewa
   app.post('/api/v1/reports/upload', authenticate, requireRoles('LAB', 'ADMIN'), authUserLimiter, toMedia);
   app.use('/api/v1/reports/:id/replace', authenticate, requireRoles('LAB', 'ADMIN'), authUserLimiter, toMedia);
   app.get('/api/v1/reports/my-reports', authenticate, requireRoles('CUSTOMER', 'ADMIN'), authUserLimiter, toMedia);
+  app.get('/api/v1/reports/owner', authenticate, requireRoles('LAB', 'ADMIN'), authUserLimiter, toMedia);
+  app.get('/api/v1/reports/admin', authenticate, requireRoles('ADMIN'), authUserLimiter, toMedia);
+  app.patch('/api/v1/reports/:id/viewed', authenticate, requireRoles('CUSTOMER', 'ADMIN'), authUserLimiter, toMedia);
   app.use('/api/v1/reports', authenticate, authUserLimiter, toMedia);
 
   // 3. Directory Service Routes

@@ -83,7 +83,7 @@ export function loadGatewayConfig(overrides: Partial<GatewayConfig> = {}): Gatew
     internalServiceSecret,
     corsOrigins,
     rateLimitEnabled: overrides.rateLimitEnabled ?? process.env.RATE_LIMIT_ENABLED !== 'false',
-    proxyTimeoutMs: overrides.proxyTimeoutMs ?? Number(process.env.PROXY_TIMEOUT_MS || 25000),
+    proxyTimeoutMs: overrides.proxyTimeoutMs ?? Number(process.env.PROXY_TIMEOUT_MS || 60000),
     services: {
       identity: overrides.services?.identity || process.env.IDENTITY_SERVICE_URL || 'http://127.0.0.1:4001',
       directory: overrides.services?.directory || process.env.DIRECTORY_SERVICE_URL || 'http://127.0.0.1:4002',

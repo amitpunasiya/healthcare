@@ -8,10 +8,13 @@ export interface MediaAuthRequest extends Request {
     id: string;
     role: string;
     email?: string;
+    scope?: string;
   };
   requestId?: string;
   file?: Express.Multer.File;
 }
+
+const STREAM_VIEW_PATH_RE = /^\/api\/v1\/(?:reports\/[0-9a-f-]+\/(?:download|preview)|documents\/view\/[0-9a-f-]+)$/i;
 
 function timingSafeMatch(a: string, b: string): boolean {
   if (!a || !b) return false;
@@ -20,17 +23,28 @@ function timingSafeMatch(a: string, b: string): boolean {
   return crypto.timingSafeEqual(ha, hb);
 }
 
-function resolveUserFromRequest(req: MediaAuthRequest): { id: string; role: string; email?: string } | null {
+function isMediaReadPathAllowed(req: MediaAuthRequest): boolean {
+  if (req.method !== 'GET') return false;
+  const cleanPath = String(req.originalUrl || req.path || '').split('?')[0];
+  return STREAM_VIEW_PATH_RE.test(cleanPath);
+}
+
+function resolveUserFromRequest(req: MediaAuthRequest): { id: string; role: string; email?: string; scope?: string } | null {
   // 1. Trust Gateway-injected identity ONLY when INTERNAL_SERVICE_SECRET validates
   const secretHeader = String(req.headers['x-internal-service-secret'] || '');
   const gwUserId = typeof req.headers['x-user-id'] === 'string' ? req.headers['x-user-id'].trim() : '';
   const gwRole = typeof req.headers['x-user-role'] === 'string' ? req.headers['x-user-role'].trim().toUpperCase() : '';
+  const gwScope = typeof req.headers['x-token-scope'] === 'string' ? req.headers['x-token-scope'].trim() : undefined;
 
   if (secretHeader && timingSafeMatch(secretHeader, mediaConfig.internalServiceSecret) && gwUserId && gwRole) {
+    if (gwScope === 'media_read' && !isMediaReadPathAllowed(req)) {
+      return null;
+    }
     return {
       id: gwUserId,
       role: gwRole,
       email: typeof req.headers['x-user-email'] === 'string' ? req.headers['x-user-email'] : undefined,
+      scope: gwScope,
     };
   }
 
@@ -41,12 +55,16 @@ function resolveUserFromRequest(req: MediaAuthRequest): { id: string; role: stri
   if (!token) return null;
 
   try {
-    const decoded = jwt.verify(token, mediaConfig.jwtSecret) as { id: string; role: string; email?: string };
+    const decoded = jwt.verify(token, mediaConfig.jwtSecret) as { id: string; role: string; email?: string; scope?: string };
     if (!decoded?.id || !decoded?.role) return null;
+    if ((decoded.scope === 'media_read' || queryToken) && !isMediaReadPathAllowed(req)) {
+      return null;
+    }
     return {
       id: String(decoded.id),
       role: String(decoded.role).toUpperCase(),
       email: decoded.email,
+      scope: decoded.scope,
     };
   } catch {
     return null;

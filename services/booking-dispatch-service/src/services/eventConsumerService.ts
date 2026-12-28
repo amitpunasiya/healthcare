@@ -103,6 +103,38 @@ export class BookingEventConsumer {
             },
           });
         }
+      } else if (
+        (event.eventType === 'report.uploaded' || event.eventType === 'report.replaced') &&
+        UUID_REGEX.test(String(p.bookingId || '')) &&
+        UUID_REGEX.test(String(p.reportId || ''))
+      ) {
+        const booking = await this.prisma.booking.findUnique({ where: { id: String(p.bookingId) } });
+        if (booking) {
+          const prevList = Array.isArray(booking.digitalReportsSnapshot)
+            ? (booking.digitalReportsSnapshot as Array<Record<string, any>>)
+            : [];
+          const replacedId = p.replacedFromReportId ? String(p.replacedFromReportId) : null;
+          const filtered = prevList.filter(
+            (entry) =>
+              String(entry?.reportId || '') !== String(p.reportId) &&
+              (!replacedId || String(entry?.reportId || '') !== replacedId)
+          );
+          filtered.push({
+            reportId: String(p.reportId),
+            bookingId: String(p.bookingId),
+            serviceId: p.serviceId ? String(p.serviceId) : null,
+            testName: String(p.testName || 'Diagnostic Report'),
+            reportTitle: String(p.reportTitle || p.testName || 'Diagnostic Report'),
+            fileName: String(p.fileName || ''),
+            fileType: String(p.fileType || ''),
+            version: Number(p.version || 1),
+            uploadedAt: p.uploadedAt || event.occurredAt || new Date().toISOString(),
+          });
+          await this.prisma.booking.update({
+            where: { id: booking.id },
+            data: { digitalReportsSnapshot: filtered },
+          });
+        }
       }
 
       if (this.redisConnected && this.idempotencyStore) {

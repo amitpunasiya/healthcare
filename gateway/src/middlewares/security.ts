@@ -12,6 +12,7 @@ export interface GatewayRequest extends Request {
     carePulseId?: string | null;
     tokenVersion: number;
     jti: string;
+    scope?: string;
   };
 }
 
@@ -23,6 +24,7 @@ export function requestContextMiddleware(req: GatewayRequest, res: Response, nex
   delete req.headers['x-user-role'];
   delete req.headers['x-user-email'];
   delete req.headers['x-carepulse-id'];
+  delete req.headers['x-token-scope'];
   delete req.headers['x-internal-service-secret'];
 
   const incoming = typeof req.headers['x-request-id'] === 'string' ? req.headers['x-request-id'].trim() : '';

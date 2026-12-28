@@ -101,6 +101,7 @@ export function serializeBooking(b: any, options?: { hideOtp?: boolean; hideFina
     couponDiscount: options?.hideFinancials ? undefined : toNum(b.couponDiscount),
     serviceOtp: options?.hideOtp ? undefined : b.serviceOtp,
     serviceOtpHash: undefined,
+    digitalReports: Array.isArray(b.digitalReportsSnapshot) ? b.digitalReportsSnapshot : [],
     pricing: pricingObj,
     pricingRules: options?.hideFinancials ? undefined : b.pricingRules,
     timeSlot: {

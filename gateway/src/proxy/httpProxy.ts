@@ -47,6 +47,7 @@ export function forwardToService(targetBaseUrl: string, cfg: GatewayConfig) {
       outgoingHeaders['x-user-role'] = req.user.role;
       outgoingHeaders['x-user-email'] = req.user.email;
       if (req.user.carePulseId) outgoingHeaders['x-carepulse-id'] = req.user.carePulseId;
+      if (req.user.scope) outgoingHeaders['x-token-scope'] = req.user.scope;
     }
 
     const proxyReq = transport.request(

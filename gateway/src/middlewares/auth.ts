@@ -11,7 +11,10 @@ interface JwtPayload {
   carePulseId?: string | null;
   tokenVersion?: number;
   jti?: string;
+  scope?: string;
 }
+
+const MEDIA_READ_ONLY_PATH_RE = /^\/api\/v1\/(?:reports\/[0-9a-f-]+\/(?:download|preview)|documents\/view\/[0-9a-f-]+)$/i;
 
 export function createGatewayAuth(cfg: GatewayConfig, redis: GatewayRedisClient) {
   const verifyBearer = async (bearer: string) => {
@@ -54,6 +57,7 @@ export function createGatewayAuth(cfg: GatewayConfig, redis: GatewayRedisClient)
           carePulseId: decoded.carePulseId || null,
           tokenVersion: tokenVer,
           jti: decoded.jti || '',
+          scope: decoded.scope,
         },
       };
     }
@@ -85,6 +89,7 @@ export function createGatewayAuth(cfg: GatewayConfig, redis: GatewayRedisClient)
           carePulseId: json.user.carePulseId || null,
           tokenVersion: Number(json.user.tokenVersion || 0),
           jti: String(json.user.jti || decoded.jti || ''),
+          scope: decoded.scope,
         },
       };
     } catch {
@@ -114,6 +119,16 @@ export function createGatewayAuth(cfg: GatewayConfig, redis: GatewayRedisClient)
         requestId: req.requestId,
         error: resAuth.statusCode === 403 ? 'FORBIDDEN' : 'UNAUTHORIZED',
         message: resAuth.message,
+      });
+    }
+
+    const cleanPath = String(req.originalUrl || req.path || '').split('?')[0];
+    if ((resAuth.user.scope === 'media_read' || queryToken) && (req.method !== 'GET' || !MEDIA_READ_ONLY_PATH_RE.test(cleanPath))) {
+      return res.status(403).json({
+        success: false,
+        requestId: req.requestId,
+        error: 'FORBIDDEN',
+        message: 'View-only media token cannot access this endpoint.',
       });
     }
 

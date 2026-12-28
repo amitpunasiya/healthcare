@@ -197,6 +197,7 @@
     { "source": "vitlojas.events", "destination": "q.notification.events", "destination_type": "queue", "routing_key": "identity.#", "arguments": {} },
     { "source": "vitlojas.events", "destination": "q.notification.events", "destination_type": "queue", "routing_key": "directory.#", "arguments": {} },
     { "source": "vitlojas.events", "destination": "q.notification.events", "destination_type": "queue", "routing_key": "compliance.#", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.notification.events", "destination_type": "queue", "routing_key": "report.#", "arguments": {} },
     { "source": "vitlojas.events", "destination": "q.notification.events", "destination_type": "queue", "routing_key": "retry.q.notification.events", "arguments": {} },
 
     { "source": "vitlojas.events", "destination": "q.directory.events", "destination_type": "queue", "routing_key": "booking.review.created", "arguments": {} },
@@ -211,6 +212,7 @@
     { "source": "vitlojas.events", "destination": "q.booking.events", "destination_type": "queue", "routing_key": "payment.verified", "arguments": {} },
     { "source": "vitlojas.events", "destination": "q.booking.events", "destination_type": "queue", "routing_key": "refund.processed", "arguments": {} },
     { "source": "vitlojas.events", "destination": "q.booking.events", "destination_type": "queue", "routing_key": "directory.employee.#", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.booking.events", "destination_type": "queue", "routing_key": "report.#", "arguments": {} },
     { "source": "vitlojas.events", "destination": "q.booking.events", "destination_type": "queue", "routing_key": "retry.q.booking.events", "arguments": {} },
 
     { "source": "vitlojas.events", "destination": "q.media.events", "destination_type": "queue", "routing_key": "identity.user.deleted", "arguments": {} },
@@ -220,6 +222,7 @@
     { "source": "vitlojas.events", "destination": "q.audit.events", "destination_type": "queue", "routing_key": "payment.#", "arguments": {} },
     { "source": "vitlojas.events", "destination": "q.audit.events", "destination_type": "queue", "routing_key": "settlement.#", "arguments": {} },
     { "source": "vitlojas.events", "destination": "q.audit.events", "destination_type": "queue", "routing_key": "compliance.#", "arguments": {} },
+    { "source": "vitlojas.events", "destination": "q.audit.events", "destination_type": "queue", "routing_key": "report.#", "arguments": {} },
     { "source": "vitlojas.events", "destination": "q.audit.events", "destination_type": "queue", "routing_key": "retry.q.audit.events", "arguments": {} },
 
     { "source": "vitlojas.retry", "destination": "q.notification.events.retry", "destination_type": "queue", "routing_key": "retry.q.notification.events", "arguments": {} },

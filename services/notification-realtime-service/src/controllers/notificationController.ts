@@ -115,12 +115,15 @@ export class NotificationController {
       const rawPlat = String(platform || 'android').toLowerCase();
       const devicePlatform: DevicePlatform =
         rawPlat === 'ios' ? DevicePlatform.ios : rawPlat === 'web' ? DevicePlatform.web : DevicePlatform.android;
+      const explicitTokenType = String(tokenType || '').toUpperCase();
       const resolvedTokenType: PushTokenType =
-        String(tokenType || '').toUpperCase() === 'FCM' || !cleanToken.includes('Expo')
-          ? String(tokenType || '').toUpperCase() === 'FCM'
-            ? PushTokenType.FCM
-            : PushTokenType.EXPO
-          : PushTokenType.EXPO;
+        explicitTokenType === 'FCM'
+          ? PushTokenType.FCM
+          : explicitTokenType === 'EXPO'
+            ? PushTokenType.EXPO
+            : cleanToken.startsWith('ExponentPushToken[') || cleanToken.startsWith('ExpoPushToken[')
+              ? PushTokenType.EXPO
+              : PushTokenType.FCM;
 
       const roleRaw = req.user!.role.toUpperCase();
       const roleEnum = roleRaw in UserRole ? (roleRaw as UserRole) : UserRole.CUSTOMER;

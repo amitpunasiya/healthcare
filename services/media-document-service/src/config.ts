@@ -47,6 +47,10 @@ export const mediaConfig = {
   databaseUrl:
     process.env.DATABASE_URL ||
     'postgresql://svc_media:vitlojas_media_dev_pw@127.0.0.1:5432/db_media?schema=public',
+  rabbitmqUrl: process.env.RABBITMQ_URL || '',
+  bookingServiceUrl: String(process.env.BOOKING_SERVICE_URL || '').trim().replace(/\/+$/, ''),
+  directoryServiceUrl: String(process.env.DIRECTORY_SERVICE_URL || '').trim().replace(/\/+$/, ''),
+  strictOwnershipCheck: String(process.env.MEDIA_STRICT_OWNERSHIP_CHECK || '').trim().toLowerCase() === 'true',
   jwtSecret: process.env.JWT_SECRET || (process.env.NODE_ENV === 'production' ? '' : 'dev_jwt_secret_change_in_prod'),
   internalServiceSecret:
     process.env.INTERNAL_SERVICE_SECRET ||

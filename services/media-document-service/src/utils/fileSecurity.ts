@@ -9,12 +9,19 @@ export interface BufferValidationResult {
 }
 
 export const ALLOWED_EXTENSIONS = new Set(['.pdf', '.jpg', '.jpeg', '.png', '.webp']);
+export const REPORT_ALLOWED_EXTENSIONS = new Set(['.pdf', '.jpg', '.jpeg', '.png']);
 export const ALLOWED_DECLARED_MIMES = new Set([
   'application/pdf',
   'image/jpeg',
   'image/jpg',
   'image/png',
   'image/webp',
+]);
+export const REPORT_ALLOWED_DECLARED_MIMES = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
 ]);
 
 const DANGEROUS_PAYLOAD_PATTERNS = [
@@ -42,7 +49,11 @@ export function sanitizeFilename(originalName: string): string {
 /**
  * Validates binary magic bytes + polyglot scripts directly in memory before writing to S3/RustFS.
  */
-export function validateBufferMagicBytes(buffer: Buffer, originalName: string): BufferValidationResult {
+export function validateBufferMagicBytes(
+  buffer: Buffer,
+  originalName: string,
+  allowedExtensions: Set<string> = ALLOWED_EXTENSIONS
+): BufferValidationResult {
   if (!buffer || buffer.length === 0) {
     return { isValid: false, error: 'Uploaded file is empty (0 bytes).' };
   }
@@ -51,8 +62,14 @@ export function validateBufferMagicBytes(buffer: Buffer, originalName: string): 
   }
 
   const ext = path.extname(originalName || '').toLowerCase();
-  if (!ALLOWED_EXTENSIONS.has(ext)) {
-    return { isValid: false, error: 'Invalid file extension. Only PDF, JPG, JPEG, PNG, and WEBP files are allowed.' };
+  if (!allowedExtensions.has(ext)) {
+    return {
+      isValid: false,
+      error:
+        allowedExtensions === REPORT_ALLOWED_EXTENSIONS
+          ? 'Invalid report extension. Only PDF, JPG, JPEG, and PNG files are allowed.'
+          : 'Invalid file extension. Only PDF, JPG, JPEG, PNG, and WEBP files are allowed.',
+    };
   }
 
   let detectedMimeType: string | undefined;

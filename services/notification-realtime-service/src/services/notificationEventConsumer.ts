@@ -71,10 +71,13 @@ export class NotificationEventConsumer {
     message: string;
     type: string;
     bookingId?: string;
+    actionLabel?: string;
+    actionUrl?: string;
+    extraData?: Record<string, string>;
     socketEvent?: string;
     socketPayload?: any;
-  }) {
-    if (!UUID_REGEX.test(params.userId)) return;
+  }): Promise<{ notificationId: string; enqueuedCount: number; tokenCount: number } | null> {
+    if (!UUID_REGEX.test(params.userId)) return null;
 
     const notif = await this.prisma.notification.create({
       data: {
@@ -83,10 +86,16 @@ export class NotificationEventConsumer {
         message: params.message,
         type: params.type,
         bookingId: params.bookingId || null,
+        actionLabel: params.actionLabel || null,
+        actionUrl: params.actionUrl || null,
       },
     });
 
-    this.socketService.emitToUser(params.userId, 'notification:new', { ...notif, _id: notif.id });
+    this.socketService.emitToUser(params.userId, 'notification:new', {
+      ...notif,
+      _id: notif.id,
+      ...(params.extraData || {}),
+    });
     if (params.socketEvent) {
       this.socketService.emitToUser(
         params.userId,
@@ -104,25 +113,36 @@ export class NotificationEventConsumer {
 
     const pref = await this.prisma.notificationPreference.findUnique({ where: { userId: params.userId } });
     if (pref && pref.pushEnabled === false) {
-      return;
+      return { notificationId: notif.id, enqueuedCount: 0, tokenCount: 0 };
     }
 
     const tokens = await this.prisma.deviceToken.findMany({
       where: { userId: params.userId, isActive: true },
     });
+    let enqueuedCount = 0;
     for (const tk of tokens) {
-      await this.delivery
-        .enqueue({
+      try {
+        await this.delivery.enqueue({
           idempotencyKey: `evt:${params.eventId}:push:${tk.id}`,
           userId: params.userId,
           channel: detectPushChannel(tk.token, tk.tokenType),
           recipient: tk.token,
           title: params.title,
           message: params.message,
-          data: { type: params.type, bookingId: params.bookingId, notificationId: notif.id },
-        })
-        .catch(() => {});
+          data: {
+            type: params.type,
+            bookingId: params.bookingId,
+            notificationId: notif.id,
+            ...(params.actionUrl ? { actionUrl: params.actionUrl } : {}),
+            ...(params.extraData || {}),
+          },
+        });
+        enqueuedCount += 1;
+      } catch {
+        // Non-fatal per device token; logged by NotificationDeliveryService
+      }
     }
+    return { notificationId: notif.id, enqueuedCount, tokenCount: tokens.length };
   }
 
   async handleEvent(event: DomainEventEnvelope<any>): Promise<{ processed: boolean; duplicate?: boolean }> {
@@ -289,6 +309,68 @@ export class NotificationEventConsumer {
             });
           }
           break;
+
+        case 'report.uploaded':
+        case 'report.replaced': {
+          const customerId = String(p.customerId || '');
+          const reportId = String(p.reportId || event.aggregateId || '');
+          if (UUID_REGEX.test(customerId) && UUID_REGEX.test(reportId)) {
+            const isReplacement = event.eventType === 'report.replaced';
+            // Keep push copy free of sensitive medical values/PHI; route directly to the uploaded report.
+            const title = isReplacement
+              ? 'VITLOJAS – Updated Laboratory Report Ready'
+              : 'VITLOJAS – Laboratory Report Ready';
+            const message = isReplacement
+              ? 'Your updated blood test report has been uploaded successfully. Tap here to view your report.'
+              : 'Your blood test report has been uploaded successfully. Tap here to view your report.';
+            const notifyResult = await this.notifyRecipient({
+              eventId: event.eventId,
+              userId: customerId,
+              title,
+              message,
+              type: 'LAB_REPORT_READY',
+              bookingId: p.bookingId ? String(p.bookingId) : undefined,
+              actionLabel: 'View Report',
+              actionUrl: `/my-reports?reportId=${reportId}`,
+              extraData: {
+                screen: 'MyLabReports',
+                reportId,
+                ...(p.bookingNumber ? { bookingNumber: String(p.bookingNumber) } : {}),
+              },
+              socketEvent: isReplacement ? 'report:replaced' : 'report:uploaded',
+              socketPayload: {
+                reportId,
+                bookingId: p.bookingId || null,
+                bookingNumber: p.bookingNumber || null,
+                testName: p.testName || null,
+                reportTitle: p.reportTitle || p.testName || null,
+                version: p.version || 1,
+                uploadedAt: p.uploadedAt || event.occurredAt,
+              },
+            });
+
+            if (notificationConfig.mediaServiceUrl && notifyResult) {
+              const deliveryStatus =
+                notifyResult.tokenCount > 0 && notifyResult.enqueuedCount > 0
+                  ? 'SENT'
+                  : notifyResult.tokenCount > 0 && notifyResult.enqueuedCount === 0
+                    ? 'FAILED'
+                    : 'IN_APP_ONLY';
+              await fetch(
+                `${notificationConfig.mediaServiceUrl}/api/v1/reports/internal/${encodeURIComponent(reportId)}/delivery-status`,
+                {
+                  method: 'PATCH',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'x-internal-service-secret': notificationConfig.internalServiceSecret,
+                  },
+                  body: JSON.stringify({ deliveryStatus }),
+                }
+              ).catch(() => {});
+            }
+          }
+          break;
+        }
 
         case 'directory.user.verified':
         case 'directory.user.rejected': {

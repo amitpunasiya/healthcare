@@ -796,13 +796,45 @@ export class BookingController {
     try {
       const userId = req.user!.id;
       const isAdmin = req.user!.role.toUpperCase() === 'ADMIN';
+      const searchQ = String(req.query.q || '').trim().toLowerCase();
+
+      let actorLabId: string | null = null;
+      if (!isAdmin) {
+        const actor = await this.getDirectoryActorSummary(userId).catch(() => null);
+        if (actor?.lab?.id && UUID_REGEX.test(String(actor.lab.id))) {
+          actorLabId = String(actor.lab.id);
+        }
+      }
+
+      const ownerOrConditions: Array<Record<string, any>> = [{ labOwnerUserId: userId }, { labId: userId }];
+      if (actorLabId) ownerOrConditions.push({ labId: actorLabId });
+
       const bookings = await this.prisma.booking.findMany({
-        where: isAdmin ? { labId: { not: null } } : { OR: [{ labOwnerUserId: userId }, { labId: userId }] },
+        where: isAdmin ? { labId: { not: null } } : { OR: ownerOrConditions },
         include: { items: true, assignmentHistory: true },
         orderBy: { createdAt: 'desc' },
-        take: 100,
+        take: searchQ ? 200 : 100,
       });
-      return res.json({ success: true, bookings: bookings.map((b) => serializeBooking(b, { hideOtp: true })) });
+
+      let serialized = bookings.map((b) => serializeBooking(b, { hideOtp: true }));
+      if (searchQ) {
+        serialized = serialized.filter((b: any) => {
+          const details = (b.customerDetails || {}) as Record<string, any>;
+          const haystacks = [
+            b.customerCarePulseId,
+            b.customerId,
+            b.bookingNumber,
+            b.id,
+            details.name,
+            details.phone,
+            details.mobile,
+            ...(Array.isArray(b.items) ? b.items.map((it: any) => it.serviceName || it.name) : []),
+          ];
+          return haystacks.some((val) => val && String(val).toLowerCase().includes(searchQ));
+        });
+      }
+
+      return res.json({ success: true, bookings: serialized });
     } catch (err) {
       return next(err);
     }

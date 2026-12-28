@@ -1,4 +1,4 @@
-import { OutboxRelay, RabbitMqClient } from '@vitlojas/shared-messaging';
+import { MessagingRetryHandle, OutboxRelay, RabbitMqClient, startMessagingWithRetry } from '@vitlojas/shared-messaging';
 import { createIdentityApp } from './app';
 import { identityConfig, validateIdentityProductionConfig } from './config';
 
@@ -12,17 +12,23 @@ async function start() {
 
   let outboxRelay: OutboxRelay | null = null;
   let rabbit: RabbitMqClient | null = null;
-  try {
+  let retryHandle: MessagingRetryHandle | null = null;
+  if (identityConfig.rabbitmqUrl) {
     rabbit = new RabbitMqClient({ url: identityConfig.rabbitmqUrl });
-    await rabbit.connect();
-    outboxRelay = new OutboxRelay({
-      databaseUrl: identityConfig.databaseUrl,
-      producerName: identityConfig.serviceName,
-      rabbitClient: rabbit,
+    retryHandle = startMessagingWithRetry({
+      serviceName: identityConfig.serviceName,
+      wire: async () => {
+        await rabbit!.connect();
+        if (!outboxRelay) {
+          outboxRelay = new OutboxRelay({
+            databaseUrl: identityConfig.databaseUrl,
+            producerName: identityConfig.serviceName,
+            rabbitClient: rabbit!,
+          });
+        }
+        outboxRelay.start();
+      },
     });
-    outboxRelay.start();
-  } catch (err: any) {
-    console.warn(`[${identityConfig.serviceName}] Outbox relay deferred:`, err?.message || err);
   }
 
   const server = app.listen(identityConfig.port, '0.0.0.0', () => {
@@ -30,6 +36,7 @@ async function start() {
   });
 
   const shutdown = async () => {
+    retryHandle?.stop();
     if (outboxRelay) await outboxRelay.stop();
     if (rabbit) await rabbit.close();
     await redis.disconnect();

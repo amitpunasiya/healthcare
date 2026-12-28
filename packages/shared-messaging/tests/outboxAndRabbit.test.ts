@@ -9,6 +9,7 @@ import {
   RabbitMqClient,
   RedisIdempotencyStore,
   computeBackoffMs,
+  startMessagingWithRetry,
   writeOutboxEvent,
 } from '../src';
 
@@ -50,7 +51,25 @@ async function runTests() {
     { eventType: 'identity.user.registered', aggregateId: 'user-1', payload: { role: 'CUSTOMER' } }
   );
   assert.equal(written.length, 1);
-  console.log('  ✓ PASS: Idempotency store claim/release/done & transactional outbox helper verified');
+
+  let retryCalls = 0;
+  const retryDone = await new Promise<boolean>((resolve) => {
+    const handle = startMessagingWithRetry({
+      serviceName: 'test-service',
+      retryDelayMs: 25,
+      wire: async () => {
+        retryCalls += 1;
+        if (retryCalls < 2) {
+          throw new Error('ECONNREFUSED simulated');
+        }
+        handle.stop();
+        resolve(true);
+      },
+    });
+  });
+  assert.equal(retryDone, true);
+  assert.equal(retryCalls, 2);
+  console.log('  ✓ PASS: Idempotency store, transactional outbox helper & RabbitMQ startup retry verified');
 
   // 3. Live Integration: Postgres Outbox + RabbitMQ Retry/Backoff/DLQ + Redis Idempotency
   const rabbit = new RabbitMqClient({ url: RABBIT_URL });

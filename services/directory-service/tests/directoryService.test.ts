@@ -126,7 +126,25 @@ async function runTests() {
         },
       },
     });
-    console.log('  ✓ PASS: Identity event ingestion & Redis idempotency duplicate suppression verified');
+    await ctx.identitySync.handleIdentityEvent({
+      eventId: crypto.randomUUID(),
+      eventType: 'identity.user.verification_updated',
+      aggregateId: provId,
+      producer: 'identity-service',
+      occurredAt: new Date().toISOString(),
+      payload: {
+        userId: provId,
+        status: 'VERIFIED',
+      },
+    });
+    const syncedProv = await ctx.prisma.directoryUserRef.findUnique({ where: { userId: provId } });
+    assert.equal(syncedProv?.verificationStatus, 'VERIFIED');
+    await ctx.prisma.directoryUserRef.update({
+      where: { userId: provId },
+      data: { verificationStatus: 'PENDING_VERIFICATION' },
+    });
+
+    console.log('  ✓ PASS: Identity event ingestion, verification update & Redis idempotency duplicate suppression verified');
 
     // 4. Customer Profile CRUD & Role Isolation
     const custUpd = await fetch(`${base}/api/v1/auth/customer-profile`, {

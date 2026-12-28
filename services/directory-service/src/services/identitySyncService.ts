@@ -296,6 +296,19 @@ export class IdentitySyncService {
           }
           break;
         }
+        case 'identity.user.verification_updated': {
+          const userId = String(p.userId || event.aggregateId);
+          if (UUID_REGEX.test(userId) && p.status) {
+            await this.prisma.directoryUserRef.updateMany({
+              where: { userId },
+              data: {
+                verificationStatus: String(p.status),
+                ...(p.rejectionReason !== undefined ? { rejectionReason: p.rejectionReason } : {}),
+              },
+            });
+          }
+          break;
+        }
         case 'identity.user.blocked': {
           const userId = String(p.userId || event.aggregateId);
           if (UUID_REGEX.test(userId)) {

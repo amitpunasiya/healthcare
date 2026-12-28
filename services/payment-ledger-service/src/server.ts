@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { OutboxRelay, RabbitMqClient } from '@vitlojas/shared-messaging';
+import { OutboxRelay, RabbitMqClient, startMessagingWithRetry } from '@vitlojas/shared-messaging';
 import { createPaymentApp } from './app';
 import { paymentConfig } from './config';
 import { PaymentEventConsumer } from './services/paymentEventConsumer';
@@ -14,18 +14,21 @@ async function bootstrap() {
 
   const rabbit = new RabbitMqClient({ url: paymentConfig.rabbitmqUrl });
   let outboxRelay: OutboxRelay | null = null;
-  try {
-    await rabbit.connect();
-    await eventConsumer.startRabbitConsumer(rabbit);
-    outboxRelay = new OutboxRelay({
-      databaseUrl: paymentConfig.databaseUrl,
-      producerName: 'payment-ledger-service',
-      rabbitClient: rabbit,
-    });
-    await outboxRelay.start();
-  } catch (err: any) {
-    console.warn('[payment-ledger-service] RabbitMQ startup warning:', err?.message || err);
-  }
+  const retryHandle = startMessagingWithRetry({
+    serviceName: 'payment-ledger-service',
+    wire: async () => {
+      await rabbit.connect();
+      await eventConsumer.startRabbitConsumer(rabbit);
+      if (!outboxRelay) {
+        outboxRelay = new OutboxRelay({
+          databaseUrl: paymentConfig.databaseUrl,
+          producerName: 'payment-ledger-service',
+          rabbitClient: rabbit,
+        });
+      }
+      await outboxRelay.start();
+    },
+  });
 
   const sweeperTimer = setInterval(() => {
     sweepOverdueCashSettlements(prisma).catch((err) => {
@@ -39,6 +42,7 @@ async function bootstrap() {
   });
 
   const shutdown = async () => {
+    retryHandle.stop();
     clearInterval(sweeperTimer);
     server.close();
     await outboxRelay?.stop();

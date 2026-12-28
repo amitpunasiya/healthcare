@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { OutboxRelay, RabbitMqClient } from '@vitlojas/shared-messaging';
+import { OutboxRelay, RabbitMqClient, startMessagingWithRetry } from '@vitlojas/shared-messaging';
 import http from 'http';
 import { createNotificationApp } from './app';
 import { notificationConfig } from './config';
@@ -24,24 +24,28 @@ async function bootstrap() {
 
   const rabbit = new RabbitMqClient({ url: notificationConfig.rabbitmqUrl });
   let outboxRelay: OutboxRelay | null = null;
-  try {
-    await rabbit.connect();
-    await eventConsumer.startRabbitConsumer(rabbit);
-    outboxRelay = new OutboxRelay({
-      databaseUrl: notificationConfig.databaseUrl,
-      producerName: 'notification-realtime-service',
-      rabbitClient: rabbit,
-    });
-    await outboxRelay.start();
-  } catch (err: any) {
-    console.warn('[notification-realtime-service] RabbitMQ startup warning:', err?.message || err);
-  }
+  const retryHandle = startMessagingWithRetry({
+    serviceName: 'notification-realtime-service',
+    wire: async () => {
+      await rabbit.connect();
+      await eventConsumer.startRabbitConsumer(rabbit);
+      if (!outboxRelay) {
+        outboxRelay = new OutboxRelay({
+          databaseUrl: notificationConfig.databaseUrl,
+          producerName: 'notification-realtime-service',
+          rabbitClient: rabbit,
+        });
+      }
+      await outboxRelay.start();
+    },
+  });
 
   server.listen(notificationConfig.port, () => {
     console.log(`[notification-realtime-service] Listening on port ${notificationConfig.port}`);
   });
 
   const shutdown = async () => {
+    retryHandle.stop();
     server.close();
     await outboxRelay?.stop();
     await eventConsumer.disconnectRedis();

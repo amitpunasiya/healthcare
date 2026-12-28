@@ -42,6 +42,16 @@ export class RabbitMqClient {
       console.error('[RabbitMQ] Connection error:', err?.message || err);
     });
     const ch = await conn.createConfirmChannel();
+    ch.on('close', () => {
+      if (this.channel === ch) this.channel = null;
+    });
+    ch.on('error', (err) => {
+      console.error('[RabbitMQ] Channel error:', err?.message || err);
+      if (this.channel === ch) this.channel = null;
+    });
+    await ch.assertExchange(this.eventsExchange, 'topic', { durable: true });
+    await ch.assertExchange(this.retryExchange, 'direct', { durable: true });
+    await ch.assertExchange(this.dlxExchange, 'topic', { durable: true });
     this.connection = conn;
     this.channel = ch;
     return ch;
@@ -252,4 +262,56 @@ export class RabbitMqClient {
       await conn.close().catch(() => {});
     }
   }
+}
+
+export interface MessagingRetryHandle {
+  stop: () => void;
+}
+
+/**
+ * Retries RabbitMQ consumer/outbox wiring in the background so transient startup races never leave
+ * a microservice permanently disconnected from the message broker.
+ */
+export function startMessagingWithRetry(opts: {
+  serviceName: string;
+  wire: () => Promise<void>;
+  retryDelayMs?: number;
+}): MessagingRetryHandle {
+  const delayMs = opts.retryDelayMs ?? 5000;
+  let stopped = false;
+  let timer: NodeJS.Timeout | null = null;
+  let attempts = 0;
+
+  const attempt = async () => {
+    if (stopped) return;
+    attempts += 1;
+    try {
+      await opts.wire();
+      if (attempts > 1) {
+        console.log(`[${opts.serviceName}] RabbitMQ messaging connected after retry #${attempts}.`);
+      }
+    } catch (err: any) {
+      if (stopped) return;
+      console.warn(
+        `[${opts.serviceName}] RabbitMQ wiring deferred (attempt ${attempts}, retrying in ${delayMs}ms):`,
+        err?.message || err
+      );
+      timer = setTimeout(() => {
+        timer = null;
+        void attempt();
+      }, delayMs);
+    }
+  };
+
+  void attempt();
+
+  return {
+    stop: () => {
+      stopped = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    },
+  };
 }

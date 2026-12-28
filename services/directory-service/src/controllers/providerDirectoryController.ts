@@ -21,6 +21,26 @@ import {
 export class ProviderDirectoryController {
   constructor(private readonly prisma: PrismaClient) {}
 
+  /**
+   * Fetches provider profile with a brief retry to absorb async registration outbox propagation.
+   */
+  private async findProviderWithOutboxGrace(userId: string, include?: any) {
+    let [profile, userRef] = await Promise.all([
+      this.prisma.providerProfile.findUnique({ where: { userId }, ...(include ? { include } : {}) }),
+      this.prisma.directoryUserRef.findUnique({ where: { userId } }),
+    ]);
+
+    if (!profile) {
+      await new Promise((r) => setTimeout(r, 450));
+      [profile, userRef] = await Promise.all([
+        this.prisma.providerProfile.findUnique({ where: { userId }, ...(include ? { include } : {}) }),
+        this.prisma.directoryUserRef.findUnique({ where: { userId } }),
+      ]);
+    }
+
+    return { profile, userRef };
+  }
+
   getPublicProviders = async (req: DirectoryAuthRequest, res: Response, next: NextFunction) => {
     try {
       const { categoryId, homeVisit, clinicVisit, city, gender } = req.query;
@@ -93,25 +113,10 @@ export class ProviderDirectoryController {
   getOwnProviderProfile = async (req: DirectoryAuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user!.id;
-      let [profile, userRef] = await Promise.all([
-        this.prisma.providerProfile.findUnique({
-          where: { userId },
-          include: { workingHours: true, workplaceExperiences: true },
-        }),
-        this.prisma.directoryUserRef.findUnique({ where: { userId } }),
-      ]);
-
-      // Brief retry in case registration outbox delivery is still completing immediately after signup
-      if (!profile) {
-        await new Promise((r) => setTimeout(r, 450));
-        [profile, userRef] = await Promise.all([
-          this.prisma.providerProfile.findUnique({
-            where: { userId },
-            include: { workingHours: true, workplaceExperiences: true },
-          }),
-          this.prisma.directoryUserRef.findUnique({ where: { userId } }),
-        ]);
-      }
+      const { profile, userRef } = await this.findProviderWithOutboxGrace(userId, {
+        workingHours: true,
+        workplaceExperiences: true,
+      });
 
       if (!profile) {
         return res.status(404).json({ success: false, message: 'Provider profile not found' });
@@ -242,10 +247,7 @@ export class ProviderDirectoryController {
   getProviderAvailability = async (req: DirectoryAuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user!.id;
-      const [profile, userRef] = await Promise.all([
-        this.prisma.providerProfile.findUnique({ where: { userId } }),
-        this.prisma.directoryUserRef.findUnique({ where: { userId } }),
-      ]);
+      const { profile, userRef } = await this.findProviderWithOutboxGrace(userId);
 
       if (!profile) {
         return res.status(404).json({ success: false, message: 'Provider profile not found for this account.' });
@@ -276,7 +278,7 @@ export class ProviderDirectoryController {
   updateProviderAvailability = async (req: DirectoryAuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user!.id;
-      const profile = await this.prisma.providerProfile.findUnique({ where: { userId } });
+      const { profile } = await this.findProviderWithOutboxGrace(userId);
       if (!profile) {
         return res.status(404).json({ success: false, message: 'Provider profile not found.' });
       }

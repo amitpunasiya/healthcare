@@ -1,4 +1,9 @@
-import { OutboxRelay, RabbitMqClient } from '@vitlojas/shared-messaging';
+import {
+  MessagingRetryHandle,
+  OutboxRelay,
+  RabbitMqClient,
+  startMessagingWithRetry,
+} from '@vitlojas/shared-messaging';
 import { createDirectoryApp } from './app';
 import { directoryConfig } from './config';
 
@@ -8,20 +13,24 @@ async function bootstrap() {
 
   let relay: OutboxRelay | null = null;
   let rabbit: RabbitMqClient | null = null;
+  let retryHandle: MessagingRetryHandle | null = null;
   if (directoryConfig.rabbitmqUrl) {
-    try {
-      rabbit = new RabbitMqClient({ url: directoryConfig.rabbitmqUrl });
-      await rabbit.getChannel();
-      await identitySync.startRabbitConsumer(rabbit);
-      relay = new OutboxRelay({
-        databaseUrl: directoryConfig.databaseUrl,
-        producerName: directoryConfig.serviceName,
-        rabbitClient: rabbit,
-      });
-      relay.start();
-    } catch (err: any) {
-      console.warn('[directory-service] RabbitMQ wiring deferred:', err?.message);
-    }
+    rabbit = new RabbitMqClient({ url: directoryConfig.rabbitmqUrl });
+    retryHandle = startMessagingWithRetry({
+      serviceName: directoryConfig.serviceName,
+      wire: async () => {
+        await rabbit!.getChannel();
+        await identitySync.startRabbitConsumer(rabbit!);
+        if (!relay) {
+          relay = new OutboxRelay({
+            databaseUrl: directoryConfig.databaseUrl,
+            producerName: directoryConfig.serviceName,
+            rabbitClient: rabbit!,
+          });
+        }
+        relay.start();
+      },
+    });
   }
 
   const server = app.listen(directoryConfig.port, '0.0.0.0', () => {
@@ -29,6 +38,7 @@ async function bootstrap() {
   });
 
   const shutdown = async () => {
+    retryHandle?.stop();
     await relay?.stop().catch(() => {});
     await rabbit?.close().catch(() => {});
     await identitySync.disconnectRedis().catch(() => {});

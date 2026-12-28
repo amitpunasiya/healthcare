@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { OutboxRelay, RabbitMqClient } from '@vitlojas/shared-messaging';
+import { OutboxRelay, RabbitMqClient, startMessagingWithRetry } from '@vitlojas/shared-messaging';
 import { createComplianceApp } from './app';
 import { complianceConfig } from './config';
 import { AuditEventConsumer } from './services/auditEventConsumer';
@@ -14,18 +14,21 @@ async function bootstrap() {
 
   const rabbit = new RabbitMqClient({ url: complianceConfig.rabbitmqUrl });
   let outboxRelay: OutboxRelay | null = null;
-  try {
-    await rabbit.connect();
-    await auditConsumer.startRabbitConsumer(rabbit);
-    outboxRelay = new OutboxRelay({
-      databaseUrl: complianceConfig.databaseUrl,
-      producerName: 'compliance-support-service',
-      rabbitClient: rabbit,
-    });
-    await outboxRelay.start();
-  } catch (err: any) {
-    console.warn('[compliance-support-service] RabbitMQ startup warning:', err?.message || err);
-  }
+  const retryHandle = startMessagingWithRetry({
+    serviceName: 'compliance-support-service',
+    wire: async () => {
+      await rabbit.connect();
+      await auditConsumer.startRabbitConsumer(rabbit);
+      if (!outboxRelay) {
+        outboxRelay = new OutboxRelay({
+          databaseUrl: complianceConfig.databaseUrl,
+          producerName: 'compliance-support-service',
+          rabbitClient: rabbit,
+        });
+      }
+      await outboxRelay.start();
+    },
+  });
 
   const app = createComplianceApp({ prisma });
   const server = app.listen(complianceConfig.port, () => {
@@ -33,6 +36,7 @@ async function bootstrap() {
   });
 
   const shutdown = async () => {
+    retryHandle.stop();
     server.close();
     await outboxRelay?.stop();
     await auditConsumer.disconnectRedis();

@@ -1,4 +1,4 @@
-import { OutboxRelay, RabbitMqClient } from '@vitlojas/shared-messaging';
+import { MessagingRetryHandle, OutboxRelay, RabbitMqClient, startMessagingWithRetry } from '@vitlojas/shared-messaging';
 import { createCatalogApp } from './app';
 import { catalogConfig } from './config';
 
@@ -8,19 +8,23 @@ async function bootstrap() {
 
   let relay: OutboxRelay | null = null;
   let rabbit: RabbitMqClient | null = null;
+  let retryHandle: MessagingRetryHandle | null = null;
   if (catalogConfig.rabbitmqUrl) {
-    try {
-      rabbit = new RabbitMqClient({ url: catalogConfig.rabbitmqUrl });
-      await rabbit.getChannel();
-      relay = new OutboxRelay({
-        databaseUrl: catalogConfig.databaseUrl,
-        producerName: catalogConfig.serviceName,
-        rabbitClient: rabbit,
-      });
-      relay.start();
-    } catch (err: any) {
-      console.warn('[catalog-pricing-service] RabbitMQ outbox relay deferred:', err?.message);
-    }
+    rabbit = new RabbitMqClient({ url: catalogConfig.rabbitmqUrl });
+    retryHandle = startMessagingWithRetry({
+      serviceName: catalogConfig.serviceName,
+      wire: async () => {
+        await rabbit!.getChannel();
+        if (!relay) {
+          relay = new OutboxRelay({
+            databaseUrl: catalogConfig.databaseUrl,
+            producerName: catalogConfig.serviceName,
+            rabbitClient: rabbit!,
+          });
+        }
+        relay.start();
+      },
+    });
   }
 
   const server = app.listen(catalogConfig.port, '0.0.0.0', () => {
@@ -28,6 +32,7 @@ async function bootstrap() {
   });
 
   const shutdown = async () => {
+    retryHandle?.stop();
     await relay?.stop().catch(() => {});
     await rabbit?.close().catch(() => {});
     await cache.disconnect().catch(() => {});

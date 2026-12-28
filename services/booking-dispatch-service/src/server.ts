@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { OutboxRelay, RabbitMqClient } from '@vitlojas/shared-messaging';
+import { OutboxRelay, RabbitMqClient, startMessagingWithRetry } from '@vitlojas/shared-messaging';
 import { createBookingApp } from './app';
 import { bookingConfig } from './config';
 import { BookingEventConsumer } from './services/eventConsumerService';
@@ -13,18 +13,21 @@ async function bootstrap() {
 
   const rabbit = new RabbitMqClient({ url: bookingConfig.rabbitmqUrl });
   let outboxRelay: OutboxRelay | null = null;
-  try {
-    await rabbit.connect();
-    await eventConsumer.startRabbitConsumer(rabbit);
-    outboxRelay = new OutboxRelay({
-      databaseUrl: bookingConfig.databaseUrl,
-      producerName: 'booking-dispatch-service',
-      rabbitClient: rabbit,
-    });
-    await outboxRelay.start();
-  } catch (err: any) {
-    console.warn('[booking-dispatch-service] RabbitMQ startup warning:', err?.message || err);
-  }
+  const retryHandle = startMessagingWithRetry({
+    serviceName: 'booking-dispatch-service',
+    wire: async () => {
+      await rabbit.connect();
+      await eventConsumer.startRabbitConsumer(rabbit);
+      if (!outboxRelay) {
+        outboxRelay = new OutboxRelay({
+          databaseUrl: bookingConfig.databaseUrl,
+          producerName: 'booking-dispatch-service',
+          rabbitClient: rabbit,
+        });
+      }
+      await outboxRelay.start();
+    },
+  });
 
   const app = createBookingApp({ prisma, eventConsumer });
   const server = app.listen(bookingConfig.port, () => {
@@ -32,6 +35,7 @@ async function bootstrap() {
   });
 
   const shutdown = async () => {
+    retryHandle.stop();
     server.close();
     await outboxRelay?.stop();
     await eventConsumer.disconnectRedis();

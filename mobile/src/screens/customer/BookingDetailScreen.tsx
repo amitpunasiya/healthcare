@@ -22,6 +22,13 @@ import { useLiveLocationTracking } from '../../hooks/useLiveLocationTracking';
 import { PreviousProvidersModal } from '../../components/common/PreviousProvidersModal';
 import { getProviderPhotoUrl } from '../../utils/photoUtils';
 import { ProviderProfileModal } from '../../components/common/ProviderProfileModal';
+import { normalizeMobileReport } from '../../utils/labReportHelpers';
+import {
+  downloadReportToDevice,
+  markMobileReportViewed,
+  openPdfReportWithNativeViewer,
+  shareDownloadedReport,
+} from '../../services/reportFileService';
 import { FontFamily, FontSize, Palette, Radius, Spacing, TouchTarget } from '../../theme/tokens';
 import {
   Badge,
@@ -778,48 +785,108 @@ export const BookingDetailScreen: React.FC<{ route: any; navigation: any }> = ({
         {/* Digital Pathology Reports */}
         {labReports.length > 0 && (
           <View style={styles.card}>
-            <Text style={styles.sectionHeader}>Digital Lab Reports ({labReports.length})</Text>
-            {labReports.map((rep: any) => (
-              <View key={rep._id} style={styles.reportItemBox}>
-                <View style={{ flex: 1, paddingRight: Spacing[2] }}>
-                  <Text style={styles.reportItemTitle}>
-                    {rep.title || 'Blood Test Pathology Report'}
-                  </Text>
-                  <Text style={styles.reportItemMeta}>
-                    Uploaded {new Date(rep.createdAt).toLocaleDateString()} • v{rep.version || 1}
-                  </Text>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: Spacing[2] }}>
+              <Text style={[styles.sectionHeader, { marginBottom: 0 }]}>
+                Digital Lab Reports ({labReports.length})
+              </Text>
+              <TouchableOpacity
+                onPress={() =>
+                  navigation.navigate('MyLabReports', { bookingId: booking._id })
+                }
+                accessibilityRole="button"
+              >
+                <Text style={{ fontFamily: FontFamily, fontSize: FontSize.xs, fontWeight: '700', color: Palette.primary }}>
+                  Open Lab Reports
+                </Text>
+              </TouchableOpacity>
+            </View>
+            {labReports.map((rawRep: any) => {
+              const rep = normalizeMobileReport(rawRep);
+              return (
+                <View key={rep.id} style={styles.reportItemBox}>
+                  <View style={{ flex: 1, paddingRight: Spacing[2] }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing[2], flexWrap: 'wrap' }}>
+                      <Text style={styles.reportItemTitle}>{rep.reportTitle}</Text>
+                      <Badge
+                        label={rep.isViewed ? 'Viewed' : 'New'}
+                        variant={rep.isViewed ? 'success' : 'info'}
+                        hideIcon
+                      />
+                    </View>
+                    <Text style={styles.reportItemMeta}>
+                      {rep.labName} • Uploaded{' '}
+                      {rep.uploadedAt
+                        ? new Date(rep.uploadedAt).toLocaleDateString('en-IN')
+                        : 'Recently'}{' '}
+                      • v{rep.version}
+                    </Text>
+                    <View style={{ flexDirection: 'row', gap: Spacing[2], marginTop: Spacing[2] }}>
+                      <Button
+                        title="View"
+                        variant="primary"
+                        size="sm"
+                        leftIcon={<Ionicons name="eye-outline" size={14} color={Palette.textInverse} />}
+                        onPress={async () => {
+                          if (rep.isImage) {
+                            navigation.navigate('MyLabReports', {
+                              reportId: rep.id,
+                              bookingId: booking._id,
+                            });
+                            return;
+                          }
+                          try {
+                            await markMobileReportViewed(rep.id);
+                            const res = await openPdfReportWithNativeViewer(rep);
+                            if (!res.openedNatively) {
+                              setReportFallbackUrl(res.externalUrl);
+                            }
+                          } catch (e: any) {
+                            toast.error(e?.response?.data?.message || e?.message || 'Unable to open report.');
+                          }
+                        }}
+                      />
+                      <Button
+                        title="Download"
+                        variant="secondary"
+                        size="sm"
+                        leftIcon={<Ionicons name="download-outline" size={14} color={Palette.primary} />}
+                        onPress={async () => {
+                          try {
+                            const res = await downloadReportToDevice(rep, {
+                              inline: false,
+                              directory: 'document',
+                            });
+                            await markMobileReportViewed(rep.id);
+                            toast.success(
+                              res.savedLocally ? 'Report downloaded to device.' : 'Opened report link.'
+                            );
+                          } catch (e: any) {
+                            toast.error(
+                              e?.response?.data?.message || e?.message || 'Unable to download report.'
+                            );
+                          }
+                        }}
+                      />
+                      <Button
+                        title="Share"
+                        variant="ghost"
+                        size="sm"
+                        leftIcon={<Ionicons name="share-social-outline" size={14} color={Palette.primary} />}
+                        onPress={async () => {
+                          try {
+                            await shareDownloadedReport(rep);
+                          } catch (e: any) {
+                            toast.error(
+                              e?.response?.data?.message || e?.message || 'Unable to share report.'
+                            );
+                          }
+                        }}
+                      />
+                    </View>
+                  </View>
                 </View>
-                <Button
-                  title="Download"
-                  variant="primary"
-                  size="sm"
-                  leftIcon={<Ionicons name="download-outline" size={14} color={Palette.textInverse} />}
-                  onPress={async () => {
-                    const reportId = rep._id || rep.id;
-                    try {
-                      const res = await api.get(`/reports/${reportId}/signed-url`, {
-                        params: { inline: false },
-                      });
-                      const signedUrl = res.data?.signedUrl;
-                      if (!signedUrl) {
-                        toast.error('Secure report URL was not issued.');
-                        return;
-                      }
-                      const supported = await Linking.canOpenURL(signedUrl);
-                      if (supported) {
-                        await Linking.openURL(signedUrl);
-                      } else {
-                        setReportFallbackUrl(signedUrl);
-                      }
-                    } catch (e: any) {
-                      toast.error(
-                        e?.response?.data?.message || 'Unable to authorize secure report download.'
-                      );
-                    }
-                  }}
-                />
-              </View>
-            ))}
+              );
+            })}
           </View>
         )}
 

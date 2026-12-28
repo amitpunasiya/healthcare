@@ -35,6 +35,7 @@ export const CustomerProfileMenuScreen: React.FC<{ navigation: any }> = ({ navig
   const [refreshing, setRefreshing] = useState(false);
   const [totalReviews, setTotalReviews] = useState(0);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
+  const [newReportsCount, setNewReportsCount] = useState(0);
   const [pendingPolicyCount, setPendingPolicyCount] = useState(0);
   const [avatarError, setAvatarError] = useState(false);
   const [safetyModalOpen, setSafetyModalOpen] = useState(false);
@@ -42,10 +43,11 @@ export const CustomerProfileMenuScreen: React.FC<{ navigation: any }> = ({ navig
 
   const loadMeta = useCallback(async () => {
     try {
-      const [revRes, notifRes, polRes] = await Promise.all([
+      const [revRes, notifRes, polRes, repRes] = await Promise.all([
         api.get('/reviews/my-reviews').catch(() => null),
         api.get('/notifications').catch(() => null),
         api.get('/policies/my').catch(() => null),
+        api.get('/reports/my-reports').catch(() => null),
       ]);
       if (revRes?.data?.success) {
         setTotalReviews(revRes.data.totalReviews || 0);
@@ -55,6 +57,12 @@ export const CustomerProfileMenuScreen: React.FC<{ navigation: any }> = ({ navig
       }
       if (polRes?.data?.success && polRes.data.summary?.pendingReacceptanceCount > 0) {
         setPendingPolicyCount(polRes.data.summary.pendingReacceptanceCount);
+      }
+      if (repRes?.data?.success && Array.isArray(repRes.data.reports)) {
+        const unread = repRes.data.reports.filter(
+          (r: any) => !r?.viewedAt && r?.isViewed !== true
+        ).length;
+        setNewReportsCount(unread);
       }
     } catch (_) {}
   }, []);
@@ -124,6 +132,17 @@ export const CustomerProfileMenuScreen: React.FC<{ navigation: any }> = ({ navig
       iconColor: Palette.primary,
       iconBg: Palette.primaryLight,
       onPress: () => navigation.navigate('MyBookingsTab'),
+    },
+    {
+      id: 'lab-reports',
+      label: 'Lab Reports',
+      subtitle: 'View, download & share digital pathology reports',
+      icon: 'document-text-outline',
+      iconColor: Palette.primary,
+      iconBg: Palette.primaryLight,
+      badge: newReportsCount > 0 ? `${newReportsCount} New` : undefined,
+      badgeVariant: 'info',
+      onPress: () => navigation.navigate('MyLabReports'),
     },
     {
       id: 'safety',

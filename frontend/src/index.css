@@ -83,7 +83,7 @@ input, select, textarea {
 }
 ::-webkit-scrollbar-thumb {
   background: #cbd5e1;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
@@ -259,7 +259,7 @@ input, select, textarea {
 @media (max-width: 480px) {
   .card {
     padding: 1.15rem;
-    border-radius: 14px;
+    border-radius: var(--radius-md);
   }
 }
 
@@ -422,7 +422,7 @@ input, select, textarea {
 @media (max-width: 480px) {
   .modal-content {
     padding: 1.25rem;
-    border-radius: 20px;
+    border-radius: var(--radius-lg);
     max-height: 92vh;
   }
 }
@@ -509,7 +509,7 @@ input, select, textarea {
   /* Compact native cards */
   .card {
     padding: 0.85rem !important;
-    border-radius: 14px !important;
+    border-radius: var(--radius-md) !important;
   }
 
   /* Prevent oversized desktop padding on mobile */
@@ -626,7 +626,7 @@ input, select, textarea {
 }
 
 .provider-kpi-card {
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   padding: 1rem 1.05rem;
   cursor: pointer;
   text-align: left;
@@ -664,7 +664,7 @@ input, select, textarea {
 
 .vitlojas-skeleton {
   animation: vitlojas-shimmer 1.3s ease-in-out infinite;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 
 

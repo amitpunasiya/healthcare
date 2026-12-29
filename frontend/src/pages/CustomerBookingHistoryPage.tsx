@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { getProviderPhotoUrl } from '../utils/photoUtils';
 import { Booking } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
 import { Badge, Button, Card, EmptyState, Input, SkeletonCard } from '../components/ui';
@@ -233,7 +234,7 @@ const HistoryBookingCard: React.FC<{
 
   const providerObj: any = b.assignedProvider || b.providerId;
   const providerName = providerObj?.fullName || (b as any).providerContact?.name;
-  const providerPhoto = providerObj?.photo || (b as any).providerContact?.photo;
+  const providerPhoto = getProviderPhotoUrl(providerObj?.photo || (b as any).providerContact?.photo);
   const serviceName = (b.serviceId as any)?.name || 'Healthcare Service';
   const categoryName = (b.serviceCategoryId as any)?.name || 'Care Service';
 

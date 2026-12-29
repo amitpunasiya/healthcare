@@ -21,6 +21,7 @@ import api, { uploadDocument } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
+import { getProviderPhotoUrl } from '../../utils/photoUtils';
 
 export const ProviderProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const { user, refreshUser } = useAuth();
@@ -305,8 +306,8 @@ export const ProviderProfileScreen: React.FC<{ navigation: any }> = ({ navigatio
         <View style={styles.card}>
           <View style={styles.profileHeaderRow}>
             <View style={styles.avatarWrapper}>
-              {p.photo ? (
-                <Image source={{ uri: p.photo }} style={styles.avatarImg} />
+              {getProviderPhotoUrl(p.photo) ? (
+                <Image source={{ uri: getProviderPhotoUrl(p.photo)! }} style={styles.avatarImg} />
               ) : (
                 <View style={styles.avatarFallback}>
                   <Text style={styles.avatarText}>{(p.fullName || 'P').charAt(0).toUpperCase()}</Text>

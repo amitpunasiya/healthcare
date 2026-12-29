@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { getProviderPhotoUrl } from '../utils/photoUtils';
 import { Booking } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
 import { RazorpayCheckoutModal } from '../components/payment/RazorpayCheckoutModal';
@@ -238,7 +239,7 @@ const ActiveBookingCard: React.FC<{
 
   const providerObj: any = b.assignedProvider || b.providerId;
   const providerName = providerObj?.fullName || (b as any).providerContact?.name;
-  const providerPhoto = providerObj?.photo || (b as any).providerContact?.photo;
+  const providerPhoto = getProviderPhotoUrl(providerObj?.photo || (b as any).providerContact?.photo);
   const providerPhone = providerObj?.phone || (b as any).providerContact?.phone;
   const serviceName = (b.serviceId as any)?.name || 'Healthcare Visit';
   const categoryName = (b.serviceCategoryId as any)?.name || 'Care Service';

@@ -707,9 +707,9 @@ export const BookingDetailScreen: React.FC<{ route: any; navigation: any }> = ({
             {booking.assignedStaff ? (
               <View style={styles.providerRow}>
                 <View style={styles.providerAvatarBox}>
-                  {booking.assignedStaff.photo && !staffPhotoFailed ? (
+                  {getProviderPhotoUrl(booking.assignedStaff.photo) && !staffPhotoFailed ? (
                     <Image
-                      source={{ uri: booking.assignedStaff.photo }}
+                      source={{ uri: getProviderPhotoUrl(booking.assignedStaff.photo)! }}
                       style={styles.providerAvatarImg}
                       resizeMode="cover"
                       onError={() => setStaffPhotoFailed(true)}

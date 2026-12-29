@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { Address } from '../types';
 import { INDIAN_STATES_AND_UTS } from '../utils/location';
+import { getProviderPhotoUrl } from '../utils/photoUtils';
 import api from '../api/client';
 import {
   Badge,
@@ -340,9 +341,9 @@ export const CustomerProfilePage: React.FC = () => {
                 flexShrink: 0,
               }}
             >
-              {photo && !photoFailed ? (
+              {getProviderPhotoUrl(photo) && !photoFailed ? (
                 <img
-                  src={photo}
+                  src={getProviderPhotoUrl(photo)!}
                   alt={fullName}
                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                   onError={() => setPhotoFailed(true)}

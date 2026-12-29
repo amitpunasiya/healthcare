@@ -118,6 +118,19 @@ async function hydrateUserProfile(baseUser: User): Promise<User> {
         ...(employee ? { profile: { ...(baseUser.profile || {}), ...employee, photo: fetchedPhoto } } : {}),
       };
     }
+
+    if (role === 'CLINIC') {
+      const res = await api.get('/clinics/me');
+      const clinic = res.data?.clinic || res.data?.profile;
+      const fetchedName = pickUsefulName(clinic?.clinicName, clinic?.ownerContactPerson, baseUser.fullName);
+      const fetchedPhoto = (Array.isArray(clinic?.photos) && clinic.photos[0]) || baseUser.photo;
+      return {
+        ...baseUser,
+        ...(fetchedName ? { fullName: fetchedName, clinicName: clinic?.clinicName || fetchedName } : {}),
+        ...(fetchedPhoto ? { photo: fetchedPhoto } : {}),
+        ...(clinic ? { profile: { ...(baseUser.profile || {}), ...clinic, photo: fetchedPhoto } } : {}),
+      };
+    }
   } catch {
     // Non-blocking: keep base identity user if directory profile is not yet available
   }

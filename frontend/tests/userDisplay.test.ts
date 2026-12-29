@@ -33,7 +33,11 @@ assert.equal(getUserInitial('Vitlojas Customer', 'chetan.patel@gmail.com'), 'C')
 assert.equal(getUserAvatarPhoto({ photo: '   ', profile: { photo: 'null' } }), null);
 assert.equal(
   getUserAvatarPhoto({ profile: { profilePhotoDocId: 'abc-123' } }),
-  '/api/v1/documents/profile-photo/abc-123'
+  'http://localhost:5000/api/v1/documents/profile-photo/abc-123'
+);
+assert.equal(
+  getUserAvatarPhoto({ photo: '/api/v1/documents/profile-photo/xyz' }),
+  'http://localhost:5000/api/v1/documents/profile-photo/xyz'
 );
 assert.equal(
   getUserAvatarPhoto({ photo: 'https://vitlojas.com/avatar.jpg' }),

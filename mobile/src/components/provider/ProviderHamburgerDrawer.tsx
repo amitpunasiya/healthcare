@@ -17,6 +17,7 @@ import { FontFamily, FontSize, Palette, Radius, Shadow, Spacing, TouchTarget } f
 import { ConfirmDialog } from '../ui';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../api/client';
+import { getProviderPhotoUrl } from '../../utils/photoUtils';
 
 const { width } = Dimensions.get('window');
 const DRAWER_WIDTH = Math.min(width * 0.8, 320);
@@ -230,9 +231,9 @@ export const ProviderHamburgerDrawer: React.FC<ProviderHamburgerDrawerProps> = (
                 accessibilityLabel="View Provider Profile"
               >
                 <View style={styles.avatarContainer}>
-                  {profileData?.profile?.photo && !avatarFailed ? (
+                  {getProviderPhotoUrl(profileData?.profile?.photo) && !avatarFailed ? (
                     <Image
-                      source={{ uri: profileData.profile.photo }}
+                      source={{ uri: getProviderPhotoUrl(profileData.profile.photo)! }}
                       style={styles.avatarImage}
                       onError={() => setAvatarFailed(true)}
                     />

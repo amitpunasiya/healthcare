@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import { ProviderProfile } from '../types';
 import { formatProviderName, formatCategoryName } from '../utils/nameUtils';
+import { getProviderPhotoUrl } from '../utils/photoUtils';
 import { Badge, Button, Card, EmptyState, SkeletonCard } from '../components/ui';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import { ShieldCheck, Clock, Award, ArrowLeft, ArrowRight, Home } from 'lucide-react';
@@ -108,9 +109,9 @@ export const ProviderProfilePage: React.FC = () => {
           }}
         >
           <div style={{ display: 'flex', gap: spacing[4], flexWrap: 'wrap', alignItems: 'center', flex: 1, minWidth: '240px' }}>
-            {provider.photo && !photoFailed ? (
+            {getProviderPhotoUrl(provider.photo) && !photoFailed ? (
               <img
-                src={provider.photo}
+                src={getProviderPhotoUrl(provider.photo)!}
                 alt={displayName}
                 onError={() => setPhotoFailed(true)}
                 style={{

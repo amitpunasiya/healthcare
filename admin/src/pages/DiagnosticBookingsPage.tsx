@@ -8,7 +8,7 @@ import {
   Download,
   Eye,
 } from 'lucide-react';
-import adminApi from '../api/adminClient';
+import adminApi, { getAdminApiBaseUrl } from '../api/adminClient';
 import { DocumentViewerModal } from '../components/DocumentViewerModal';
 import {
   Badge,
@@ -23,6 +23,14 @@ import type { BadgeVariant } from '../components/ui';
 import { tokens } from '../theme/tokens';
 
 export const DiagnosticBookingsPage: React.FC = () => {
+  const resolveAdminPhotoUrl = (photo?: string | null): string | null => {
+    if (!photo || typeof photo !== 'string') return null;
+    const trimmed = photo.trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:')) return trimmed;
+    const origin = getAdminApiBaseUrl().replace(/\/api\/v1\/?$/, '');
+    return `${origin}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
+  };
   const toast = useToast();
   const [bookings, setBookings] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -232,9 +240,9 @@ export const DiagnosticBookingsPage: React.FC = () => {
                       border: `1px solid ${tokens.colors.successBorder}`,
                     }}
                   >
-                    {showPhoto ? (
+                    {showPhoto && resolveAdminPhotoUrl(b.assignedEmployeeDetails.photo) ? (
                       <img
-                        src={b.assignedEmployeeDetails.photo}
+                        src={resolveAdminPhotoUrl(b.assignedEmployeeDetails.photo)!}
                         alt={b.assignedEmployeeDetails.name}
                         onError={() => setFailedPhotos((prev) => ({ ...prev, [b._id]: true }))}
                         style={{ width: 36, height: 36, borderRadius: tokens.radius.full, objectFit: 'cover', flexShrink: 0 }}

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import api from '../api/client';
 import { StatusBadge } from '../components/StatusBadge';
+import { getProviderPhotoUrl } from '../utils/photoUtils';
 import { tokens } from '../theme/tokens';
 import { formatReportFileSize, isBookingEligibleForReport, validateReportFile } from '../utils/reportHelpers';
 import {
@@ -939,9 +940,9 @@ export const LabDashboard: React.FC = () => {
               {employees.map((emp) => (
                 <Card key={emp._id} padding="md">
                   <div style={{ display: 'flex', gap: tokens.spacing[3], alignItems: 'center', marginBottom: tokens.spacing[3] }}>
-                    {emp.photo && !failedEmpPhotos[emp._id] ? (
+                    {getProviderPhotoUrl(emp.photo) && !failedEmpPhotos[emp._id] ? (
                       <img
-                        src={emp.photo}
+                        src={getProviderPhotoUrl(emp.photo)!}
                         alt={emp.fullName}
                         onError={() => setFailedEmpPhotos((p) => ({ ...p, [emp._id]: true }))}
                         style={{

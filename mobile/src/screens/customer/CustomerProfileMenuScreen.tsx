@@ -14,6 +14,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../api/client';
+import { getProviderPhotoUrl } from '../../utils/photoUtils';
 import { FontFamily, FontSize, Palette, Radius, Spacing, TouchTarget } from '../../theme/tokens';
 import { Badge, Button, ConfirmDialog, Modal } from '../../components/ui';
 
@@ -81,7 +82,7 @@ export const CustomerProfileMenuScreen: React.FC<{ navigation: any }> = ({ navig
 
   const fullName = user?.profile?.fullName || user?.fullName || 'Vitlojas Customer';
   const phoneDisplay = user?.phone ? `+91 ${user.phone}` : user?.email || 'Verified Patient';
-  const photoUri = !avatarError ? user?.profile?.photo || user?.photo : null;
+  const photoUri = !avatarError ? getProviderPhotoUrl(user?.profile?.photo || user?.photo) : null;
 
   const menuRows: MenuRow[] = [
     {

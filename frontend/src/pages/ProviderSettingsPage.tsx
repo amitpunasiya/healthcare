@@ -20,6 +20,7 @@ import {
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { enableWebPushNotifications, unregisterWebPushToken } from '../services/webPushService';
+import { getProviderPhotoUrl } from '../utils/photoUtils';
 import { tokens } from '../theme/tokens';
 import {
   Badge,
@@ -270,7 +271,7 @@ export const ProviderSettingsPage: React.FC = () => {
     navigate('/auth/login');
   };
 
-  const avatarSrc = user?.photo || user?.profile?.photo;
+  const avatarSrc = getProviderPhotoUrl(user?.photo || user?.profile?.photo);
 
   return (
     <div className="vit-page vit-page--narrow">

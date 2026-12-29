@@ -1,4 +1,5 @@
 import type { User } from '../types';
+import { getProviderPhotoUrl } from './photoUtils';
 
 const GENERIC_PLACEHOLDER_NAMES = new Set([
   'customer',
@@ -99,12 +100,12 @@ export function getUserAvatarPhoto(user: Partial<User> | null | undefined): stri
     if (typeof raw !== 'string') continue;
     const trimmed = raw.trim();
     if (!trimmed || trimmed === 'null' || trimmed === 'undefined') continue;
-    return trimmed;
+    return getProviderPhotoUrl(trimmed);
   }
 
   const docId = user.profile?.profilePhotoDocId || user.profile?.ownerPhotoDocId;
   if (typeof docId === 'string' && docId.trim() && docId !== 'null' && docId !== 'undefined') {
-    return `/api/v1/documents/profile-photo/${docId.trim()}`;
+    return getProviderPhotoUrl(`/api/v1/documents/profile-photo/${docId.trim()}`);
   }
 
   return null;

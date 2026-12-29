@@ -16,6 +16,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../../context/AuthContext';
 import { Colors } from '../../theme/colors';
 import api from '../../api/client';
+import { getProviderPhotoUrl } from '../../utils/photoUtils';
 
 interface ProviderMenuRow {
   id: string;
@@ -354,8 +355,8 @@ export const ProviderProfileMenuScreen: React.FC<{ navigation: any }> = ({ navig
           activeOpacity={0.75}
         >
           <View style={styles.avatarCircle}>
-            {meta.photo ? (
-              <Image source={{ uri: meta.photo }} style={styles.avatarImage} />
+            {getProviderPhotoUrl(meta.photo) ? (
+              <Image source={{ uri: getProviderPhotoUrl(meta.photo)! }} style={styles.avatarImage} />
             ) : (
               <Text style={styles.avatarInitial}>{meta.fullName.charAt(0).toUpperCase()}</Text>
             )}

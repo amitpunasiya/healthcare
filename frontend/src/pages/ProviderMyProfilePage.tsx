@@ -22,6 +22,7 @@ import { useAuth } from '../context/AuthContext';
 import { DocumentStatus, ProviderDocumentItem } from '../types';
 import { INDIAN_STATES_AND_UTS } from '../utils/location';
 import { DocumentViewerModal } from '../components/DocumentViewerModal';
+import { getProviderPhotoUrl } from '../utils/photoUtils';
 import { tokens } from '../theme/tokens';
 import {
   Badge,
@@ -98,6 +99,12 @@ export const ProviderMyProfilePage: React.FC = () => {
   useEffect(() => {
     fetchFullProfile();
   }, [fetchFullProfile]);
+
+  const resolvedPortraitUrl = getProviderPhotoUrl(profileData?.photo);
+
+  useEffect(() => {
+    setPhotoFailed(false);
+  }, [resolvedPortraitUrl]);
 
   const validateEditForm = () => {
     const errs: Record<string, string> = {};
@@ -498,7 +505,7 @@ export const ProviderMyProfilePage: React.FC = () => {
             </div>
           </Card>
 
-          {(!profileData?.photo || photoFailed) && (
+          {(!resolvedPortraitUrl || photoFailed) && (
             <Card
               padding="md"
               style={{
@@ -561,9 +568,9 @@ export const ProviderMyProfilePage: React.FC = () => {
                     border: `2px solid ${tokens.colors.primary}`,
                   }}
                 >
-                  {profileData?.photo && !photoFailed ? (
+                  {resolvedPortraitUrl && !photoFailed ? (
                     <img
-                      src={profileData.photo}
+                      src={resolvedPortraitUrl}
                       alt={profileData.fullName || 'Provider portrait'}
                       onError={() => setPhotoFailed(true)}
                       style={{ width: '100%', height: '100%', objectFit: 'cover' }}
@@ -579,7 +586,7 @@ export const ProviderMyProfilePage: React.FC = () => {
                   size="sm"
                   onClick={() => handleOpenUploadModal('PROFILE_PHOTO', 'Profile Photograph')}
                 >
-                  {profileData?.photo && !photoFailed ? 'Update photo' : 'Upload photo (Required)'}
+                  {resolvedPortraitUrl && !photoFailed ? 'Update photo' : 'Upload photo (Required)'}
                 </Button>
               </div>
 

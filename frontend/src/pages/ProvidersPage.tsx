@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import { ProviderProfile, ServiceCategory } from '../types';
 import { formatProviderName, formatCategoryName } from '../utils/nameUtils';
+import { getProviderPhotoUrl } from '../utils/photoUtils';
 import { Badge, Button, Card, EmptyState, Input, Select, SkeletonCard } from '../components/ui';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import { CheckCircle2, Home, Search, X } from 'lucide-react';
@@ -212,6 +213,7 @@ const ProviderCard: React.FC<{
   navigate: ReturnType<typeof useNavigate>;
 }> = ({ provider: p, navigate }) => {
   const [photoFailed, setPhotoFailed] = useState(false);
+  const photoUrl = getProviderPhotoUrl(p.photo);
   const displayName = formatProviderName(p.fullName);
   const fee =
     p.category?.slug === 'physiotherapy'
@@ -227,9 +229,9 @@ const ProviderCard: React.FC<{
     >
       <div>
         <div style={{ display: 'flex', gap: spacing[3], alignItems: 'flex-start', marginBottom: spacing[3] }}>
-          {p.photo && !photoFailed ? (
+          {photoUrl && !photoFailed ? (
             <img
-              src={p.photo}
+              src={photoUrl}
               alt={displayName}
               onError={() => setPhotoFailed(true)}
               style={{

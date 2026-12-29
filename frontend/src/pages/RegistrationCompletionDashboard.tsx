@@ -35,7 +35,7 @@ import {
 } from '../components/ui';
 
 export const RegistrationCompletionDashboard: React.FC = () => {
-  const { updateUser } = useAuth();
+  const { updateUser, refreshUser } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const toast = useToast();
@@ -178,6 +178,9 @@ export const RegistrationCompletionDashboard: React.FC = () => {
 
         await api.post('/providers/save-registration-progress', updatePayload);
         await fetchProgress();
+        if (docType === 'PROFILE_PHOTO' && refreshUser) {
+          void refreshUser();
+        }
         const msg =
           lang === 'hi'
             ? 'दस्तावेज़ सफलतापूर्वक अपलोड और सेव किया गया!'

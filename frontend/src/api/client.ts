@@ -1,10 +1,11 @@
 import axios from 'axios';
 
 export const getApiBaseUrl = () => {
-  if (import.meta.env.VITE_API_BASE_URL) {
-    return import.meta.env.VITE_API_BASE_URL;
+  const viteEnv = typeof import.meta !== 'undefined' ? (import.meta as any).env : undefined;
+  if (viteEnv?.VITE_API_BASE_URL) {
+    return viteEnv.VITE_API_BASE_URL;
   }
-  if (import.meta.env.PROD) {
+  if (viteEnv?.PROD) {
     return '/api/v1';
   }
   if (typeof window !== 'undefined' && window.location && window.location.hostname) {

@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
 import { enableWebPushNotifications, unregisterWebPushToken } from '../services/webPushService';
+import { getProviderPhotoUrl } from '../utils/photoUtils';
 import {
   Badge,
   Button,
@@ -265,7 +266,7 @@ export const CustomerSettingsPage: React.FC = () => {
   const displayName = user?.fullName || user?.profile?.fullName || 'Vitlojas Patient';
   const displayPhone = user?.phone || 'No phone added';
   const displayEmail = user?.email || '';
-  const displayPhoto = user?.photo || user?.profile?.photo;
+  const displayPhoto = getProviderPhotoUrl(user?.photo || user?.profile?.photo);
 
   return (
     <div className="vit-page vit-page--narrow" style={{ maxWidth: '660px' }}>

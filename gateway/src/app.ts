@@ -1,7 +1,7 @@
 import express, { Express, NextFunction, Request, Response } from 'express';
 import { GatewayConfig, loadGatewayConfig } from './config';
 import { createGatewayAuth } from './middlewares/auth';
-import { createRedisRateLimiter, GatewayRedisClient } from './middlewares/rateLimiter';
+import { createRedisRateLimiter, GatewayRedisClient, getUserOrIpKey } from './middlewares/rateLimiter';
 import { buildCorsMiddleware, GatewayRequest, requestContextMiddleware, securityHeadersMiddleware } from './middlewares/security';
 import { forwardToService } from './proxy/httpProxy';
 
@@ -23,11 +23,58 @@ export function createGatewayApp(overrides: Partial<GatewayConfig> = {}): Gatewa
   app.use(securityHeadersMiddleware);
   app.use(buildCorsMiddleware(config));
 
+  const catalogReadLimiter = createRedisRateLimiter(redis, {
+    tierName: 'catalog_read',
+    windowMs: config.rateLimits?.catalogReadWindowMs ?? 60 * 1000,
+    max: config.rateLimits?.catalogReadMax ?? 300,
+    enabled: config.rateLimitEnabled,
+    keyGenerator: getUserOrIpKey,
+  });
+
+  const discoveryReadLimiter = createRedisRateLimiter(redis, {
+    tierName: 'discovery_read',
+    windowMs: config.rateLimits?.discoveryReadWindowMs ?? 60 * 1000,
+    max: config.rateLimits?.discoveryReadMax ?? 240,
+    enabled: config.rateLimitEnabled,
+    keyGenerator: getUserOrIpKey,
+  });
+
+  const mediaPhotoLimiter = createRedisRateLimiter(redis, {
+    tierName: 'media_photo_read',
+    windowMs: 60 * 1000,
+    max: 400,
+    enabled: config.rateLimitEnabled,
+    keyGenerator: getUserOrIpKey,
+  });
+
+  const socketLimiter = createRedisRateLimiter(redis, {
+    tierName: 'socket_io',
+    windowMs: config.rateLimits?.socketWindowMs ?? 60 * 1000,
+    max: config.rateLimits?.socketMax ?? 300,
+    enabled: config.rateLimitEnabled,
+    keyGenerator: getUserOrIpKey,
+  });
+
+  const healthLimiter = createRedisRateLimiter(redis, {
+    tierName: 'health_ip',
+    windowMs: config.rateLimits?.healthWindowMs ?? 60 * 1000,
+    max: config.rateLimits?.healthMax ?? 240,
+    enabled: config.rateLimitEnabled,
+  });
+
+  const webhookLimiter = createRedisRateLimiter(redis, {
+    tierName: 'webhook_ip',
+    windowMs: 5 * 60 * 1000,
+    max: 600,
+    enabled: config.rateLimitEnabled,
+  });
+
   const publicIpLimiter = createRedisRateLimiter(redis, {
-    tierName: 'public_ip',
-    windowMs: 15 * 60 * 1000,
+    tierName: 'public_action',
+    windowMs: 5 * 60 * 1000,
     max: 150,
     enabled: config.rateLimitEnabled,
+    keyGenerator: getUserOrIpKey,
   });
 
   const authIpLimiter = createRedisRateLimiter(redis, {
@@ -40,15 +87,15 @@ export function createGatewayApp(overrides: Partial<GatewayConfig> = {}): Gatewa
   const authUserLimiter = createRedisRateLimiter(redis, {
     tierName: 'auth_user',
     windowMs: 15 * 60 * 1000,
-    max: 1000,
+    max: 1500,
     enabled: config.rateLimitEnabled,
-    keyGenerator: (req) => req.user?.id || req.ip || 'anon',
+    keyGenerator: getUserOrIpKey,
   });
 
   const { authenticate, optionalAuthenticate, requireRoles } = createGatewayAuth(config, redis);
 
-  // Gateway health endpoints
-  app.get(['/api/health', '/api/v1/health'], publicIpLimiter, async (req: GatewayRequest, res: Response) => {
+  // Gateway health endpoints (isolated from user catalog/discovery quotas)
+  app.get(['/api/health', '/api/v1/health'], healthLimiter, async (req: GatewayRequest, res: Response) => {
     const redisHealthy = await redis.ping();
     res.json({
       status: 'ok',
@@ -115,7 +162,7 @@ export function createGatewayApp(overrides: Partial<GatewayConfig> = {}): Gatewa
 
   // 2. Media & Document Service Routes (/api/v1/documents/*, /api/v1/reports/*)
   app.use('/api/v1/documents/upload', optionalAuthenticate, authIpLimiter, toMedia);
-  app.use('/api/v1/documents/profile-photo', publicIpLimiter, toMedia);
+  app.use('/api/v1/documents/profile-photo', optionalAuthenticate, mediaPhotoLimiter, toMedia);
   app.use('/api/v1/documents/view', authenticate, authUserLimiter, toMedia);
   app.use('/api/v1/documents', authenticate, authUserLimiter, toMedia);
 
@@ -139,39 +186,39 @@ export function createGatewayApp(overrides: Partial<GatewayConfig> = {}): Gatewa
   app.use('/api/v1/users', authenticate, requireRoles('ADMIN'), authUserLimiter, toDirectory);
   app.get(['/api/v1/provider/pending-count', '/api/v1/providers/pending-count'], authenticate, requireRoles('PROVIDER', 'CLINIC', 'ADMIN'), authUserLimiter, toBooking);
   app.use(['/api/v1/providers/me', '/api/v1/providers/profile', '/api/v1/provider/me', '/api/v1/provider/profile', '/api/v1/providers/availability', '/api/v1/provider/availability', '/api/v1/providers/registration-progress', '/api/v1/providers/save-registration-progress', '/api/v1/providers/submit-registration', '/api/v1/providers/team', '/api/v1/providers/earnings', '/api/v1/provider/earnings'], authenticate, authUserLimiter, toDirectory);
-  app.use(['/api/v1/providers', '/api/v1/provider'], optionalAuthenticate, publicIpLimiter, toDirectory);
-  app.use('/api/v1/clinics', optionalAuthenticate, publicIpLimiter, toDirectory);
-  app.use('/api/v1/labs', optionalAuthenticate, publicIpLimiter, toDirectory);
-  app.use('/api/v1/availability', publicIpLimiter, toDirectory);
+  app.use(['/api/v1/providers', '/api/v1/provider'], optionalAuthenticate, discoveryReadLimiter, toDirectory);
+  app.use('/api/v1/clinics', optionalAuthenticate, discoveryReadLimiter, toDirectory);
+  app.use('/api/v1/labs', optionalAuthenticate, discoveryReadLimiter, toDirectory);
+  app.use('/api/v1/availability', optionalAuthenticate, discoveryReadLimiter, toDirectory);
 
-  // 4. Catalog & Pricing Service Routes
+  // 4. Catalog & Pricing Service Routes (dedicated 1-min read tier keyed by user ID when logged in)
   app.post('/api/v1/pricing/preview', optionalAuthenticate, publicIpLimiter, toCatalog);
   app.use('/api/v1/pricing', authenticate, requireRoles('ADMIN'), authUserLimiter, toCatalog);
   app.post(['/api/v1/coupons/validate', '/api/v1/coupons/apply'], optionalAuthenticate, publicIpLimiter, toCatalog);
   app.use('/api/v1/coupons', authenticate, requireRoles('ADMIN'), authUserLimiter, toCatalog);
-  app.get(['/api/v1/services/categories', '/api/v1/services/categories/:slug'], publicIpLimiter, toCatalog);
-  app.get('/api/v1/services', optionalAuthenticate, publicIpLimiter, toCatalog);
+  app.get(['/api/v1/services/categories', '/api/v1/services/categories/:slug'], optionalAuthenticate, catalogReadLimiter, toCatalog);
+  app.get('/api/v1/services', optionalAuthenticate, catalogReadLimiter, toCatalog);
   app.use('/api/v1/services', authenticate, requireRoles('ADMIN'), authUserLimiter, toCatalog);
 
   // 5. Booking & Dispatch Service Routes (Customer self-booking + Provider/Lab personal healthcare bookings)
   app.use('/api/v1/cart', authenticate, requireRoles('CUSTOMER', 'PROVIDER', 'LAB', 'ADMIN'), authUserLimiter, toBooking);
   app.use('/api/v1/bookings', authenticate, authUserLimiter, toBooking);
-  app.use('/api/v1/reviews', optionalAuthenticate, publicIpLimiter, toBooking);
+  app.use('/api/v1/reviews', optionalAuthenticate, discoveryReadLimiter, toBooking);
 
   // 6. Payment & Ledger Service Routes (Webhooks unauthenticated HMAC upstream)
-  app.post(['/api/v1/payments/webhook', '/api/v1/settlements/webhook'], publicIpLimiter, toPayment);
+  app.post(['/api/v1/payments/webhook', '/api/v1/settlements/webhook'], webhookLimiter, toPayment);
   app.use(['/api/v1/payments', '/api/v1/refunds', '/api/v1/settlements'], authenticate, authUserLimiter, toPayment);
 
   // 7. Notifications & Compliance Routes
   app.use('/api/v1/notifications', authenticate, authUserLimiter, toNotification);
   app.use('/api/v1/policies', authenticate, authUserLimiter, toCompliance);
-  app.use('/api/v1/support/config', publicIpLimiter, toCompliance);
+  app.use('/api/v1/support/config', optionalAuthenticate, discoveryReadLimiter, toCompliance);
   app.use('/api/v1/support', authenticate, authUserLimiter, toCompliance);
-  app.use('/api/v1/invites/validate', publicIpLimiter, toIdentity);
+  app.use('/api/v1/invites/validate', optionalAuthenticate, discoveryReadLimiter, toIdentity);
   app.use('/api/v1/invites', authenticate, authUserLimiter, toIdentity);
 
-  // 8. Realtime Socket.IO HTTP Polling Transport (JWT verified upstream by notification-realtime-service)
-  app.use('/socket.io', publicIpLimiter, toNotification);
+  // 8. Realtime Socket.IO HTTP Polling Transport (isolated from API catalog/discovery rate limits)
+  app.use('/socket.io', optionalAuthenticate, socketLimiter, toNotification);
 
   // Standardized 404 Handler
   app.use((req: GatewayRequest, res: Response) => {

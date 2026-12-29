@@ -14,6 +14,17 @@ export interface ServiceUrls {
   compliance: string;
 }
 
+export interface GatewayRateLimitOverrides {
+  catalogReadWindowMs?: number;
+  catalogReadMax?: number;
+  discoveryReadWindowMs?: number;
+  discoveryReadMax?: number;
+  socketWindowMs?: number;
+  socketMax?: number;
+  healthWindowMs?: number;
+  healthMax?: number;
+}
+
 export interface GatewayConfig {
   port: number;
   nodeEnv: string;
@@ -23,6 +34,7 @@ export interface GatewayConfig {
   corsOrigins: string[];
   rateLimitEnabled: boolean;
   proxyTimeoutMs: number;
+  rateLimits?: GatewayRateLimitOverrides;
   services: ServiceUrls;
 }
 
@@ -84,6 +96,7 @@ export function loadGatewayConfig(overrides: Partial<GatewayConfig> = {}): Gatew
     corsOrigins,
     rateLimitEnabled: overrides.rateLimitEnabled ?? process.env.RATE_LIMIT_ENABLED !== 'false',
     proxyTimeoutMs: overrides.proxyTimeoutMs ?? Number(process.env.PROXY_TIMEOUT_MS || 60000),
+    rateLimits: overrides.rateLimits,
     services: {
       identity: overrides.services?.identity || process.env.IDENTITY_SERVICE_URL || 'http://127.0.0.1:4001',
       directory: overrides.services?.directory || process.env.DIRECTORY_SERVICE_URL || 'http://127.0.0.1:4002',

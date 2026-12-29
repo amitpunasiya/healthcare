@@ -209,6 +209,80 @@ async function run() {
     const fbJson: any = await fallbackOk.json();
     assert.equal(fbJson.redis, 'degraded');
     console.log('  ✓ PASS: Redis rate limiter enforces 429 & degrades gracefully to in-memory limiter if Redis drops');
+
+    // 7. Catalog rate-limit isolation & per-user keying on shared IP
+    const isolatedGw = createGatewayApp({
+      port: 0,
+      rateLimitEnabled: true,
+      rateLimits: {
+        catalogReadWindowMs: 30_000,
+        catalogReadMax: 2,
+        socketWindowMs: 30_000,
+        socketMax: 2,
+        healthWindowMs: 30_000,
+        healthMax: 2,
+      },
+      services: gwCtx.config.services,
+    });
+    const isolatedServer = http.createServer(isolatedGw.app);
+    await isolatedGw.redis.connect();
+    await new Promise<void>((resolve) => isolatedServer.listen(0, '127.0.0.1', resolve));
+    const isoBase = `http://127.0.0.1:${(isolatedServer.address() as any).port}`;
+
+    try {
+      // Exhaust health and socket_io limiters on a shared RFC 5737 test IP
+      const testIp = `203.0.113.${10 + Math.floor(Math.random() * 200)}`;
+      const sharedIpHeaders = { 'X-Real-IP': testIp };
+      for (let i = 0; i < 3; i++) {
+        await fetch(`${isoBase}/api/v1/health`, { headers: sharedIpHeaders });
+        await fetch(`${isoBase}/socket.io/?EIO=4&transport=polling`, { headers: sharedIpHeaders });
+      }
+      const healthBlocked = await fetch(`${isoBase}/api/v1/health`, { headers: sharedIpHeaders });
+      assert.equal(healthBlocked.status, 429);
+
+      // Catalog categories & services MUST still succeed cleanly on that same IP!
+      const cat1 = await fetch(`${isoBase}/api/v1/services/categories`, { headers: sharedIpHeaders });
+      assert.equal(cat1.status, 200);
+      const srv1 = await fetch(`${isoBase}/api/v1/services`, { headers: sharedIpHeaders });
+      assert.equal(srv1.status, 200);
+
+      // Exceeding anonymous catalog limit (max=2) uses 30s short window (never 15-min lockout)
+      const catBlocked = await fetch(`${isoBase}/api/v1/services/categories`, { headers: sharedIpHeaders });
+      assert.equal(catBlocked.status, 429);
+      const retryAfter = Number(catBlocked.headers.get('retry-after') || '999');
+      assert.ok(retryAfter > 0 && retryAfter <= 30, `Expected <=30s retry-after, got ${retryAfter}`);
+
+      // Signed-in customer sharing that same exhausted IP uses their own user:<id> quota cleanly
+      const phone2 = `96${Math.floor(10000000 + Math.random() * 89999999)}`;
+      await fetch(`${gwBase}/api/v1/auth/register/send-phone-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: phone2 }),
+      });
+      const reg2Res = await fetch(`${gwBase}/api/v1/auth/register/customer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: `gw.cust2.${uuidv4().slice(0, 8)}@gmail.com`,
+          phone: phone2,
+          phoneOtp: otpSink.get(phone2),
+        }),
+      });
+      const reg2Json: any = await reg2Res.json();
+      createdUserIds.push(reg2Json.user.id);
+
+      const authCat = await fetch(`${isoBase}/api/v1/services/categories`, {
+        headers: {
+          ...sharedIpHeaders,
+          Authorization: `Bearer ${reg2Json.accessToken}`,
+        },
+      });
+      assert.equal(authCat.status, 200, 'Authenticated user sharing CGNAT IP must not be blocked by anonymous IP exhaustion');
+      console.log('  ✓ PASS: Catalog rate limiter isolated from socket/health bursts & per-user keyed across shared IPs');
+    } finally {
+      isolatedServer.close();
+      await isolatedGw.redis.disconnect().catch(() => {});
+    }
   } finally {
     rlServer.close();
     await idCtx.redis.connect().catch(() => {});

@@ -57,7 +57,7 @@ export const HomePage: React.FC = () => {
     setLoading(true);
     setCatalogError(null);
     try {
-      const { categories: nextCats, services: nextServices } = await fetchVerifiedCatalog();
+      const { categories: nextCats, services: nextServices } = await fetchVerifiedCatalog({ force });
       setCategories(nextCats);
       setServices(nextServices);
       catalogLoadedRef.current = true;

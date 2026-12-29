@@ -68,9 +68,15 @@ export class GatewayRedisClient {
 }
 
 export function getClientIp(req: GatewayRequest): string {
+  const realIp = req.headers['x-real-ip'];
+  if (typeof realIp === 'string' && realIp.trim()) return realIp.trim();
   const fwd = req.headers['x-forwarded-for'];
   if (typeof fwd === 'string' && fwd.trim()) return fwd.split(',')[0].trim();
-  return req.socket.remoteAddress || '127.0.0.1';
+  return req.ip || req.socket.remoteAddress || '127.0.0.1';
+}
+
+export function getUserOrIpKey(req: GatewayRequest): string {
+  return req.user?.id ? `user:${req.user.id}` : `ip:${getClientIp(req)}`;
 }
 
 export function createRedisRateLimiter(

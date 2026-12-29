@@ -9,6 +9,7 @@ import {
   sortServicesWithLabPriceOrder,
   validateCatalogArrayResponse,
 } from '../src/utils/catalogValidation';
+import { createDeduplicatedTtlLoader } from '../src/utils/catalogCache';
 
 function assertEqual<T>(actual: T, expected: T, message: string): void {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -181,4 +182,48 @@ const aliasResolved = resolveWizardInitialSelection({
 assertEqual(aliasResolved.category?._id, 'cat-lab', 'Prevents legacy lab-tests alias from snapping back to Physiotherapy');
 assertEqual(isLabCategoryLike({ slug: 'lab-test', name: 'Laboratory Test' }), true, 'Matches canonical Laboratory Test');
 
-console.log('✓ PASS: frontend catalogValidation unit tests');
+// Verify catalog loader deduplication, TTL cache, error non-caching, and force refresh
+async function verifyCatalogLoader() {
+  let calls = 0;
+  let shouldFail = false;
+  const loader = createDeduplicatedTtlLoader(async () => {
+    calls += 1;
+    if (shouldFail) throw new Error('429 rate limit');
+    return { ok: calls };
+  }, 30_000);
+
+  const [a, b] = await Promise.all([loader.load(), loader.load()]);
+  assertEqual(calls, 1, 'Concurrent catalog calls share one request');
+  assertEqual(a.ok, 1, 'First caller receives payload');
+  assertEqual(b.ok, 1, 'Second concurrent caller receives same payload');
+
+  const c = await loader.load();
+  assertEqual(calls, 1, 'Subsequent call within TTL uses cache');
+  assertEqual(c.ok, 1, 'Cached value matches');
+
+  const d = await loader.load({ force: true });
+  assertEqual(calls, 2, 'Force refresh bypasses TTL cache');
+  assertEqual(d.ok, 2, 'Force refresh returns fresh count');
+
+  loader.clear();
+  shouldFail = true;
+  let threw = false;
+  try {
+    await loader.load();
+  } catch {
+    threw = true;
+  }
+  assertEqual(threw, true, 'Failure propagates cleanly');
+  shouldFail = false;
+  const recovered = await loader.load();
+  assertEqual(recovered.ok, 4, 'Retry after failure executes fresh network fetch');
+}
+
+verifyCatalogLoader()
+  .then(() => {
+    console.log('✓ PASS: frontend catalogValidation unit tests');
+  })
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });

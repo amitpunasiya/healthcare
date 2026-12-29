@@ -4,6 +4,7 @@ import api from '../api/client';
 import { ServiceCategory, Service, ProviderProfile, LabProfile } from '../types';
 import { formatProviderName, formatCategoryName } from '../utils/nameUtils';
 import { sortServicesWithLabPriceOrder } from '../utils/catalogValidation';
+import { SpecialistCard } from '../components/SpecialistCard';
 import { Badge, Button, Card, EmptyState, Input, SkeletonCard } from '../components/ui';
 import { colors, fontSize, radius, spacing } from '../theme/tokens';
 import { Home, Clock, ShieldCheck, CheckCircle2, ArrowLeft, ArrowRight, Search, X } from 'lucide-react';
@@ -364,54 +365,12 @@ export const ServiceDetailsPage: React.FC = () => {
           {providers.length > 0 ? (
             <div className="vit-grid">
               {providers.map((p) => (
-                <Card key={p._id} padding="md">
-                  <div style={{ display: 'flex', gap: spacing[3], alignItems: 'flex-start', marginBottom: spacing[3] }}>
-                    <div
-                      style={{
-                        width: '52px',
-                        height: '52px',
-                        borderRadius: radius.full,
-                        backgroundColor: colors.primaryLight,
-                        color: colors.primary,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontWeight: 800,
-                        fontSize: fontSize.lg,
-                        flexShrink: 0,
-                      }}
-                    >
-                      {formatProviderName(p.fullName).charAt(0)}
-                    </div>
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: spacing[1] }}>
-                        <h3 style={{ margin: 0, fontWeight: 700, fontSize: fontSize.base }}>
-                          <Link to={`/providers/${p._id}`} style={{ color: colors.text, textDecoration: 'none' }}>
-                            {formatProviderName(p.fullName)}
-                          </Link>
-                        </h3>
-                        <CheckCircle2 size={16} strokeWidth={2} color={colors.success} aria-label="Verified" />
-                      </div>
-                      <p style={{ color: colors.primary, fontSize: fontSize.xs, fontWeight: 600, margin: `${spacing[1]} 0 0 0` }}>
-                        {p.qualification} • {p.experienceYears} Years Exp
-                      </p>
-                      <p style={{ color: colors.textMuted, fontSize: fontSize.sm, margin: `${spacing[1]} 0 0 0` }}>
-                        Charge: ₹{p.chargesPerSession}/session
-                      </p>
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing[2] }}>
-                    <Badge variant="success" icon={<Home size={12} strokeWidth={2} aria-hidden="true" />}>
-                      Available for Home Visit
-                    </Badge>
-                    <Link
-                      to={`/providers/${p._id}`}
-                      style={{ fontSize: fontSize.xs, fontWeight: 700, color: colors.primary, textDecoration: 'none' }}
-                    >
-                      View Profile
-                    </Link>
-                  </div>
-                </Card>
+                <SpecialistCard
+                  key={p._id}
+                  provider={p}
+                  sessionFeeOverride={p.chargesPerSession}
+                  categoryLabelOverride={category?.name ? formatCategoryName(category.name) : undefined}
+                />
               ))}
             </div>
           ) : (

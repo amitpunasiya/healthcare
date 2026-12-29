@@ -99,49 +99,22 @@ export const ProviderProfilePage: React.FC = () => {
 
       {/* Header Summary Card */}
       <Card padding="lg" style={{ marginBottom: spacing[6] }}>
-        <div
-          style={{
-            display: 'flex',
-            gap: spacing[6],
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
-        >
-          <div style={{ display: 'flex', gap: spacing[4], flexWrap: 'wrap', alignItems: 'center', flex: 1, minWidth: '240px' }}>
-            {getProviderPhotoUrl(provider.photo) && !photoFailed ? (
-              <img
-                src={getProviderPhotoUrl(provider.photo)!}
-                alt={displayName}
-                onError={() => setPhotoFailed(true)}
-                style={{
-                  width: '84px',
-                  height: '84px',
-                  borderRadius: radius.full,
-                  objectFit: 'cover',
-                  border: `1px solid ${colors.border}`,
-                  flexShrink: 0,
-                }}
-              />
-            ) : (
-              <div
-                style={{
-                  width: '84px',
-                  height: '84px',
-                  borderRadius: radius.full,
-                  backgroundColor: colors.primaryLight,
-                  color: colors.primary,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: fontSize['2xl'],
-                  fontWeight: 800,
-                  flexShrink: 0,
-                }}
-              >
-                {displayName.charAt(0)}
-              </div>
-            )}
+        <div className="vit-provider-hero">
+          <div className="vit-provider-hero__identity">
+            <div className="vit-provider-hero__media">
+              {getProviderPhotoUrl(provider.photo) && !photoFailed ? (
+                <img
+                  src={getProviderPhotoUrl(provider.photo)!}
+                  alt={displayName}
+                  className="vit-provider-hero__img"
+                  onError={() => setPhotoFailed(true)}
+                />
+              ) : (
+                <span style={{ fontSize: fontSize['2xl'], fontWeight: 800 }}>
+                  {displayName.charAt(0).toUpperCase()}
+                </span>
+              )}
+            </div>
 
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2], marginBottom: spacing[1] }}>

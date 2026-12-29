@@ -2,7 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import { writeOutboxEvent } from '@vitlojas/shared-messaging';
 import { NextFunction, Response } from 'express';
 import { DirectoryAuthRequest } from '../middlewares/contextAuth';
-import { calculateHaversineDistance, resolveLabOwnerPhotoUrl, toNum, UUID_REGEX } from '../utils/directoryUtils';
+import { calculateHaversineDistance, claimDocumentsInMediaService, resolveLabOwnerPhotoUrl, toNum, UUID_REGEX } from '../utils/directoryUtils';
 
 function generateTimeSlots(startTimeStr: string, endTimeStr: string, intervalMinutes = 60) {
   const slots: Array<{ startTime: string; endTime: string }> = [];
@@ -325,6 +325,26 @@ export class LabClinicAvailabilityController {
     }
   };
 
+  getOwnClinicProfile = async (req: DirectoryAuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.user!.id;
+      const clinic = await this.prisma.clinicProfile.findUnique({
+        where: { userId },
+        include: { openingHours: true },
+      });
+      if (!clinic) {
+        return res.status(404).json({ success: false, message: 'Clinic profile not found' });
+      }
+      return res.json({
+        success: true,
+        clinic: { ...clinic, _id: clinic.id },
+        profile: { ...clinic, _id: clinic.id },
+      });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
   updateOwnClinicProfile = async (req: DirectoryAuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user!.id;
@@ -334,6 +354,20 @@ export class LabClinicAvailabilityController {
       }
 
       const b = req.body || {};
+      const validPhotoDocId =
+        b.profilePhotoDocId && UUID_REGEX.test(String(b.profilePhotoDocId))
+          ? String(b.profilePhotoDocId)
+          : b.photoDocId && UUID_REGEX.test(String(b.photoDocId))
+          ? String(b.photoDocId)
+          : undefined;
+      const nextPhotos = Array.isArray(b.photos)
+        ? b.photos.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+        : validPhotoDocId
+        ? [`/api/v1/documents/profile-photo/${validPhotoDocId}`, ...(existing.photos || []).filter((p) => !p.includes(validPhotoDocId))]
+        : typeof b.photo === 'string' && b.photo.trim()
+        ? [b.photo.trim(), ...(existing.photos || []).filter((p) => p !== b.photo.trim())]
+        : undefined;
+
       const profile = await this.prisma.clinicProfile.update({
         where: { userId },
         data: {
@@ -345,10 +379,21 @@ export class LabClinicAvailabilityController {
           state: b.state ? String(b.state).trim() : undefined,
           pincode: b.pincode ? String(b.pincode).trim() : undefined,
           homeVisitAvailable: b.homeVisitAvailable !== undefined ? Boolean(b.homeVisitAvailable) : undefined,
+          photos: nextPhotos,
         },
+        include: { openingHours: true },
       });
 
-      return res.json({ success: true, message: 'Clinic profile updated successfully', profile: { ...profile, _id: profile.id } });
+      if (validPhotoDocId) {
+        await claimDocumentsInMediaService(userId, [validPhotoDocId]);
+      }
+
+      return res.json({
+        success: true,
+        message: 'Clinic profile updated successfully',
+        profile: { ...profile, _id: profile.id },
+        clinic: { ...profile, _id: profile.id },
+      });
     } catch (err) {
       return next(err);
     }

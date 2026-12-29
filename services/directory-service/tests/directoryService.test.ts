@@ -259,12 +259,34 @@ async function runTests() {
     assert.ok(slotsJson.availableSlots.length > 0);
     console.log('  ✓ PASS: Verified provider/lab discovery, Haversine distance, availability toggle, & slot generation');
 
-    // 6. Provider Team Member validation (owner photo reuse rejection + success)
-    await fetch(`${base}/api/v1/providers/me`, {
+    // 6. Provider mandatory photo requirement in registration breakdown & Team Member photo guard
+    const progNoPhotoRes = await fetch(`${base}/api/v1/providers/registration-progress`, {
+      headers: { Authorization: `Bearer ${provToken}` },
+    });
+    assert.equal(progNoPhotoRes.status, 200);
+    const progNoPhotoJson: any = await progNoPhotoRes.json();
+    assert.ok(
+      Array.isArray(progNoPhotoJson.breakdown?.missingRequirements) &&
+        progNoPhotoJson.breakdown.missingRequirements.some((m: string) => m.includes('Profile Photograph'))
+    );
+
+    const provPhotoUpdRes = await fetch(`${base}/api/v1/providers/me`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${provToken}` },
-      body: JSON.stringify({ photo: '/api/v1/documents/profile-photo/22222222-2222-2222-2222-222222222222' }),
+      body: JSON.stringify({ profilePhotoDocId: '22222222-2222-2222-2222-222222222222' }),
     });
+    assert.equal(provPhotoUpdRes.status, 200);
+    const provPhotoUpdJson: any = await provPhotoUpdRes.json();
+    assert.equal(provPhotoUpdJson.profile?.photo, '/api/v1/documents/profile-photo/22222222-2222-2222-2222-222222222222');
+
+    const progWithPhotoRes = await fetch(`${base}/api/v1/providers/registration-progress`, {
+      headers: { Authorization: `Bearer ${provToken}` },
+    });
+    assert.equal(progWithPhotoRes.status, 200);
+    const progWithPhotoJson: any = await progWithPhotoRes.json();
+    assert.ok(
+      !progWithPhotoJson.breakdown?.missingRequirements?.some((m: string) => m.includes('Profile Photograph'))
+    );
 
     const reusePhotoTeam = await fetch(`${base}/api/v1/providers/team`, {
       method: 'POST',
@@ -318,6 +340,15 @@ async function runTests() {
       body: JSON.stringify({ verificationStatus: 'VERIFIED' }),
     });
     assert.equal(tamperRes.status, 403);
+
+    const empPhotoUpdRes = await fetch(`${base}/api/v1/employee/profile`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${empToken}` },
+      body: JSON.stringify({ photoDocId: '55555555-5555-5555-5555-555555555555' }),
+    });
+    assert.equal(empPhotoUpdRes.status, 200);
+    const empPhotoUpdJson: any = await empPhotoUpdRes.json();
+    assert.equal(empPhotoUpdJson.employee?.photo, '/api/v1/documents/profile-photo/55555555-5555-5555-5555-555555555555');
 
     // Admin block hides provider immediately from public directory
     await fetch(`${base}/api/v1/admin/users/${provId}/block`, {

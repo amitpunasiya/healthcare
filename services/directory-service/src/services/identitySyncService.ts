@@ -262,6 +262,15 @@ export class IdentitySyncService {
                 update: {},
               });
             } else if (role === 'CLINIC') {
+              const clinicPhotoDocId = asUuid(prof.profilePhotoDocId || prof.photoDocId || prof.ownerPhotoDocId);
+              if (clinicPhotoDocId) claimedDocIds.push(clinicPhotoDocId);
+              const initialPhotos = Array.isArray(prof.photos)
+                ? prof.photos.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+                : clinicPhotoDocId
+                ? [`/api/v1/documents/profile-photo/${clinicPhotoDocId}`]
+                : typeof prof.photo === 'string' && prof.photo.trim()
+                ? [prof.photo.trim()]
+                : [];
               await tx.clinicProfile.upsert({
                 where: { userId },
                 create: {
@@ -274,6 +283,7 @@ export class IdentitySyncService {
                   city: String(prof.city || 'Indore'),
                   state: String(prof.state || 'Madhya Pradesh'),
                   pincode: String(prof.pincode || '452001'),
+                  photos: initialPhotos,
                 },
                 update: {},
               });

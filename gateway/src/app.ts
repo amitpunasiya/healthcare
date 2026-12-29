@@ -187,7 +187,9 @@ export function createGatewayApp(overrides: Partial<GatewayConfig> = {}): Gatewa
   app.get(['/api/v1/provider/pending-count', '/api/v1/providers/pending-count'], authenticate, requireRoles('PROVIDER', 'CLINIC', 'ADMIN'), authUserLimiter, toBooking);
   app.use(['/api/v1/providers/me', '/api/v1/providers/profile', '/api/v1/provider/me', '/api/v1/provider/profile', '/api/v1/providers/availability', '/api/v1/provider/availability', '/api/v1/providers/registration-progress', '/api/v1/providers/save-registration-progress', '/api/v1/providers/submit-registration', '/api/v1/providers/team', '/api/v1/providers/earnings', '/api/v1/provider/earnings'], authenticate, authUserLimiter, toDirectory);
   app.use(['/api/v1/providers', '/api/v1/provider'], optionalAuthenticate, discoveryReadLimiter, toDirectory);
+  app.use('/api/v1/clinics/me', authenticate, authUserLimiter, toDirectory);
   app.use('/api/v1/clinics', optionalAuthenticate, discoveryReadLimiter, toDirectory);
+  app.use('/api/v1/labs/me', authenticate, authUserLimiter, toDirectory);
   app.use('/api/v1/labs', optionalAuthenticate, discoveryReadLimiter, toDirectory);
   app.use('/api/v1/availability', optionalAuthenticate, discoveryReadLimiter, toDirectory);
 

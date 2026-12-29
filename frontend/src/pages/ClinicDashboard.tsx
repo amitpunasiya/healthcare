@@ -7,9 +7,11 @@ import {
   Calendar,
   Clock,
   PlusCircle,
+  Upload,
 } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { getProviderPhotoUrl } from '../utils/photoUtils';
 import { Booking, BookingStatus, Service } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
 import { tokens } from '../theme/tokens';
@@ -26,12 +28,16 @@ import {
 } from '../components/ui';
 
 export const ClinicDashboard: React.FC = () => {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const toast = useToast();
   const formRef = useRef<HTMLFormElement>(null);
+  const clinicPhotoInputRef = useRef<HTMLInputElement>(null);
 
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [services, setServices] = useState<Service[]>([]);
+  const [clinicProfile, setClinicProfile] = useState<any>(null);
+  const [clinicPhotoFailed, setClinicPhotoFailed] = useState(false);
+  const [photoUploading, setPhotoUploading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [processingId, setProcessingId] = useState<string | null>(null);
@@ -61,9 +67,24 @@ export const ClinicDashboard: React.FC = () => {
     }
   }, []);
 
+  const fetchClinicProfile = useCallback(async () => {
+    try {
+      const res = await api.get('/clinics/me');
+      if (res.data?.success) {
+        setClinicProfile(res.data.clinic || res.data.profile || null);
+        setClinicPhotoFailed(false);
+      }
+    } catch {
+      // Clinic profile may not exist yet for admin previews
+    }
+  }, []);
+
   useEffect(() => {
     if (!user || (user.role !== 'CLINIC' && user.role !== 'ADMIN')) return;
     fetchBookings();
+    if (user.role === 'CLINIC') {
+      void fetchClinicProfile();
+    }
     const fetchServices = async () => {
       try {
         const res = await api.get('/services');
@@ -76,7 +97,51 @@ export const ClinicDashboard: React.FC = () => {
       }
     };
     fetchServices();
-  }, [user, fetchBookings]);
+  }, [user, fetchBookings, fetchClinicProfile]);
+
+  const handleClinicPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error('Clinic photograph exceeds 10 MB size limit.');
+      e.target.value = '';
+      return;
+    }
+    const lowerName = (file.name || '').toLowerCase();
+    const mime = String(file.type || '').trim().toLowerCase();
+    const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!/\.(jpe?g|png|webp)$/i.test(lowerName) || (mime && mime !== 'application/octet-stream' && !allowedMimes.includes(mime))) {
+      toast.error('Please upload a JPG, JPEG, PNG, or WEBP image.');
+      e.target.value = '';
+      return;
+    }
+    setPhotoUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('document', file);
+      fd.append('documentType', 'PROFILE_PHOTO');
+      const upRes = await api.post('/documents/upload', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      const doc = upRes.data?.document;
+      const docId = doc?.docId || doc?.id || doc?._id;
+      if (!upRes.data?.success || !docId) {
+        toast.error(upRes.data?.message || 'Clinic photo upload failed.');
+        return;
+      }
+      const updRes = await api.put('/clinics/me', { profilePhotoDocId: docId });
+      if (updRes.data?.success) {
+        toast.success('Clinic photograph updated.');
+        await fetchClinicProfile();
+        if (refreshUser) void refreshUser();
+      }
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to update clinic photograph.');
+    } finally {
+      setPhotoUploading(false);
+      e.target.value = '';
+    }
+  };
 
   const validateManualForm = () => {
     const errs: Record<string, string> = {};
@@ -177,7 +242,42 @@ export const ClinicDashboard: React.FC = () => {
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: tokens.spacing[2], flexWrap: 'wrap', alignItems: 'center' }}>
+          {user?.role === 'CLINIC' && (
+            <>
+              <input
+                ref={clinicPhotoInputRef}
+                type="file"
+                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                onChange={handleClinicPhotoChange}
+                style={{ display: 'none' }}
+              />
+              {getProviderPhotoUrl(clinicProfile?.photos?.[0]) && !clinicPhotoFailed && (
+                <img
+                  src={getProviderPhotoUrl(clinicProfile?.photos?.[0]) || ''}
+                  alt={clinicProfile?.clinicName || 'Clinic'}
+                  onError={() => setClinicPhotoFailed(true)}
+                  style={{
+                    width: '38px',
+                    height: '38px',
+                    objectFit: 'cover',
+                    border: `1px solid ${tokens.colors.borderStrong}`,
+                  }}
+                />
+              )}
+              <Button
+                type="button"
+                variant="secondary"
+                size="md"
+                loading={photoUploading}
+                loadingText="Uploading..."
+                onClick={() => clinicPhotoInputRef.current?.click()}
+                leftIcon={<Upload size={16} aria-hidden="true" />}
+              >
+                {clinicProfile?.photos?.[0] && !clinicPhotoFailed ? 'Update clinic photo' : 'Upload clinic photo'}
+              </Button>
+            </>
+          )}
           <Link
             to="/clinic/bookings"
             className="ui-btn ui-btn--secondary ui-btn--md"
@@ -200,6 +300,39 @@ export const ClinicDashboard: React.FC = () => {
           </Button>
         </div>
       </div>
+
+      {user?.role === 'CLINIC' && clinicProfile && (!clinicProfile?.photos?.length || clinicPhotoFailed) && (
+        <Card
+          padding="md"
+          style={{
+            backgroundColor: tokens.colors.warningBg,
+            borderColor: tokens.colors.warningBorder,
+            marginBottom: tokens.spacing[4],
+            color: tokens.colors.warningText,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: tokens.spacing[3],
+            fontSize: tokens.fontSize.sm,
+            fontWeight: 600,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+            <AlertTriangle size={18} style={{ flexShrink: 0 }} aria-hidden="true" />
+            <span>Clinic photograph is required. Please upload your clinic or owner picture.</span>
+          </div>
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            loading={photoUploading}
+            onClick={() => clinicPhotoInputRef.current?.click()}
+          >
+            Upload photo
+          </Button>
+        </Card>
+      )}
 
       {user?.verificationStatus === 'PENDING_VERIFICATION' && (
         <Card

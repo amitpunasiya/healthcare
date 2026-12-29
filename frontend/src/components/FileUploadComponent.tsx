@@ -14,6 +14,7 @@ interface FileUploadProps {
   onUploadSuccess: (docId: string, originalName: string) => void;
   onRemove?: () => void;
   acceptedFormatsText?: string;
+  imageOnly?: boolean;
 }
 
 export const FileUploadComponent: React.FC<FileUploadProps> = ({
@@ -25,8 +26,16 @@ export const FileUploadComponent: React.FC<FileUploadProps> = ({
   rejectionReason,
   onUploadSuccess,
   onRemove,
-  acceptedFormatsText = 'Supported formats: PDF, JPG, JPEG, PNG (Max 10MB)',
+  acceptedFormatsText,
+  imageOnly = false,
 }) => {
+  const isImageOnly =
+    imageOnly || ['PROFILE_PHOTO', 'SELFIE', 'OWNER_PHOTO'].includes(documentType.toUpperCase());
+  const resolvedFormatsText =
+    acceptedFormatsText ||
+    (isImageOnly
+      ? 'Supported formats: JPG, JPEG, PNG, WEBP (Max 10MB)'
+      : 'Supported formats: PDF, JPG, JPEG, PNG (Max 10MB)');
   const toast = useToast();
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState<number>(0);
@@ -63,15 +72,21 @@ export const FileUploadComponent: React.FC<FileUploadProps> = ({
       return;
     }
 
-    const allowedMimeTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    const allowedMimeTypes = isImageOnly
+      ? ['image/jpeg', 'image/jpg', 'image/png', 'image/webp']
+      : ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
     const lowerName = (file.name || '').toLowerCase();
-    const hasAllowedExt = /\.(pdf|jpe?g|png|webp)$/i.test(lowerName);
+    const hasAllowedExt = isImageOnly
+      ? /\.(jpe?g|png|webp)$/i.test(lowerName)
+      : /\.(pdf|jpe?g|png|webp)$/i.test(lowerName);
     const declaredMime = String(file.type || '').trim().toLowerCase();
     if (
       !hasAllowedExt ||
       (declaredMime && declaredMime !== 'application/octet-stream' && !allowedMimeTypes.includes(declaredMime))
     ) {
-      const msg = `${label}: Invalid file format. Please upload PDF, JPG, JPEG, PNG, or WEBP.`;
+      const msg = isImageOnly
+        ? `${label}: Please upload a valid photo (JPG, JPEG, PNG, or WEBP).`
+        : `${label}: Invalid file format. Please upload PDF, JPG, JPEG, PNG, or WEBP.`;
       setError(msg);
       toast.error(msg);
       e.target.value = '';
@@ -300,7 +315,7 @@ export const FileUploadComponent: React.FC<FileUploadProps> = ({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".pdf,.jpg,.jpeg,.png,.webp"
+            accept={isImageOnly ? '.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp' : '.pdf,.jpg,.jpeg,.png,.webp'}
             onChange={handleFileChange}
             disabled={uploading}
             style={{ position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0 0 0 0)' }}
@@ -340,7 +355,7 @@ export const FileUploadComponent: React.FC<FileUploadProps> = ({
                   Upload {label}
                 </span>
                 <span style={{ fontSize: fontSize.xs, color: colors.textMuted }}>
-                  {acceptedFormatsText}
+                  {resolvedFormatsText}
                 </span>
               </>
             )}

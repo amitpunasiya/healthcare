@@ -104,22 +104,37 @@ async function run() {
     assert.ok(String(custReg.json.user.carePulseId).startsWith('CP-CUS-'));
     createdUserIds.push(custReg.json.user.id);
 
-    // 3. Provider & Lab Registration
-    for (const [role, phone, endpoint, prefix] of [
-      [UserRole.PROVIDER, provPhone, '/api/v1/auth/register/provider', 'CP-PRV-'],
-      [UserRole.LAB, labPhone, '/api/v1/auth/register/lab', 'CP-LAB-'],
+    // 3. Mandatory Partner Photo Enforcement & Provider / Lab / Clinic Registration
+    for (const [role, phone, endpoint, prefix, photoPayload] of [
+      [UserRole.PROVIDER, provPhone, '/api/v1/auth/register/provider', 'CP-PRV-', { profilePhotoDocId: uuidv4() }],
+      [UserRole.LAB, labPhone, '/api/v1/auth/register/lab', 'CP-LAB-', { ownerPhotoDocId: uuidv4() }],
     ] as const) {
       await httpJson(baseUrl, 'POST', '/api/v1/auth/register/send-phone-otp', { phone });
+      const missingPhotoRes = await httpJson(baseUrl, 'POST', endpoint, {
+        email: `${role.toLowerCase()}.nophoto.${uuidv4().slice(0, 8)}@gmail.com`,
+        phone,
+        phoneOtp: otpSink.get(phone),
+      });
+      assert.equal(missingPhotoRes.status, 400, `${role} registration without photo must be rejected`);
+
       const regRes = await httpJson(baseUrl, 'POST', endpoint, {
         email: `${role.toLowerCase()}.${uuidv4().slice(0, 8)}@gmail.com`,
         phone,
         phoneOtp: otpSink.get(phone),
+        ...photoPayload,
       });
       assert.equal(regRes.status, 201);
       assert.equal(regRes.json.user.role, role);
       assert.ok(String(regRes.json.user.carePulseId).startsWith(prefix));
       createdUserIds.push(regRes.json.user.id);
     }
+
+    const clinicMissingPhotoRes = await httpJson(baseUrl, 'POST', '/api/v1/auth/register/clinic', {
+      email: `clinic.nophoto.${uuidv4().slice(0, 8)}@gmail.com`,
+      phone: `+919826${Math.floor(100000 + Math.random() * 899999)}`,
+      phoneOtp: '000000',
+    });
+    assert.equal(clinicMissingPhotoRes.status, 400, 'CLINIC registration without photo must be rejected');
 
     const outboxCnt = await prisma.outboxEvent.count({
       where: { aggregateId: { in: createdUserIds }, eventType: 'identity.user.registered' },

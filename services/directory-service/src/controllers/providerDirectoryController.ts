@@ -171,14 +171,27 @@ export class ProviderDirectoryController {
           ? (String(b.gender).trim().toUpperCase() as GenderType)
           : undefined;
 
+      const validProfilePhotoDocId =
+        b.profilePhotoDocId && UUID_REGEX.test(String(b.profilePhotoDocId)) ? String(b.profilePhotoDocId) : undefined;
+      const validSelfieDocId =
+        b.selfieDocId && UUID_REGEX.test(String(b.selfieDocId)) ? String(b.selfieDocId) : undefined;
+      const nextPhoto =
+        b.photo !== undefined
+          ? b.photo
+          : validProfilePhotoDocId
+          ? `/api/v1/documents/profile-photo/${validProfilePhotoDocId}`
+          : validSelfieDocId
+          ? `/api/v1/documents/profile-photo/${validSelfieDocId}`
+          : undefined;
+
       const updated = await this.prisma.$transaction(async (tx) => {
         const profile = await tx.providerProfile.update({
           where: { userId },
           data: {
             fullName: b.fullName ? String(b.fullName).trim() : undefined,
-            photo: b.photo !== undefined ? b.photo : undefined,
-            profilePhotoDocId: b.profilePhotoDocId !== undefined ? b.profilePhotoDocId : undefined,
-            selfieDocId: b.selfieDocId !== undefined ? b.selfieDocId : undefined,
+            photo: nextPhoto,
+            profilePhotoDocId: validProfilePhotoDocId !== undefined ? validProfilePhotoDocId : b.profilePhotoDocId !== undefined ? b.profilePhotoDocId : undefined,
+            selfieDocId: validSelfieDocId !== undefined ? validSelfieDocId : b.selfieDocId !== undefined ? b.selfieDocId : undefined,
             qualification: b.qualification ? String(b.qualification).trim() : undefined,
             experienceYears: b.experienceYears !== undefined ? Number(b.experienceYears) : undefined,
             bio: b.bio !== undefined ? b.bio : undefined,
@@ -232,6 +245,13 @@ export class ProviderDirectoryController {
 
         return profile;
       });
+
+      const docIdsToClaim = [validProfilePhotoDocId, validSelfieDocId].filter(
+        (id): id is string => Boolean(id)
+      );
+      if (docIdsToClaim.length > 0) {
+        await claimDocumentsInMediaService(userId, docIdsToClaim);
+      }
 
       const resolvedPhoto = resolveProviderPhotoUrl(updated);
       return res.json({
@@ -432,6 +452,18 @@ export class ProviderDirectoryController {
           : b.experienceYears !== undefined
           ? Number(b.experienceYears)
           : undefined;
+      const validProfilePhotoDocId =
+        b.profilePhotoDocId && UUID_REGEX.test(String(b.profilePhotoDocId)) ? String(b.profilePhotoDocId) : undefined;
+      const validSelfieDocId =
+        b.selfieDocId && UUID_REGEX.test(String(b.selfieDocId)) ? String(b.selfieDocId) : undefined;
+      const syncedPhoto =
+        b.photo && String(b.photo).trim()
+          ? String(b.photo).trim()
+          : validProfilePhotoDocId
+          ? `/api/v1/documents/profile-photo/${validProfilePhotoDocId}`
+          : validSelfieDocId
+          ? `/api/v1/documents/profile-photo/${validSelfieDocId}`
+          : undefined;
 
       const updated = await this.prisma.providerProfile.update({
         where: { userId },
@@ -441,7 +473,7 @@ export class ProviderDirectoryController {
             b.gender && ['MALE', 'FEMALE', 'OTHER', 'UNDISCLOSED'].includes(String(b.gender).toUpperCase())
               ? (String(b.gender).toUpperCase() as GenderType)
               : undefined,
-          photo: b.photo || undefined,
+          photo: syncedPhoto,
           city: b.city ? String(b.city).trim() : undefined,
           serviceLocations: b.city && existing.serviceLocations.length === 0 ? [String(b.city).trim()] : undefined,
           address: b.address ? String(b.address).trim() : undefined,

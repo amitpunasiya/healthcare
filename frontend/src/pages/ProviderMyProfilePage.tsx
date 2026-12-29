@@ -169,16 +169,24 @@ export const ProviderMyProfilePage: React.FC = () => {
       return;
     }
 
+    const isPhotoUpload = selectedDocType === 'PROFILE_PHOTO' || selectedDocType === 'SELFIE';
     const lowerName = (uploadFile.name || '').toLowerCase();
     const declaredMime = String(uploadFile.type || '').trim().toLowerCase();
-    const allowedMimes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    const allowedMimes = isPhotoUpload
+      ? ['image/jpeg', 'image/jpg', 'image/png', 'image/webp']
+      : ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    const validExt = isPhotoUpload
+      ? /\.(jpe?g|png|webp)$/i.test(lowerName)
+      : /\.(pdf|jpe?g|png|webp)$/i.test(lowerName);
     if (
-      !/\.(pdf|jpe?g|png|webp)$/i.test(lowerName) ||
+      !validExt ||
       (declaredMime && declaredMime !== 'application/octet-stream' && !allowedMimes.includes(declaredMime))
     ) {
       setUploadFeedback({
         type: 'error',
-        message: 'Invalid file format. Upload a PDF, JPG, JPEG, PNG, or WEBP file.',
+        message: isPhotoUpload
+          ? 'Invalid photo format. Upload a JPG, JPEG, PNG, or WEBP image.'
+          : 'Invalid file format. Upload a PDF, JPG, JPEG, PNG, or WEBP file.',
       });
       return;
     }
@@ -211,6 +219,12 @@ export const ProviderMyProfilePage: React.FC = () => {
 
         if (Object.keys(updatePayload).length > 0 && user?.role !== 'LAB') {
           await api.post('/providers/save-registration-progress', updatePayload);
+          if (selectedDocType === 'PROFILE_PHOTO' || selectedDocType === 'SELFIE') {
+            await api.put('/providers/me', {
+              ...(selectedDocType === 'PROFILE_PHOTO' ? { profilePhotoDocId: docId } : { selfieDocId: docId }),
+            });
+            if (refreshUser) await refreshUser();
+          }
         }
 
         const msg = 'Document uploaded and queued for Vitlojas administrative review.';
@@ -484,6 +498,35 @@ export const ProviderMyProfilePage: React.FC = () => {
             </div>
           </Card>
 
+          {(!profileData?.photo || photoFailed) && (
+            <Card
+              padding="md"
+              style={{
+                marginBottom: tokens.spacing[6],
+                backgroundColor: tokens.colors.warningBg,
+                borderColor: tokens.colors.warningBorder,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: tokens.spacing[3],
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], color: tokens.colors.warningText, fontSize: tokens.fontSize.sm, fontWeight: 600 }}>
+                <AlertTriangle size={18} style={{ flexShrink: 0 }} aria-hidden="true" />
+                <span>Profile photograph is required. Please upload your photo so patients can verify your identity.</span>
+              </div>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={() => handleOpenUploadModal('PROFILE_PHOTO', 'Profile Photograph')}
+              >
+                Upload photo
+              </Button>
+            </Card>
+          )}
+
           {/* Personal Information */}
           <Card padding="lg" style={{ marginBottom: tokens.spacing[6] }}>
             <div
@@ -536,7 +579,7 @@ export const ProviderMyProfilePage: React.FC = () => {
                   size="sm"
                   onClick={() => handleOpenUploadModal('PROFILE_PHOTO', 'Profile Photograph')}
                 >
-                  Change photo
+                  {profileData?.photo && !photoFailed ? 'Update photo' : 'Upload photo (Required)'}
                 </Button>
               </div>
 
@@ -1073,17 +1116,23 @@ export const ProviderMyProfilePage: React.FC = () => {
           >
             <Upload size={28} color={tokens.colors.primary} style={{ margin: `0 auto ${tokens.spacing[2]}` }} aria-hidden="true" />
             <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text }}>
-              {uploadFile ? uploadFile.name : 'Click to select document file'}
+              {uploadFile ? uploadFile.name : 'Click to select file'}
             </div>
             <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: '2px' }}>
-              PDF, JPG, PNG, WEBP (Max 10 MB)
+              {['PROFILE_PHOTO', 'SELFIE'].includes(selectedDocType)
+                ? 'JPG, JPEG, PNG, WEBP (Max 10 MB)'
+                : 'PDF, JPG, PNG, WEBP (Max 10 MB)'}
             </div>
           </button>
 
           <input
             id="doc-file-input"
             type="file"
-            accept=".pdf,image/png,image/jpeg,image/jpg,image/webp"
+            accept={
+              ['PROFILE_PHOTO', 'SELFIE'].includes(selectedDocType)
+                ? '.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp'
+                : '.pdf,image/png,image/jpeg,image/jpg,image/webp'
+            }
             style={{ display: 'none' }}
             onChange={(e) => {
               if (e.target.files && e.target.files[0]) {

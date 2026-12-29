@@ -822,6 +822,7 @@ export const RegisterPage: React.FC = () => {
   ]);
 
   // Identity Documents
+  const [profilePhotoDocId, setProfilePhotoDocId] = useState<string | null>(null);
   const [aadhaarDocId, setAadhaarDocId] = useState<string | null>(null);
   const [panDocId, setPanDocId] = useState<string | null>(null);
 
@@ -958,6 +959,8 @@ export const RegisterPage: React.FC = () => {
     setWorkplaces([{ facilityName: '', fromYear: 2021, toYear: 2024 }]);
     setAadhaarDocId(null);
     setPanDocId(null);
+    setProfilePhotoDocId(null);
+    setOwnerPhotoDocId(null);
     setIsNurse(false);
     setNursingQualification('');
     setNursingRegistrationNumber('');
@@ -1093,6 +1096,7 @@ export const RegisterPage: React.FC = () => {
         errors.degreeDocId = 'College / Student ID document upload is required for currently studying status.';
       }
 
+      if (!profilePhotoDocId) errors.profilePhotoDocId = 'Profile photograph upload is required.';
       if (!aadhaarDocId) errors.aadhaarDocId = 'Aadhaar Card document upload is required.';
       if (!panDocId) errors.panDocId = 'PAN Card document upload is required.';
 
@@ -1112,6 +1116,7 @@ export const RegisterPage: React.FC = () => {
       }
 
       if (!ownerFullName.trim()) errors.ownerFullName = 'Owner Full Name is required.';
+      if (!ownerPhotoDocId) errors.ownerPhotoDocId = 'Owner profile photograph upload is required.';
       if (!ownerAadhaarDocId) errors.ownerAadhaarDocId = 'Owner Aadhaar Card document upload is required.';
       if (!ownerPanDocId) errors.ownerPanDocId = 'Owner PAN Card document upload is required.';
       if (!dmltCertDocId) errors.dmltCertDocId = 'DMLT Qualification Certificate document upload is required.';
@@ -1214,6 +1219,8 @@ export const RegisterPage: React.FC = () => {
           experienceWorkplaces: experienceType !== 'FRESHER' ? workplaces : [],
           aadhaarDocId,
           panDocId,
+          profilePhotoDocId: profilePhotoDocId || undefined,
+          selfieDocId: profilePhotoDocId || undefined,
           isNurse: selectedType === 'ELDER_CARE' ? isNurse : false,
           nursingDetails:
             selectedType === 'ELDER_CARE' && isNurse
@@ -1935,6 +1942,21 @@ export const RegisterPage: React.FC = () => {
                 <h2 className="vit-h2" style={{ fontSize: fontSize.base, marginBottom: spacing[4] }}>
                   Identity &amp; Financial Documents
                 </h2>
+                <div style={{ marginBottom: spacing[4] }}>
+                  <FileUploadComponent
+                    label="Profile Photograph"
+                    documentType="PROFILE_PHOTO"
+                    required
+                    imageOnly
+                    currentDocId={profilePhotoDocId}
+                    onUploadSuccess={(docId) => {
+                      setProfilePhotoDocId(docId);
+                      clearFieldError('profilePhotoDocId');
+                    }}
+                    onRemove={() => setProfilePhotoDocId(null)}
+                  />
+                  {renderFieldError('profilePhotoDocId')}
+                </div>
                 <div className="vit-grid--2">
                   <div>
                     <FileUploadComponent
@@ -2109,12 +2131,21 @@ export const RegisterPage: React.FC = () => {
                   />
                 </div>
 
-                <FileUploadComponent
-                  label="Owner Profile Photograph"
-                  documentType="PROFILE_PHOTO"
-                  currentDocId={ownerPhotoDocId}
-                  onUploadSuccess={(docId) => setOwnerPhotoDocId(docId)}
-                />
+                <div style={{ marginBottom: spacing[4] }}>
+                  <FileUploadComponent
+                    label="Owner Profile Photograph"
+                    documentType="PROFILE_PHOTO"
+                    required
+                    imageOnly
+                    currentDocId={ownerPhotoDocId}
+                    onUploadSuccess={(docId) => {
+                      setOwnerPhotoDocId(docId);
+                      clearFieldError('ownerPhotoDocId');
+                    }}
+                    onRemove={() => setOwnerPhotoDocId(null)}
+                  />
+                  {renderFieldError('ownerPhotoDocId')}
+                </div>
 
                 <div className="vit-grid--2">
                   <div>

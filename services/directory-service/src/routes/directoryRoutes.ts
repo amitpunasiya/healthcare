@@ -67,6 +67,7 @@ export function buildLabRoutes(ctrl: LabClinicAvailabilityController): Router {
 
 export function buildClinicRoutes(ctrl: LabClinicAvailabilityController): Router {
   const router = Router();
+  router.get('/me', authenticateDirectoryRequest, authorizeDirectoryRoles('CLINIC'), ctrl.getOwnClinicProfile);
   router.put('/me', authenticateDirectoryRequest, authorizeDirectoryRoles('CLINIC'), ctrl.updateOwnClinicProfile);
   router.get('/', optionalDirectoryAuth, ctrl.getPublicClinics);
   router.get('/:id', optionalDirectoryAuth, ctrl.getClinicById);

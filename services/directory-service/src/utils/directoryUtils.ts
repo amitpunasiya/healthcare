@@ -105,13 +105,15 @@ export function calculateProviderRegistrationBreakdown(profile: ProviderProfile,
   // 3. Documents (30%)
   const hasIdDoc = Boolean(profile.aadhaarDocId || profile.panDocId);
   const hasDegreeDoc = Boolean(profile.degreeDocId || profile.studentIdDocId);
+  const hasProfilePhoto = Boolean(resolveProviderPhotoUrl(profile));
   const docMissing: string[] = [];
+  if (!hasProfilePhoto) docMissing.push('Profile Photograph / Selfie');
   if (!hasIdDoc) docMissing.push('Identity Proof (Aadhaar or PAN Card)');
   if (!hasDegreeDoc) docMissing.push('Qualification Degree / Student ID');
   if (profile.isNurse && !profile.nursingDegreeDocId && !profile.nursingRegistrationDocId) {
     docMissing.push('Nursing Council Registration or Degree');
   }
-  const docScore = docMissing.length === 0 ? 30 : (hasIdDoc ? 15 : 0) + (hasDegreeDoc ? 15 : 0);
+  const docScore = docMissing.length === 0 ? 30 : (hasIdDoc ? 10 : 0) + (hasDegreeDoc ? 10 : 0) + (hasProfilePhoto ? 10 : 0);
   const docStatus =
     docMissing.length === 0
       ? userRef?.verificationStatus === 'VERIFIED'

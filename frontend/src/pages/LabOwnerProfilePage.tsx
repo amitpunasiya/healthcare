@@ -218,6 +218,19 @@ export const LabOwnerProfilePage: React.FC = () => {
   const handleOwnerPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error('Photo exceeds the 10 MB size limit.');
+      e.target.value = '';
+      return;
+    }
+    const lowerName = (file.name || '').toLowerCase();
+    const mime = String(file.type || '').trim().toLowerCase();
+    const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!/\.(jpe?g|png|webp)$/i.test(lowerName) || (mime && mime !== 'application/octet-stream' && !allowedMimes.includes(mime))) {
+      toast.error('Please upload a JPG, JPEG, PNG, or WEBP photo.');
+      e.target.value = '';
+      return;
+    }
     setPhotoUploading(true);
     try {
       const fd = new FormData();
@@ -633,6 +646,41 @@ export const LabOwnerProfilePage: React.FC = () => {
         />
       ) : (
         <>
+          {(!ownerPhotoUrl || ownerPhotoFailed) && (
+            <Card
+              padding="md"
+              style={{
+                marginBottom: tokens.spacing[4],
+                backgroundColor: tokens.colors.warningBg,
+                borderColor: tokens.colors.warningBorder,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: tokens.spacing[3],
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], color: tokens.colors.warningText, fontSize: tokens.fontSize.sm, fontWeight: 600 }}>
+                <AlertTriangle size={18} style={{ flexShrink: 0 }} aria-hidden="true" />
+                <span>Owner profile photograph is required. Please upload a clear owner photo.</span>
+              </div>
+              <label
+                className="ui-btn ui-btn--primary ui-btn--sm"
+                style={{ cursor: photoUploading ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[1] }}
+              >
+                <Camera size={14} aria-hidden="true" />
+                <span>{photoUploading ? 'Uploading...' : 'Upload owner photo'}</span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/jpg,image/png,image/webp"
+                  style={{ display: 'none' }}
+                  disabled={photoUploading}
+                  onChange={handleOwnerPhotoChange}
+                />
+              </label>
+            </Card>
+          )}
+
           {/* Profile Header Card */}
           <Card
             padding="lg"
@@ -641,55 +689,71 @@ export const LabOwnerProfilePage: React.FC = () => {
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: tokens.spacing[4] }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[4], flexWrap: 'wrap' }}>
-                <div style={{ position: 'relative' }}>
-                  <div
-                    style={{
-                      width: '84px',
-                      height: '84px',
-                      borderRadius: tokens.radius.full,
-                      border: `2px solid ${tokens.colors.primary}`,
-                      backgroundColor: tokens.colors.primaryLight,
-                      overflow: 'hidden',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    {ownerPhotoUrl && !ownerPhotoFailed ? (
-                      <img
-                        data-testid="lab-owner-avatar-img"
-                        src={ownerPhotoUrl}
-                        alt={personalInfo?.ownerFullName || 'Lab Owner'}
-                        onError={() => setOwnerPhotoFailed(true)}
-                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                      />
-                    ) : (
-                      <span style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.primary }}>
-                        {ownerInitial}
-                      </span>
-                    )}
-                  </div>
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: tokens.spacing[2] }}>
+                  <div style={{ position: 'relative' }}>
+                    <div
+                      style={{
+                        width: '84px',
+                        height: '84px',
+                        borderRadius: tokens.radius.full,
+                        border: `2px solid ${tokens.colors.primary}`,
+                        backgroundColor: tokens.colors.primaryLight,
+                        overflow: 'hidden',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      {ownerPhotoUrl && !ownerPhotoFailed ? (
+                        <img
+                          data-testid="lab-owner-avatar-img"
+                          src={ownerPhotoUrl}
+                          alt={personalInfo?.ownerFullName || 'Lab Owner'}
+                          onError={() => setOwnerPhotoFailed(true)}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                        />
+                      ) : (
+                        <span style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.primary }}>
+                          {ownerInitial}
+                        </span>
+                      )}
+                    </div>
 
+                    <label
+                      title="Update profile photo"
+                      aria-label="Update profile photo"
+                      style={{
+                        position: 'absolute',
+                        right: '-4px',
+                        bottom: '-4px',
+                        width: '32px',
+                        height: '32px',
+                        borderRadius: tokens.radius.full,
+                        backgroundColor: tokens.colors.primary,
+                        color: tokens.colors.textInverse,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: photoUploading ? 'wait' : 'pointer',
+                        border: `2px solid ${tokens.colors.surface}`,
+                      }}
+                    >
+                      <Camera size={14} aria-hidden="true" />
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/jpg,image/png,image/webp"
+                        style={{ display: 'none' }}
+                        disabled={photoUploading}
+                        onChange={handleOwnerPhotoChange}
+                      />
+                    </label>
+                  </div>
                   <label
-                    title="Update profile photo"
-                    aria-label="Update profile photo"
-                    style={{
-                      position: 'absolute',
-                      right: '-4px',
-                      bottom: '-4px',
-                      width: '32px',
-                      height: '32px',
-                      borderRadius: tokens.radius.full,
-                      backgroundColor: tokens.colors.primary,
-                      color: tokens.colors.textInverse,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      cursor: photoUploading ? 'wait' : 'pointer',
-                      border: `2px solid ${tokens.colors.surface}`,
-                    }}
+                    className="ui-btn ui-btn--secondary ui-btn--sm"
+                    style={{ cursor: photoUploading ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[1] }}
                   >
-                    <Camera size={14} aria-hidden="true" />
+                    <Camera size={13} aria-hidden="true" />
+                    <span>{photoUploading ? 'Uploading...' : ownerPhotoUrl && !ownerPhotoFailed ? 'Update photo' : 'Upload photo (Required)'}</span>
                     <input
                       type="file"
                       accept="image/jpeg,image/jpg,image/png,image/webp"

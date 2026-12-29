@@ -69,6 +69,7 @@ export const RegistrationCompletionDashboard: React.FC = () => {
     aadhaarDocId: '',
     panDocId: '',
     degreeDocId: '',
+    profilePhotoDocId: '',
     accountHolderName: '',
     accountNumber: '',
     ifscCode: '',
@@ -99,6 +100,7 @@ export const RegistrationCompletionDashboard: React.FC = () => {
           aadhaarDocId: p.aadhaarDocId || '',
           panDocId: p.panDocId || '',
           degreeDocId: p.degreeDocId || '',
+          profilePhotoDocId: p.profilePhotoDocId || p.selfieDocId || '',
           accountHolderName: b.accountHolderName || '',
           accountNumber: '',
           ifscCode: b.ifscCode || '',
@@ -858,9 +860,10 @@ export const RegistrationCompletionDashboard: React.FC = () => {
 
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: tokens.spacing[4] }}>
                     {[
-                      { type: 'AADHAAR', title: 'Aadhaar Card', id: formData.aadhaarDocId, uploadLabel: 'Upload Aadhaar', replaceLabel: 'Replace Aadhaar' },
-                      { type: 'PAN', title: 'PAN Card', id: formData.panDocId, uploadLabel: 'Upload PAN', replaceLabel: 'Replace PAN' },
-                      { type: 'DEGREE', title: 'Degree / Student ID', id: formData.degreeDocId, uploadLabel: 'Upload Degree', replaceLabel: 'Replace Degree' },
+                      { type: 'PROFILE_PHOTO', title: 'Profile Photograph (Required)', id: formData.profilePhotoDocId, uploadLabel: 'Upload Photo', replaceLabel: 'Update Photo', accept: '.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp' },
+                      { type: 'AADHAAR', title: 'Aadhaar Card', id: formData.aadhaarDocId, uploadLabel: 'Upload Aadhaar', replaceLabel: 'Replace Aadhaar', accept: '.pdf,.jpg,.jpeg,.png,.webp' },
+                      { type: 'PAN', title: 'PAN Card', id: formData.panDocId, uploadLabel: 'Upload PAN', replaceLabel: 'Replace PAN', accept: '.pdf,.jpg,.jpeg,.png,.webp' },
+                      { type: 'DEGREE', title: 'Degree / Student ID', id: formData.degreeDocId, uploadLabel: 'Upload Degree', replaceLabel: 'Replace Degree', accept: '.pdf,.jpg,.jpeg,.png,.webp' },
                     ].map((doc) => (
                       <div
                         key={doc.type}
@@ -892,7 +895,7 @@ export const RegistrationCompletionDashboard: React.FC = () => {
                           </span>
                           <input
                             type="file"
-                            accept=".pdf,.jpg,.jpeg,.png,.webp"
+                            accept={doc.accept}
                             onChange={(e) => handleFileUpload(e, doc.type)}
                             style={{ display: 'none' }}
                           />

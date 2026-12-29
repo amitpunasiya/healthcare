@@ -117,6 +117,26 @@ export class AuthController {
 
       const { email, phone, phoneVerificationToken, phoneOtp, referralCode, password, ...profilePayload } = parsed.data;
 
+      if (role !== UserRole.CUSTOMER) {
+        const hasNonEmptyString = (val: unknown): boolean => typeof val === 'string' && val.trim().length > 0;
+        const p = profilePayload as Record<string, unknown>;
+        const hasPartnerPhoto =
+          hasNonEmptyString(p.profilePhotoDocId) ||
+          hasNonEmptyString(p.ownerPhotoDocId) ||
+          hasNonEmptyString(p.selfieDocId) ||
+          hasNonEmptyString(p.photoDocId) ||
+          hasNonEmptyString(p.photo) ||
+          hasNonEmptyString(p.ownerPhoto) ||
+          (Array.isArray(p.photos) && p.photos.some(hasNonEmptyString));
+
+        if (!hasPartnerPhoto) {
+          return res.status(400).json({
+            success: false,
+            message: 'Profile photograph is mandatory for provider, clinic, and laboratory registration.',
+          });
+        }
+      }
+
       const existingPhone = await this.prisma.user.findFirst({
         where: { phone, isPhoneVerified: true, isDeleted: false },
       });

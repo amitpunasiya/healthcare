@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowLeft,
   Briefcase,
   Building2,
@@ -11,6 +12,7 @@ import {
   Phone,
   Save,
   ShieldCheck,
+  Upload,
   User,
 } from 'lucide-react';
 import api from '../api/client';
@@ -38,7 +40,9 @@ export const EmployeeProfilePage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [photoUploading, setPhotoUploading] = useState(false);
   const [photoFailed, setPhotoFailed] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement>(null);
 
   const [personalInfo, setPersonalInfo] = useState<any>(null);
   const [professionalInfo, setProfessionalInfo] = useState<any>(null);
@@ -119,6 +123,50 @@ export const EmployeeProfilePage: React.FC = () => {
     }
   };
 
+  const handleEmployeePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error('Photo exceeds the 10 MB size limit.');
+      e.target.value = '';
+      return;
+    }
+    const lowerName = (file.name || '').toLowerCase();
+    const mime = String(file.type || '').trim().toLowerCase();
+    const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!/\.(jpe?g|png|webp)$/i.test(lowerName) || (mime && mime !== 'application/octet-stream' && !allowedMimes.includes(mime))) {
+      toast.error('Please upload a JPG, JPEG, PNG, or WEBP image.');
+      e.target.value = '';
+      return;
+    }
+    setPhotoUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('document', file);
+      fd.append('documentType', 'PROFILE_PHOTO');
+      const upRes = await api.post('/documents/upload', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      const doc = upRes.data?.document;
+      const docId = doc?.docId || doc?.id || doc?._id;
+      if (!upRes.data?.success || !docId) {
+        toast.error(upRes.data?.message || 'Photo upload failed.');
+        return;
+      }
+      const updRes = await api.put('/employee/profile', { photoDocId: docId });
+      if (updRes.data?.success) {
+        toast.success('Profile photograph updated.');
+        await loadProfile();
+        void refreshUser();
+      }
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to update profile photograph.');
+    } finally {
+      setPhotoUploading(false);
+      e.target.value = '';
+    }
+  };
+
   const renderBadge = (status: string) => {
     if (status === 'VERIFIED') return <Badge variant="success">Verified</Badge>;
     if (status === 'REJECTED') return <Badge variant="danger">Rejected</Badge>;
@@ -156,6 +204,37 @@ export const EmployeeProfilePage: React.FC = () => {
         />
       ) : (
         <>
+          {(!photoUrl || photoFailed) && (
+            <Card
+              padding="md"
+              style={{
+                marginBottom: tokens.spacing[4],
+                backgroundColor: tokens.colors.warningBg,
+                borderColor: tokens.colors.warningBorder,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: tokens.spacing[3],
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], color: tokens.colors.warningText, fontSize: tokens.fontSize.sm, fontWeight: 600 }}>
+                <AlertTriangle size={18} style={{ flexShrink: 0 }} aria-hidden="true" />
+                <span>Profile photograph is required. Upload your image for patient home sample collection verification.</span>
+              </div>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                loading={photoUploading}
+                onClick={() => photoInputRef.current?.click()}
+                leftIcon={<Upload size={14} aria-hidden="true" />}
+              >
+                Upload photo
+              </Button>
+            </Card>
+          )}
+
           {/* Header */}
           <Card
             padding="lg"
@@ -167,32 +246,52 @@ export const EmployeeProfilePage: React.FC = () => {
               flexWrap: 'wrap',
             }}
           >
-            <div
-              style={{
-                width: '76px',
-                height: '76px',
-                borderRadius: tokens.radius.full,
-                overflow: 'hidden',
-                border: `2px solid ${tokens.colors.primary}`,
-                backgroundColor: tokens.colors.primaryLight,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-              }}
-            >
-              {photoUrl && !photoFailed ? (
-                <img
-                  src={photoUrl}
-                  alt={personalInfo?.fullName}
-                  onError={() => setPhotoFailed(true)}
-                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                />
-              ) : (
-                <strong style={{ fontSize: tokens.fontSize.xl, color: tokens.colors.primary }}>
-                  {(personalInfo?.fullName || 'E').charAt(0)}
-                </strong>
-              )}
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: tokens.spacing[2], flexShrink: 0 }}>
+              <div
+                style={{
+                  width: '76px',
+                  height: '76px',
+                  borderRadius: tokens.radius.full,
+                  overflow: 'hidden',
+                  border: `2px solid ${tokens.colors.primary}`,
+                  backgroundColor: tokens.colors.primaryLight,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                {photoUrl && !photoFailed ? (
+                  <img
+                    src={photoUrl}
+                    alt={personalInfo?.fullName}
+                    onError={() => setPhotoFailed(true)}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                ) : (
+                  <strong style={{ fontSize: tokens.fontSize.xl, color: tokens.colors.primary }}>
+                    {(personalInfo?.fullName || 'E').charAt(0)}
+                  </strong>
+                )}
+              </div>
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                onChange={handleEmployeePhotoChange}
+                style={{ display: 'none' }}
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={photoUploading}
+                loadingText="Uploading..."
+                onClick={() => photoInputRef.current?.click()}
+                leftIcon={<Upload size={13} aria-hidden="true" />}
+              >
+                {photoUrl && !photoFailed ? 'Update photo' : 'Upload photo (Required)'}
+              </Button>
             </div>
 
             <div style={{ flex: 1 }}>

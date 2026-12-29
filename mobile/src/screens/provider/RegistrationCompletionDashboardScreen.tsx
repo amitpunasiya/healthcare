@@ -16,6 +16,7 @@ import api from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { translations, LanguageCode } from '../../constants/translations';
 import { DocumentUploader } from '../../components/common/DocumentUploader';
+import { ProfilePhotoUploader } from '../../components/common/ProfilePhotoUploader';
 
 export const RegistrationCompletionDashboardScreen: React.FC<{ navigation: any; route: any }> = ({
   navigation,
@@ -457,6 +458,15 @@ export const RegistrationCompletionDashboardScreen: React.FC<{ navigation: any; 
 
         {expandedSection === 3 && (
           <View style={styles.editSection}>
+            <ProfilePhotoUploader
+              label={lang === 'hi' ? 'प्रोफाइल फोटो / सेल्फी (अनिवार्य)' : 'Profile Photograph / Selfie'}
+              sublabel={lang === 'hi' ? 'अपनी स्पष्ट फोटो अपलोड करें (JPG/PNG/WEBP)' : 'Capture or select a clear headshot (Required)'}
+              required
+              docId={data?.profile?.profilePhotoDocId || data?.profile?.selfieDocId || undefined}
+              onPhotoUploaded={(docId: string) => handleDocumentUploaded(docId, 'PROFILE_PHOTO')}
+              onPhotoRemoved={() => {}}
+            />
+
             <DocumentUploader
               label={t.aadhaarLabel}
               documentType="AADHAAR"

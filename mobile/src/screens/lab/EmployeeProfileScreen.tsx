@@ -13,13 +13,17 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import api, { getApiBaseUrl } from '../../api/client';
+import api, { getApiBaseUrl, uploadDocument } from '../../api/client';
+import { useAuth } from '../../context/AuthContext';
 import { getProviderPhotoUrl } from '../../utils/photoUtils';
 
 export const EmployeeProfileScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+  const { refreshUser } = useAuth();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [photoUploading, setPhotoUploading] = useState(false);
   const [personal, setPersonal] = useState<any>(null);
   const [professional, setProfessional] = useState<any>(null);
   const [documents, setDocuments] = useState<any[]>([]);
@@ -72,6 +76,50 @@ export const EmployeeProfileScreen: React.FC<{ navigation: any }> = ({ navigatio
     }
   };
 
+  const handleUpdatePhoto = async () => {
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Permission Needed', 'Please allow photo library access to upload your profile picture.');
+        return;
+      }
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.85,
+      });
+      if (picked.canceled || !picked.assets?.[0]) return;
+      const asset = picked.assets[0];
+      if (asset.fileSize && asset.fileSize > 10 * 1024 * 1024) {
+        Alert.alert('File Too Large', 'Image size exceeds 10 MB. Please pick a smaller image.');
+        return;
+      }
+      setPhotoUploading(true);
+      const ext = asset.uri.split('.').pop()?.toLowerCase() || 'jpg';
+      const cleanExt = ['jpg', 'jpeg', 'png', 'webp'].includes(ext) ? ext : 'jpg';
+      const upRes = await uploadDocument(
+        asset.uri,
+        asset.fileName || `employee_${Date.now()}.${cleanExt}`,
+        asset.mimeType || `image/${cleanExt === 'jpg' ? 'jpeg' : cleanExt}`,
+        'PROFILE_PHOTO'
+      );
+      const docId = upRes?.document?.docId;
+      if (!upRes.success || !docId) {
+        Alert.alert('Upload Failed', upRes?.message || 'Could not upload profile picture.');
+        return;
+      }
+      await api.put('/employee/profile', { photoDocId: docId });
+      await load();
+      if (refreshUser) await refreshUser();
+      Alert.alert('Photo Updated', 'Your employee profile photo has been updated.');
+    } catch (err: any) {
+      Alert.alert('Error', err?.response?.data?.message || 'Failed to update profile photo.');
+    } finally {
+      setPhotoUploading(false);
+    }
+  };
+
   const openDocument = async (docId: string) => {
     const token = (await AsyncStorage.getItem('token')) || '';
     const url = `${getApiBaseUrl()}/documents/view/${docId}?token=${encodeURIComponent(token)}`;
@@ -99,6 +147,17 @@ export const EmployeeProfileScreen: React.FC<{ navigation: any }> = ({ navigatio
       </View>
 
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+        {!photoUrl ? (
+          <View style={styles.photoAlert}>
+            <Text style={styles.photoAlertText}>
+              Profile photograph is required. Please upload a clear photo for patient verification.
+            </Text>
+            <TouchableOpacity style={styles.photoAlertBtn} onPress={handleUpdatePhoto} disabled={photoUploading}>
+              <Text style={styles.photoAlertBtnText}>{photoUploading ? 'Uploading...' : 'Upload Photo'}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         {/* Header */}
         <View style={styles.headerCard}>
           {photoUrl ? (
@@ -112,6 +171,16 @@ export const EmployeeProfileScreen: React.FC<{ navigation: any }> = ({ navigatio
             <Text style={styles.name}>{personal?.fullName}</Text>
             <Text style={styles.empId}>ID: {personal?.employeeId} • {professional?.professionalCategory}</Text>
             <Text style={styles.sub}>+91 {personal?.phone} • {employment?.verificationStatus}</Text>
+            <TouchableOpacity
+              style={styles.updatePhotoBtn}
+              onPress={handleUpdatePhoto}
+              disabled={photoUploading}
+            >
+              <Ionicons name="camera-outline" size={14} color="#0284c7" />
+              <Text style={styles.updatePhotoBtnText}>
+                {photoUploading ? 'Uploading...' : photoUrl ? 'Update Photo' : 'Upload Photo (Required)'}
+              </Text>
+            </TouchableOpacity>
           </View>
         </View>
 
@@ -193,4 +262,10 @@ const styles = StyleSheet.create({
   meta: { fontSize: 13, color: '#334155', marginBottom: 5, fontWeight: '600' },
   docRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
   viewBtn: { borderWidth: 1, borderColor: '#0284c7', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5 },
+  photoAlert: { backgroundColor: '#fef3c7', borderWidth: 1, borderColor: '#fcd34d', borderRadius: 12, padding: 12, marginBottom: 12, gap: 8 },
+  photoAlertText: { fontSize: 12, fontWeight: '700', color: '#92400e' },
+  photoAlertBtn: { alignSelf: 'flex-start', backgroundColor: '#0284c7', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 7 },
+  photoAlertBtnText: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  updatePhotoBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start', marginTop: 8, borderWidth: 1, borderColor: '#bae6fd', backgroundColor: '#f0f9ff', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5 },
+  updatePhotoBtnText: { fontSize: 12, fontWeight: '800', color: '#0284c7' },
 });

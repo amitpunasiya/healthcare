@@ -117,6 +117,7 @@ async function runE2E() {
           email: `e2e.prv.${crypto.randomUUID().slice(0, 8)}@gmail.com`,
           phone,
           phoneOtp: otpSink.get(phone),
+          profilePhotoDocId: crypto.randomUUID(),
         }),
       });
       assert.equal(rRes.status, 201);

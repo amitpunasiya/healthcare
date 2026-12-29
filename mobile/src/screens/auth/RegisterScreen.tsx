@@ -268,6 +268,10 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
         }
       }
     } else if (role === 'LAB') {
+      if (!profilePhotoDocId) {
+        setError('Lab owner profile photo is required.');
+        return false;
+      }
       if (!labName.trim()) {
         setError('Diagnostic laboratory name is required.');
         return false;
@@ -1087,8 +1091,25 @@ export const RegisterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
               <>
                 <Text style={styles.sectionTitle}>Laboratory Center Details</Text>
                 <Text style={styles.sectionSubtitle}>
-                  Enter diagnostic laboratory details and registration credentials.
+                  Upload the lab owner photo and enter diagnostic laboratory registration credentials.
                 </Text>
+
+                <ProfilePhotoUploader
+                  label="Lab Owner Profile Photo"
+                  sublabel="Capture or select a clear owner photo (Required, 1:1 square)"
+                  required
+                  docId={profilePhotoDocId || undefined}
+                  initialUri={profilePhotoUri || undefined}
+                  onPhotoUploaded={(docId, uri) => {
+                    setProfilePhotoDocId(docId);
+                    setProfilePhotoUri(uri);
+                    setError('');
+                  }}
+                  onPhotoRemoved={() => {
+                    setProfilePhotoDocId(null);
+                    setProfilePhotoUri(null);
+                  }}
+                />
 
                 <Text style={styles.inputLabel}>
                   Diagnostic Lab Name <Text style={styles.star}>*</Text>

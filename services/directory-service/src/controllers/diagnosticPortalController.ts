@@ -6,6 +6,7 @@ import { DirectoryAuthRequest } from '../middlewares/contextAuth';
 import { IdentitySyncService } from '../services/identitySyncService';
 import {
   buildLabDocumentSlots,
+  claimDocumentsInMediaService,
   cleanPhoneNumber,
   computeLabRegistrationProgress,
   resolveLabOwnerPhotoUrl,
@@ -188,6 +189,13 @@ export class DiagnosticPortalController {
 
         return lab;
       });
+
+      const ownerDocIdsToClaim = [b.ownerPhotoDocId, b.labCertDocId, b.dmltCertDocId].filter(
+        (id: unknown): id is string => typeof id === 'string' && UUID_REGEX.test(id)
+      );
+      if (ownerDocIdsToClaim.length > 0) {
+        await claimDocumentsInMediaService(userId, ownerDocIdsToClaim);
+      }
 
       return res.json({
         success: true,
@@ -664,12 +672,22 @@ export class DiagnosticPortalController {
         });
       }
 
+      const validPhotoDocId =
+        b.photoDocId && UUID_REGEX.test(String(b.photoDocId)) ? String(b.photoDocId) : undefined;
+      const nextPhoto = validPhotoDocId
+        ? `/api/v1/documents/profile-photo/${validPhotoDocId}`
+        : b.photo !== undefined && String(b.photo).trim()
+        ? String(b.photo).trim()
+        : undefined;
+
       const updated = await this.prisma.diagnosticEmployee.update({
         where: { userId },
         data: {
           fullName: b.fullName && String(b.fullName).trim() ? String(b.fullName).trim() : undefined,
           email: b.email !== undefined ? (b.email ? String(b.email).trim().toLowerCase() : null) : undefined,
           dob: b.dob !== undefined ? (b.dob ? String(b.dob).trim() : null) : undefined,
+          photo: nextPhoto,
+          photoDocId: validPhotoDocId,
           gender:
             b.gender && ['MALE', 'FEMALE', 'OTHER', 'UNDISCLOSED'].includes(String(b.gender).toUpperCase())
               ? (String(b.gender).toUpperCase() as GenderType)
@@ -679,10 +697,20 @@ export class DiagnosticPortalController {
         },
       });
 
+      if (validPhotoDocId) {
+        await claimDocumentsInMediaService(userId, [validPhotoDocId]);
+      }
+
       return res.json({
         success: true,
         message: 'Employee profile updated successfully.',
-        employee: { ...updated, _id: updated.id },
+        employee: {
+          ...updated,
+          _id: updated.id,
+          photo:
+            updated.photo ||
+            (updated.photoDocId ? `/api/v1/documents/profile-photo/${updated.photoDocId}` : null),
+        },
       });
     } catch (err) {
       return next(err);

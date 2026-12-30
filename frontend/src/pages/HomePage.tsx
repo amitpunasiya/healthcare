@@ -179,10 +179,10 @@ export const HomePage: React.FC = () => {
   return (
     <div style={{ width: '100%' }}>
       {/* Top Search & Greeting Band */}
-      <section className="vit-hero-band">
+      <section className="vit-hero-band" style={{ position: 'relative', overflow: 'hidden' }}>
         <HeroCarouselBackdrop controller={heroCarousel} />
 
-        <div className="vit-hero-band__inner">
+        <div className="vit-hero-band__inner" style={{ position: 'relative', zIndex: 2, width: '100%' }}>
           <div
             style={{
               display: 'flex',

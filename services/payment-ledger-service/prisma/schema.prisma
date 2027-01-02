@@ -105,6 +105,13 @@ model Payment {
   discountFee            Decimal       @default(0) @map("discount_fee") @db.Decimal(12, 2)
   totalAmount            Decimal       @default(0) @map("total_amount") @db.Decimal(12, 2)
   rawWebhookEvents       Json          @default("[]") @map("raw_webhook_events")
+  upiId                  String?       @map("upi_id") @db.VarChar(120)
+  upiQrUri               String?       @map("upi_qr_uri")
+  utrNumber              String?       @unique @map("utr_number") @db.VarChar(40)
+  upiVerificationStatus  String        @default("NONE") @map("upi_verification_status") @db.VarChar(32)
+  verifiedByAdminId      String?       @map("verified_by_admin_id") @db.Uuid
+  verifiedAt             DateTime?     @map("verified_at") @db.Timestamptz(6)
+  verificationNote       String?       @map("verification_note")
   createdAt              DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt              DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -114,7 +121,18 @@ model Payment {
   @@index([bookingId])
   @@index([customerId, status])
   @@index([gatewayOrderId, gatewayPaymentId])
+  @@index([upiVerificationStatus])
   @@map("payments")
+}
+
+model PaymentSetting {
+  id               String   @id @default("default") @db.VarChar(32)
+  upiId            String   @default("vitlojas@upi") @map("upi_id") @db.VarChar(120)
+  merchantName     String   @default("Vitlojas Healthcare") @map("merchant_name") @db.VarChar(120)
+  updatedByAdminId String?  @map("updated_by_admin_id") @db.Uuid
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("payment_settings")
 }
 
 model Refund {

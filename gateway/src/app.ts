@@ -191,6 +191,7 @@ export function createGatewayApp(overrides: Partial<GatewayConfig> = {}): Gatewa
   app.use('/api/v1/pricing', authenticate, requireRoles('ADMIN'), authUserLimiter, toCatalog);
   app.post(['/api/v1/coupons/validate', '/api/v1/coupons/apply'], optionalAuthenticate, publicIpLimiter, toCatalog);
   app.use('/api/v1/coupons', authenticate, requireRoles('ADMIN'), authUserLimiter, toCatalog);
+  app.get(['/api/v1/services/suggest', '/api/v1/search/suggest'], optionalAuthenticate, catalogReadLimiter, toCatalog);
   app.get(['/api/v1/services/categories', '/api/v1/services/categories/:slug'], optionalAuthenticate, catalogReadLimiter, toCatalog);
   app.get('/api/v1/services', optionalAuthenticate, catalogReadLimiter, toCatalog);
   app.use('/api/v1/services', authenticate, requireRoles('ADMIN'), authUserLimiter, toCatalog);

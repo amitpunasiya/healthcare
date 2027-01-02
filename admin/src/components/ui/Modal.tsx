@@ -28,14 +28,25 @@ export const Modal: React.FC<ModalProps> = ({
   const descId = useId();
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const previousActiveRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  const initialFocusRefHolder = useRef(initialFocusRef);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    initialFocusRefHolder.current = initialFocusRef;
+  }, [initialFocusRef]);
 
   useEffect(() => {
     if (!open) return;
     previousActiveRef.current = document.activeElement as HTMLElement | null;
 
     const focusTimer = window.setTimeout(() => {
-      if (initialFocusRef?.current) {
-        initialFocusRef.current.focus();
+      const target = initialFocusRefHolder.current?.current;
+      if (target) {
+        target.focus();
       } else {
         closeButtonRef.current?.focus();
       }
@@ -44,7 +55,7 @@ export const Modal: React.FC<ModalProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
 
@@ -58,7 +69,7 @@ export const Modal: React.FC<ModalProps> = ({
       document.body.style.overflow = prevOverflow;
       previousActiveRef.current?.focus?.();
     };
-  }, [open, onClose, initialFocusRef]);
+  }, [open]);
 
   if (!open) return null;
 

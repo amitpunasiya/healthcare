@@ -157,7 +157,7 @@ export const Navbar: React.FC = () => {
         }}
       >
         <div
-          className="container"
+          className="container vit-header-inner"
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -174,7 +174,7 @@ export const Navbar: React.FC = () => {
             >
               <VitlojasLogo size="md" variant="full" theme="light" tagline="" />
             </Link>
-            {(normalizedRole === 'PROVIDER' || location.pathname.startsWith('/provider')) && (
+            {(normalizedRole === 'PROVIDER' || location.pathname === '/provider' || location.pathname.startsWith('/provider/')) && (
               <span
                 style={{
                   fontSize: 'var(--text-xs)',

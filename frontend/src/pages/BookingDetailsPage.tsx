@@ -190,44 +190,48 @@ export const BookingDetailsPage: React.FC = () => {
 
   return (
     <div className="vit-page vit-page--narrow">
-      <div style={{ marginBottom: spacing[4] }}>
+      <div style={{ marginBottom: spacing[2] }}>
         <Button variant="ghost" size="sm" leftIcon={<ArrowLeft size={16} strokeWidth={2} />} onClick={() => navigate(-1)}>
           Back to Bookings
         </Button>
       </div>
 
-      {/* Header Card */}
-      <Card padding="lg" style={{ marginBottom: spacing[6] }}>
+      {/* Compact Header Card */}
+      <Card padding="sm" style={{ marginBottom: spacing[3] }}>
         <div
           style={{
             display: 'flex',
             justifyContent: 'space-between',
-            alignItems: 'flex-start',
+            alignItems: 'center',
             flexWrap: 'wrap',
-            gap: spacing[3],
-            marginBottom: spacing[3],
+            gap: spacing[2],
           }}
         >
-          <div>
-            <span className="vit-eyebrow" style={{ color: colors.textMuted }}>BOOKING REFERENCE</span>
-            <h1 className="vit-h1" style={{ margin: 0 }}>#{booking.bookingNumber}</h1>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: spacing[2], flexWrap: 'wrap' }}>
+              <h1 style={{ margin: 0, fontSize: fontSize.base, fontWeight: 700, color: colors.text, lineHeight: 1.3 }}>
+                {(booking as any).serviceName || booking.serviceId?.name || (booking as any).items?.[0]?.serviceName || 'Booking Details'}
+              </h1>
+              <span style={{ fontSize: fontSize.xs, fontWeight: 600, color: colors.textMuted, letterSpacing: '0.01em' }}>
+                Ref #{booking.bookingNumber}
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: spacing[3], flexWrap: 'wrap', fontSize: '11px', color: colors.textMuted, marginTop: '2px' }}>
+              <span>{booking.serviceMode.replace('_', ' ')}</span>
+              <span>• {booking.engagementType.replace('_', ' ')}</span>
+              <span>• {new Date(booking.createdAt).toLocaleDateString()}</span>
+            </div>
           </div>
 
-          <div style={{ display: 'flex', gap: spacing[2], flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: spacing[1], flexWrap: 'wrap', alignItems: 'center' }}>
             <StatusBadge status={booking.bookingSource} />
             <StatusBadge status={booking.status} />
             {booking.isRecurringParent ? (
               <Badge variant="info" icon={<Repeat size={12} strokeWidth={2} aria-hidden="true" />}>
-                Recurring Plan ({booking.planStatus || 'ACTIVE'})
+                Recurring ({booking.planStatus || 'ACTIVE'})
               </Badge>
             ) : null}
           </div>
-        </div>
-
-        <div style={{ display: 'flex', gap: spacing[6], flexWrap: 'wrap', fontSize: fontSize.sm, color: colors.textMuted }}>
-          <span><strong>Service Mode:</strong> {booking.serviceMode.replace('_', ' ')}</span>
-          <span><strong>Engagement:</strong> {booking.engagementType.replace('_', ' ')}</span>
-          <span><strong>Created:</strong> {new Date(booking.createdAt).toLocaleDateString()}</span>
         </div>
 
         {booking.status === 'REJECTED' ? (
@@ -327,34 +331,57 @@ export const BookingDetailsPage: React.FC = () => {
         ) : null}
       </Card>
 
-      {/* Real-time Tracking */}
-      {['ACCEPTED', 'IN_PROGRESS'].includes(booking.status) ? (
+      {/* Real-time Tracking Map */}
+      {['ACCEPTED', 'ON_THE_WAY', 'IN_PROGRESS'].includes(booking.status) ? (
         <LiveTrackingWebCard
           bookingId={booking._id}
           bookingStatus={booking.status}
           serviceOtp={booking.serviceOtp}
           destinationAddress={booking.serviceAddress}
+          assignedProfessional={(booking as any).assignedProfessional}
+          providerProfilePath={(() => {
+            const ap = (booking as any).assignedProfessional;
+            const id =
+              ap?.professionalId ||
+              (typeof booking.providerId === 'object' ? (booking.providerId as any)?._id : booking.providerId) ||
+              (booking as any).assignedProviderId;
+            return id ? `/providers/${id}` : null;
+          })()}
         />
       ) : null}
 
-      <div className="vit-grid--split">
+      <div className="vit-grid--split" style={{ gap: spacing[3] }}>
         {/* Left Column */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[4] }}>
-          <Card padding="md">
-            <h2 className="vit-h2" style={{ fontSize: fontSize.lg, borderBottom: `1px solid ${colors.border}`, paddingBottom: spacing[2] }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[3] }}>
+          <AssignedProfessionalCard booking={booking} compact noMargin />
+
+          <Card padding="sm">
+            <h2 className="vit-h2" style={{ fontSize: fontSize.base, borderBottom: `1px solid ${colors.border}`, paddingBottom: spacing[2], marginBottom: spacing[1] }}>
               Service Details
             </h2>
 
-            <div style={{ fontSize: fontSize.sm, display: 'flex', flexDirection: 'column', gap: spacing[2] }}>
-              <div><strong>Service:</strong> {booking.serviceId?.name || 'Healthcare Service'}</div>
-              <div><strong>Base Price:</strong> ₹{booking.pricing?.baseFee}</div>
-              <div><strong>Duration:</strong> {booking.serviceId?.durationMinutes || 45} mins per session</div>
+            <div style={{ fontSize: fontSize.sm }}>
+              <div className="vit-kv-row" style={{ padding: '6px 0' }}>
+                <span style={{ color: colors.textMuted }}>Service</span>
+                <strong style={{ textAlign: 'right' }}>
+                  {(booking as any).serviceName || booking.serviceId?.name || (booking as any).items?.[0]?.serviceName || 'Healthcare Service'}
+                </strong>
+              </div>
+              <div className="vit-kv-row" style={{ padding: '6px 0' }}>
+                <span style={{ color: colors.textMuted }}>Base Price</span>
+                <strong>₹{booking.pricing?.baseFee}</strong>
+              </div>
+              <div className="vit-kv-row" style={{ padding: '6px 0' }}>
+                <span style={{ color: colors.textMuted }}>Duration</span>
+                <strong>{booking.serviceId?.durationMinutes || 45} mins / session</strong>
+              </div>
               {booking.serviceId?.prepInstructions ? (
                 <div
                   style={{
+                    marginTop: spacing[2],
                     backgroundColor: colors.warningBg,
                     border: `1px solid ${colors.warningBorder}`,
-                    padding: spacing[3],
+                    padding: spacing[2],
                     borderRadius: radius.sm,
                     color: colors.warningText,
                     fontSize: fontSize.xs,
@@ -367,12 +394,12 @@ export const BookingDetailsPage: React.FC = () => {
               {(booking as any).items && (booking as any).items.length > 0 ? (
                 <div style={{ marginTop: spacing[2], paddingTop: spacing[2], borderTop: `1px solid ${colors.border}` }}>
                   <span style={{ fontSize: fontSize.xs, fontWeight: 700, color: colors.textMuted, textTransform: 'uppercase' }}>
-                    Ordered Diagnostic Tests ({(booking as any).items.length})
+                    Ordered Tests ({(booking as any).items.length})
                   </span>
-                  <div style={{ marginTop: spacing[1] }}>
+                  <div style={{ marginTop: '4px' }}>
                     {(booking as any).items.map((it: any, idx: number) => (
-                      <div key={idx} className="vit-kv-row">
-                        <span>{it.name}</span>
+                      <div key={idx} className="vit-kv-row" style={{ padding: '4px 0' }}>
+                        <span>{it.serviceName || it.name}</span>
                         <strong>₹{it.price}</strong>
                       </div>
                     ))}
@@ -382,48 +409,59 @@ export const BookingDetailsPage: React.FC = () => {
             </div>
           </Card>
 
-          <AssignedProfessionalCard booking={booking} />
-
-          <Card padding="md">
-            <h2 className="vit-h2" style={{ fontSize: fontSize.lg, borderBottom: `1px solid ${colors.border}`, paddingBottom: spacing[2] }}>
+          <Card padding="sm">
+            <h2 className="vit-h2" style={{ fontSize: fontSize.base, borderBottom: `1px solid ${colors.border}`, paddingBottom: spacing[2], marginBottom: spacing[1] }}>
               Patient &amp; Delivery Address
             </h2>
 
-            <div style={{ fontSize: fontSize.sm, display: 'flex', flexDirection: 'column', gap: spacing[2] }}>
-              <div><strong>Patient Name:</strong> {booking.customerDetails?.name}</div>
+            <div style={{ fontSize: fontSize.sm }}>
+              <div className="vit-kv-row" style={{ padding: '5px 0' }}>
+                <span style={{ color: colors.textMuted }}>Patient Name</span>
+                <strong>{booking.customerDetails?.name}</strong>
+              </div>
               {booking.bookingFor ? (
-                <div>
-                  <strong>Booking For:</strong>{' '}
-                  {booking.bookingFor === 'SELF' ? 'Myself' : 'Someone Else (Family Member / Other Person)'}
+                <div className="vit-kv-row" style={{ padding: '5px 0' }}>
+                  <span style={{ color: colors.textMuted }}>Booking For</span>
+                  <strong>{booking.bookingFor === 'SELF' ? 'Myself' : 'Family / Other'}</strong>
                 </div>
               ) : null}
               {booking.patientType ? (
-                <div>
-                  <strong>Patient Profile:</strong>{' '}
-                  <span style={{ fontWeight: 600, color: colors.primary }}>
+                <div className="vit-kv-row" style={{ padding: '5px 0' }}>
+                  <span style={{ color: colors.textMuted }}>Patient Profile</span>
+                  <strong style={{ color: colors.primary }}>
                     {booking.patientType === 'CHILD'
                       ? 'Child Patient'
                       : booking.patientType === 'FEMALE'
                       ? 'Female Patient'
                       : 'Male Patient'}
-                  </span>
+                  </strong>
                 </div>
               ) : null}
               {booking.preferredProviderGender && booking.preferredProviderGender !== 'NO_PREFERENCE' ? (
-                <div>
-                  <strong>Required Provider:</strong>{' '}
-                  <span style={{ fontWeight: 600, color: colors.secondary }}>
-                    {booking.preferredProviderGender === 'FEMALE' ? 'Female Specialist' : 'Male Specialist'}
-                  </span>
+                <div className="vit-kv-row" style={{ padding: '5px 0' }}>
+                  <span style={{ color: colors.textMuted }}>Preferred Specialist</span>
+                  <strong style={{ color: colors.secondary }}>
+                    {booking.preferredProviderGender === 'FEMALE' ? 'Female' : 'Male'}
+                  </strong>
                 </div>
               ) : null}
-              <div><strong>Phone:</strong> {booking.customerDetails?.phone}</div>
-              {booking.customerDetails?.email ? <div><strong>Email:</strong> {booking.customerDetails.email}</div> : null}
+              <div className="vit-kv-row" style={{ padding: '5px 0' }}>
+                <span style={{ color: colors.textMuted }}>Phone</span>
+                <strong>{booking.customerDetails?.phone}</strong>
+              </div>
+              {booking.customerDetails?.email ? (
+                <div className="vit-kv-row" style={{ padding: '5px 0' }}>
+                  <span style={{ color: colors.textMuted }}>Email</span>
+                  <strong style={{ wordBreak: 'break-word', textAlign: 'right' }}>{booking.customerDetails.email}</strong>
+                </div>
+              ) : null}
 
               {booking.serviceAddress ? (
                 <div style={{ marginTop: spacing[2], paddingTop: spacing[2], borderTop: `1px solid ${colors.border}` }}>
-                  <strong>Home Visit Address:</strong>
-                  <p style={{ color: colors.textMuted, margin: `${spacing[1]} 0 0 0` }}>
+                  <span style={{ fontSize: fontSize.xs, fontWeight: 700, color: colors.textMuted, textTransform: 'uppercase' }}>
+                    Home Visit Address
+                  </span>
+                  <p style={{ color: colors.textSecondary, margin: '2px 0 0 0', fontSize: fontSize.xs, lineHeight: 1.45 }}>
                     {booking.serviceAddress.addressLine1}, {booking.serviceAddress.city}, {booking.serviceAddress.state} - {booking.serviceAddress.pincode}
                   </p>
                 </div>
@@ -433,36 +471,37 @@ export const BookingDetailsPage: React.FC = () => {
         </div>
 
         {/* Right Column */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[4] }}>
-          <Card padding="md">
-            <h2 className="vit-h2" style={{ fontSize: fontSize.lg, borderBottom: `1px solid ${colors.border}`, paddingBottom: spacing[2] }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[3] }}>
+          <Card padding="sm">
+            <h2 className="vit-h2" style={{ fontSize: fontSize.base, borderBottom: `1px solid ${colors.border}`, paddingBottom: spacing[2], marginBottom: spacing[1] }}>
               Financial Summary
             </h2>
 
             <div style={{ fontSize: fontSize.sm }}>
-              <div className="vit-kv-row">
-                <span>Service Fee</span>
+              <div className="vit-kv-row" style={{ padding: '6px 0' }}>
+                <span style={{ color: colors.textMuted }}>Service Fee</span>
                 <span>₹{booking.pricing?.baseFee}</span>
               </div>
               {booking.pricing?.homeCollectionFee > 0 ? (
-                <div className="vit-kv-row">
-                  <span>Home Collection Fee</span>
+                <div className="vit-kv-row" style={{ padding: '6px 0' }}>
+                  <span style={{ color: colors.textMuted }}>Home Collection Fee</span>
                   <span>₹{booking.pricing.homeCollectionFee}</span>
                 </div>
               ) : null}
               <div
                 style={{
                   borderTop: `1px solid ${colors.borderStrong}`,
-                  paddingTop: spacing[3],
-                  marginTop: spacing[2],
+                  paddingTop: spacing[2],
+                  marginTop: spacing[1],
                   display: 'flex',
                   justifyContent: 'space-between',
-                  fontSize: fontSize.lg,
+                  alignItems: 'center',
+                  fontSize: fontSize.base,
                   fontWeight: 800,
                 }}
               >
                 <span>Total Amount</span>
-                <span style={{ color: colors.primary }}>₹{booking.pricing?.totalAmount}</span>
+                <span style={{ color: colors.primary, fontSize: fontSize.lg }}>₹{booking.pricing?.totalAmount}</span>
               </div>
 
               {booking.status === 'PENDING' ? (
@@ -470,25 +509,25 @@ export const BookingDetailsPage: React.FC = () => {
                   variant="primary"
                   fullWidth
                   onClick={() => setShowCheckoutModal(true)}
-                  style={{ marginTop: spacing[4] }}
+                  style={{ marginTop: spacing[3] }}
                 >
-                  Pay ₹{booking.pricing?.totalAmount} Now via Razorpay
+                  Pay ₹{booking.pricing?.totalAmount} Now
                 </Button>
               ) : null}
             </div>
           </Card>
 
-          <Card padding="md">
-            <h2 className="vit-h2" style={{ fontSize: fontSize.lg, borderBottom: `1px solid ${colors.border}`, paddingBottom: spacing[2] }}>
+          <Card padding="sm">
+            <h2 className="vit-h2" style={{ fontSize: fontSize.base, borderBottom: `1px solid ${colors.border}`, paddingBottom: spacing[2], marginBottom: spacing[2] }}>
               Status History Timeline
             </h2>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: spacing[2] }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
               {booking.statusHistory?.map((h, idx) => (
                 <div
                   key={idx}
                   style={{
-                    padding: `${spacing[2]} ${spacing[3]}`,
+                    padding: `6px ${spacing[2]}`,
                     backgroundColor: colors.surfaceSubtle,
                     borderRadius: radius.xs,
                     borderLeft: `3px solid ${colors.primary}`,
@@ -506,8 +545,8 @@ export const BookingDetailsPage: React.FC = () => {
             <div
               data-testid="booking-details-policy-box"
               style={{
-                marginTop: spacing[4],
-                padding: spacing[3],
+                marginTop: spacing[3],
+                padding: spacing[2],
                 backgroundColor: colors.surfaceSubtle,
                 border: `1px solid ${colors.border}`,
                 borderRadius: radius.sm,
@@ -515,13 +554,13 @@ export const BookingDetailsPage: React.FC = () => {
                 color: colors.textSecondary,
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: spacing[2], marginBottom: spacing[1], flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: spacing[2], marginBottom: '4px', flexWrap: 'wrap' }}>
                 <strong style={{ color: colors.primary }}>Cancellation &amp; Refund Policy</strong>
                 <Badge variant="info">
                   v{(booking as any).policySnapshot?.cancellationPolicyVersion || '1.0'}
                 </Badge>
               </div>
-              <p style={{ margin: `0 0 ${spacing[2]} 0`, color: colors.textMuted, lineHeight: 1.45 }}>
+              <p style={{ margin: '0 0 6px 0', color: colors.textMuted, lineHeight: 1.4 }}>
                 {(booking as any).policySnapshot?.summary ||
                   'Free cancellation (₹0) before provider acceptance. Clear charges apply after acceptance until provider arrival.'}
               </p>
@@ -569,7 +608,7 @@ export const BookingDetailsPage: React.FC = () => {
                   loadingText="Cancelling..."
                   leftIcon={<XCircle size={15} strokeWidth={2} />}
                   onClick={() => void openCancelModal()}
-                  style={{ marginTop: spacing[4] }}
+                  style={{ marginTop: spacing[3] }}
                 >
                   Cancel Booking
                 </Button>

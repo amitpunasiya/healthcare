@@ -374,6 +374,28 @@ export class BookingController {
           ? ServiceMode.LAB_VISIT
           : ServiceMode.HOME_VISIT;
 
+    // Hydrate real customer name, phone & email from directory-service when missing or generic 'Patient'
+    let resolvedCustomerDetails: Record<string, any> =
+      customerDetails && typeof customerDetails === 'object' ? { ...customerDetails } : {};
+    const rawCustName = String(resolvedCustomerDetails.name || req.body?.customerName || '').trim();
+    const rawCustPhone = String(resolvedCustomerDetails.phone || req.body?.customerPhone || '').trim();
+    if (!rawCustName || rawCustName.toLowerCase() === 'patient' || !rawCustPhone) {
+      const custRes = await callInternalJson<any>(
+        `${bookingConfig.directoryServiceUrl}/api/v1/directory/internal/customer/${resolvedCustomerId}/summary`,
+        { method: 'GET' }
+      ).catch(() => ({ ok: false, data: null }));
+      const fetched = custRes?.ok ? custRes.data?.customer : null;
+      resolvedCustomerDetails = {
+        ...resolvedCustomerDetails,
+        name:
+          rawCustName && rawCustName.toLowerCase() !== 'patient'
+            ? rawCustName
+            : fetched?.fullName || rawCustName || 'Patient',
+        phone: rawCustPhone || fetched?.phone || '',
+        email: resolvedCustomerDetails.email || fetched?.email || req.user?.email || '',
+      };
+    }
+
     const created = await this.prisma.$transaction(async (tx) => {
       const isRecurringPlan =
         resolvedPlanEnum === BookingPlan.WEEKLY || resolvedPlanEnum === BookingPlan.MONTHLY;
@@ -385,11 +407,7 @@ export class BookingController {
           createdById: req.user!.id,
           customerId: resolvedCustomerId,
           customerCarePulseId: req.user?.carePulseId || null,
-          customerDetails: customerDetails || {
-            name: req.body?.customerName || 'Patient',
-            phone: req.body?.customerPhone || '',
-            email: req.user?.email || '',
-          },
+          customerDetails: resolvedCustomerDetails,
           providerId: providerId && UUID_REGEX.test(String(providerId)) ? String(providerId) : null,
           assignedProviderId: providerId && UUID_REGEX.test(String(providerId)) ? String(providerId) : null,
           assignedProfessional: assignedProfessional ? (assignedProfessional as any) : undefined,
@@ -694,11 +712,34 @@ export class BookingController {
         take: 500,
       });
 
+      const toISTDateOrNull = (val: Date | string | null | undefined): string | null => {
+        if (!val) return null;
+        const d = val instanceof Date ? val : new Date(val);
+        return Number.isNaN(d.getTime()) ? null : todayISTDate(d);
+      };
+      const getCommission = (b: any) => toNum(b.platformCommission) || toNum(b.platformFee);
+      const getProviderNet = (b: any) => {
+        const net = toNum(b.providerAmount);
+        if (net > 0) return net;
+        return Math.max(0, toNum(b.totalAmount) - getCommission(b));
+      };
+
       const completed = allBookings.filter((b) => COMPLETED_STATUSES.includes(b.status));
-      const todayList = allBookings.filter(
-        (b) => b.bookingDate === todayStr && b.status !== BookingStatus.CANCELLED && b.status !== BookingStatus.REJECTED
-      );
-      const todayCompleted = todayList.filter((b) => COMPLETED_STATUSES.includes(b.status));
+      const todayList = allBookings.filter((b) => {
+        if (b.status === BookingStatus.CANCELLED || b.status === BookingStatus.REJECTED) return false;
+        return (
+          b.bookingDate === todayStr ||
+          toISTDateOrNull(b.createdAt) === todayStr ||
+          toISTDateOrNull(b.serviceCompletedAt) === todayStr ||
+          toISTDateOrNull(b.paidAt) === todayStr
+        );
+      });
+      const todayCompleted = completed.filter((b) => {
+        const compDate = toISTDateOrNull(b.serviceCompletedAt);
+        const paidDate = toISTDateOrNull(b.paidAt);
+        if (compDate === todayStr || paidDate === todayStr) return true;
+        return !compDate && !paidDate && b.bookingDate === todayStr;
+      });
       const pendingRequests = allBookings.filter(
         (b) => b.status === BookingStatus.REQUESTED || b.status === BookingStatus.SEARCHING || b.status === BookingStatus.PENDING
       );
@@ -711,13 +752,26 @@ export class BookingController {
       );
       const upcoming = allBookings.filter((b) => UPCOMING_STATUSES.includes(b.status));
 
-      const totalEarnings = completed.reduce((acc, b) => acc + toNum(b.providerAmount), 0);
+      const totalEarnings = completed.reduce((acc, b) => acc + getProviderNet(b), 0);
       const totalGrossEarnings = completed.reduce((acc, b) => acc + toNum(b.totalAmount), 0);
-      const totalPlatformChargesDeducted = completed.reduce((acc, b) => acc + toNum(b.platformCommission), 0);
+      const totalPlatformChargesDeducted = completed.reduce((acc, b) => acc + getCommission(b), 0);
 
-      const todayEarnings = todayCompleted.reduce((acc, b) => acc + toNum(b.providerAmount), 0);
+      const todayEarnings = todayCompleted.reduce((acc, b) => acc + getProviderNet(b), 0);
       const todayGrossEarnings = todayCompleted.reduce((acc, b) => acc + toNum(b.totalAmount), 0);
-      const todayPlatformCharges = todayCompleted.reduce((acc, b) => acc + toNum(b.platformCommission), 0);
+      const todayPlatformCharges = todayCompleted.reduce((acc, b) => acc + getCommission(b), 0);
+
+      const filteredBookingsList = todayList.map((b) => ({
+        _id: b.id,
+        bookingId: b.id,
+        bookingNumber: b.bookingNumber,
+        status: b.status,
+        paymentStatus: b.paymentStatus,
+        bookingDate: b.bookingDate,
+        totalAmount: toNum(b.totalAmount),
+        providerAmount: getProviderNet(b),
+        platformFee: getCommission(b),
+        isCancelled: false,
+      }));
 
       const settleRes = await callInternalJson<any>(
         `${bookingConfig.paymentServiceUrl}/api/v1/settlements/internal/restriction/${encodeURIComponent(userId)}`
@@ -765,6 +819,13 @@ export class BookingController {
         overdueAmount: toNum(st.overdueAmount),
         isRestricted: Boolean(st.isRestricted),
         totalEarnings,
+        filteredAnalytics: {
+          range: String(req.query.range || 'today'),
+          totalPlatformFee: todayPlatformCharges,
+          totalGrossEarnings: todayGrossEarnings,
+          totalNetEarnings: todayEarnings,
+          bookingsList: filteredBookingsList,
+        },
       });
     } catch (err) {
       return next(err);
@@ -865,12 +926,62 @@ export class BookingController {
         return res.status(403).json({ success: false, message: 'Access denied to this booking' });
       }
       const role = req.user!.role.toUpperCase();
+      const serialized: any = serializeBooking(booking, {
+        hideOtp: booking.customerId !== req.user!.id && role !== 'ADMIN',
+        hideFinancials: role === 'LAB_EMPLOYEE',
+      });
+
+      const targetProviderUserId = booking.assignedProviderId || booking.providerId;
+      if (targetProviderUserId) {
+        const existingProf: Record<string, any> = (serialized.assignedProfessional as any) || {};
+        const needsHydration =
+          !existingProf.fullName ||
+          !existingProf.professionalId ||
+          !existingProf.qualification ||
+          existingProf.experienceYears == null;
+        if (needsHydration) {
+          const summary = await this.getDirectoryActorSummary(targetProviderUserId);
+          if (summary?.provider) {
+            const p = summary.provider;
+            serialized.assignedProfessional = {
+              ...existingProf,
+              source: existingProf.source || 'INDIVIDUAL_PROVIDER',
+              professionalId: existingProf.professionalId || p.id || p.userId || targetProviderUserId,
+              userId: p.userId || targetProviderUserId,
+              carePulseId: existingProf.carePulseId || p.carePulseId || null,
+              fullName: existingProf.fullName || existingProf.name || p.name || 'Healthcare Specialist',
+              name: existingProf.name || existingProf.fullName || p.name || 'Healthcare Specialist',
+              photo: existingProf.photo || existingProf.photoUrl || p.avatarUrl || p.profilePhoto || null,
+              photoUrl: existingProf.photoUrl || existingProf.photo || p.avatarUrl || p.profilePhoto || null,
+              category: existingProf.category || p.category || p.specialty || 'Healthcare Provider',
+              qualification: existingProf.qualification || p.qualification || 'Verified Healthcare Specialist',
+              experienceYears: existingProf.experienceYears ?? p.experienceYears ?? 0,
+              rating: existingProf.rating ?? toNum(p.rating),
+              reviewCount: existingProf.reviewCount ?? toNum(p.reviewCount),
+              phone:
+                ['ACCEPTED', 'ON_THE_WAY', 'IN_PROGRESS'].includes(String(booking.status)) || role === 'ADMIN'
+                  ? existingProf.phone || p.phone || ''
+                  : undefined,
+              isVerified: Boolean(existingProf.isVerified ?? existingProf.verified ?? p.isVerified ?? true),
+            };
+          } else if (existingProf.name && !existingProf.fullName) {
+            serialized.assignedProfessional = {
+              ...existingProf,
+              fullName: existingProf.name,
+              photo: existingProf.photo || existingProf.photoUrl || null,
+              professionalId: existingProf.professionalId || targetProviderUserId,
+            };
+          }
+        }
+      }
+
+      if (!serialized.serviceName && Array.isArray(serialized.items) && serialized.items.length > 0) {
+        serialized.serviceName = serialized.items[0].serviceName || serialized.items[0].name || null;
+      }
+
       return res.json({
         success: true,
-        booking: serializeBooking(booking, {
-          hideOtp: booking.customerId !== req.user!.id && role !== 'ADMIN',
-          hideFinancials: role === 'LAB_EMPLOYEE',
-        }),
+        booking: serialized,
       });
     } catch (err) {
       return next(err);
@@ -951,11 +1062,16 @@ export class BookingController {
             phone: customerInfo.phone || '',
           },
           provider: {
-            id: booking.assignedEmployeeId || booking.assignedProviderId || booking.providerId,
-            name: assigned.name || 'Assigned Professional',
+            id: assigned.professionalId || booking.assignedEmployeeId || booking.assignedProviderId || booking.providerId,
+            userId: booking.assignedEmployeeId || booking.assignedProviderId || booking.providerId,
+            carePulseId: assigned.carePulseId || null,
+            name: assigned.fullName || assigned.name || 'Assigned Professional',
             phone: assigned.phone || '',
-            photoUrl: assigned.photoUrl || null,
+            photoUrl: assigned.photo || assigned.photoUrl || null,
             qualification: assigned.qualification || null,
+            experienceYears: assigned.experienceYears ?? null,
+            rating: assigned.rating != null ? toNum(assigned.rating) : null,
+            reviewCount: assigned.reviewCount != null ? toNum(assigned.reviewCount) : null,
           },
         },
       });
@@ -1004,14 +1120,22 @@ export class BookingController {
           return res.status(403).json({ success: false, message: 'Only verified providers can accept bookings.' });
         }
         assignedProfessional = {
+          source: 'INDIVIDUAL_PROVIDER',
+          professionalId: actorSummary?.provider?.id || userId,
+          userId,
+          carePulseId: actorSummary?.provider?.carePulseId || null,
+          fullName: actorSummary?.provider?.name || req.body?.providerName || 'Healthcare Provider',
           name: actorSummary?.provider?.name || req.body?.providerName || 'Healthcare Provider',
+          photo: actorSummary?.provider?.avatarUrl || actorSummary?.provider?.profilePhoto || null,
           photoUrl: actorSummary?.provider?.avatarUrl || actorSummary?.provider?.profilePhoto || null,
           phone: actorSummary?.provider?.phone || '',
           role: 'PROVIDER',
           category: actorSummary?.provider?.category || actorSummary?.provider?.specialty || 'Healthcare Provider',
           qualification: actorSummary?.provider?.qualification || null,
-          experienceYears: actorSummary?.provider?.experienceYears || null,
+          experienceYears: actorSummary?.provider?.experienceYears || 0,
           rating: toNum(actorSummary?.provider?.rating),
+          reviewCount: toNum(actorSummary?.provider?.reviewCount),
+          isVerified: Boolean(actorSummary?.provider?.isVerified ?? true),
           verified: Boolean(actorSummary?.provider?.isVerified ?? true),
         };
       }
@@ -1299,12 +1423,33 @@ export class BookingController {
         });
       }
 
-      // Preserve rule: NO second completion OTP required. Transition IN_PROGRESS -> COMPLETED or PAYMENT_PENDING.
+      // Require payment acceptance (Cash, Bank Transfer, or UPI QR) before marking service completed!
       const now = new Date();
-      const cashCollected = Boolean(req.body?.cashCollected) || String(req.body?.paymentMethod || '').toUpperCase() === 'CASH';
+      const reqMethod = String(req.body?.paymentMethod || '').toUpperCase();
+      const reqUtr = String(req.body?.utrNumber || req.body?.paymentReference || '').trim();
+      const cashCollected = Boolean(req.body?.cashCollected) || reqMethod === 'CASH';
+      const onlineSubmitted =
+        (reqMethod === 'UPI' || reqMethod === 'QR' || reqMethod === 'BANK' || reqMethod === 'BANK_TRANSFER') &&
+        reqUtr.length >= 8;
+
+      if (booking.paymentStatus !== 'PAID' && !cashCollected && !onlineSubmitted) {
+        return res.status(400).json({
+          success: false,
+          code: 'PAYMENT_REQUIRED_BEFORE_COMPLETE',
+          message: 'Please accept payment via Cash, Bank Transfer, or UPI QR before marking this service completed.',
+        });
+      }
+
       const targetStatus =
         booking.paymentStatus === 'PAID' || cashCollected ? BookingStatus.COMPLETED : BookingStatus.PAYMENT_PENDING;
       const resolvedPaidAt = cashCollected ? booking.paidAt || now : booking.paidAt;
+      const resolvedPaymentMethod = cashCollected
+        ? 'CASH'
+        : reqMethod === 'BANK' || reqMethod === 'BANK_TRANSFER'
+          ? 'BANK_TRANSFER'
+          : onlineSubmitted
+            ? 'UPI'
+            : 'ONLINE';
 
       const updated = await this.prisma.$transaction(async (tx) => {
         const b = await tx.booking.update({
@@ -1319,7 +1464,11 @@ export class BookingController {
               create: {
                 status: targetStatus,
                 changedBy: req.user!.id,
-                notes: cashCollected ? 'Service completed with cash collected' : 'Service completed awaiting/confirmed payment',
+                notes: cashCollected
+                  ? 'Service completed with cash collected by provider'
+                  : onlineSubmitted
+                    ? `Payment reference ${reqUtr} (${resolvedPaymentMethod}) submitted — verification pending by admin`
+                    : 'Service completed with verified payment',
               },
             },
           },
@@ -1337,9 +1486,10 @@ export class BookingController {
             totalAmount: toNum(b.totalAmount),
             platformCommission: toNum(b.platformCommission),
             providerAmount: toNum(b.providerAmount),
-            paymentMethod: cashCollected ? 'CASH' : 'ONLINE',
+            paymentMethod: resolvedPaymentMethod,
             paymentStatus: b.paymentStatus,
             cashCollected,
+            utrNumber: onlineSubmitted ? reqUtr : undefined,
             paidAt: resolvedPaidAt ? resolvedPaidAt.toISOString() : null,
             serviceCompletedAt: now.toISOString(),
           },
@@ -1349,7 +1499,9 @@ export class BookingController {
 
       return res.json({
         success: true,
-        message: 'Service completed successfully',
+        message: cashCollected || booking.paymentStatus === 'PAID'
+          ? 'Payment accepted and service marked as completed.'
+          : 'Payment reference recorded (Verification pending by Admin).',
         booking: serializeBooking(updated, { hideOtp: true }),
       });
     } catch (err) {

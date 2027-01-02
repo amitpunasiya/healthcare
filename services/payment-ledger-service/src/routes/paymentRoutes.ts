@@ -20,6 +20,12 @@ export function buildPaymentRoutes(
 
   router.use(authenticatePaymentRequest);
 
+  router.get('/upi-config', paymentCtrl.getUpiConfig);
+  router.put('/admin/upi-config', authorizePaymentRoles('ADMIN'), paymentCtrl.updateUpiConfig);
+  router.post('/upi/initiate', authorizePaymentRoles('CUSTOMER', 'PROVIDER', 'LAB', 'ADMIN'), paymentCtrl.initiateUpiPayment);
+  router.post('/upi/submit-utr', authorizePaymentRoles('CUSTOMER', 'PROVIDER', 'LAB', 'ADMIN'), paymentCtrl.submitUpiUtr);
+  router.get('/admin/pending-upi', authorizePaymentRoles('ADMIN'), paymentCtrl.getPendingUpiPayments);
+  router.patch('/admin/:id/verify-upi', authorizePaymentRoles('ADMIN'), paymentCtrl.verifyUpiPayment);
   router.post('/initiate', authorizePaymentRoles('CUSTOMER', 'PROVIDER', 'LAB', 'ADMIN'), paymentCtrl.initiatePayment);
   router.post('/create-order', authorizePaymentRoles('CUSTOMER', 'PROVIDER', 'LAB', 'ADMIN'), paymentCtrl.initiatePayment);
   router.post('/verify', authorizePaymentRoles('CUSTOMER', 'PROVIDER', 'LAB', 'ADMIN'), paymentCtrl.verifyPayment);

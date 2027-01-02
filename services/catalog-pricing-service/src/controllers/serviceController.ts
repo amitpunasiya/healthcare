@@ -55,6 +55,69 @@ export class ServiceController {
     private readonly cache: CatalogCacheService
   ) {}
 
+  suggestCatalog = async (req: CatalogAuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+      if (q.length < 2) {
+        return res.json({ success: true, query: q, categories: [], services: [], labTests: [], total: 0 });
+      }
+      const limit = Math.min(12, Math.max(1, Number(req.query.limit || 8)));
+
+      const [cats, svcs] = await Promise.all([
+        this.prisma.serviceCategory.findMany({
+          where: {
+            isActive: true,
+            OR: [
+              { name: { contains: q, mode: 'insensitive' } },
+              { slug: { contains: q, mode: 'insensitive' } },
+              { description: { contains: q, mode: 'insensitive' } },
+            ],
+          },
+          orderBy: { displayOrder: 'asc' },
+          take: 3,
+        }),
+        this.prisma.service.findMany({
+          where: {
+            isActive: true,
+            category: { isActive: true },
+            OR: [
+              { name: { contains: q, mode: 'insensitive' } },
+              { description: { contains: q, mode: 'insensitive' } },
+              { testCategory: { contains: q, mode: 'insensitive' } },
+            ],
+          },
+          include: { category: true, planPricing: true },
+          orderBy: [{ basePrice: 'asc' }, { name: 'asc' }],
+          take: limit * 2,
+        }),
+      ]);
+
+      const labTests: any[] = [];
+      const services: any[] = [];
+      for (const s of svcs) {
+        const dto = serializeService(s);
+        if (s.category?.slug === 'lab-test') {
+          if (labTests.length < 4) labTests.push(dto);
+        } else {
+          if (services.length < 4) services.push(dto);
+        }
+      }
+
+      const categories = cats.map(serializeCategory);
+      const total = Math.min(limit, categories.length + services.length + labTests.length);
+      return res.json({
+        success: true,
+        query: q,
+        categories,
+        services,
+        labTests,
+        total,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
   getCategories = async (_req: CatalogAuthRequest, res: Response, next: NextFunction) => {
     try {
       const cached = await this.cache.getJson<any>('vitlojas:catalog:categories');

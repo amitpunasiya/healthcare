@@ -475,16 +475,49 @@ input[type='password']::-ms-clear,
   background-color: var(--color-surface-subtle);
 }
 
+@media (max-width: 640px) {
+  .ui-btn--sm {
+    min-height: 28px;
+    padding: 3px 8px;
+    font-size: 11px;
+    gap: 4px;
+  }
+  .ui-btn--sm svg {
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
+  }
+  .ui-btn--md {
+    min-height: 32px;
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+}
+
 @media (max-width: 480px) {
   .ui-modal-backdrop {
     align-items: flex-end;
-    padding: var(--space-2);
+    padding: 0;
+  }
+  .ui-modal {
+    max-height: 92dvh;
+    border-bottom: none;
+    border-left: none;
+    border-right: none;
   }
   .ui-modal__header,
   .ui-modal__body,
   .ui-modal__footer {
-    padding-left: var(--space-4);
-    padding-right: var(--space-4);
+    padding: var(--space-3) var(--space-4);
+  }
+  .ui-modal__footer {
+    padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+  }
+  .ui-card--pad-lg {
+    padding: 14px;
+  }
+  .ui-card--pad-md {
+    padding: var(--space-3);
   }
 }
 

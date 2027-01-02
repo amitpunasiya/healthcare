@@ -197,6 +197,8 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD:-vitlojas_redis_dev_pw}@redis:6379
       RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:-vitlojas_rmq_dev_pw}@rabbitmq:5672
       JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_prod}
+      JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
+      REFRESH_TOKEN_TTL_SECONDS: ${REFRESH_TOKEN_TTL_SECONDS:-31536000}
       INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-dev_internal_secret}
       BOOKING_SERVICE_URL: http://booking-dispatch-service:4004
       BLACKSMS_API_KEY: ${BLACKSMS_API_KEY:-}
@@ -242,6 +244,8 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD:-vitlojas_redis_dev_pw}@redis:6379
       RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:-vitlojas_rmq_dev_pw}@rabbitmq:5672
       JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_prod}
+      JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
+      REFRESH_TOKEN_TTL_SECONDS: ${REFRESH_TOKEN_TTL_SECONDS:-31536000}
       INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-dev_internal_secret}
       IDENTITY_SERVICE_URL: http://identity-service:4001
       CATALOG_SERVICE_URL: http://catalog-pricing-service:4003
@@ -276,6 +280,8 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD:-vitlojas_redis_dev_pw}@redis:6379
       RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:-vitlojas_rmq_dev_pw}@rabbitmq:5672
       JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_prod}
+      JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
+      REFRESH_TOKEN_TTL_SECONDS: ${REFRESH_TOKEN_TTL_SECONDS:-31536000}
       INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-dev_internal_secret}
       DIRECTORY_SERVICE_URL: http://directory-service:4002
     healthcheck:
@@ -305,6 +311,8 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD:-vitlojas_redis_dev_pw}@redis:6379
       RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-vitlojas_rmq}:${RABBITMQ_DEFAULT_PASS:-vitlojas_rmq_dev_pw}@rabbitmq:5672
       JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_prod}
+      JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
+      REFRESH_TOKEN_TTL_SECONDS: ${REFRESH_TOKEN_TTL_SECONDS:-31536000}
       INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-dev_internal_secret}
       DIRECTORY_SERVICE_URL: http://directory-service:4002
       CATALOG_SERVICE_URL: http://catalog-pricing-service:4003
@@ -340,6 +348,8 @@ services:
       RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
       RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
       JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_prod}
+      JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
+      REFRESH_TOKEN_TTL_SECONDS: ${REFRESH_TOKEN_TTL_SECONDS:-31536000}
       INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-dev_internal_secret}
       BOOKING_SERVICE_URL: http://booking-dispatch-service:4004
       CATALOG_SERVICE_URL: http://catalog-pricing-service:4003
@@ -390,6 +400,8 @@ services:
       S3_BUCKET_DOCUMENTS: ${S3_BUCKET_DOCUMENTS:-vitlojas-documents}
       S3_BUCKET_REPORTS: ${S3_BUCKET_REPORTS:-vitlojas-reports}
       JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_prod}
+      JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
+      REFRESH_TOKEN_TTL_SECONDS: ${REFRESH_TOKEN_TTL_SECONDS:-31536000}
       INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-dev_internal_secret}
     networks:
       - vitlojas-internal
@@ -445,6 +457,8 @@ services:
       EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost,http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174}
       JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_prod}
+      JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
+      REFRESH_TOKEN_TTL_SECONDS: ${REFRESH_TOKEN_TTL_SECONDS:-31536000}
       INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-dev_internal_secret}
       DIRECTORY_SERVICE_URL: http://directory-service:4002
       MEDIA_SERVICE_URL: http://media-document-service:4006
@@ -480,6 +494,8 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-1.5-flash}
       JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_change_in_prod}
+      JWT_ACCESS_EXPIRES_IN: ${JWT_ACCESS_EXPIRES_IN:-15m}
+      REFRESH_TOKEN_TTL_SECONDS: ${REFRESH_TOKEN_TTL_SECONDS:-31536000}
       INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-dev_internal_secret}
       BOOKING_SERVICE_URL: http://booking-dispatch-service:4004
       PAYMENT_SERVICE_URL: http://payment-ledger-service:4005

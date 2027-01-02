@@ -12,10 +12,30 @@ export class SettlementController {
     try {
       const entityUserId = req.user!.id;
       const summary = await calculateProviderSettlementStatus(this.prisma, entityUserId);
+      const rows = summary.settlements || [];
+      const totalGross = rows.reduce((acc, s) => acc + toNum(s.grossAmount), 0);
+      const totalPlatformFee = rows.reduce((acc, s) => acc + (toNum(s.platformFee) || toNum(s.platformCommission)), 0);
+      const totalNetEarnings = rows.reduce((acc, s) => acc + (toNum(s.netEarning) || Math.max(0, toNum(s.grossAmount) - (toNum(s.platformFee) || toNum(s.platformCommission)))), 0);
+      const settledAmount = rows
+        .filter((s) => s.status === SettlementStatus.SETTLED && s.paymentMethod !== 'CASH')
+        .reduce((acc, s) => acc + (toNum(s.netEarning) || toNum(s.grossAmount)), 0);
+      const pendingSettlementAmount = rows
+        .filter((s) => s.status === SettlementStatus.PENDING && s.paymentMethod !== 'CASH')
+        .reduce((acc, s) => acc + (toNum(s.netEarning) || toNum(s.grossAmount)), 0);
+      const totalPlatformFeeDue = toNum(summary.totalPlatformDue);
+
       return res.json({
         success: true,
-        summary,
-        settlements: summary.settlements,
+        summary: {
+          ...summary,
+          totalGross,
+          totalPlatformFee,
+          totalNetEarnings,
+          settledAmount,
+          pendingSettlementAmount,
+          totalPlatformFeeDue,
+        },
+        settlements: rows,
       });
     } catch (err) {
       return next(err);
@@ -299,25 +319,44 @@ export class SettlementController {
   getMonthlyEarnings = async (req: PaymentAuthRequest, res: Response, next: NextFunction) => {
     try {
       const entityUserId = req.user!.id;
+      const yearParam = req.query.year ? Number(req.query.year) : null;
       const rows = await this.prisma.settlement.findMany({
         where: { entityUserId },
         orderBy: { createdAt: 'desc' },
       });
 
+      const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
       const byMonth = new Map<string, { month: string; gross: number; platformCommission: number; net: number; bookings: number }>();
       for (const r of rows) {
-        const key = (r.createdAt || new Date()).toISOString().slice(0, 7);
+        const dt = r.createdAt || new Date();
+        if (yearParam && Number.isFinite(yearParam) && dt.getFullYear() !== yearParam) continue;
+        const key = dt.toISOString().slice(0, 7);
         const cur = byMonth.get(key) || { month: key, gross: 0, platformCommission: 0, net: 0, bookings: 0 };
         cur.gross += toNum(r.grossAmount);
-        cur.platformCommission += toNum(r.platformCommission);
+        cur.platformCommission += toNum(r.platformFee) || toNum(r.platformCommission);
         cur.net += toNum(r.netEarning);
         cur.bookings += 1;
         byMonth.set(key, cur);
       }
 
+      const monthlyBreakdown = Array.from(byMonth.values()).sort((a, b) => a.month.localeCompare(b.month));
+      const months = monthlyBreakdown.map((m) => {
+        const mIdx = Math.max(0, Math.min(11, Number(m.month.slice(5, 7)) - 1));
+        return {
+          monthIndex: mIdx,
+          monthName: MONTH_NAMES[mIdx] || m.month,
+          totalBookings: m.bookings,
+          totalServiceAmount: m.gross,
+          platformFee: m.platformCommission,
+          netEarnings: m.net,
+        };
+      });
+
       return res.json({
         success: true,
-        monthlyBreakdown: Array.from(byMonth.values()),
+        year: yearParam || new Date().getFullYear(),
+        months,
+        monthlyBreakdown,
       });
     } catch (err) {
       return next(err);

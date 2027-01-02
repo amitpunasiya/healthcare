@@ -16,10 +16,38 @@ export const getApiBaseUrl = () => {
 
 const api = axios.create({
   baseURL: getApiBaseUrl(),
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
 });
+
+let refreshPromise: Promise<string | null> | null = null;
+
+async function silentRefreshAccessToken(): Promise<string | null> {
+  if (!refreshPromise) {
+    refreshPromise = axios
+      .post(`${getApiBaseUrl()}/auth/refresh`, {}, { withCredentials: true })
+      .then((res) => {
+        const nextToken = res.data?.accessToken || res.data?.token;
+        if (nextToken) {
+          localStorage.setItem('token', nextToken);
+          return nextToken as string;
+        }
+        return null;
+      })
+      .catch(() => null)
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+  return refreshPromise;
+}
+
+const isAuthRefreshSkipPath = (url?: string) => {
+  if (!url) return false;
+  return /\/auth\/(login|register|refresh|logout)/i.test(url);
+};
 
 api.interceptors.request.use(
   (config) => {
@@ -34,8 +62,21 @@ api.interceptors.request.use(
 
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
-    if (error.response && error.response.status === 401) {
+  async (error) => {
+    const original = error.config;
+    if (
+      error.response?.status === 401 &&
+      original &&
+      !original._retry &&
+      !isAuthRefreshSkipPath(original.url)
+    ) {
+      original._retry = true;
+      const refreshed = await silentRefreshAccessToken();
+      if (refreshed) {
+        original.headers = original.headers || {};
+        original.headers.Authorization = `Bearer ${refreshed}`;
+        return api(original);
+      }
       localStorage.removeItem('token');
       localStorage.removeItem('user');
       if (typeof window !== 'undefined') {

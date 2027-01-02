@@ -106,9 +106,7 @@ export const Footer: React.FC = () => {
         <p style={{ margin: 0 }}>&copy; {new Date().getFullYear()} Vitlojas Healthcare Services Marketplace.</p>
         <div style={{ display: 'flex', gap: 'var(--space-4)', alignItems: 'center' }}>
           <Link to="/privacy">Privacy Policy</Link>
-          <Link to="/delete-account" style={{ color: '#fecaca' }}>
-            Delete Account
-          </Link>
+          <Link to="/help-support">Support</Link>
         </div>
       </div>
     </footer>

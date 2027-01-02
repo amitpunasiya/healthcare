@@ -283,8 +283,8 @@ export const CustomerSettingsPage: React.FC = () => {
           <button
             type="button"
             className="ui-icon-btn"
-            onClick={() => navigate(-1)}
-            aria-label="Go Back"
+            onClick={() => navigate('/customer/menu')}
+            aria-label="Back to Menu"
             style={{ backgroundColor: colors.surface, border: `1px solid ${colors.border}` }}
           >
             <ArrowLeft size={19} strokeWidth={2} aria-hidden="true" />

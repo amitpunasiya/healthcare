@@ -49,6 +49,8 @@ model User {
   preferences            Json               @default("{\"notifications\":{\"email\":true,\"sms\":true,\"push\":true},\"language\":\"en\",\"theme\":\"light\"}")
   verificationStatus     VerificationStatus @default(PENDING_VERIFICATION) @map("verification_status")
   rejectionReason        String?            @map("rejection_reason")
+  reapplyWaitDays        Int?               @map("reapply_wait_days")
+  reapplyAfter           DateTime?          @map("reapply_after") @db.Timestamptz(6)
   isGuest                Boolean            @default(false) @map("is_guest")
   isActive               Boolean            @default(true) @map("is_active")
   isBlocked              Boolean            @default(false) @map("is_blocked")

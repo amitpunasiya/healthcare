@@ -146,10 +146,19 @@ export class LabClinicAvailabilityController {
         };
       });
 
-      const isNearbyOnly = (nearbyOnly === 'true' || (radius !== undefined && radius !== 'all')) && !searchQuery;
+      const radiusRequested = radius !== undefined && String(radius).trim() !== '' && String(radius).trim().toLowerCase() !== 'all';
+      if (radiusRequested && (userLat === undefined || userLng === undefined)) {
+        return res.status(400).json({
+          success: false,
+          code: 'LOCATION_REQUIRED',
+          message: 'Please allow location access or select a saved address to filter diagnostic labs by distance.',
+        });
+      }
+
+      const isNearbyOnly = radiusRequested || nearbyOnly === 'true';
       if (isNearbyOnly && userLat !== undefined && userLng !== undefined) {
         const maxRadius = Number(radius) || 5.0;
-        processed = processed.filter((l) => l.distanceKm === undefined || l.distanceKm <= maxRadius);
+        processed = processed.filter((l) => l.distanceKm !== undefined && l.distanceKm <= maxRadius);
       }
 
       const sortParam = String(sort || (userLat !== undefined && userLng !== undefined ? 'nearest' : 'rating'));
@@ -166,7 +175,24 @@ export class LabClinicAvailabilityController {
         processed.sort((a, b) => a.labName.localeCompare(b.labName));
       }
 
-      return res.json({ success: true, count: processed.length, labs: processed });
+      const pageNum = Math.max(1, Number(req.query.page || 1));
+      const limitNum = Math.min(100, Math.max(1, Number(req.query.limit || 50)));
+      const total = processed.length;
+      const startIdx = (pageNum - 1) * limitNum;
+      const paged = processed.slice(startIdx, startIdx + limitNum);
+
+      return res.json({
+        success: true,
+        count: paged.length,
+        total,
+        labs: paged,
+        pagination: {
+          page: pageNum,
+          limit: limitNum,
+          total,
+          totalPages: total === 0 ? 0 : Math.ceil(total / limitNum),
+        },
+      });
     } catch (err) {
       return next(err);
     }

@@ -237,14 +237,15 @@ export const NotificationBell: React.FC = () => {
             aria-hidden="true"
             style={{
               position: 'absolute',
-              top: '2px',
-              right: '2px',
+              top: '3px',
+              right: '3px',
               backgroundColor: 'var(--color-danger)',
               color: 'var(--color-text-inverse)',
-              fontSize: 'var(--text-xs)',
-              fontWeight: 700,
-              minWidth: '18px',
-              height: '18px',
+              fontSize: '10px',
+              fontWeight: 800,
+              lineHeight: 1,
+              minWidth: '17px',
+              height: '17px',
               borderRadius: 'var(--radius-full)',
               display: 'flex',
               alignItems: 'center',
@@ -262,12 +263,8 @@ export const NotificationBell: React.FC = () => {
         <div
           role="dialog"
           aria-label="Notifications"
+          className="vit-notif-popover"
           style={{
-            position: 'absolute',
-            top: 'calc(100% + var(--space-2))',
-            right: 0,
-            width: '360px',
-            maxWidth: 'calc(100vw - 24px)',
             backgroundColor: 'var(--color-surface)',
             borderRadius: 'var(--radius-lg)',
             boxShadow: 'var(--shadow-md)',
@@ -276,7 +273,7 @@ export const NotificationBell: React.FC = () => {
             overflow: 'hidden',
             display: 'flex',
             flexDirection: 'column',
-            maxHeight: '480px',
+            wordBreak: 'break-word',
           }}
         >
           <div

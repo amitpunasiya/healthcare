@@ -114,7 +114,7 @@ export class AdminDirectoryController {
   updateVerificationStatus = async (req: DirectoryAuthRequest, res: Response, next: NextFunction) => {
     try {
       const { userId } = req.params;
-      const { status, rejectionReason } = req.body || {};
+      const { status, rejectionReason, reapplyWaitDays } = req.body || {};
 
       if (!['VERIFIED', 'REJECTED'].includes(String(status))) {
         return res.status(400).json({ success: false, message: 'Invalid verification status target' });
@@ -125,13 +125,39 @@ export class AdminDirectoryController {
         return res.status(404).json({ success: false, message: 'User account not found' });
       }
 
-      const finalReason =
-        status === 'REJECTED' ? String(rejectionReason || 'Information provided did not meet verification standards.') : null;
+      let finalReason: string | null = null;
+      let waitDays: number | null = null;
+      let reapplyAfter: Date | null = null;
+
+      if (status === 'REJECTED') {
+        const cleanReason = String(rejectionReason || '').trim();
+        if (cleanReason.length < 3) {
+          return res.status(400).json({
+            success: false,
+            message: 'A written rejection reason is required (minimum 3 characters).',
+          });
+        }
+        const parsedDays = Number(reapplyWaitDays ?? 30);
+        if (!Number.isInteger(parsedDays) || parsedDays < 1 || parsedDays > 365) {
+          return res.status(400).json({
+            success: false,
+            message: 'reapplyWaitDays must be a whole number between 1 and 365.',
+          });
+        }
+        finalReason = cleanReason;
+        waitDays = parsedDays;
+        reapplyAfter = new Date(Date.now() + parsedDays * 24 * 60 * 60 * 1000);
+      }
 
       const updated = await this.prisma.$transaction(async (tx) => {
         const ref = await tx.directoryUserRef.update({
           where: { userId },
-          data: { verificationStatus: status, rejectionReason: finalReason },
+          data: {
+            verificationStatus: status,
+            rejectionReason: finalReason,
+            reapplyWaitDays: waitDays,
+            reapplyAfter,
+          },
         });
         if (ref.role === 'LAB') {
           await tx.labProfile.updateMany({
@@ -146,14 +172,23 @@ export class AdminDirectoryController {
             action: status === 'VERIFIED' ? 'VERIFY_USER' : 'REJECT_USER',
             targetType: 'USER',
             targetId: userId,
-            reason: finalReason || `Account marked ${status}`,
+            reason: finalReason
+              ? `${finalReason} (reapply wait: ${waitDays} day(s), after ${reapplyAfter?.toISOString().slice(0, 10)})`
+              : `Account marked ${status}`,
             ipAddress: req.ip || null,
           },
         });
         await writeOutboxEvent(tx, {
           eventType: status === 'VERIFIED' ? 'directory.user.verified' : 'directory.user.rejected',
           aggregateId: userId,
-          payload: { userId, role: ref.role, verificationStatus: status, rejectionReason: finalReason },
+          payload: {
+            userId,
+            role: ref.role,
+            verificationStatus: status,
+            rejectionReason: finalReason,
+            reapplyWaitDays: waitDays,
+            reapplyAfter: reapplyAfter ? reapplyAfter.toISOString() : null,
+          },
         });
         return ref;
       });
@@ -161,6 +196,8 @@ export class AdminDirectoryController {
       await this.identitySync.syncUserVerificationToIdentity(userId, {
         status,
         rejectionReason: finalReason,
+        reapplyWaitDays: waitDays,
+        reapplyAfter: reapplyAfter ? reapplyAfter.toISOString() : null,
         adminId: req.user!.id,
       });
 

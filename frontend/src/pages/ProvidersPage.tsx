@@ -99,7 +99,7 @@ export const ProvidersPage: React.FC = () => {
       <div className="vit-page-header vit-page-header--center">
         <span className="vit-eyebrow">Verified Professionals</span>
         <h1 className="vit-h1">Healthcare Specialists for Home Visits</h1>
-        <p className="vit-subtitle">
+        <p className="vit-subtitle vit-hide-sm">
           Browse verified physiotherapists, occupational therapists, and senior caregivers available for home appointments.
         </p>
       </div>

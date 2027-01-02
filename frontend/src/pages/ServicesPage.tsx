@@ -78,7 +78,7 @@ export const ServicesPage: React.FC = () => {
       <div className="vit-page-header vit-page-header--center">
         <span className="vit-eyebrow">Healthcare Catalog</span>
         <h1 className="vit-h1">Healthcare Services &amp; Diagnostic Tests</h1>
-        <p className="vit-subtitle">
+        <p className="vit-subtitle vit-hide-sm">
           Browse verified physiotherapy, occupational therapy, elder care, and home-collection laboratory tests with upfront pricing.
         </p>
       </div>
@@ -195,87 +195,91 @@ export const ServicesPage: React.FC = () => {
               <Card
                 key={srv._id}
                 padding="md"
-                style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: spacing[4] }}
+                style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: spacing[3] }}
               >
                 <div>
                   <div
                     style={{
                       display: 'flex',
                       justifyContent: 'space-between',
-                      alignItems: 'flex-start',
+                      alignItems: 'center',
                       gap: spacing[2],
-                      marginBottom: spacing[3],
-                      flexWrap: 'wrap',
+                      marginBottom: spacing[2],
                     }}
                   >
-                    <Badge variant="info">{catName}</Badge>
-
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: spacing[1] }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2], flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: fontSize.lg, fontWeight: 800, color: colors.primary }}>
-                          ₹{srv.basePrice}
-                        </span>
-                        {srv.originalPrice && srv.originalPrice > srv.basePrice ? (
-                          <>
-                            <span style={{ fontSize: fontSize.xs, textDecoration: 'line-through', color: colors.textMuted }}>
-                              ₹{srv.originalPrice}
-                            </span>
-                            <Badge variant="success">
-                              {srv.discountPercent
-                                ? `${srv.discountPercent}% OFF`
-                                : `${Math.round(((srv.originalPrice - srv.basePrice) / srv.originalPrice) * 100)}% OFF`}
-                            </Badge>
-                          </>
-                        ) : null}
-                      </div>
-
-                      {(catName.toLowerCase().includes('lab') || srv.testCategory === 'Blood Test') ? (
-                        srv.visitChargeType === 'PAID' && (srv.visitChargeAmount || 0) > 0 ? (
-                          <Badge variant="neutral">Visit Charges: ₹{srv.visitChargeAmount}</Badge>
-                        ) : (
-                          <Badge variant="success" icon={<Check size={12} strokeWidth={2} aria-hidden="true" />}>
-                            Visit Charges FREE
-                          </Badge>
-                        )
-                      ) : null}
-                    </div>
+                    <span
+                      style={{
+                        fontSize: fontSize.xs,
+                        fontWeight: 700,
+                        color: colors.primary,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.03em',
+                      }}
+                    >
+                      {catName}
+                    </span>
+                    <span style={{ fontSize: fontSize.xs, fontWeight: 600, color: colors.textMuted, whiteSpace: 'nowrap' }}>
+                      {srv.serviceModesSupported.map((m) => (m === 'HOME_VISIT' ? 'Home' : m === 'LAB_VISIT' ? 'Lab' : m.replace('_', ' '))).join(' • ')}
+                    </span>
                   </div>
 
-                  <h2 style={{ fontSize: fontSize.base, fontWeight: 700, color: colors.text, margin: `0 0 ${spacing[2]} 0` }}>
+                  <h2 style={{ fontSize: fontSize.base, fontWeight: 700, color: colors.text, margin: `0 0 ${spacing[1]} 0`, lineHeight: 1.35 }}>
                     {srv.name}
                   </h2>
-                  <p style={{ color: colors.textMuted, fontSize: fontSize.sm, lineHeight: 1.5, margin: `0 0 ${spacing[3]} 0` }}>
+                  <p style={{ color: colors.textMuted, fontSize: fontSize.sm, lineHeight: 1.45, margin: 0 }}>
                     {srv.description}
                   </p>
-
-                  <div style={{ display: 'flex', gap: spacing[1], flexWrap: 'wrap' }}>
-                    {srv.serviceModesSupported.map((mode) => (
-                      <Badge key={mode} variant="neutral">
-                        {mode.replace('_', ' ')}
-                      </Badge>
-                    ))}
-                  </div>
                 </div>
 
-                {isLab ? (
-                  <Button
-                    variant="primary"
-                    fullWidth
-                    onClick={() => navigate('/labs')}
-                    rightIcon={<ArrowRight size={16} strokeWidth={2} />}
-                  >
-                    Select Diagnostic Centre &amp; Add to Cart
-                  </Button>
-                ) : (
-                  <Button
-                    variant="primary"
-                    fullWidth
-                    onClick={() => navigate(`/book/${srv._id}`)}
-                    rightIcon={<ArrowRight size={16} strokeWidth={2} />}
-                  >
-                    Book Service Now
-                  </Button>
-                )}
+                <div style={{ borderTop: `1px solid ${colors.border}`, paddingTop: spacing[3], display: 'flex', flexDirection: 'column', gap: spacing[3] }}>
+                  <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing[2], flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'baseline', gap: spacing[2], flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: fontSize.lg, fontWeight: 800, color: colors.text }}>
+                        ₹{srv.basePrice}
+                      </span>
+                      {srv.originalPrice && srv.originalPrice > srv.basePrice ? (
+                        <>
+                          <span style={{ fontSize: fontSize.xs, textDecoration: 'line-through', color: colors.textMuted }}>
+                            ₹{srv.originalPrice}
+                          </span>
+                          <span style={{ fontSize: fontSize.xs, fontWeight: 700, color: colors.primary }}>
+                            {srv.discountPercent
+                              ? `${srv.discountPercent}% off`
+                              : `${Math.round(((srv.originalPrice - srv.basePrice) / srv.originalPrice) * 100)}% off`}
+                          </span>
+                        </>
+                      ) : null}
+                    </div>
+
+                    {(catName.toLowerCase().includes('lab') || srv.testCategory === 'Blood Test') ? (
+                      <span style={{ fontSize: fontSize.xs, fontWeight: 600, color: colors.textMuted }}>
+                        {srv.visitChargeType === 'PAID' && (srv.visitChargeAmount || 0) > 0
+                          ? `+₹${srv.visitChargeAmount} visit fee`
+                          : 'Free visit charge'}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {isLab ? (
+                    <Button
+                      variant="primary"
+                      fullWidth
+                      onClick={() => navigate('/labs')}
+                      rightIcon={<ArrowRight size={16} strokeWidth={2} />}
+                    >
+                      Book test
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="primary"
+                      fullWidth
+                      onClick={() => navigate(`/book/${srv._id}`)}
+                      rightIcon={<ArrowRight size={16} strokeWidth={2} />}
+                    >
+                      Book visit
+                    </Button>
+                  )}
+                </div>
               </Card>
             );
           })}

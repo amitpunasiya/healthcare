@@ -1,0 +1,156 @@
+{
+  "c01": [
+    {
+      "path": "/auth/internal/introspect",
+      "status": 403
+    },
+    {
+      "path": "/directory/internal/lab/cc5ddbf6-4c30-4bce-815d-db86ec60a46e",
+      "status": 403
+    },
+    {
+      "path": "/directory/internal/employee/dec67708-e8a7-4631-b17d-7dd8ad9cc767/status",
+      "status": 403
+    },
+    {
+      "path": "/documents/internal/test",
+      "status": 403
+    },
+    {
+      "path": "/reports/internal/test",
+      "status": 403
+    },
+    {
+      "path": "/labs/internal/cc5ddbf6-4c30-4bce-815d-db86ec60a46e/pricing",
+      "status": 403
+    },
+    {
+      "path": "/services/internal/by-ids",
+      "status": 403
+    },
+    {
+      "path": "/pricing/internal/quote",
+      "status": 403
+    },
+    {
+      "path": "/coupons/internal/redeem",
+      "status": 403
+    },
+    {
+      "path": "/bookings/internal/user-active-count/39c18278-745b-484c-b33f-899d106edfef",
+      "status": 403
+    },
+    {
+      "path": "/payments/internal/test",
+      "status": 403
+    },
+    {
+      "path": "/refunds/internal/test",
+      "status": 403
+    },
+    {
+      "path": "/settlements/internal/test",
+      "status": 403
+    },
+    {
+      "path": "/notifications/internal/test",
+      "status": 403
+    },
+    {
+      "path": "/policies/internal/booking-snapshot",
+      "status": 403
+    },
+    {
+      "path": "/support/internal/user-complaints/39c18278-745b-484c-b33f-899d106edfef",
+      "status": 403
+    },
+    {
+      "path": "/support//internal/user-complaints/39c18278-745b-484c-b33f-899d106edfef",
+      "status": 403
+    },
+    {
+      "path": "/support/%69nternal/user-complaints/39c18278-745b-484c-b33f-899d106edfef",
+      "status": 403
+    },
+    {
+      "path": "/future-service/internal/secret",
+      "status": 403
+    }
+  ],
+  "internalOk": {
+    "dirLab": 200,
+    "dirEmp": 200,
+    "polSnap": 200
+  },
+  "webhookCheck": {
+    "paymentsWebhook": 400,
+    "settlementsWebhook": 400,
+    "note": "Reached handler (400 Invalid signature, not 403 internal block); RAZORPAY_WEBHOOK_SECRET empty locally so positive HMAC test is NOT TESTED"
+  },
+  "contactCheck": {},
+  "otLifecycle": {
+    "label": "Occupational Therapy",
+    "status": "PASS",
+    "bookingId": "fcdc7697-b821-4089-8984-ac293dd9d4af",
+    "create": 201,
+    "accept": 200,
+    "arrived": 200,
+    "wrongOtp": 400,
+    "start": 200,
+    "complete": 200,
+    "cashPay": 200,
+    "review": 201,
+    "patContactAfterAccept": {
+      "status": 200,
+      "hasPhone": true,
+      "keys": [
+        "customer",
+        "provider"
+      ]
+    },
+    "prvContactAfterAccept": {
+      "status": 200,
+      "hasPhone": true,
+      "keys": [
+        "customer",
+        "provider"
+      ]
+    }
+  },
+  "elderLifecycle": {
+    "label": "Elder Care",
+    "status": "PASS",
+    "bookingId": "6eeb6863-bdeb-4fce-b6eb-5c5dacc5b345",
+    "create": 201,
+    "accept": 200,
+    "arrived": 200,
+    "wrongOtp": 400,
+    "start": 200,
+    "complete": 200,
+    "cashPay": 200,
+    "review": 201,
+    "patContactAfterAccept": {
+      "status": 200,
+      "hasPhone": true,
+      "keys": [
+        "customer",
+        "provider"
+      ]
+    },
+    "prvContactAfterAccept": {
+      "status": 200,
+      "hasPhone": true,
+      "keys": [
+        "customer",
+        "provider"
+      ]
+    }
+  },
+  "onboardingFlow": {
+    "rejectStatus": 200,
+    "verifAfterReject": "REJECTED",
+    "reapplyStatus": 400,
+    "reapplyMsg": "Cannot submit registration. Mandatory requirements are incomplete.",
+    "verifAfterReapply": "REJECTED"
+  }
+}

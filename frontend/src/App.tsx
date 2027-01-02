@@ -38,6 +38,7 @@ import { LabEmployeePortal } from './pages/LabEmployeePortal';
 import { CustomerPaymentsPage } from './pages/CustomerPaymentsPage';
 import { ProviderEarningsPage } from './pages/ProviderEarningsPage';
 import { ProviderMyProfilePage } from './pages/ProviderMyProfilePage';
+import { NotFoundPage } from './pages/NotFoundPage';
 import { ProviderComplaintsPage } from './pages/ProviderComplaintsPage';
 import { ProviderHelpSupportPage } from './pages/ProviderHelpSupportPage';
 import { ProviderSafetyPage } from './pages/ProviderSafetyPage';
@@ -635,6 +636,7 @@ export const App: React.FC = () => {
                   </ProtectedRoute>
                 }
               />
+              <Route path="*" element={<NotFoundPage />} />
             </Routes>
           </main>
           <Footer />

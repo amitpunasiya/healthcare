@@ -91,7 +91,6 @@ const NAV_GROUPS: NavGroup[] = [
         to: '/elder-care',
         label: 'Elder Care',
         icon: <UserCheck size={18} strokeWidth={2} aria-hidden="true" />,
-        aliases: ['/adult-care'],
       },
     ],
   },
@@ -365,16 +364,6 @@ export const App: React.FC = () => {
               />
               <Route
                 path="/elder-care"
-                element={
-                  <ServiceProvidersPage
-                    categorySlug="elder-care"
-                    title="Elder Care Specialists"
-                    subtitle="Manage senior companions, geriatric nurses, and daily living assistance providers"
-                  />
-                }
-              />
-              <Route
-                path="/adult-care"
                 element={
                   <ServiceProvidersPage
                     categorySlug="elder-care"

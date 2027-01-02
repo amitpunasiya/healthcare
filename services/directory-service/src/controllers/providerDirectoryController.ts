@@ -6,6 +6,7 @@ import { DirectoryAuthRequest } from '../middlewares/contextAuth';
 import {
   buildProviderDocumentsList,
   buildProviderNestedDetails,
+  calculateHaversineDistance,
   calculateProviderRegistrationBreakdown,
   claimDocumentsInMediaService,
   collectProviderDocIds,
@@ -43,7 +44,22 @@ export class ProviderDirectoryController {
 
   getPublicProviders = async (req: DirectoryAuthRequest, res: Response, next: NextFunction) => {
     try {
-      const { categoryId, homeVisit, clinicVisit, city, gender } = req.query;
+      const { categoryId, homeVisit, clinicVisit, city, gender, lat, lng, latitude, longitude, radius, q, page, limit } = req.query;
+
+      const rawLat = lat !== undefined ? lat : latitude;
+      const rawLng = lng !== undefined ? lng : longitude;
+      const userLat = rawLat !== undefined && String(rawLat).trim() !== '' && !isNaN(Number(rawLat)) ? Number(rawLat) : undefined;
+      const userLng = rawLng !== undefined && String(rawLng).trim() !== '' && !isNaN(Number(rawLng)) ? Number(rawLng) : undefined;
+
+      // A3: never silently return unfiltered results when a radius filter is explicitly requested without coordinates!
+      const radiusRequested = radius !== undefined && String(radius).trim() !== '' && String(radius).trim().toLowerCase() !== 'all';
+      if (radiusRequested && (userLat === undefined || userLng === undefined)) {
+        return res.status(400).json({
+          success: false,
+          code: 'LOCATION_REQUIRED',
+          message: 'Please allow location access or select a saved address to filter results by distance.',
+        });
+      }
 
       const verifiedUsers = await this.prisma.directoryUserRef.findMany({
         where: {
@@ -56,8 +72,11 @@ export class ProviderDirectoryController {
       const verifiedUserIds = verifiedUsers.map((u) => u.userId);
       const userMap = new Map(verifiedUsers.map((u) => [u.userId, u]));
 
+      const pageNum = Math.max(1, Number(page || 1));
+      const limitNum = Math.min(100, Math.max(1, Number(limit || 50)));
+
       if (verifiedUserIds.length === 0) {
-        return res.json({ success: true, count: 0, providers: [] });
+        return res.json({ success: true, count: 0, providers: [], pagination: { page: pageNum, limit: limitNum, total: 0, totalPages: 0 } });
       }
 
       const where: any = {
@@ -71,6 +90,15 @@ export class ProviderDirectoryController {
       if (gender && ['MALE', 'FEMALE'].includes(String(gender).trim().toUpperCase())) {
         where.gender = String(gender).trim().toUpperCase() as GenderType;
       }
+      if (q && String(q).trim()) {
+        const searchStr = String(q).trim();
+        where.OR = [
+          { fullName: { contains: searchStr, mode: 'insensitive' } },
+          { qualification: { contains: searchStr, mode: 'insensitive' } },
+          { bio: { contains: searchStr, mode: 'insensitive' } },
+          { city: { contains: searchStr, mode: 'insensitive' } },
+        ];
+      }
 
       const providers = await this.prisma.providerProfile.findMany({
         where,
@@ -78,8 +106,40 @@ export class ProviderDirectoryController {
         orderBy: [{ rating: 'desc' }, { createdAt: 'desc' }],
       });
 
-      const sanitized = providers.map((p) => sanitizePublicProvider(p, userMap.get(p.userId)));
-      return res.json({ success: true, count: sanitized.length, providers: sanitized });
+      const maxRadiusKm = radiusRequested && !isNaN(Number(radius)) && Number(radius) > 0 ? Number(radius) : 5.0;
+
+      let sanitized = providers.map((p) => {
+        const dto: any = sanitizePublicProvider(p, userMap.get(p.userId));
+        if (userLat !== undefined && userLng !== undefined && p.latitude != null && p.longitude != null) {
+          const distanceKm = calculateHaversineDistance(userLat, userLng, p.latitude, p.longitude);
+          dto.distanceKm = distanceKm;
+          dto.formattedDistance = `${distanceKm} KM`;
+        }
+        return dto;
+      });
+
+      if (userLat !== undefined && userLng !== undefined) {
+        sanitized = sanitized
+          .filter((p) => p.distanceKm !== undefined && p.distanceKm <= maxRadiusKm)
+          .sort((a, b) => a.distanceKm - b.distanceKm);
+      }
+
+      const total = sanitized.length;
+      const startIdx = (pageNum - 1) * limitNum;
+      const paged = sanitized.slice(startIdx, startIdx + limitNum);
+
+      return res.json({
+        success: true,
+        count: paged.length,
+        total,
+        providers: paged,
+        pagination: {
+          page: pageNum,
+          limit: limitNum,
+          total,
+          totalPages: total === 0 ? 0 : Math.ceil(total / limitNum),
+        },
+      });
     } catch (err) {
       return next(err);
     }
@@ -88,10 +148,17 @@ export class ProviderDirectoryController {
   getProviderById = async (req: DirectoryAuthRequest, res: Response, next: NextFunction) => {
     try {
       const { id } = req.params;
+      const isUuid = UUID_REGEX.test(id);
+      const isLegacyMongoId = /^[0-9a-f]{24}$/i.test(id);
+      if (!isUuid && !isLegacyMongoId) {
+        return res.status(400).json({ success: false, message: 'Invalid provider identifier.' });
+      }
+      const orClauses: any[] = [];
+      if (isUuid) orClauses.push({ id }, { userId: id });
+      if (isLegacyMongoId) orClauses.push({ legacyMongoId: id });
+
       const provider = await this.prisma.providerProfile.findFirst({
-        where: {
-          OR: [{ id }, { userId: id }, { legacyMongoId: id }],
-        },
+        where: { OR: orClauses },
         include: { workingHours: true },
       });
 
@@ -298,7 +365,7 @@ export class ProviderDirectoryController {
   updateProviderAvailability = async (req: DirectoryAuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user!.id;
-      const { profile } = await this.findProviderWithOutboxGrace(userId);
+      const { profile, userRef } = await this.findProviderWithOutboxGrace(userId);
       if (!profile) {
         return res.status(404).json({ success: false, message: 'Provider profile not found.' });
       }
@@ -307,6 +374,17 @@ export class ProviderDirectoryController {
       let nextAvailable = !profile.isAvailable;
       if (typeof rawIsAvailable === 'boolean') nextAvailable = rawIsAvailable;
       else if (rawStatus === 'available' || rawStatus === 'offline') nextAvailable = rawStatus === 'available';
+
+      const isVerified = userRef?.verificationStatus === 'VERIFIED';
+      const isNotBlocked = !userRef?.isBlocked && (userRef?.isActive ?? true);
+      if (nextAvailable && (!isVerified || !isNotBlocked)) {
+        return res.status(403).json({
+          success: false,
+          message: !isVerified
+            ? 'Your account must be verified by an administrator before going ONLINE.'
+            : 'Your account is currently inactive or blocked and cannot go ONLINE.',
+        });
+      }
 
       const nextStatus: AvailabilityStatus = nextAvailable ? AvailabilityStatus.available : AvailabilityStatus.offline;
       const now = new Date();
@@ -339,9 +417,6 @@ export class ProviderDirectoryController {
         return saved;
       });
 
-      const userRef = await this.prisma.directoryUserRef.findUnique({ where: { userId } });
-      const isVerified = userRef?.verificationStatus === 'VERIFIED';
-      const isNotBlocked = !userRef?.isBlocked && (userRef?.isActive ?? true);
       const isEligibleForRequests = nextAvailable && isVerified && isNotBlocked && !updated.isCashSettlementOverdue;
 
       return res.json({
@@ -563,6 +638,17 @@ export class ProviderDirectoryController {
 
       if (!profile) {
         return res.status(400).json({ success: false, message: 'Provider profile record not found' });
+      }
+
+      if (userRef?.verificationStatus === 'REJECTED' && userRef.reapplyAfter && new Date(userRef.reapplyAfter) > new Date()) {
+        const reapplyDateStr = new Date(userRef.reapplyAfter).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+        return res.status(403).json({
+          success: false,
+          code: 'REAPPLY_COOLDOWN_ACTIVE',
+          message: `Application was rejected. You may reapply after ${reapplyDateStr}.`,
+          rejectionReason: userRef.rejectionReason,
+          reapplyAfter: userRef.reapplyAfter,
+        });
       }
 
       const breakdown = calculateProviderRegistrationBreakdown(profile, userRef);

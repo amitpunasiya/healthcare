@@ -1,0 +1,82 @@
+{
+  "generatedAt": "2027-01-02T06:07:15.911Z",
+  "results": [
+    {
+      "id": "ADM-API-01",
+      "role": "ADMIN",
+      "area": "Admin password login & profile",
+      "status": "PASS",
+      "details": "HTTP 200 role=ADMIN"
+    },
+    {
+      "id": "PRV-API-01",
+      "role": "PROVIDER",
+      "area": "Verified provider /me, pending-count, bookings, earnings, availability toggle",
+      "status": "FAIL",
+      "details": "me=200 pending=200 bookings=200 earnings=500 availOff=200 availOn=200"
+    },
+    {
+      "id": "PRV-API-02",
+      "role": "PROVIDER",
+      "area": "Unverified provider blocked from going online",
+      "status": "FAIL",
+      "details": "HTTP 200 msg=You are now ONLINE and ready to receive service requests."
+    },
+    {
+      "id": "PRV-API-03",
+      "role": "PROVIDER",
+      "area": "Partner registration rejects missing mandatory profile photo",
+      "status": "FAIL",
+      "details": "HTTP 429 msg=Rate limit exceeded. Please retry after 788 seconds."
+    },
+    {
+      "id": "LAB-API-01",
+      "role": "LAB",
+      "area": "Lab owner core endpoints (/owner/profile, /owner/employees, /owner/bookings, /reports/owner)",
+      "status": "PASS",
+      "details": "profile=200 emps=200(3) bookings=200 reports=200"
+    },
+    {
+      "id": "LAB-API-02",
+      "role": "LAB",
+      "area": "GET /api/v1/labs/me route availability",
+      "status": "FAIL",
+      "details": "HTTP 500 msg=Internal directory service error."
+    },
+    {
+      "id": "LAB-API-03",
+      "role": "LAB",
+      "area": "Employee ID format matches VIT-LAB-XXXX (4 digits)",
+      "status": "FAIL",
+      "details": "observed=[\"VIT-LAB-000003\",\"VIT-LAB-000002\",\"VIT-LAB-000001\"]"
+    },
+    {
+      "id": "EMP-API-01",
+      "role": "LAB_EMPLOYEE",
+      "area": "Verified active employee login, profile & bookings",
+      "status": "FAIL",
+      "details": "login=429 bookings=NO_LOGIN profile=NO_LOGIN"
+    },
+    {
+      "id": "EMP-API-02",
+      "role": "LAB_EMPLOYEE",
+      "area": "Unverified & Suspended employee access gating",
+      "status": "PASS",
+      "details": "unverifiedLogin=429(Rate limit exceeded. Please retry after 788 seconds.) | suspendedLogin=429(Rate limit exceeded. Please retry after 788 seconds.)"
+    },
+    {
+      "id": "CLN-API-01",
+      "role": "CLINIC",
+      "area": "Public /clinics & /clinics/me endpoints",
+      "status": "PASS",
+      "details": "public=200 me(asProvider)=403(Access denied for role 'PROVIDER'.)"
+    },
+    {
+      "id": "ADM-API-02",
+      "role": "ADMIN",
+      "area": "Admin management endpoints sweep",
+      "status": "PASS",
+      "details": "users=404 verif=404 pricing=404 audit=404 reports=200 bookings=200 policies=200 tickets=404 settlements=200 notifs=404"
+    }
+  ]
+}

@@ -47,6 +47,7 @@ export function buildProviderRoutes(ctrl: ProviderDirectoryController): Router {
   router.patch('/team/:memberId/status', authenticateDirectoryRequest, authorizeDirectoryRoles('PROVIDER', 'CLINIC'), ctrl.toggleProviderTeamMemberStatus);
 
   // Provider Monthly Earnings Alias (proxies internally to payment-ledger-service)
+  router.get('/earnings', authenticateDirectoryRequest, authorizeDirectoryRoles('PROVIDER', 'CLINIC', 'ADMIN'), ctrl.getMonthlyProviderEarnings);
   router.get('/earnings/monthly', authenticateDirectoryRequest, authorizeDirectoryRoles('PROVIDER', 'CLINIC', 'ADMIN'), ctrl.getMonthlyProviderEarnings);
 
   // Public Verified Provider Directory
@@ -59,6 +60,7 @@ export function buildProviderRoutes(ctrl: ProviderDirectoryController): Router {
 export function buildLabRoutes(ctrl: LabClinicAvailabilityController): Router {
   const router = Router();
   router.get('/internal/:id/pricing', requireInternalServiceSecret, ctrl.getInternalLabPricing);
+  router.get('/me', authenticateDirectoryRequest, authorizeDirectoryRoles('LAB', 'ADMIN'), ctrl.getOwnLabProfile);
   router.put('/me', authenticateDirectoryRequest, authorizeDirectoryRoles('LAB'), ctrl.updateOwnLabProfile);
   router.get('/', optionalDirectoryAuth, ctrl.getPublicLabs);
   router.get('/:id', optionalDirectoryAuth, ctrl.getLabById);

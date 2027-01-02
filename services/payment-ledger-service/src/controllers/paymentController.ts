@@ -63,8 +63,16 @@ export class PaymentController {
       }
       const booking = bRes.data.booking;
       const role = req.user!.role.toUpperCase();
-      if (role !== 'ADMIN' && booking.customerId !== req.user!.id) {
-        return res.status(403).json({ success: false, message: 'Only the booking customer can initiate payment' });
+      const userId = req.user!.id;
+      const isParticipant =
+        role === 'ADMIN' ||
+        booking.customerId === userId ||
+        booking.assignedProviderId === userId ||
+        booking.providerId === userId ||
+        booking.labOwnerUserId === userId ||
+        booking.clinicId === userId;
+      if (!isParticipant) {
+        return res.status(403).json({ success: false, message: 'Only the booking customer or assigned provider can initiate payment' });
       }
 
       if (booking.paymentStatus === 'PAID') {
@@ -88,33 +96,14 @@ export class PaymentController {
       }
 
       let gatewayOrderId = `order_vtl_${crypto.randomBytes(8).toString('hex')}`;
-      if (paymentConfig.razorpayKeyId && paymentConfig.razorpayKeySecret) {
-        const auth = Buffer.from(`${paymentConfig.razorpayKeyId}:${paymentConfig.razorpayKeySecret}`).toString('base64');
-        const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Basic ${auth}`,
-          },
-          body: JSON.stringify({
-            amount: Math.round(amount * 100),
-            currency: 'INR',
-            receipt: booking.bookingNumber || booking.id,
-          }),
-        });
-        if (!rzpRes.ok) {
-          const rzpErr: any = await rzpRes.json().catch(() => ({}));
-          const desc = rzpErr?.error?.description || `HTTP ${rzpRes.status}`;
-          console.error('[payment-ledger-service] Razorpay create-order error:', desc);
-          return res.status(502).json({ success: false, message: `Failed to create Razorpay order: ${desc}` });
-        }
-        const rzpJson: any = await rzpRes.json();
-        gatewayOrderId = rzpJson.id;
-      }
-
-      const methodRaw = String(paymentMethod || 'RAZORPAY').toUpperCase();
-      const methodEnum =
-        methodRaw in PaymentMethod ? (methodRaw as PaymentMethod) : PaymentMethod.RAZORPAY;
+      // Razorpay removed (Item 1): online payments use dynamic UPI QR + UTR admin verification.
+      const setting = await this.prisma.paymentSetting.upsert({
+        where: { id: 'default' },
+        create: { id: 'default', upiId: 'vitlojas@upi', merchantName: 'Vitlojas Healthcare' },
+        update: {},
+      });
+      const reference = booking.bookingNumber || booking.id;
+      const upiUri = `upi://pay?pa=${encodeURIComponent(setting.upiId)}&pn=${encodeURIComponent(setting.merchantName)}&am=${amount.toFixed(2)}&cu=INR&tn=${encodeURIComponent(reference)}`;
 
       const payment = await this.prisma.$transaction(async (tx) => {
         const created = await tx.payment.create({
@@ -128,7 +117,7 @@ export class PaymentController {
             amount,
             currency: 'INR',
             status: PaymentStatus.PENDING,
-            paymentMethod: methodEnum,
+            paymentMethod: PaymentMethod.UPI,
             paymentSource: booking.bookingSource === 'MANUAL' ? PaymentSource.MANUAL : PaymentSource.ONLINE,
             baseFee: toNum(booking.baseFee),
             homeCollectionFee: toNum(booking.homeCollectionFee),
@@ -139,6 +128,9 @@ export class PaymentController {
             commissionRate: toNum(booking.commissionRate),
             discountFee: toNum(booking.discountFee),
             totalAmount: amount,
+            upiId: setting.upiId,
+            upiQrUri: upiUri,
+            upiVerificationStatus: 'NONE',
           },
         });
 
@@ -146,11 +138,11 @@ export class PaymentController {
           data: {
             actorUserId: req.user!.id,
             actorRole: role,
-            action: 'PAYMENT_INITIATED',
+            action: 'UPI_PAYMENT_INITIATED',
             entityType: 'Payment',
             entityId: created.id,
-            reason: `Gateway order ${gatewayOrderId} created for ₹${amount}`,
-            metadata: { bookingId: booking.id, gatewayOrderId, amount },
+            reason: `UPI QR generated for booking ${reference} (₹${amount.toFixed(2)})`,
+            metadata: { bookingId: booking.id, gatewayOrderId, amount, upiId: setting.upiId },
           },
         });
 
@@ -160,12 +152,237 @@ export class PaymentController {
       return res.status(201).json({
         success: true,
         payment: serializePayment(payment),
-        order: {
-          id: gatewayOrderId,
-          amount: Math.round(amount * 100),
+        upi: {
+          upiId: setting.upiId,
+          merchantName: setting.merchantName,
+          amount,
           currency: 'INR',
-          keyId: paymentConfig.razorpayKeyId || null,
+          upiUri,
+          reference,
         },
+        bank: {
+          accountName: process.env.VITLOJAS_BANK_ACCOUNT_NAME || setting.merchantName || 'Vitlojas Healthcare',
+          accountNumber: process.env.VITLOJAS_BANK_ACCOUNT_NUMBER || 'Configure in Admin / env',
+          ifscCode: process.env.VITLOJAS_BANK_IFSC || 'Configure in Admin / env',
+          bankName: process.env.VITLOJAS_BANK_NAME || 'Vitlojas Business Bank Account',
+          reference,
+          amount,
+        },
+      });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  getUpiConfig = async (_req: PaymentAuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const setting = await this.prisma.paymentSetting.upsert({
+        where: { id: 'default' },
+        create: { id: 'default', upiId: 'vitlojas@upi', merchantName: 'Vitlojas Healthcare' },
+        update: {},
+      });
+      return res.json({ success: true, config: setting });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  updateUpiConfig = async (req: PaymentAuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const upiId = String(req.body?.upiId || '').trim();
+      const merchantName = String(req.body?.merchantName || 'Vitlojas Healthcare').trim();
+      if (!/^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9]{2,}$/.test(upiId)) {
+        return res.status(400).json({ success: false, message: 'Enter a valid UPI ID (e.g., vitlojas@upi).' });
+      }
+      const updated = await this.prisma.paymentSetting.upsert({
+        where: { id: 'default' },
+        create: { id: 'default', upiId, merchantName, updatedByAdminId: req.user!.id },
+        update: { upiId, merchantName, updatedByAdminId: req.user!.id },
+      });
+      return res.json({ success: true, message: 'Business UPI settings updated.', config: updated });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  initiateUpiPayment = async (req: PaymentAuthRequest, res: Response, next: NextFunction) => {
+    return this.initiatePayment(req, res, next);
+  };
+
+  submitUpiUtr = async (req: PaymentAuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const { paymentId, bookingId, utrNumber } = req.body || {};
+      const cleanUtr = String(utrNumber || '').trim().toUpperCase();
+      if (!/^[A-Z0-9]{8,22}$/.test(cleanUtr)) {
+        return res.status(400).json({ success: false, message: 'Enter a valid UTR / UPI Reference Number (8–22 alphanumeric characters).' });
+      }
+
+      const targetPayment = paymentId && UUID_REGEX.test(String(paymentId))
+        ? await this.prisma.payment.findUnique({ where: { id: String(paymentId) } })
+        : bookingId && UUID_REGEX.test(String(bookingId))
+          ? await this.prisma.payment.findFirst({ where: { bookingId: String(bookingId) }, orderBy: { createdAt: 'desc' } })
+          : null;
+
+      if (!targetPayment) {
+        return res.status(404).json({ success: false, message: 'Payment record not found. Generate the UPI QR first.' });
+      }
+
+      const role = req.user!.role.toUpperCase();
+      const userId = req.user!.id;
+      const isParticipant =
+        role === 'ADMIN' ||
+        targetPayment.customerId === userId ||
+        targetPayment.providerId === userId ||
+        targetPayment.labId === userId ||
+        targetPayment.clinicId === userId;
+      if (!isParticipant) {
+        return res.status(403).json({ success: false, message: 'Only the booking patient or assigned provider can submit the UTR.' });
+      }
+      if (targetPayment.status === PaymentStatus.PAID) {
+        return res.status(400).json({ success: false, message: 'Payment is already verified and paid.' });
+      }
+
+      const rawMethod = String(req.body?.paymentMethod || 'UPI').toUpperCase();
+      const resolvedMethod = rawMethod === 'BANK' || rawMethod === 'BANK_TRANSFER' ? PaymentMethod.BANK_TRANSFER : PaymentMethod.UPI;
+
+      const dup = await this.prisma.payment.findFirst({
+        where: { utrNumber: cleanUtr, id: { not: targetPayment.id } },
+      });
+      if (dup) {
+        return res.status(409).json({
+          success: false,
+          code: 'DUPLICATE_UTR',
+          message: 'This UTR / UPI reference number has already been submitted for another payment.',
+        });
+      }
+
+      const updated = await this.prisma.$transaction(async (tx) => {
+        const saved = await tx.payment.update({
+          where: { id: targetPayment.id },
+          data: {
+            utrNumber: cleanUtr,
+            paymentMethod: resolvedMethod,
+            status: PaymentStatus.PROCESSING,
+            upiVerificationStatus: 'PENDING_VERIFICATION',
+            verificationNote: 'Verification pending — awaiting admin bank statement check',
+          },
+        });
+        await tx.paymentAuditLog.create({
+          data: {
+            actorUserId: req.user!.id,
+            actorRole: role,
+            action: 'UPI_UTR_SUBMITTED',
+            entityType: 'Payment',
+            entityId: saved.id,
+            reason: `UTR ${cleanUtr} submitted; marked PENDING_VERIFICATION`,
+            metadata: { bookingId: saved.bookingId, utrNumber: cleanUtr },
+          },
+        });
+        await writeOutboxEvent(tx, {
+          eventType: 'payment.upi_utr_submitted',
+          aggregateId: saved.id,
+          payload: { paymentId: saved.id, bookingId: saved.bookingId, utrNumber: cleanUtr, amount: toNum(saved.totalAmount) },
+        });
+        return saved;
+      });
+
+      return res.json({
+        success: true,
+        message: 'UTR submitted. Status: Verification pending until confirmed by Admin.',
+        payment: serializePayment(updated),
+      });
+    } catch (err: any) {
+      if (err?.code === 'P2002') {
+        return res.status(409).json({
+          success: false,
+          code: 'DUPLICATE_UTR',
+          message: 'This UTR / UPI reference number has already been submitted.',
+        });
+      }
+      return next(err);
+    }
+  };
+
+  getPendingUpiPayments = async (_req: PaymentAuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const rows = await this.prisma.payment.findMany({
+        where: { upiVerificationStatus: 'PENDING_VERIFICATION' },
+        orderBy: { updatedAt: 'desc' },
+        take: 100,
+      });
+      return res.json({ success: true, count: rows.length, payments: rows.map(serializePayment) });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  verifyUpiPayment = async (req: PaymentAuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const { id } = req.params;
+      const decision = String(req.body?.decision || req.body?.status || '').toUpperCase();
+      const note = String(req.body?.note || req.body?.rejectionReason || '').trim();
+      if (!UUID_REGEX.test(id)) return res.status(400).json({ success: false, message: 'Valid payment UUID required.' });
+      if (!['APPROVED', 'REJECTED'].includes(decision)) {
+        return res.status(400).json({ success: false, message: 'decision must be APPROVED or REJECTED.' });
+      }
+      if (decision === 'REJECTED' && note.length < 3) {
+        return res.status(400).json({ success: false, message: 'A rejection reason is required.' });
+      }
+
+      const existing = await this.prisma.payment.findUnique({ where: { id } });
+      if (!existing) return res.status(404).json({ success: false, message: 'Payment not found.' });
+      if (existing.status === PaymentStatus.PAID && decision === 'APPROVED') {
+        return res.json({ success: true, message: 'Payment already approved.', payment: serializePayment(existing) });
+      }
+
+      const now = new Date();
+      const updated = await this.prisma.$transaction(async (tx) => {
+        const saved = await tx.payment.update({
+          where: { id },
+          data: {
+            status: decision === 'APPROVED' ? PaymentStatus.PAID : PaymentStatus.FAILED,
+            upiVerificationStatus: decision,
+            verifiedByAdminId: req.user!.id,
+            verifiedAt: now,
+            paidAt: decision === 'APPROVED' ? now : existing.paidAt,
+            failureReason: decision === 'REJECTED' ? note : null,
+            verificationNote: note || (decision === 'APPROVED' ? 'Verified on bank statement by Admin' : 'Rejected by Admin'),
+          },
+        });
+        if (decision === 'APPROVED') {
+          await this.ensureOnlineSettlementTx(tx, saved, now);
+        }
+        await tx.paymentAuditLog.create({
+          data: {
+            actorUserId: req.user!.id,
+            actorRole: 'ADMIN',
+            action: decision === 'APPROVED' ? 'UPI_PAYMENT_APPROVED' : 'UPI_PAYMENT_REJECTED',
+            entityType: 'Payment',
+            entityId: saved.id,
+            reason: note || `Admin marked UPI payment ${decision}`,
+            metadata: { bookingId: saved.bookingId, utrNumber: saved.utrNumber },
+          },
+        });
+        await writeOutboxEvent(tx, {
+          eventType: decision === 'APPROVED' ? 'payment.verified' : 'payment.upi_rejected',
+          aggregateId: saved.id,
+          payload: { paymentId: saved.id, bookingId: saved.bookingId, utrNumber: saved.utrNumber, status: saved.status },
+        });
+        return saved;
+      });
+
+      if (decision === 'APPROVED') {
+        await notifyBookingPaymentPaid(
+          updated.bookingId,
+          updated.gatewayOrderId || 'UPI',
+          updated.utrNumber || 'UPI_VERIFIED'
+        );
+      }
+
+      return res.json({
+        success: true,
+        message: decision === 'APPROVED' ? 'UPI payment verified and marked PAID.' : 'UPI payment rejected.',
+        payment: serializePayment(updated),
       });
     } catch (err) {
       return next(err);

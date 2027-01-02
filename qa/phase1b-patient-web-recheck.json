@@ -1,0 +1,137 @@
+{
+  "generatedAt": "2027-01-02T06:13:51.289Z",
+  "results": [
+    {
+      "id": "PAT-WEB-01R",
+      "screen": "HomePage (/)",
+      "status": "PASS",
+      "details": "4cats=true brokenImgs=0 overflowX=false consoleErrs=0 httpFails=0",
+      "serviceLinks": [
+        "/services",
+        "/services/physiotherapy",
+        "/services/occupational-therapy",
+        "/services/elder-care",
+        "/services/laboratory-test"
+      ],
+      "consoleErrors": [],
+      "httpFailures": []
+    },
+    {
+      "id": "PAT-WEB-04R",
+      "screen": "Login + F5 reload persistence",
+      "status": "PASS",
+      "details": "path=/ hasToken=true"
+    },
+    {
+      "id": "PAT-WEB-06R",
+      "screen": "ServiceDetailsPage slug resolution",
+      "status": "FAIL",
+      "details": "/laboratory-test ok=false http=[{\"method\":\"GET\",\"url\":\"http://localhost:5000/api/v1/services/categories/laboratory-test\",\"status\":404},{\"method\":\"GET\",\"url\":\"http://localhost:5000/api/v1/services/categories/laboratory-test\",\"status\":404}] | /lab-test ok=true http=[]",
+      "slugASnippet": "VITLOJAS Home Services Professionals 9 Book Visit Q Install Vitlojas App Add Vitlojas to your device Install Could not load service category Service category not found Retry All Services VITLOJAS Your Health, Our Care. V",
+      "slugBSnippet": "VITLOJAS Home Services Professionals 9 Book Visit Q Install Vitlojas App Add Vitlojas to your device Install All Services Laboratory Test Services Comprehensive diagnostic blood panels, pathology testing, and home sample"
+    },
+    {
+      "id": "PAT-WEB-07R",
+      "screen": "LabProfilePage -> CartPage",
+      "status": "PASS",
+      "details": "cartItems=1 hasSubtotalOrPrice=true httpFails=0",
+      "cartSnippet": "VITLOJAS Home Services Professionals 9 Book Visit Q Diagnostic Tests Cart Add ₹311 more for FREE Home Sample Collection Blood test orders with a subtotal strictly greater than ₹350 receive free home sample collection. SELECTED DIAGNOSTIC CENTRE Diagnostic Lab ",
+      "cartStatus": 200
+    },
+    {
+      "id": "PAT-WEB-08R",
+      "screen": "BookingWizardPage 4-step + back + confirm",
+      "status": "FAIL",
+      "details": "s3=\"STEP 3 OF 4\" afterHistBack={\"path\":\"/book\",\"step\":\"STEP 2 OF 4\"} s4=STEP 4 OF 4 confirmedPath=/book httpFails=[]",
+      "step1Btns": [
+        "9",
+        "Book Visit",
+        "Q",
+        "Back",
+        "Physiotherapy",
+        "Occupational Therapy",
+        "Elder Care",
+        "Laboratory Test",
+        "Select Service",
+        "Select Service",
+        "Select Service",
+        "Select Service",
+        "Select Service",
+        "Select Service",
+        "Select Service"
+      ],
+      "s2Inputs": [
+        {
+          "name": "houseNumber",
+          "ph": "e.g. Flat 304, Royal Apartments",
+          "val": ""
+        },
+        {
+          "name": "street",
+          "ph": "e.g. Ring Road, MG Road",
+          "val": ""
+        },
+        {
+          "name": "area",
+          "ph": "e.g. Vijay Nagar, Palasia, Rajwada",
+          "val": ""
+        },
+        {
+          "name": "landmark",
+          "ph": "e.g. Near C21 Mall",
+          "val": ""
+        },
+        {
+          "name": "city",
+          "ph": "Indore",
+          "val": "Indore"
+        },
+        {
+          "name": "pincode",
+          "ph": "452001",
+          "val": "452001"
+        }
+      ],
+      "s3Btns": [
+        {
+          "t": "9",
+          "d": false
+        },
+        {
+          "t": "Book Visit",
+          "d": false
+        },
+        {
+          "t": "Q",
+          "d": false
+        },
+        {
+          "t": "Back",
+          "d": false
+        },
+        {
+          "t": "Review Booking (Step 4)",
+          "d": false
+        }
+      ]
+    },
+    {
+      "id": "PAT-WEB-09R",
+      "screen": "CustomerDashboard Cancel action",
+      "status": "PASS",
+      "details": "btns=[\"10\",\"Book Visit\",\"Q\",\"Install\",\"ALL\",\"RECURRING PLANS\",\"PENDING\",\"ACCEPTED\",\"IN PROGRESS\",\"COMPLETED\",\"CANCELLED\",\"Details\",\"Details\",\"Details\",\"Details\"] httpFailures=[]"
+    },
+    {
+      "id": "PAT-WEB-09B",
+      "screen": "404 Not Found Route",
+      "status": "PASS",
+      "details": "path=/this-route-does-not-exist-qa textLen=645 txt=\"VITLOJAS\\nHome\\nServices\\nProfessionals\\n10\\nBook Visit\\nQ\\nInstall Vitlojas App\\nAdd Vitlojas to your device\\nInstall\\nVITLOJAS\\nYour Health, Our Care.\\n\\nVerified doorstep Physiotherapy, Occupational Therapy, El\""
+    },
+    {
+      "id": "PAT-WEB-10R",
+      "screen": "Logout + ProtectedRoute guard",
+      "status": "FAIL",
+      "details": "logoutClicked=true afterLogout={\"hasToken\":true,\"path\":\"/customer/menu\"} guardOnMyBookings={\"hasToken\":true,\"path\":\"/my-bookings\"}"
+    }
+  ]
+}

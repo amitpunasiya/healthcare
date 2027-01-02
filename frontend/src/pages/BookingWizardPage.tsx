@@ -971,7 +971,7 @@ export const BookingWizardPage: React.FC = () => {
       style={{ maxWidth: '900px' }}
     >
       {/* Persistent 4-Step Progress Header */}
-      <div style={{ marginBottom: spacing[6] }}>
+      <div style={{ marginBottom: spacing[4] }}>
         <div
           style={{
             display: 'flex',
@@ -1004,29 +1004,35 @@ export const BookingWizardPage: React.FC = () => {
           </div>
         </div>
 
-        {/* 4-Step Bar */}
+        {/* Named 4-Step Progress Stepper */}
         <div
+          className="vit-stepper"
           role="progressbar"
           aria-valuenow={step}
           aria-valuemin={1}
           aria-valuemax={4}
           aria-label={`Booking step ${step} of 4`}
-          style={{
-            backgroundColor: colors.border,
-            height: '8px',
-            borderRadius: radius.full,
-            overflow: 'hidden',
-            marginBottom: spacing[3],
-          }}
         >
-          <div
-            style={{
-              width: `${(step / 4) * 100}%`,
-              height: '100%',
-              backgroundColor: colors.primary,
-              transition: 'width 0.25s ease',
-            }}
-          />
+          {[
+            { num: 1, label: isLabCategory ? 'Tests' : 'Service' },
+            { num: 2, label: 'Address' },
+            { num: 3, label: isLabCategory ? 'Lab & Slot' : 'Slot & Plan' },
+            { num: 4, label: 'Confirm' },
+          ].map((item) => {
+            const isActive = step === item.num;
+            const isDone = step > item.num;
+            return (
+              <div
+                key={item.num}
+                className={`vit-stepper__item${isActive ? ' vit-stepper__item--active' : ''}${isDone ? ' vit-stepper__item--done' : ''}`}
+              >
+                <span className="vit-stepper__dot" aria-hidden="true">
+                  {isDone ? <Check size={12} strokeWidth={3} /> : item.num}
+                </span>
+                <span className="vit-stepper__label">{item.label}</span>
+              </div>
+            );
+          })}
         </div>
 
         {/* Always-visible Context Summary Strip (Chosen Service, Date/Time, Price) */}
@@ -1109,16 +1115,12 @@ export const BookingWizardPage: React.FC = () => {
          ========================================================================= */}
       {step === 1 && categories.length > 0 ? (
         <div>
-          <div style={{ marginBottom: spacing[6] }}>
-            <div style={{ fontWeight: 700, fontSize: fontSize.sm, color: colors.text, marginBottom: spacing[3] }}>
+          <div style={{ marginBottom: spacing[4] }}>
+            <div style={{ fontWeight: 700, fontSize: fontSize.sm, color: colors.text, marginBottom: spacing[2] }}>
               Choose Healthcare Category
             </div>
             <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 170px), 1fr))',
-                gap: spacing[3],
-              }}
+              className="vit-book-cat-grid"
               role="group"
               aria-label="Healthcare categories"
             >
@@ -1131,20 +1133,11 @@ export const BookingWizardPage: React.FC = () => {
                     key={cat._id}
                     type="button"
                     aria-pressed={isSelected}
+                    className="vit-book-cat-tile"
                     onClick={() => handleSelectCategory(cat)}
                     style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: spacing[2],
-                      padding: spacing[4],
-                      minHeight: '96px',
-                      borderRadius: radius.md,
                       border: isSelected ? `2px solid ${colors.primary}` : `1px solid ${colors.border}`,
                       backgroundColor: isSelected ? colors.primaryLight : colors.surface,
-                      cursor: 'pointer',
-                      textAlign: 'center',
                     }}
                   >
                     <div
@@ -1186,129 +1179,135 @@ export const BookingWizardPage: React.FC = () => {
 
           {isLabCategory ? (
             <div>
-              {/* Sticky Top Action & Test Selection Summary */}
+              {/* Sticky Compact Test Selection Summary & Search */}
               <div
                 className="vit-sticky-subbar"
                 style={{
                   backgroundColor: colors.surface,
-                  padding: spacing[4],
+                  padding: `${spacing[2]} ${spacing[3]}`,
                   borderRadius: radius.md,
                   border: selectedTests.length > 0 ? `2px solid ${colors.primary}` : `1px solid ${colors.border}`,
                   boxShadow: 'var(--shadow-sm)',
-                  marginBottom: spacing[4],
+                  marginBottom: spacing[3],
                 }}
               >
                 <div
                   style={{
                     display: 'flex',
-                    justifyContent: 'space-between',
                     alignItems: 'center',
+                    justifyContent: 'space-between',
                     flexWrap: 'wrap',
-                    gap: spacing[3],
+                    gap: `${spacing[1]} ${spacing[2]}`,
                   }}
                 >
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2], flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: fontSize.base, fontWeight: 800, color: colors.text }}>
-                        {selectedTests.length} {selectedTests.length === 1 ? 'Test' : 'Tests'} Selected
-                      </span>
-                      <span style={{ fontSize: fontSize.base, fontWeight: 800, color: colors.primary }}>
-                        Subtotal: ₹{testsSubtotal}
-                      </span>
-                      <Badge variant={testsSubtotal > 350 ? 'success' : 'warning'}>
-                        {testsSubtotal > 350
-                          ? 'FREE Home Collection'
-                          : `Home Collection ₹50 (Add ₹${351 - testsSubtotal} more for FREE)`}
-                      </Badge>
-                    </div>
-                    <p style={{ color: colors.textMuted, fontSize: fontSize.xs, margin: `${spacing[1]} 0 0 0` }}>
-                      {selectedTests.length === 0
-                        ? 'Select one or more blood tests below to continue.'
-                        : 'Continue to confirm your location and select a diagnostic lab.'}
-                    </p>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2], flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: fontSize.sm, fontWeight: 800, color: colors.text }}>
+                      {selectedTests.length} {selectedTests.length === 1 ? 'Test' : 'Tests'} Selected
+                    </span>
+                    <span style={{ fontSize: fontSize.sm, fontWeight: 800, color: colors.primary }}>
+                      ₹{testsSubtotal}
+                    </span>
                   </div>
-
-                  <Button
-                    type="button"
-                    variant="primary"
-                    disabled={selectedTests.length === 0}
-                    rightIcon={<ArrowRight size={16} strokeWidth={2} />}
-                    onClick={() => goToStep(2)}
-                  >
-                    Continue to Location (Step 2)
-                  </Button>
+                  <Badge variant={testsSubtotal > 350 ? 'success' : 'warning'}>
+                    {testsSubtotal > 350
+                      ? 'FREE Collection'
+                      : `Collection ₹50 · +₹${351 - testsSubtotal} for FREE`}
+                  </Badge>
                 </div>
 
                 {selectedTests.length > 0 ? (
-                  <div style={{ marginTop: spacing[3], paddingTop: spacing[3], borderTop: `1px solid ${colors.border}` }}>
-                    <div style={{ fontSize: fontSize.xs, fontWeight: 700, color: colors.textMuted, marginBottom: spacing[2] }}>
-                      Selected Tests ({selectedTests.length}):
-                    </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: spacing[2], maxHeight: '96px', overflowY: 'auto' }}>
-                      {selectedTests.map((t) => (
-                        <span
-                          key={t._id}
+                  <div
+                    style={{
+                      marginTop: spacing[2],
+                      paddingTop: spacing[2],
+                      borderTop: `1px solid ${colors.border}`,
+                      display: 'flex',
+                      flexWrap: 'nowrap',
+                      gap: spacing[1],
+                      overflowX: 'auto',
+                      WebkitOverflowScrolling: 'touch',
+                      scrollbarWidth: 'thin',
+                    }}
+                  >
+                    {selectedTests.map((t) => (
+                      <span
+                        key={t._id}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '2px',
+                          flexShrink: 0,
+                          whiteSpace: 'nowrap',
+                          backgroundColor: colors.primaryLight,
+                          border: `1px solid ${colors.primaryBorder}`,
+                          color: colors.primary,
+                          fontSize: fontSize.xs,
+                          fontWeight: 700,
+                          padding: `1px ${spacing[1]} 1px ${spacing[2]}`,
+                          borderRadius: radius.full,
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        <span>{t.name} (₹{t.basePrice})</span>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${t.name}`}
+                          title={`Remove ${t.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSelectTest(t);
+                          }}
                           style={{
+                            border: 'none',
+                            background: 'none',
+                            color: colors.dangerText,
+                            cursor: 'pointer',
+                            padding: '2px',
                             display: 'inline-flex',
                             alignItems: 'center',
-                            gap: spacing[1],
-                            backgroundColor: colors.primaryLight,
-                            border: `1px solid ${colors.primaryBorder}`,
-                            color: colors.primary,
-                            fontSize: fontSize.xs,
-                            fontWeight: 700,
-                            padding: `2px ${spacing[2]}`,
-                            borderRadius: radius.full,
                           }}
                         >
-                          <span>{t.name} (₹{t.basePrice})</span>
-                          <button
-                            type="button"
-                            aria-label={`Remove ${t.name}`}
-                            title={`Remove ${t.name}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleSelectTest(t);
-                            }}
-                            style={{
-                              border: 'none',
-                              background: 'none',
-                              color: colors.dangerText,
-                              cursor: 'pointer',
-                              padding: '4px',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                            }}
-                          >
-                            <X size={13} strokeWidth={2} aria-hidden="true" />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
+                          <X size={12} strokeWidth={2.5} aria-hidden="true" />
+                        </button>
+                      </span>
+                    ))}
                   </div>
                 ) : null}
 
-                <div style={{ marginTop: spacing[3] }}>
-                  <Input
-                    label="Search blood tests"
-                    type="search"
+                <div className="ui-input-wrap" style={{ marginTop: spacing[2] }}>
+                  <span className="ui-input__adornment-left">
+                    <Search size={16} strokeWidth={2} aria-hidden="true" />
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="search"
+                    enterKeyHint="search"
+                    aria-label="Search blood tests"
                     placeholder="Search CBC, Thyroid, Sugar, Lipid, Vitamin D..."
                     value={testSearch}
                     onChange={(e) => setTestSearch(e.target.value)}
-                    leftAdornment={<Search size={18} strokeWidth={2} aria-hidden="true" />}
-                    rightAdornment={
-                      testSearch ? (
-                        <button
-                          type="button"
-                          className="ui-icon-btn"
-                          aria-label="Clear test search"
-                          onClick={() => setTestSearch('')}
-                        >
-                          <X size={16} strokeWidth={2} aria-hidden="true" />
-                        </button>
-                      ) : null
-                    }
+                    className={`ui-input ui-input--with-left${testSearch ? ' ui-input--with-right' : ''}`}
+                    style={{
+                      minHeight: '38px',
+                      height: '38px',
+                      paddingTop: '6px',
+                      paddingBottom: '6px',
+                      fontSize: fontSize.sm,
+                    }}
                   />
+                  {testSearch ? (
+                    <span className="ui-input__adornment-right">
+                      <button
+                        type="button"
+                        className="ui-icon-btn"
+                        aria-label="Clear test search"
+                        onClick={() => setTestSearch('')}
+                        style={{ minWidth: '32px', minHeight: '32px', padding: '4px' }}
+                      >
+                        <X size={15} strokeWidth={2} aria-hidden="true" />
+                      </button>
+                    </span>
+                  ) : null}
                 </div>
               </div>
 
@@ -1406,11 +1405,12 @@ export const BookingWizardPage: React.FC = () => {
               {/* Persistent Floating Selection Cart Bar */}
               {selectedTests.length > 0 ? (
                 <div className="vit-floating-bar" role="region" aria-label="Selected blood tests summary">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: spacing[3] }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: spacing[2], minWidth: 0 }}>
                     <div
+                      className="vit-floating-bar__icon"
                       style={{
-                        width: '40px',
-                        height: '40px',
+                        width: '38px',
+                        height: '38px',
                         borderRadius: radius.full,
                         backgroundColor: colors.primary,
                         display: 'flex',
@@ -1419,16 +1419,16 @@ export const BookingWizardPage: React.FC = () => {
                         flexShrink: 0,
                       }}
                     >
-                      <ShoppingCart size={20} strokeWidth={2} color={colors.textInverse} aria-hidden="true" />
+                      <ShoppingCart size={18} strokeWidth={2} color={colors.textInverse} aria-hidden="true" />
                     </div>
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: fontSize.sm }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="vit-floating-bar__title" style={{ fontWeight: 700, fontSize: fontSize.sm, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {selectedTests.length} {selectedTests.length === 1 ? 'Blood Test' : 'Blood Tests'} Selected • ₹{testsSubtotal}
                       </div>
-                      <div style={{ fontSize: fontSize.xs, color: testsSubtotal > 350 ? '#4ade80' : '#fbbf24' }}>
+                      <div className="vit-floating-bar__sub" style={{ fontSize: fontSize.xs, color: testsSubtotal > 350 ? '#4ade80' : '#fbbf24', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {testsSubtotal > 350
-                          ? 'Qualifies for FREE home collection'
-                          : `Add ₹${351 - testsSubtotal} more for FREE collection`}
+                          ? 'FREE home collection'
+                          : `Add ₹${351 - testsSubtotal} more for FREE`}
                       </div>
                     </div>
                   </div>

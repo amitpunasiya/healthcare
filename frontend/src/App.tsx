@@ -1,5 +1,34 @@
-import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import React, { useEffect } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+
+const ScrollToTop: React.FC = () => {
+  const { pathname, search, hash } = useLocation();
+  useEffect(() => {
+    if (typeof window !== 'undefined' && 'scrollRestoration' in window.history) {
+      window.history.scrollRestoration = 'manual';
+    }
+  }, []);
+
+  useEffect(() => {
+    if (hash) return;
+    const resetToTop = () => {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    };
+    resetToTop();
+    const raf = window.requestAnimationFrame(() => {
+      resetToTop();
+      const mainEl = document.getElementById('main-content');
+      if (mainEl && document.activeElement !== mainEl) {
+        mainEl.focus({ preventScroll: true });
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [pathname, search, hash]);
+
+  return null;
+};
 import { AuthProvider } from './context/AuthContext';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
@@ -38,6 +67,7 @@ import { LabEmployeePortal } from './pages/LabEmployeePortal';
 import { CustomerPaymentsPage } from './pages/CustomerPaymentsPage';
 import { ProviderEarningsPage } from './pages/ProviderEarningsPage';
 import { ProviderMyProfilePage } from './pages/ProviderMyProfilePage';
+import { NotFoundPage } from './pages/NotFoundPage';
 import { ProviderComplaintsPage } from './pages/ProviderComplaintsPage';
 import { ProviderHelpSupportPage } from './pages/ProviderHelpSupportPage';
 import { ProviderSafetyPage } from './pages/ProviderSafetyPage';
@@ -105,11 +135,12 @@ export const App: React.FC = () => {
     <ToastProvider>
       <AuthProvider>
         <BrowserRouter>
+          <ScrollToTop />
           <div className="app-container">
             <OfflineBanner />
             <Navbar />
           <PWAInstallBanner />
-          <main className="main-content">
+          <main id="main-content" className="main-content" tabIndex={-1} style={{ outline: 'none' }}>
             <Routes>
               {/* Public & Role-Aware Entry Route */}
               <Route path="/" element={<RoleHomeRoute />} />
@@ -635,6 +666,7 @@ export const App: React.FC = () => {
                   </ProtectedRoute>
                 }
               />
+              <Route path="*" element={<NotFoundPage />} />
             </Routes>
           </main>
           <Footer />

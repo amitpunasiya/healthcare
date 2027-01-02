@@ -16,10 +16,33 @@ export const getAdminApiBaseUrl = () => {
 
 const adminApi = axios.create({
   baseURL: getAdminApiBaseUrl(),
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
 });
+
+let adminRefreshPromise: Promise<string | null> | null = null;
+
+async function silentRefreshAdminToken(): Promise<string | null> {
+  if (!adminRefreshPromise) {
+    adminRefreshPromise = axios
+      .post(`${getAdminApiBaseUrl()}/auth/refresh`, {}, { withCredentials: true })
+      .then((res) => {
+        const nextToken = res.data?.accessToken || res.data?.token;
+        if (nextToken) {
+          localStorage.setItem('admin_token', nextToken);
+          return nextToken as string;
+        }
+        return null;
+      })
+      .catch(() => null)
+      .finally(() => {
+        adminRefreshPromise = null;
+      });
+  }
+  return adminRefreshPromise;
+}
 
 adminApi.interceptors.request.use(
   (config) => {
@@ -34,8 +57,21 @@ adminApi.interceptors.request.use(
 
 adminApi.interceptors.response.use(
   (response) => response,
-  (error) => {
-    if (error.response?.status === 401) {
+  async (error) => {
+    const original = error.config;
+    if (
+      error.response?.status === 401 &&
+      original &&
+      !original._retry &&
+      !/\/auth\/(login|refresh|logout)/i.test(original.url || '')
+    ) {
+      original._retry = true;
+      const refreshed = await silentRefreshAdminToken();
+      if (refreshed) {
+        original.headers = original.headers || {};
+        original.headers.Authorization = `Bearer ${refreshed}`;
+        return adminApi(original);
+      }
       localStorage.removeItem('admin_token');
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new Event('admin_unauthorized'));

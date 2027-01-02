@@ -1,0 +1,68 @@
+{
+  "generatedAt": "2027-01-02T06:12:15.552Z",
+  "results": [
+    {
+      "id": "SEC-01",
+      "phase": "PHASE4",
+      "area": "Gateway blocks ALL /*/internal endpoints (including /support/internal/*)",
+      "status": "FAIL",
+      "details": "supportInternal=200 | matrix={\"auth\":403,\"directory\":403,\"documents\":403,\"reports\":403,\"labs\":403,\"services\":403,\"pricing\":403,\"bookings\":403,\"payments\":403,\"policies\":403,\"support\":200}"
+    },
+    {
+      "id": "SEC-02",
+      "phase": "PHASE4",
+      "area": "Role x Endpoint authorization matrix (11 checks)",
+      "status": "PASS",
+      "details": "11/11 matched expected 401/403"
+    },
+    {
+      "id": "SEC-03",
+      "phase": "PHASE4",
+      "area": "IDOR isolation (Patient 2 -> Patient 1 booking; Lab 2 -> Lab 1 assign)",
+      "status": "PASS",
+      "details": "pat2Read=403 pat2Cancel=403 pat2Contact=403 lab2Assign=NO_LAB_BK"
+    },
+    {
+      "id": "SEC-04",
+      "phase": "PHASE4",
+      "area": "Upload validation (EXE rejected on /documents/upload; unauth /reports/upload rejected)",
+      "status": "PASS",
+      "details": "exeUpload=400 unauthReportUpload=401"
+    },
+    {
+      "id": "SEC-05",
+      "phase": "PHASE4",
+      "area": "Webhook rejects forged/invalid HMAC signature",
+      "status": "PASS",
+      "details": "HTTP 400 msg=Invalid webhook signature"
+    },
+    {
+      "id": "SEC-06",
+      "phase": "PHASE4",
+      "area": "Socket.IO authentication handshake (reject no/bad token, allow valid token)",
+      "status": "PASS",
+      "details": "noAuth=REJECTED:44{\"message\":\"Unauthorized socket connection\"} badAuth=REJECTED:44{\"message\":\"Invalid or expired JWT\"} goodAuth=CONNECTED:40{\"sid\":\"70x_BtUdtpo3-l_bAAAC\"}"
+    },
+    {
+      "id": "REL-01",
+      "phase": "PHASE5",
+      "area": "Docker Compose internal *_SERVICE_URL env vars complete",
+      "status": "FAIL",
+      "details": "Missing: vitlojas-identity-service:BOOKING_SERVICE_URL, vitlojas-directory-service:BOOKING_SERVICE_URL, vitlojas-directory-service:PAYMENT_SERVICE_URL, vitlojas-directory-service:COMPLIANCE_SERVICE_URL, vitlojas-booking-dispatch-service:PAYMENT_SERVICE_URL, vitlojas-payment-ledger-service:COMPLIANCE_SERVICE_URL"
+    },
+    {
+      "id": "REL-02",
+      "phase": "PHASE5",
+      "area": "RabbitMQ DLQs empty & all main queues have consumers",
+      "status": "FAIL",
+      "details": "dlqNonZero=[] zeroConsumerMain=[\"q.media.events\\t0\\t0\"]"
+    },
+    {
+      "id": "REL-03",
+      "phase": "PHASE5",
+      "area": "Transactional Outbox unpublished backlog across 8 DBs",
+      "status": "PASS",
+      "details": "{\"db_identity\":0,\"db_directory\":0,\"db_catalog\":0,\"db_booking\":0,\"db_payment\":0,\"db_media\":0,\"db_notification\":0,\"db_compliance\":0}"
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+ALTER TABLE "users"
+  ADD COLUMN IF NOT EXISTS "reapply_wait_days" INTEGER,
+  ADD COLUMN IF NOT EXISTS "reapply_after" TIMESTAMPTZ(6);

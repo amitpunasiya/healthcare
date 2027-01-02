@@ -14,6 +14,7 @@ import {
   serializeBooking,
   toNum,
   UUID_REGEX,
+  validateBookingDateTimeIST,
 } from '../utils/bookingUtils';
 
 export class CartController {
@@ -432,6 +433,11 @@ export class CartController {
           success: false,
           message: 'serviceAddress, bookingDate and timeSlot are mandatory for sample collection checkout.',
         });
+      }
+
+      const slotCheck = validateBookingDateTimeIST(String(bookingDate), String(timeSlot.startTime));
+      if (!slotCheck.valid) {
+        return res.status(400).json({ success: false, message: slotCheck.message });
       }
 
       const cart = await this.prisma.diagnosticCart.findUnique({

@@ -27,6 +27,7 @@ import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { Booking } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
+import { ProviderCollectPaymentModal } from '../components/provider/ProviderCollectPaymentModal';
 import { buildReadableAddress, calculateHaversineDistance } from '../utils/location';
 import { ProviderDestinationMap } from '../components/ProviderDestinationMap';
 import { NewBookingRequestPopup } from '../components/provider/NewBookingRequestPopup';
@@ -67,12 +68,14 @@ export const ProviderDashboard: React.FC = () => {
   const [otpInput, setOtpInput] = useState<string>('');
   const [otpError, setOtpError] = useState<string>('');
   const [confirmCompleteId, setConfirmCompleteId] = useState<string | null>(null);
+  const [paymentModalBooking, setPaymentModalBooking] = useState<any | null>(null);
 
   const [analyticsData, setAnalyticsData] = useState<any>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [cashPayables, setCashPayables] = useState<any[]>([]);
   const [cashSummary, setCashSummary] = useState<any>(null);
   const [activeKpiModal, setActiveKpiModal] = useState<ProviderKpiModalType | null>(null);
+  const [workTab, setWorkTab] = useState<'ACTIVE' | 'REQUESTS' | 'COMPLETED'>('ACTIVE');
 
   const [showPayPlatformModal, setShowPayPlatformModal] = useState(false);
   const [payTxnRef, setPayTxnRef] = useState('');
@@ -508,8 +511,47 @@ export const ProviderDashboard: React.FC = () => {
     ['REQUESTED', 'SEARCHING', 'PENDING'].includes(b.status)
   );
   const ongoingActiveBookings = uniqueBookings.filter((b) =>
-    ['ACCEPTED', 'IN_PROGRESS', 'PAYMENT_PENDING'].includes(b.status)
+    ['ACCEPTED', 'ON_THE_WAY', 'IN_PROGRESS', 'PAYMENT_PENDING'].includes(b.status)
   );
+  const trackableBookingIdsKey = uniqueBookings
+    .filter((b) => ['ACCEPTED', 'ON_THE_WAY', 'IN_PROGRESS'].includes(b.status) && b._id)
+    .map((b) => b._id)
+    .sort()
+    .join(',');
+
+  // Publish live GPS coordinates while the provider has active accepted/en-route/in-progress visits
+  useEffect(() => {
+    if (!trackableBookingIdsKey || typeof navigator === 'undefined' || !navigator.geolocation) {
+      return;
+    }
+    const ids = trackableBookingIdsKey.split(',').filter(Boolean);
+    let lastSentAt = 0;
+
+    const pushCoords = (pos: GeolocationPosition) => {
+      const now = Date.now();
+      if (now - lastSentAt < 10000) return;
+      lastSentAt = now;
+      const payload = {
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
+        heading: pos.coords.heading ?? undefined,
+        speed: pos.coords.speed ?? undefined,
+      };
+      for (const bid of ids) {
+        api.post(`/bookings/${bid}/location`, payload).catch(() => {});
+      }
+    };
+
+    const watchId = navigator.geolocation.watchPosition(
+      pushCoords,
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [trackableBookingIdsKey]);
   const completedBookings = uniqueBookings.filter((b) =>
     ['COMPLETED', 'PAID'].includes(b.status)
   );
@@ -593,47 +635,67 @@ export const ProviderDashboard: React.FC = () => {
       : 'No pending deadline';
 
   return (
-    <div className="vit-page" style={{ maxWidth: '1040px' }}>
-      {/* Top Bar */}
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: tokens.spacing[3],
-          marginBottom: tokens.spacing[4],
-          paddingBottom: tokens.spacing[4],
-          borderBottom: `1px solid ${tokens.colors.border}`,
-        }}
-      >
-        <div>
-          <div className="vit-eyebrow" style={{ color: tokens.colors.primary }}>
-            Provider Dashboard • {specializationLabel}
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap', marginTop: '2px' }}>
-            <h1 className="vit-h1">{user?.fullName || 'Healthcare Provider'}</h1>
-            <Badge variant="info">Partner</Badge>
+    <div className="vit-page" style={{ maxWidth: '1040px', paddingTop: tokens.spacing[4] }}>
+      {/* Unified Top Panel: Provider Identity + Single Online Toggle + 4 KPIs + Dues Strip */}
+      <section className="vit-promise-panel" style={{ marginBottom: tokens.spacing[4] }} aria-label="Provider overview and controls">
+        {/* Top Row: Name, Status, Online Toggle, Quick Actions */}
+        <div
+          style={{
+            padding: `${tokens.spacing[3]} ${tokens.spacing[4]}`,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: tokens.spacing[3],
+          }}
+        >
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.primary, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              {specializationLabel} • 5 km radius
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap', marginTop: '2px' }}>
+              <h1 style={{ margin: 0, fontSize: tokens.fontSize.lg, fontWeight: 800, color: tokens.colors.text }}>
+                {user?.fullName || 'Healthcare Provider'}
+              </h1>
+              {user?.verificationStatus === 'VERIFIED' ? (
+                <Badge variant="success" hideIcon icon={<ShieldCheck size={12} aria-hidden="true" />}>
+                  Verified
+                </Badge>
+              ) : (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[1], flexWrap: 'wrap' }}>
+                  <Badge variant="warning" hideIcon icon={<AlertTriangle size={12} aria-hidden="true" />}>
+                    Verification pending
+                  </Badge>
+                  {import.meta.env.DEV && (
+                    <Button type="button" variant="primary" size="sm" onClick={handleVerifySelf}>
+                      Instant verify (Dev)
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+            {availabilityAdvisory ? (
+              <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.primary, fontWeight: 600, marginTop: '2px' }}>
+                {availabilityAdvisory}
+              </div>
+            ) : null}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], marginTop: tokens.spacing[2], flexWrap: 'wrap' }}>
+          <div className="vit-prv-header-actions">
+            {/* Single Clean Online / Offline Toggle */}
             <button
               type="button"
-              onClick={() => handleToggleAvailability(!isAvailable)}
+              role="switch"
+              aria-checked={isAvailable}
+              aria-label="Ready to Work"
               disabled={availabilityLoading}
+              className="vit-status-pill-btn"
+              onClick={() => handleToggleAvailability(!isAvailable)}
               title={isAvailable ? 'Switch to Offline' : 'Switch to Online (Ready to Work)'}
               style={{
-                minHeight: '44px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: tokens.spacing[2],
-                backgroundColor: isAvailable ? tokens.colors.success : tokens.colors.textMuted,
-                color: tokens.colors.textInverse,
-                padding: `${tokens.spacing[2]} ${tokens.spacing[4]}`,
-                borderRadius: tokens.radius.full,
-                fontSize: tokens.fontSize.xs,
-                fontWeight: 700,
-                border: 'none',
+                backgroundColor: isAvailable ? tokens.colors.successBg : tokens.colors.surfaceSubtle,
+                color: isAvailable ? tokens.colors.successText : tokens.colors.textSecondary,
+                border: `1px solid ${isAvailable ? tokens.colors.successBorder : tokens.colors.borderStrong}`,
                 cursor: availabilityLoading ? 'wait' : 'pointer',
               }}
             >
@@ -642,87 +704,143 @@ export const ProviderDashboard: React.FC = () => {
                   width: '8px',
                   height: '8px',
                   borderRadius: tokens.radius.full,
-                  backgroundColor: isAvailable ? '#bbf7d0' : tokens.colors.border,
+                  backgroundColor: isAvailable ? tokens.colors.success : tokens.colors.textSubtle,
                 }}
               />
-              <span>
-                {availabilityLoading
-                  ? 'Updating...'
-                  : isAvailable
-                  ? 'ONLINE (Ready to Work)'
-                  : 'OFFLINE'}
-              </span>
+              <span>{availabilityLoading ? 'Updating...' : isAvailable ? 'Online' : 'Offline'}</span>
             </button>
 
-            {user?.verificationStatus === 'VERIFIED' ? (
-              <Badge variant="success" hideIcon icon={<ShieldCheck size={13} aria-hidden="true" />}>
-                Verified Professional
-              </Badge>
-            ) : (
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
-                <Badge variant="warning" hideIcon icon={<AlertTriangle size={13} aria-hidden="true" />}>
-                  Verification pending
-                </Badge>
-                {import.meta.env.DEV && (
-                  <Button type="button" variant="primary" size="sm" onClick={handleVerifySelf}>
-                    Instant verify (Dev)
-                  </Button>
-                )}
-              </div>
-            )}
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              loading={locLoading}
+              onClick={handleGetProviderLocation}
+              leftIcon={<Navigation size={14} aria-hidden="true" />}
+            >
+              {providerCoords ? 'GPS on' : 'GPS'}
+            </Button>
+
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              loading={analyticsLoading}
+              onClick={() => {
+                fetchBookings();
+                fetchAnalytics();
+                fetchAvailability();
+                if (refreshUser) refreshUser().catch(() => {});
+              }}
+              leftIcon={<RefreshCw size={14} aria-hidden="true" />}
+            >
+              Refresh
+            </Button>
+
+            <Link
+              to="/provider/bookings"
+              className="ui-btn ui-btn--secondary ui-btn--sm"
+              style={{ textDecoration: 'none' }}
+            >
+              <List size={14} aria-hidden="true" />
+              <span>All bookings</span>
+            </Link>
           </div>
         </div>
 
-        {/* Actions */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
-          <Button
+        {/* Merged 4-Up KPI Strip (Today, Pending, Active, Today's Earnings) */}
+        <div className="vit-prv-kpi-bar" data-testid="section-service-specific">
+          <button
             type="button"
-            variant="secondary"
-            size="sm"
-            loading={locLoading}
-            onClick={handleGetProviderLocation}
-            leftIcon={<Navigation size={14} aria-hidden="true" />}
+            data-testid="kpi-card-today-bookings"
+            className="vit-prv-kpi-cell"
+            onClick={() => setActiveKpiModal('today_bookings')}
           >
-            {providerCoords ? 'GPS Active' : 'GPS'}
-          </Button>
+            <span className="vit-prv-kpi-cell__label">{serviceConfig.todayLabel}</span>
+            <span className="vit-prv-kpi-cell__value vit-prv-kpi-cell__value--primary">{todayBookingsCount}</span>
+            <span className="vit-prv-kpi-cell__sub">Today (IST) →</span>
+          </button>
 
-          <Button
+          <button
             type="button"
-            variant="secondary"
-            size="sm"
-            loading={analyticsLoading}
-            onClick={() => {
-              fetchBookings();
-              fetchAnalytics();
-              fetchAvailability();
-              if (refreshUser) refreshUser().catch(() => {});
-            }}
-            leftIcon={<RefreshCw size={14} aria-hidden="true" />}
+            data-testid="kpi-card-pending-bookings"
+            className="vit-prv-kpi-cell"
+            onClick={() => setWorkTab('REQUESTS')}
           >
-            Refresh
-          </Button>
+            <span className="vit-prv-kpi-cell__label">{serviceConfig.pendingLabel}</span>
+            <span className="vit-prv-kpi-cell__value" style={{ color: pendingRequests.length > 0 ? tokens.colors.warningText : tokens.colors.text }}>
+              {pendingRequests.length}
+            </span>
+            <span className="vit-prv-kpi-cell__sub">Tap to review →</span>
+          </button>
 
-          <Link
-            to="/provider/bookings"
-            className="ui-btn ui-btn--secondary ui-btn--sm"
-            style={{ textDecoration: 'none' }}
+          <button
+            type="button"
+            data-testid="kpi-card-active-sessions"
+            className="vit-prv-kpi-cell"
+            onClick={() => setWorkTab('ACTIVE')}
           >
-            <List size={14} aria-hidden="true" />
-            <span>Bookings</span>
-          </Link>
+            <span className="vit-prv-kpi-cell__label">{serviceConfig.activeLabel}</span>
+            <span className="vit-prv-kpi-cell__value">{ongoingActiveBookings.length}</span>
+            <span className="vit-prv-kpi-cell__sub">In progress →</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="kpi-card-today-earnings"
+            className="vit-prv-kpi-cell"
+            onClick={() => navigate('/provider/earnings')}
+          >
+            <span className="vit-prv-kpi-cell__label">Today&apos;s earnings (net)</span>
+            <span className="vit-prv-kpi-cell__value vit-prv-kpi-cell__value--primary">
+              ₹{Math.round(todayEarningsAmount).toLocaleString('en-IN')}
+            </span>
+            <span className="vit-prv-kpi-cell__sub">{todayCompletedCount} completed →</span>
+          </button>
         </div>
-      </div>
 
-      {/* Incomplete Registration Banner */}
+        {/* Integrated Dues & Settlement Footer Bar */}
+        <div className="vit-prv-dues-bar" data-testid="section-payment-due">
+          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3], flexWrap: 'wrap' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontWeight: 700, color: totalPlatformDue > 0 ? tokens.colors.dangerText : tokens.colors.text }}>
+              <CreditCard size={14} aria-hidden="true" />
+              Platform due: ₹{Math.round(totalPlatformDue).toLocaleString('en-IN')}
+            </span>
+            <span style={{ color: tokens.colors.textMuted }}>
+              Submitted: ₹{Math.round(submittedPlatformAmount)} • Verified: ₹{Math.round(verifiedPlatformAmount)}
+            </span>
+            {totalPlatformDue > 0 && earliestDueDateText !== 'No pending deadline' ? (
+              <span style={{ color: tokens.colors.warningText, fontWeight: 600 }}>
+                Due: {earliestDueDateText}
+              </span>
+            ) : null}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
+            <button
+              type="button"
+              data-testid="kpi-card-due-payment"
+              onClick={() => setActiveKpiModal('due_payment')}
+              className="ui-btn ui-btn--secondary ui-btn--sm"
+            >
+              {totalPlatformDue > 0 ? 'Pay & history' : 'History'}
+            </button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => navigate('/provider/earnings')}>
+              Earnings →
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      {/* Alert Banners (only shown when action required) */}
       {regBreakdown && (regBreakdown.progressPercentage < 100 || user?.verificationStatus !== 'VERIFIED') && (
         <Card
-          padding="md"
+          padding="sm"
           style={{
             backgroundColor:
               regBreakdown.progressPercentage === 100 ? tokens.colors.successBg : tokens.colors.warningBg,
             borderColor:
               regBreakdown.progressPercentage === 100 ? tokens.colors.successBorder : tokens.colors.warningBorder,
-            marginBottom: tokens.spacing[4],
+            marginBottom: tokens.spacing[3],
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -730,43 +848,36 @@ export const ProviderDashboard: React.FC = () => {
             flexWrap: 'wrap',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3], flex: 1, minWidth: '240px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flex: 1, minWidth: '220px' }}>
             <ShieldCheck
-              size={22}
+              size={18}
               color={regBreakdown.progressPercentage === 100 ? tokens.colors.successText : tokens.colors.warningText}
               aria-hidden="true"
             />
-            <div>
-              <div style={{ fontWeight: 700, color: tokens.colors.text, fontSize: tokens.fontSize.sm }}>
-                Complete your provider registration ({regBreakdown.progressPercentage}%)
-              </div>
-              <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted, marginTop: '2px' }}>
-                {regBreakdown.progressPercentage === 100
-                  ? 'Your profile is awaiting administrative verification.'
-                  : 'Complete the remaining onboarding steps to begin accepting bookings.'}
-              </div>
-            </div>
+            <span style={{ fontWeight: 700, color: tokens.colors.text, fontSize: tokens.fontSize.xs }}>
+              Registration {regBreakdown.progressPercentage}% complete —{' '}
+              {regBreakdown.progressPercentage === 100
+                ? 'awaiting admin verification.'
+                : 'finish remaining steps to accept bookings.'}
+            </span>
           </div>
-
           <Link
             to={`/provider/complete-registration?step=${regBreakdown.firstIncompleteStep || 1}`}
             className="ui-btn ui-btn--primary ui-btn--sm"
             style={{ textDecoration: 'none' }}
           >
-            <span>{regBreakdown.progressPercentage === 100 ? 'View status' : 'Continue registration'}</span>
-            <ChevronRight size={14} aria-hidden="true" />
+            {regBreakdown.progressPercentage === 100 ? 'View status' : 'Continue'}
           </Link>
         </Card>
       )}
 
-      {/* Overdue Cash Settlement Banner */}
       {summary.isRestricted && (
         <Card
-          padding="md"
+          padding="sm"
           style={{
             backgroundColor: tokens.colors.dangerBg,
             borderColor: tokens.colors.dangerBorder,
-            marginBottom: tokens.spacing[4],
+            marginBottom: tokens.spacing[3],
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -774,35 +885,23 @@ export const ProviderDashboard: React.FC = () => {
             flexWrap: 'wrap',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: tokens.spacing[3], flex: 1, minWidth: '240px' }}>
-            <AlertTriangle size={20} color={tokens.colors.dangerText} style={{ flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
-            <div>
-              <div style={{ fontWeight: 700, color: tokens.colors.dangerText, fontSize: tokens.fontSize.sm }}>
-                Booking requests paused (account restricted)
-              </div>
-              <p style={{ margin: '2px 0 0', fontSize: tokens.fontSize.xs, color: tokens.colors.dangerText, lineHeight: 1.45 }}>
-                {summary.restrictionReason ||
-                  'Your cash platform settlement is overdue. Settle the outstanding charge to resume receiving requests.'}
-              </p>
-              <div style={{ marginTop: tokens.spacing[1], fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.dangerText }}>
-                Overdue commission: ₹{summary.overdueAmount || summary.totalPlatformAmountDue || 0}
-              </div>
-            </div>
-          </div>
+          <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.dangerText, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <AlertTriangle size={16} aria-hidden="true" />
+            Booking requests paused — Overdue commission ₹{summary.overdueAmount || summary.totalPlatformAmountDue || 0}.
+          </span>
           <Button type="button" variant="danger" size="sm" onClick={() => setShowPayPlatformModal(true)}>
             Pay now
           </Button>
         </Card>
       )}
 
-      {/* Approaching Deadline Warning */}
       {!summary.isRestricted && summary.totalPlatformAmountDue > 0 && summary.earliestDeadline && (
         <Card
-          padding="md"
+          padding="sm"
           style={{
             backgroundColor: tokens.colors.warningBg,
             borderColor: tokens.colors.warningBorder,
-            marginBottom: tokens.spacing[4],
+            marginBottom: tokens.spacing[3],
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -810,323 +909,71 @@ export const ProviderDashboard: React.FC = () => {
             flexWrap: 'wrap',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3], flex: 1, minWidth: '240px' }}>
-            <Clock size={18} color={tokens.colors.warningText} style={{ flexShrink: 0 }} aria-hidden="true" />
-            <div>
-              <div style={{ fontWeight: 700, color: tokens.colors.warningText, fontSize: tokens.fontSize.sm }}>
-                24-hour cash settlement deadline active
-              </div>
-              <p style={{ margin: '2px 0 0', fontSize: tokens.fontSize.xs, color: tokens.colors.warningText }}>
-                Platform fee of ₹{summary.totalPlatformAmountDue} due in {countdownStr || '24 hours'}. Pay before expiry to avoid restriction.
-              </p>
-            </div>
-          </div>
+          <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.warningText, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <Clock size={15} aria-hidden="true" />
+            ₹{summary.totalPlatformAmountDue} platform fee due in {countdownStr || '24 hours'}.
+          </span>
           <Button type="button" variant="secondary" size="sm" onClick={() => setShowPayPlatformModal(true)}>
             Pay due
           </Button>
         </Card>
       )}
 
-      {/* Availability Card */}
-      <Card
-        padding="md"
+      {/* Merged Work Queue Header with Segmented Tabs */}
+      <div
+        ref={requestsSectionRef}
         style={{
-          marginBottom: tokens.spacing[6],
-          borderColor: isAvailable ? tokens.colors.successBorder : tokens.colors.border,
           display: 'flex',
-          justifyContent: 'space-between',
           alignItems: 'center',
-          gap: tokens.spacing[4],
+          justifyContent: 'space-between',
           flexWrap: 'wrap',
+          gap: tokens.spacing[2],
+          marginBottom: tokens.spacing[3],
         }}
       >
-        <div style={{ flex: 1, minWidth: '240px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
-            <span className="vit-eyebrow">Availability status</span>
-            <Badge variant={isAvailable ? 'success' : 'neutral'}>
-              5 km service radius active
-            </Badge>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], marginTop: tokens.spacing[1] }}>
-            <span
-              style={{
-                width: '10px',
-                height: '10px',
-                borderRadius: tokens.radius.full,
-                backgroundColor: isAvailable ? tokens.colors.success : tokens.colors.textSubtle,
-                display: 'inline-block',
-              }}
-            />
-            <span
-              style={{
-                fontSize: tokens.fontSize.lg,
-                fontWeight: 700,
-                color: isAvailable ? tokens.colors.successText : tokens.colors.textSecondary,
-              }}
-            >
-              {isAvailable ? 'Ready to Work' : 'Not Available (Offline)'}
-            </span>
-          </div>
-
-          <p style={{ margin: `${tokens.spacing[1]} 0 0`, fontSize: tokens.fontSize.sm, color: tokens.colors.textMuted }}>
-            {isAvailable
-              ? 'You can receive nearby patient booking requests within your 5 km service radius.'
-              : 'You will not receive new booking requests. Accepted bookings remain active.'}
-          </p>
-
-          {availabilityAdvisory && (
-            <p style={{ margin: `${tokens.spacing[2]} 0 0`, fontSize: tokens.fontSize.xs, color: tokens.colors.primary, fontWeight: 700 }}>
-              {availabilityAdvisory}
-            </p>
-          )}
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: tokens.spacing[1] }}>
+        <div className="vit-seg-tabs" role="tablist" aria-label="Provider work queue">
           <button
             type="button"
-            role="switch"
-            aria-checked={isAvailable}
-            aria-label="Ready to Work"
-            disabled={availabilityLoading}
-            onClick={() => handleToggleAvailability(!isAvailable)}
-            style={{
-              position: 'relative',
-              width: '64px',
-              height: '44px',
-              borderRadius: tokens.radius.full,
-              backgroundColor: 'transparent',
-              border: 'none',
-              cursor: availabilityLoading ? 'wait' : 'pointer',
-              padding: 0,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
+            role="tab"
+            className={`vit-seg-tab${workTab === 'ACTIVE' ? ' vit-seg-tab--active' : ''}`}
+            aria-selected={workTab === 'ACTIVE'}
+            onClick={() => setWorkTab('ACTIVE')}
           >
-            <span
-              style={{
-                position: 'relative',
-                width: '58px',
-                height: '32px',
-                borderRadius: tokens.radius.full,
-                backgroundColor: isAvailable ? tokens.colors.success : tokens.colors.borderStrong,
-                padding: '3px',
-                display: 'flex',
-                alignItems: 'center',
-              }}
-            >
-              <span
-                style={{
-                  display: 'block',
-                  width: '26px',
-                  height: '26px',
-                  borderRadius: tokens.radius.full,
-                  backgroundColor: tokens.colors.surface,
-                  boxShadow: tokens.shadow.xs,
-                  transform: isAvailable ? 'translateX(26px)' : 'translateX(0)',
-                  transition: 'transform 0.2s ease',
-                }}
-              />
-            </span>
+            Active ({ongoingActiveBookings.length})
           </button>
-          <span
-            style={{
-              fontSize: tokens.fontSize.xs,
-              fontWeight: 700,
-              color: isAvailable ? tokens.colors.successText : tokens.colors.textMuted,
-            }}
-          >
-            {isAvailable ? 'ON' : 'OFF'}
-          </span>
-        </div>
-      </Card>
-
-      {/* 1. Service-Specific Operations Section */}
-      <section data-testid="section-service-specific" style={{ marginBottom: tokens.spacing[6] }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: tokens.spacing[3] }}>
-          <h2 className="vit-h2" style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
-            <Activity size={18} color={tokens.colors.primary} aria-hidden="true" />
-            <span>{serviceConfig.sectionTitle}</span>
-          </h2>
-          <span style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.textMuted }}>
-            Today (IST)
-          </span>
-        </div>
-
-        <div className="provider-service-grid-3">
           <button
             type="button"
-            data-testid="kpi-card-today-bookings"
-            className="provider-kpi-card"
-            onClick={() => setActiveKpiModal('today_bookings')}
-            style={{ backgroundColor: tokens.colors.surface, border: `1.5px solid ${tokens.colors.primaryBorder}` }}
+            role="tab"
+            className={`vit-seg-tab${workTab === 'REQUESTS' ? ' vit-seg-tab--active' : ''}`}
+            aria-selected={workTab === 'REQUESTS'}
+            onClick={() => setWorkTab('REQUESTS')}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-              <div
-                style={{
-                  width: '38px',
-                  height: '38px',
-                  borderRadius: tokens.radius.md,
-                  backgroundColor: tokens.colors.primaryLight,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <Calendar size={18} color={tokens.colors.primary} aria-hidden="true" />
-              </div>
-              <ChevronRight size={15} color={tokens.colors.primary} aria-hidden="true" />
-            </div>
-            <div>
-              <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.primary, lineHeight: 1.1 }}>
-                {todayBookingsCount}
-              </div>
-              <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text, marginTop: tokens.spacing[1] }}>
-                {serviceConfig.todayLabel}
-              </div>
-            </div>
+            Requests ({pendingRequests.length})
           </button>
-
           <button
             type="button"
-            data-testid="kpi-card-pending-bookings"
-            className="provider-kpi-card"
-            onClick={() => setActiveKpiModal('pending_bookings')}
-            style={{ backgroundColor: tokens.colors.surface, border: `1.5px solid ${tokens.colors.warningBorder}` }}
+            role="tab"
+            className={`vit-seg-tab${workTab === 'COMPLETED' ? ' vit-seg-tab--active' : ''}`}
+            aria-selected={workTab === 'COMPLETED'}
+            onClick={() => setWorkTab('COMPLETED')}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-              <div
-                style={{
-                  width: '38px',
-                  height: '38px',
-                  borderRadius: tokens.radius.md,
-                  backgroundColor: tokens.colors.warningBg,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <Clock size={18} color={tokens.colors.warningText} aria-hidden="true" />
-              </div>
-              <ChevronRight size={15} color={tokens.colors.warningText} aria-hidden="true" />
-            </div>
-            <div>
-              <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.warningText, lineHeight: 1.1 }}>
-                {pendingRequests.length}
-              </div>
-              <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text, marginTop: tokens.spacing[1] }}>
-                {serviceConfig.pendingLabel}
-              </div>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            data-testid="kpi-card-active-sessions"
-            className="provider-kpi-card"
-            onClick={() => navigate('/provider/bookings')}
-            style={{ backgroundColor: tokens.colors.surface, border: `1.5px solid ${tokens.colors.infoBorder}` }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-              <div
-                style={{
-                  width: '38px',
-                  height: '38px',
-                  borderRadius: tokens.radius.md,
-                  backgroundColor: tokens.colors.infoBg,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <ShieldCheck size={18} color={tokens.colors.infoText} aria-hidden="true" />
-              </div>
-              <ChevronRight size={15} color={tokens.colors.infoText} aria-hidden="true" />
-            </div>
-            <div>
-              <div style={{ fontSize: tokens.fontSize.xl, fontWeight: 700, color: tokens.colors.infoText, lineHeight: 1.1 }}>
-                {ongoingActiveBookings.length}
-              </div>
-              <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.text, marginTop: tokens.spacing[1] }}>
-                {serviceConfig.activeLabel}
-              </div>
-            </div>
+            Completed ({completedBookings.length})
           </button>
         </div>
-      </section>
 
-      {/* 2. Total Earnings Today */}
-      <section data-testid="section-today-earnings" style={{ marginBottom: tokens.spacing[6] }}>
-        <button
-          type="button"
-          data-testid="kpi-card-today-earnings"
-          className="provider-kpi-card"
-          onClick={() => navigate('/provider/earnings')}
-          style={{
-            backgroundColor: tokens.colors.successBg,
-            border: `1.5px solid ${tokens.colors.successBorder}`,
-            padding: tokens.spacing[4],
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: tokens.spacing[4],
-          }}
+        <Link
+          to="/provider/policies"
+          style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.primary, fontWeight: 600, textDecoration: 'none' }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[4] }}>
-            <div
-              style={{
-                width: '48px',
-                height: '48px',
-                borderRadius: tokens.radius.md,
-                backgroundColor: tokens.colors.success,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-              }}
-            >
-              <Wallet size={22} color={tokens.colors.textInverse} aria-hidden="true" />
-            </div>
-            <div>
-              <div className="vit-eyebrow" style={{ color: tokens.colors.successText }}>
-                Total earnings today
-              </div>
-              <div style={{ fontSize: tokens.fontSize['2xl'], fontWeight: 700, color: tokens.colors.successText, lineHeight: 1.1, marginTop: '2px' }}>
-                ₹{Math.round(todayEarningsAmount).toLocaleString('en-IN')}
-              </div>
-              <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.successText, fontWeight: 600, marginTop: '2px' }}>
-                Net provider earnings after platform charges • {todayCompletedCount} completed booking{todayCompletedCount === 1 ? '' : 's'} today
-              </div>
-            </div>
-          </div>
+          Partner policies →
+        </Link>
+      </div>
 
-          <span
-            className="ui-btn ui-btn--secondary ui-btn--sm"
-            style={{ color: tokens.colors.successText, borderColor: tokens.colors.successBorder }}
-          >
-            <span>Detailed earnings</span>
-            <ChevronRight size={15} aria-hidden="true" />
-          </span>
-        </button>
-      </section>
-
-      {/* 3. Current Bookings */}
-      <section data-testid="section-current-bookings" style={{ marginBottom: tokens.spacing[6] }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: tokens.spacing[3], flexWrap: 'wrap', gap: tokens.spacing[2] }}>
-          <h2 className="vit-h2" style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
-            <Calendar size={18} color={tokens.colors.primary} aria-hidden="true" />
-            <span>Current Bookings</span>
-            <Badge variant="info">{ongoingActiveBookings.length} Active</Badge>
-          </h2>
-          <Link
-            to="/provider/bookings"
-            style={{ fontSize: tokens.fontSize.sm, color: tokens.colors.primary, fontWeight: 700, textDecoration: 'none' }}
-          >
-            All bookings
-          </Link>
-        </div>
+      {/* TAB 1: Active Bookings */}
+      <section
+        data-testid="section-current-bookings"
+        style={{ display: workTab === 'ACTIVE' ? 'block' : 'none', marginBottom: tokens.spacing[4] }}
+      >
 
         {loading ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[3] }}>
@@ -1346,15 +1193,26 @@ export const ProviderDashboard: React.FC = () => {
                           size="sm"
                           style={{ backgroundColor: tokens.colors.success, borderColor: tokens.colors.success }}
                           disabled={processingId === b._id}
-                          onClick={() => setConfirmCompleteId(b._id)}
-                          leftIcon={<CheckCheck size={14} aria-hidden="true" />}
+                          onClick={() => setPaymentModalBooking(b)}
+                          leftIcon={<Wallet size={14} aria-hidden="true" />}
                         >
-                          Complete service
+                          Accept payment &amp; complete
                         </Button>
                       )}
 
                       {isPaymentPending && (
-                        <Badge variant="warning">Awaiting patient payment</Badge>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
+                          <Badge variant="warning">Awaiting payment verification</Badge>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setPaymentModalBooking(b)}
+                            leftIcon={<Wallet size={14} aria-hidden="true" />}
+                          >
+                            Payment options
+                          </Button>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -1365,145 +1223,11 @@ export const ProviderDashboard: React.FC = () => {
         )}
       </section>
 
-      {/* 4. Payment Due Section */}
-      <section data-testid="section-payment-due" style={{ marginBottom: tokens.spacing[6] }}>
-        <button
-          type="button"
-          data-testid="kpi-card-due-payment"
-          className="provider-kpi-card"
-          onClick={() => setActiveKpiModal('due_payment')}
-          style={{
-            backgroundColor: totalPlatformDue > 0 ? tokens.colors.dangerBg : tokens.colors.warningBg,
-            border: `1.5px solid ${totalPlatformDue > 0 ? tokens.colors.dangerBorder : tokens.colors.warningBorder}`,
-            padding: tokens.spacing[4],
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', flexWrap: 'wrap', gap: tokens.spacing[3] }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[3] }}>
-              <div
-                style={{
-                  width: '44px',
-                  height: '44px',
-                  borderRadius: tokens.radius.md,
-                  backgroundColor: totalPlatformDue > 0 ? tokens.colors.danger : tokens.colors.warning,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                }}
-              >
-                <CreditCard size={20} color={tokens.colors.textInverse} aria-hidden="true" />
-              </div>
-              <div>
-                <div className="vit-eyebrow" style={{ color: tokens.colors.dangerText }}>
-                  Payment due (platform charges)
-                </div>
-                <div
-                  style={{
-                    fontSize: tokens.fontSize.xl,
-                    fontWeight: 700,
-                    color: totalPlatformDue > 0 ? tokens.colors.dangerText : tokens.colors.text,
-                    lineHeight: 1.15,
-                  }}
-                >
-                  ₹{Math.round(totalPlatformDue).toLocaleString('en-IN')}
-                </div>
-              </div>
-            </div>
-
-            <span
-              className="ui-btn ui-btn--secondary ui-btn--sm"
-              style={{ color: tokens.colors.dangerText, borderColor: tokens.colors.dangerBorder }}
-            >
-              <span>{totalPlatformDue > 0 ? 'Pay and history' : 'Payment history'}</span>
-              <ChevronRight size={15} aria-hidden="true" />
-            </span>
-          </div>
-
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))',
-              gap: tokens.spacing[2],
-              width: '100%',
-              marginTop: tokens.spacing[2],
-            }}
-          >
-            <div style={{ backgroundColor: tokens.colors.surface, borderRadius: tokens.radius.sm, padding: tokens.spacing[2], border: `1px solid ${tokens.colors.dangerBorder}` }}>
-              <div className="vit-eyebrow">Pending</div>
-              <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.dangerText }}>
-                ₹{Math.round(totalPlatformDue)}
-              </div>
-            </div>
-            <div style={{ backgroundColor: tokens.colors.surface, borderRadius: tokens.radius.sm, padding: tokens.spacing[2], border: `1px solid ${tokens.colors.primaryBorder}` }}>
-              <div className="vit-eyebrow">Submitted</div>
-              <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.primary }}>
-                ₹{Math.round(submittedPlatformAmount)}
-              </div>
-            </div>
-            <div style={{ backgroundColor: tokens.colors.surface, borderRadius: tokens.radius.sm, padding: tokens.spacing[2], border: `1px solid ${tokens.colors.successBorder}` }}>
-              <div className="vit-eyebrow">Verified</div>
-              <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.successText }}>
-                ₹{Math.round(verifiedPlatformAmount)}
-              </div>
-            </div>
-            <div style={{ backgroundColor: tokens.colors.surface, borderRadius: tokens.radius.sm, padding: tokens.spacing[2], border: `1px solid ${tokens.colors.warningBorder}` }}>
-              <div className="vit-eyebrow">Due date</div>
-              <div style={{ fontSize: tokens.fontSize.xs, fontWeight: 700, color: tokens.colors.warningText, marginTop: '2px' }}>
-                {earliestDueDateText}
-              </div>
-            </div>
-          </div>
-        </button>
-      </section>
-
-      {/* 5. Incoming Booking Requests */}
-      <section ref={requestsSectionRef} data-testid="section-incoming-requests" style={{ marginBottom: tokens.spacing[6] }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: tokens.spacing[3], flexWrap: 'wrap', gap: tokens.spacing[2] }}>
-          <h2 className="vit-h2" style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2], flexWrap: 'wrap' }}>
-            <Bell size={18} color={tokens.colors.warningText} aria-hidden="true" />
-            <span>Incoming Booking Requests</span>
-            <Badge variant={pendingRequests.length > 0 ? 'warning' : 'neutral'}>
-              {pendingRequests.length} Pending
-            </Badge>
-          </h2>
-          {pendingRequests.length > 0 && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setActiveKpiModal('pending_bookings')}
-            >
-              View all
-            </Button>
-          )}
-        </div>
-
-        <Card
-          padding="sm"
-          data-testid="provider-booking-policy-strip"
-          style={{
-            backgroundColor: tokens.colors.surfaceSubtle,
-            marginBottom: tokens.spacing[3],
-            fontSize: tokens.fontSize.xs,
-            color: tokens.colors.textSecondary,
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: tokens.spacing[2],
-          }}
-        >
-          <span>
-            <strong>Partner policy reminder:</strong> Accept only bookings you can fulfill on time, arrive at the registered address, verify Start OTP, and never mark completion early.
-          </span>
-          <Link
-            to="/provider/policies"
-            style={{ color: tokens.colors.primary, fontWeight: 700, textDecoration: 'underline', whiteSpace: 'nowrap' }}
-          >
-            Provider policies
-          </Link>
-        </Card>
+      {/* TAB 2: Incoming Booking Requests */}
+      <section
+        data-testid="section-incoming-requests"
+        style={{ display: workTab === 'REQUESTS' ? 'block' : 'none', marginBottom: tokens.spacing[4] }}
+      >
 
         {loading ? (
           <SkeletonCard lines={3} />
@@ -1664,27 +1388,23 @@ export const ProviderDashboard: React.FC = () => {
         onGoToBookings={() => navigate('/provider/bookings')}
       />
 
-      {/* Recent Completed Bookings */}
-      {completedBookings.length > 0 && (
-        <section style={{ marginBottom: tokens.spacing[6] }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: tokens.spacing[3] }}>
-            <h2 className="vit-h2" style={{ display: 'flex', alignItems: 'center', gap: tokens.spacing[2] }}>
-              <CheckCheck size={17} color={tokens.colors.successText} aria-hidden="true" />
-              <span>Recent Completed Bookings</span>
-              <Badge variant="success">{completedBookings.length}</Badge>
-            </h2>
-            <Link
-              to="/provider/bookings"
-              style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.primary, fontWeight: 700, textDecoration: 'none' }}
-            >
-              View all
-            </Link>
-          </div>
+      {/* TAB 3: Recent Completed Bookings */}
+      <section
+        style={{ display: workTab === 'COMPLETED' ? 'block' : 'none', marginBottom: tokens.spacing[4] }}
+      >
+        {completedBookings.length === 0 ? (
+          <EmptyState
+            variant="empty"
+            icon={<CheckCheck size={28} aria-hidden="true" />}
+            title="No completed bookings yet"
+            description="Completed visits and earned payouts will appear here."
+          />
+        ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spacing[2] }}>
-            {completedBookings.slice(0, 5).map((b) => (
+            {completedBookings.slice(0, 10).map((b) => (
               <Card
                 key={b._id}
-                padding="md"
+                padding="sm"
                 variant="interactive"
                 onClick={() => setSelectedBookingModal(b)}
                 style={{
@@ -1703,7 +1423,7 @@ export const ProviderDashboard: React.FC = () => {
                   </div>
                 </div>
                 <div style={{ textAlign: 'right', flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
-                  <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.successText }}>
+                  <div style={{ fontSize: tokens.fontSize.sm, fontWeight: 700, color: tokens.colors.primary }}>
                     ₹{(b.pricing as any)?.providerEarning || b.pricing?.totalAmount || 0}
                   </div>
                   <StatusBadge status={b.status} />
@@ -1711,8 +1431,8 @@ export const ProviderDashboard: React.FC = () => {
               </Card>
             ))}
           </div>
-        </section>
-      )}
+        )}
+      </section>
 
       {/* Real-time Incoming Request Popup */}
       <NewBookingRequestPopup
@@ -2027,6 +1747,16 @@ export const ProviderDashboard: React.FC = () => {
           </div>
         )}
       </Modal>
+
+      <ProviderCollectPaymentModal
+        open={Boolean(paymentModalBooking)}
+        booking={paymentModalBooking}
+        onClose={() => setPaymentModalBooking(null)}
+        onSuccess={() => {
+          fetchBookings();
+          fetchAnalytics();
+        }}
+      />
 
       <ConfirmDialog
         open={Boolean(confirmCompleteId)}

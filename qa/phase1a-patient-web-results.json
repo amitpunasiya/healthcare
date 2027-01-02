@@ -1,0 +1,171 @@
+{
+  "generatedAt": "2026-12-30T12:13:47.493Z",
+  "results": [
+    {
+      "id": "PAT-WEB-01",
+      "screen": "HomePage (/)",
+      "status": "PASS",
+      "details": "heroH=333 4cats=true childAdult=false brokenImgs=0 overflowX=false consoleErrs=0 httpFails=[]",
+      "consoleErrors": [],
+      "httpFailures": []
+    },
+    {
+      "id": "PAT-WEB-02",
+      "screen": "HomePage Search",
+      "status": "PASS",
+      "details": "FBS ₹40 shown=true"
+    },
+    {
+      "id": "PAT-WEB-03",
+      "screen": "RegisterPage (/auth/register validation)",
+      "status": "PASS",
+      "details": "sendOtpDisabled=true validationShown=true noChildAdult=true"
+    },
+    {
+      "id": "PAT-WEB-04",
+      "screen": "LoginPage + F5 Session + Navbar",
+      "status": "PASS",
+      "details": "url=/ hasToken=true role=CUSTOMER headerText=\"VITLOJAS\\nHome\\nServices\\nProfessionals\\nBook Visit\\nQ\" consoleErrs=0 httpFails=[]"
+    },
+    {
+      "id": "PAT-WEB-05",
+      "screen": "Customer Authenticated Screens Audit (12 routes)",
+      "status": "PASS",
+      "details": "12/12 routes rendered cleanly with 0 console/HTTP errors",
+      "screenAudit": [
+        {
+          "route": "/customer/profile",
+          "landed": "/customer/profile",
+          "textLen": 1944,
+          "hasErrWord": false,
+          "consoleErrs": 0,
+          "httpFails": []
+        },
+        {
+          "route": "/customer/menu",
+          "landed": "/customer/menu",
+          "textLen": 1505,
+          "hasErrWord": false,
+          "consoleErrs": 0,
+          "httpFails": []
+        },
+        {
+          "route": "/settings",
+          "landed": "/settings",
+          "textLen": 1194,
+          "hasErrWord": false,
+          "consoleErrs": 0,
+          "httpFails": []
+        },
+        {
+          "route": "/customer/ratings",
+          "landed": "/customer/ratings",
+          "textLen": 869,
+          "hasErrWord": false,
+          "consoleErrs": 0,
+          "httpFails": []
+        },
+        {
+          "route": "/payments",
+          "landed": "/payments",
+          "textLen": 875,
+          "hasErrWord": false,
+          "consoleErrs": 0,
+          "httpFails": []
+        },
+        {
+          "route": "/my-reports",
+          "landed": "/my-reports",
+          "textLen": 882,
+          "hasErrWord": false,
+          "consoleErrs": 0,
+          "httpFails": []
+        },
+        {
+          "route": "/notifications",
+          "landed": "/notifications",
+          "textLen": 1048,
+          "hasErrWord": false,
+          "consoleErrs": 0,
+          "httpFails": []
+        },
+        {
+          "route": "/help-support",
+          "landed": "/help-support",
+          "textLen": 1300,
+          "hasErrWord": false,
+          "consoleErrs": 0,
+          "httpFails": []
+        },
+        {
+          "route": "/safety",
+          "landed": "/safety",
+          "textLen": 2026,
+          "hasErrWord": false,
+          "consoleErrs": 0,
+          "httpFails": []
+        },
+        {
+          "route": "/complaints",
+          "landed": "/complaints",
+          "textLen": 1169,
+          "hasErrWord": false,
+          "consoleErrs": 0,
+          "httpFails": []
+        },
+        {
+          "route": "/refer-earn",
+          "landed": "/refer-earn",
+          "textLen": 966,
+          "hasErrWord": false,
+          "consoleErrs": 0,
+          "httpFails": []
+        },
+        {
+          "route": "/customer/policies",
+          "landed": "/customer/policies",
+          "textLen": 3337,
+          "hasErrWord": false,
+          "consoleErrs": 0,
+          "httpFails": []
+        }
+      ]
+    },
+    {
+      "id": "PAT-WEB-06",
+      "screen": "ServiceDetailsPage (/services/laboratory-test vs /services/lab-test)",
+      "status": "FAIL",
+      "details": "/services/laboratory-test hasFbs=false http=[]; /services/lab-test hasFbs=false has40=false http=[]"
+    },
+    {
+      "id": "PAT-WEB-07",
+      "screen": "Labs, LabProfilePage & CartPage (/labs, /labs/:id, /cart)",
+      "status": "FAIL",
+      "details": "labsHasQa1=true btnsSample=[\"2\",\"Q\",\"Install\",\"All Diagnostic Labs\",\"All Tests (146)\",\"Blood Test\"] added=true hasSubtotal=false couponUi=false http=[]"
+    },
+    {
+      "id": "PAT-WEB-08",
+      "screen": "BookingWizardPage (/book 4-Step, History Back, Confirm)",
+      "status": "FAIL",
+      "details": "step2=false step3=false histBack=false step4=false confirmed=false() http=[] btns1=[{\"t\":\"2\",\"d\":false},{\"t\":\"Book Visit\",\"d\":false},{\"t\":\"Q\",\"d\":false},{\"t\":\"Back\",\"d\":false},{\"t\":\"Physiotherapy\",\"d\":false},{\"t\":\"Occupational Therapy\",\"d\":false},{\"t\":\"Elder Care\",\"d\":false},{\"t\":\"Laboratory Test\",\"d\":false}]"
+    },
+    {
+      "id": "PAT-WEB-09",
+      "screen": "MyBookings, History/BookAgain, CustomerDash Cancel, Reviews UI & 404",
+      "status": "FAIL",
+      "details": "myBookHasRows=true bookAgain=true reviewUiInHistory=false dashHasCancel=true dashCancelHttp=none 404TextLen=0"
+    },
+    {
+      "id": "PAT-WEB-10",
+      "screen": "Logout & ProtectedRoute Redirect Guard",
+      "status": "FAIL",
+      "details": "hasToken=true path=/my-bookings"
+    },
+    {
+      "id": "PAT-WEB-11",
+      "screen": "Mobile 390px Responsive Overflow",
+      "status": "PASS",
+      "details": "homeOverflow=false bookOverflow=false"
+    }
+  ]
+}

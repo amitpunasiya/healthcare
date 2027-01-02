@@ -83,24 +83,6 @@ export const PWAInstallBanner: React.FC = () => {
       <aside
         className="pwa-install-banner"
         aria-label="Install Vitlojas App"
-        style={{
-          position: 'fixed',
-          bottom: 'calc(76px + env(safe-area-inset-bottom, 0px))',
-          left: 'var(--space-3)',
-          right: 'var(--space-3)',
-          maxWidth: '460px',
-          margin: '0 auto',
-          backgroundColor: 'var(--color-surface)',
-          borderRadius: 'var(--radius-lg)',
-          boxShadow: 'var(--shadow-md)',
-          border: '1px solid var(--color-border-strong)',
-          padding: 'var(--space-3) var(--space-4)',
-          zIndex: 998,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 'var(--space-3)',
-        }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flex: 1, minWidth: 0 }}>
           <div

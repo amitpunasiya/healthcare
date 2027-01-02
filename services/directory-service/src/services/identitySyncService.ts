@@ -432,7 +432,13 @@ export class IdentitySyncService {
 
   async syncUserVerificationToIdentity(
     userId: string,
-    payload: { status: string; rejectionReason?: string | null; adminId?: string }
+    payload: {
+      status: string;
+      rejectionReason?: string | null;
+      reapplyWaitDays?: number | null;
+      reapplyAfter?: string | null;
+      adminId?: string;
+    }
   ): Promise<boolean> {
     try {
       const res = await fetch(`${directoryConfig.identityServiceUrl}/api/v1/auth/internal/users/${encodeURIComponent(userId)}/verification`, {

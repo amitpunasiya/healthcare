@@ -1,0 +1,138 @@
+{
+  "generatedAt": "2027-01-02T06:05:36.493Z",
+  "referenceCenter": {
+    "label": "Indore Rajwada",
+    "lat": 22.7196,
+    "lng": 75.8577,
+    "radiusKm": 5
+  },
+  "categories": {
+    "physiotherapy": "fb852e25-9080-5650-84aa-ea83a879fc40",
+    "occupationalTherapy": "9c89e5a8-04c3-5bec-85e1-aae87e06e301",
+    "elderCare": "1cf960c4-c2da-5d8b-96ea-5cb0afa33b5e",
+    "laboratoryTest": "162a8aa5-8751-56b5-bde5-fd6565b69b6f"
+  },
+  "accounts": [
+    {
+      "key": "qa-admin",
+      "role": "ADMIN",
+      "userId": "6fb8553e-25a9-47f5-b503-4b19b88d4065",
+      "carePulseId": "CP-ADM-900001",
+      "verificationStatus": "NOT_REQUIRED",
+      "isActive": true,
+      "radiusBucket": "N/A"
+    },
+    {
+      "key": "qa-patient-1",
+      "role": "CUSTOMER",
+      "userId": "39c18278-745b-484c-b33f-899d106edfef",
+      "carePulseId": "CP-CUS-000001",
+      "verificationStatus": "NOT_REQUIRED",
+      "isActive": true,
+      "radiusBucket": "CENTER_22.7196_75.8577"
+    },
+    {
+      "key": "qa-patient-2",
+      "role": "CUSTOMER",
+      "userId": "01db8468-9582-4257-88ed-407e0293cfae",
+      "carePulseId": "CP-CUS-000002",
+      "verificationStatus": "NOT_REQUIRED",
+      "isActive": true,
+      "radiusBucket": "CENTER_22.7196_75.8577"
+    },
+    {
+      "key": "qa-provider-1",
+      "role": "PROVIDER",
+      "userId": "ba671c30-aa15-4ff3-ac3a-7597b9de281c",
+      "carePulseId": "CP-PRV-000001",
+      "verificationStatus": "VERIFIED",
+      "isAvailable": true,
+      "categorySlug": "physiotherapy",
+      "lat": 22.7244,
+      "lng": 75.8839,
+      "radiusBucket": "INSIDE_5KM (~2.7km)"
+    },
+    {
+      "key": "qa-provider-2",
+      "role": "PROVIDER",
+      "userId": "77daafac-a07b-44f0-b90d-156b3bfb419c",
+      "carePulseId": "CP-PRV-000002",
+      "verificationStatus": "VERIFIED",
+      "isAvailable": true,
+      "categorySlug": "physiotherapy",
+      "lat": 22.79,
+      "lng": 75.92,
+      "radiusBucket": "OUTSIDE_5KM (~10.1km)"
+    },
+    {
+      "key": "qa-provider-3",
+      "role": "PROVIDER",
+      "userId": "f4a6ab04-fca0-43e6-9bbd-5665574e2569",
+      "carePulseId": "CP-PRV-000003",
+      "verificationStatus": "PENDING_VERIFICATION",
+      "isAvailable": false,
+      "categorySlug": "elder-care",
+      "lat": 22.705,
+      "lng": 75.87,
+      "radiusBucket": "INSIDE_5KM (~2.0km)"
+    },
+    {
+      "key": "qa-lab-1",
+      "role": "LAB",
+      "userId": "9c079751-f766-4d44-9df2-3414f079c218",
+      "profileId": "cc5ddbf6-4c30-4bce-815d-db86ec60a46e",
+      "carePulseId": "CP-LAB-000001",
+      "verificationStatus": "VERIFIED",
+      "lat": 22.7244,
+      "lng": 75.8839,
+      "radiusBucket": "INSIDE_5KM (~2.7km)"
+    },
+    {
+      "key": "qa-lab-2",
+      "role": "LAB",
+      "userId": "2c8f8f8f-a02e-4106-bfc0-16cc31d0661c",
+      "profileId": "f57a379d-d8db-406c-9e0f-23a4f565210a",
+      "carePulseId": "CP-LAB-000002",
+      "verificationStatus": "VERIFIED",
+      "lat": 22.625,
+      "lng": 75.805,
+      "radiusBucket": "OUTSIDE_5KM (~11.8km)"
+    },
+    {
+      "key": "qa-emp-1",
+      "role": "LAB_EMPLOYEE",
+      "userId": "dec67708-e8a7-4631-b17d-7dd8ad9cc767",
+      "profileId": "29613409-3162-4e64-83ef-e112a52d0fbc",
+      "employeeId": "VIT-LAB-000001",
+      "labId": "cc5ddbf6-4c30-4bce-815d-db86ec60a46e",
+      "verificationStatus": "VERIFIED",
+      "isActive": true,
+      "isSuspended": false,
+      "radiusBucket": "INSIDE_5KM (Lab Alpha)"
+    },
+    {
+      "key": "qa-emp-2",
+      "role": "LAB_EMPLOYEE",
+      "userId": "8248915c-b764-4f59-acd0-079eb88c7dbf",
+      "profileId": "727199f2-1d77-4f93-8217-c168e0646e82",
+      "employeeId": "VIT-LAB-000002",
+      "labId": "cc5ddbf6-4c30-4bce-815d-db86ec60a46e",
+      "verificationStatus": "PENDING_VERIFICATION",
+      "isActive": true,
+      "isSuspended": false,
+      "radiusBucket": "INSIDE_5KM (Lab Alpha)"
+    },
+    {
+      "key": "qa-emp-3",
+      "role": "LAB_EMPLOYEE",
+      "userId": "5cf958f7-c4a1-478b-94f0-c038f3c91f26",
+      "profileId": "93227beb-0ff2-481b-8ba5-fd570b409238",
+      "employeeId": "VIT-LAB-000003",
+      "labId": "cc5ddbf6-4c30-4bce-815d-db86ec60a46e",
+      "verificationStatus": "VERIFIED",
+      "isActive": false,
+      "isSuspended": true,
+      "radiusBucket": "INSIDE_5KM (Lab Alpha)"
+    }
+  ]
+}

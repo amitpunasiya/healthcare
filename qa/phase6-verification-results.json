@@ -1,0 +1,101 @@
+{
+  "generatedAt": "2027-01-02T07:09:58.934Z",
+  "results": [
+    {
+      "id": "C-01",
+      "area": "Gateway blocks ALL 19 internal routes (incl. support & bypasses)",
+      "status": "PASS",
+      "details": "19/19 returned HTTP 403"
+    },
+    {
+      "id": "C-02",
+      "area": "Cross-service endpoints fixed by docker-compose *_SERVICE_URLs",
+      "status": "PASS",
+      "details": "prvEarnMonthly=200 ownerEarn=200 ownerFin=200 admUserBk=200 admUserCmp=200"
+    },
+    {
+      "id": "C-03",
+      "area": "Unverified provider blocked from going ONLINE",
+      "status": "PASS",
+      "details": "HTTP 403 msg=Your account must be verified by an administrator before going ONLINE."
+    },
+    {
+      "id": "H-01",
+      "area": "GET /labs/me, GET /providers/earnings, non-UUID 400 guards",
+      "status": "PASS",
+      "details": "GET /labs/me=200 GET /providers/earnings=200 badPrv=400 badLab=400"
+    },
+    {
+      "id": "H-02",
+      "area": "Slug lookup /laboratory-test and /lab-test both return 200",
+      "status": "PASS",
+      "details": "laboratory-test=200 lab-test=200"
+    },
+    {
+      "id": "H-03",
+      "area": "GET /services?categorySlug=lab-test filters cleanly & sorts ascending",
+      "status": "PASS",
+      "details": "count=146 sorted=true unknownSlugCount=0"
+    },
+    {
+      "id": "H-04",
+      "area": "Public /providers & /labs strip email/phone; /providers applies 5 km filter",
+      "status": "PASS",
+      "details": "prvHasPii=false labHasPii=false nearIncluded=true farExcluded=true count=1"
+    },
+    {
+      "id": "H-09",
+      "area": "Guest allowed read-only POST /bookings/pricing-quote with rate limit; POST /bookings still 401",
+      "status": "PASS",
+      "details": "guestQuote=200 rateLimit=150 guestCreate=401"
+    },
+    {
+      "id": "H-05",
+      "area": "Past date & past time slot today (IST) rejected on booking creation",
+      "status": "PASS",
+      "details": "yesterday=400(Booking date cannot be in the past (IST).) pastTimeToday(10:39)=400(Selected time slot has already passed today (IST). Please choose a future slot.)"
+    },
+    {
+      "id": "H-06",
+      "area": "CUSTOMER blocked from /status (403), blocked past reschedule (400), allowed /cancel (200)",
+      "status": "PASS",
+      "details": "statusEndpoint=403 reschedPast=400 cancel=200"
+    },
+    {
+      "id": "H-08",
+      "area": "RabbitMQ q.media.events has active consumer",
+      "status": "PASS",
+      "details": "line=\"q.media.events\\t0\\t1\""
+    },
+    {
+      "id": "M-01",
+      "area": "Unverified LAB_EMPLOYEE blocked (403) while verified allowed (200)",
+      "status": "PASS",
+      "details": "verifiedEmp=200 unverifiedEmp=403(Your Lab Employee account is pending verification and cannot view or accept bookings yet.)"
+    },
+    {
+      "id": "H-07",
+      "area": "LAB_EMPLOYEE ID generator uses 4-digit VIT-LAB-0001 format (other roles unchanged at 6 digits)",
+      "status": "PASS",
+      "details": "{\"emp\":\"VIT-LAB-0001\",\"cus\":\"CP-CUS-000001\"}"
+    },
+    {
+      "id": "E2E-HV",
+      "area": "Home Visit full lifecycle (race -> arrived -> wrong OTP -> start -> complete -> cash -> review)",
+      "status": "PASS",
+      "details": "race=200/409 arrived=200 wrongOtp=400 start=200 complete=200 cashPay=200 review=201 settlements=200"
+    },
+    {
+      "id": "E2E-LAB",
+      "area": "Lab E2E (checkout -> assign -> emp accept -> collect -> PDF upload -> customer view + IDOR)",
+      "status": "PASS",
+      "details": "checkout=201 assign=200 lab2Idor=403 empAcc=200 collect=200 upload=201() myReps=200 pat2Dl=403 viewed=200"
+    },
+    {
+      "id": "E2E-OT-ELDER",
+      "area": "Occupational Therapy & Elder Care create/cancel",
+      "status": "PASS",
+      "details": "ot=201 elder=201"
+    }
+  ]
+}

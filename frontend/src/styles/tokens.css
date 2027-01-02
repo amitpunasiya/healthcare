@@ -4,19 +4,26 @@
    ============================================================================ */
 
 :root {
-  /* Brand & Semantic Interactive Colors */
+  /* Single Fixed Brand Color Theme — Calm Clinical Blue (#0369a1) */
+  /* Used consistently for navigation, links, active states, and main CTAs (5.9:1 on white) */
   --color-primary: #0369a1;
   --color-primary-hover: #075985;
   --color-primary-light: #e0f2fe;
-  --color-primary-border: #7dd3fc;
+  --color-primary-border: #bae6fd;
 
-  --color-secondary: #0f766e;
-  --color-secondary-hover: #115e59;
-  --color-secondary-light: #ccfbf1;
+  /* Unified accent & secondary aliases (no competing teal/blue mismatch) */
+  --color-accent: #0369a1;
+  --color-accent-hover: #075985;
+  --color-accent-light: #e0f2fe;
+  --color-accent-border: #bae6fd;
+
+  --color-secondary: #0369a1;
+  --color-secondary-hover: #075985;
+  --color-secondary-light: #e0f2fe;
 
   --color-brand-dark: #0f172a;
   --color-brand-obsidian: #0b0f17;
-  --color-brand-accent-on-dark: #eff76e;
+  --color-brand-accent-on-dark: #bae6fd;
 
   /* Neutrals */
   --color-bg: #f8fafc;
@@ -31,7 +38,7 @@
   --color-border: #e2e8f0;
   --color-border-strong: #cbd5e1;
 
-  /* Status Semantics (WCAG AA pairs) */
+  /* Status Semantics (WCAG AA pairs — always pair with icon + label) */
   --color-success: #15803d;
   --color-success-hover: #166534;
   --color-success-text: #166534;
@@ -55,8 +62,8 @@
   --color-info-bg: #e0f2fe;
   --color-info-border: #7dd3fc;
 
-  /* Typography — Single Font Family + Exact Scale (12/14/16/20/24/32) */
-  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  /* Typography — Readable Latin + Hindi (Devanagari) + Exact Scale (12/14/16/20/24/32) */
+  --font-sans: 'Plus Jakarta Sans', 'Noto Sans Devanagari', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --text-xs: 0.75rem;   /* 12px */
   --text-sm: 0.875rem;  /* 14px */
   --text-base: 1rem;    /* 16px */
@@ -73,12 +80,12 @@
   --space-8: 32px;
   --space-12: 48px;
 
-  /* Sharp Square Edge Design Scale (carousel dots override explicitly via 50%) */
-  --radius-xs: 0px;
-  --radius-sm: 0px;
-  --radius-md: 0px;
-  --radius-lg: 0px;
-  --radius-full: 0px;
+  /* Unified Calm Radius Scale (matches admin portal) */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-full: 9999px;
 
   /* Minimal Shadows (No Neon/Glow) */
   --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);

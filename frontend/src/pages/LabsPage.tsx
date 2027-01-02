@@ -143,7 +143,7 @@ export const LabsPage: React.FC = () => {
       <div className="vit-page-header vit-page-header--center">
         <span className="vit-eyebrow">Diagnostic &amp; Pathology Centers</span>
         <h1 className="vit-h1">Verified Diagnostic Labs</h1>
-        <p className="vit-subtitle">
+        <p className="vit-subtitle vit-hide-sm">
           Select a certified diagnostic center to schedule blood tests and pathology panels with home sample collection.
         </p>
       </div>

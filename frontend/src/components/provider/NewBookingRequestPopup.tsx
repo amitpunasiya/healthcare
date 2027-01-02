@@ -381,9 +381,19 @@ export const NewBookingRequestPopup: React.FC<NewBookingRequestPopupProps> = ({
                       {patientName}
                     </div>
                     {patientPhone && (
-                      <div style={{ fontSize: tokens.fontSize.xs, color: tokens.colors.textMuted }}>
+                      <a
+                        href={`tel:${String(patientPhone).replace(/[^\d+]/g, '')}`}
+                        style={{
+                          display: 'inline-block',
+                          fontSize: tokens.fontSize.xs,
+                          fontWeight: 700,
+                          color: tokens.colors.primary,
+                          textDecoration: 'none',
+                          marginTop: '2px',
+                        }}
+                      >
                         {patientPhone}
-                      </div>
+                      </a>
                     )}
                   </div>
                 </div>

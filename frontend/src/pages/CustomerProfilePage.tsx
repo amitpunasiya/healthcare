@@ -30,6 +30,8 @@ import {
   AlertCircle,
   HeartHandshake,
   Lock,
+  Camera,
+  Upload,
 } from 'lucide-react';
 
 const RELATIONSHIP_OPTIONS = [
@@ -63,10 +65,55 @@ export const CustomerProfilePage: React.FC = () => {
   const toast = useToast();
   const profileFormRef = useRef<HTMLFormElement>(null);
   const addressFormRef = useRef<HTMLFormElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
 
   const [fullName, setFullName] = useState(user?.profile?.fullName || user?.fullName || '');
   const [photo, setPhoto] = useState(user?.profile?.photo || user?.photo || '');
+  const [photoUploading, setPhotoUploading] = useState(false);
   const [photoFailed, setPhotoFailed] = useState(false);
+
+  const handlePhotoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error('Photo exceeds the 10 MB size limit.');
+      e.target.value = '';
+      return;
+    }
+    const lowerName = (file.name || '').toLowerCase();
+    const mime = String(file.type || '').trim().toLowerCase();
+    const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!/\.(jpe?g|png|webp)$/i.test(lowerName) || (mime && mime !== 'application/octet-stream' && !allowedMimes.includes(mime))) {
+      toast.error('Please upload a JPG, JPEG, PNG, or WEBP image.');
+      e.target.value = '';
+      return;
+    }
+
+    setPhotoUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('document', file);
+      fd.append('documentType', 'PROFILE_PHOTO');
+      const upRes = await api.post('/documents/upload', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      const doc = upRes.data?.document;
+      const docId = doc?.docId || doc?.id || doc?._id;
+      if (!upRes.data?.success || !docId) {
+        toast.error(upRes.data?.message || 'Photo upload failed.');
+        return;
+      }
+      const uploadedUrl = doc?.photoUrl || `/api/v1/documents/profile-photo/${docId}`;
+      setPhoto(uploadedUrl);
+      setPhotoFailed(false);
+      toast.success('Photo uploaded. Click Save Changes to update your profile.');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to upload photo.');
+    } finally {
+      setPhotoUploading(false);
+      e.target.value = '';
+    }
+  };
   const [gender, setGender] = useState(user?.profile?.gender || '');
   const [dob, setDob] = useState(
     user?.profile?.dob ? new Date(user.profile.dob).toISOString().split('T')[0] : ''
@@ -312,7 +359,7 @@ export const CustomerProfilePage: React.FC = () => {
             </div>
           </div>
 
-          {/* Profile Photo */}
+          {/* Profile Photo Upload (click avatar or button) */}
           <div
             style={{
               display: 'flex',
@@ -324,8 +371,23 @@ export const CustomerProfilePage: React.FC = () => {
               borderBottom: `1px solid ${colors.border}`,
             }}
           >
-            <div
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/jpeg,image/jpg,image/png,image/webp"
+              onChange={(e) => void handlePhotoFileChange(e)}
+              style={{ display: 'none' }}
+              aria-label="Upload profile photo"
+            />
+
+            <button
+              type="button"
+              onClick={() => photoInputRef.current?.click()}
+              disabled={photoUploading}
+              aria-label="Click to upload profile photo"
+              title="Click to upload profile photo"
               style={{
+                position: 'relative',
                 width: '76px',
                 height: '76px',
                 borderRadius: radius.full,
@@ -336,50 +398,87 @@ export const CustomerProfilePage: React.FC = () => {
                 justifyContent: 'center',
                 fontSize: fontSize.xl,
                 fontWeight: 800,
-                overflow: 'hidden',
+                overflow: 'visible',
                 border: `2px solid ${colors.primaryBorder}`,
                 flexShrink: 0,
+                cursor: photoUploading ? 'wait' : 'pointer',
+                padding: 0,
               }}
             >
-              {getProviderPhotoUrl(photo) && !photoFailed ? (
-                <img
-                  src={getProviderPhotoUrl(photo)!}
-                  alt={fullName}
-                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                  onError={() => setPhotoFailed(true)}
-                />
-              ) : (
-                <span>{(fullName || user?.phone || 'C')[0].toUpperCase()}</span>
-              )}
-            </div>
-
-            <div style={{ flex: 1, minWidth: '220px' }}>
-              <div style={{ display: 'flex', gap: spacing[2], alignItems: 'flex-end', flexWrap: 'wrap' }}>
-                <div style={{ flex: 1 }}>
-                  <Input
-                    label="Profile Photo URL"
-                    type="url"
-                    placeholder="https://..."
-                    value={photo}
-                    helperText="Image URL for your Vitlojas profile avatar."
-                    onChange={(e) => {
-                      setPhoto(e.target.value);
-                      setPhotoFailed(false);
-                    }}
+              <span
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  borderRadius: radius.full,
+                  overflow: 'hidden',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {getProviderPhotoUrl(photo) && !photoFailed ? (
+                  <img
+                    src={getProviderPhotoUrl(photo)!}
+                    alt={fullName || 'Profile photo'}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    onError={() => setPhotoFailed(true)}
                   />
-                </div>
+                ) : (
+                  <span>{(fullName || user?.phone || 'C')[0].toUpperCase()}</span>
+                )}
+              </span>
+              <span
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  right: '-2px',
+                  bottom: '-2px',
+                  width: '26px',
+                  height: '26px',
+                  borderRadius: radius.full,
+                  backgroundColor: colors.primary,
+                  color: colors.textInverse,
+                  border: `2px solid ${colors.surface}`,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Camera size={13} strokeWidth={2.2} />
+              </span>
+            </button>
+
+            <div style={{ flex: 1, minWidth: '200px' }}>
+              <div style={{ fontSize: fontSize.sm, fontWeight: 700, color: colors.text, marginBottom: '2px' }}>
+                Profile Photo
+              </div>
+              <p style={{ fontSize: fontSize.xs, color: colors.textMuted, margin: `0 0 ${spacing[2]} 0` }}>
+                Tap your photo or click below to upload a JPG, PNG, or WEBP image (max 10 MB).
+              </p>
+              <div style={{ display: 'flex', gap: spacing[2], flexWrap: 'wrap', alignItems: 'center' }}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  loading={photoUploading}
+                  loadingText="Uploading..."
+                  leftIcon={<Upload size={15} strokeWidth={2} />}
+                  onClick={() => photoInputRef.current?.click()}
+                >
+                  {photo ? 'Change Photo' : 'Upload Photo'}
+                </Button>
                 {photo ? (
                   <Button
                     type="button"
-                    variant="secondary"
+                    variant="ghost"
                     size="sm"
+                    disabled={photoUploading}
                     onClick={() => {
                       setPhoto('');
                       setPhotoFailed(false);
                     }}
-                    style={{ marginBottom: '22px' }}
                   >
-                    Clear
+                    Remove
                   </Button>
                 ) : null}
               </div>

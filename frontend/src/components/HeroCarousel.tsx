@@ -192,29 +192,40 @@ export const HeroCarouselBackdrop: React.FC<HeroCarouselBackdropProps> = ({
   const shouldAnimate = isTransitioning && !prefersReducedMotion;
 
   return (
-    <div className="vit-hero-carousel" aria-hidden="true">
+    <div
+      className="vit-hero-carousel"
+      aria-hidden="true"
+      style={{ position: 'absolute', inset: 0, zIndex: 0, overflow: 'hidden', pointerEvents: 'none' }}
+    >
       <div
         ref={trackRef}
         className="vit-hero-carousel__track"
         onTransitionEnd={handleTrackTransitionEnd}
         style={{
+          display: 'flex',
+          width: '100%',
+          height: '100%',
           transform: `translate3d(-${trackIndex * 100}%, 0, 0)`,
           transition: shouldAnimate ? `transform ${transitionMs}ms ease-in-out` : 'none',
         }}
       >
         {trackSlides.map((slide, idx) => (
-          <div key={`${slide.id}-${idx}`} className="vit-hero-carousel__slide">
+          <div
+            key={`${slide.id}-${idx}`}
+            className="vit-hero-carousel__slide"
+            style={{ position: 'relative', flex: '0 0 100%', width: '100%', height: '100%', overflow: 'hidden' }}
+          >
             <img
               src={slide.src}
               alt=""
-              loading="eager"
+              loading={idx === 0 ? 'eager' : 'lazy'}
               decoding="async"
               className="vit-hero-carousel__img"
             />
           </div>
         ))}
       </div>
-      <div className="vit-hero-carousel__scrim" />
+      <div className="vit-hero-carousel__scrim" style={{ position: 'absolute', inset: 0, zIndex: 1 }} />
     </div>
   );
 };

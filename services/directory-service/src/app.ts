@@ -80,6 +80,65 @@ export function createDirectoryApp(
   app.use('/api/v1/verifications', buildVerificationRoutes(adminCtrl));
   app.use('/api/v1/admin', buildAdminDirectoryRoutes(adminCtrl));
 
+  // Internal lookup for booking-dispatch-service to hydrate real customer name/phone into bookings
+  app.get('/api/v1/directory/internal/customer/:userId/summary', requireInternalServiceSecret, async (req, res, next) => {
+    try {
+      const userId = String(req.params.userId || '').trim();
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
+        return res.status(400).json({ success: false, message: 'Valid userId UUID is required' });
+      }
+      const [profile, userRef] = await Promise.all([
+        prisma.customerProfile.findUnique({ where: { userId } }),
+        prisma.directoryUserRef.findUnique({ where: { userId } }),
+      ]);
+      if (!profile && !userRef) {
+        return res.status(404).json({ success: false, message: 'Customer not found' });
+      }
+      return res.json({
+        success: true,
+        customer: {
+          userId,
+          carePulseId: userRef?.carePulseId || null,
+          fullName: profile?.fullName || null,
+          phone: userRef?.phone || null,
+          email: userRef?.email || null,
+        },
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // Internal lookup for booking-dispatch-service to enforce verified LAB_EMPLOYEE access (M-01)
+  app.get('/api/v1/directory/internal/employee/:userId/status', requireInternalServiceSecret, async (req, res, next) => {
+    try {
+      const userId = String(req.params.userId || '').trim();
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
+        return res.status(400).json({ success: false, message: 'Valid userId UUID is required' });
+      }
+      const [employee, userRef] = await Promise.all([
+        prisma.diagnosticEmployee.findFirst({ where: { userId } }),
+        prisma.directoryUserRef.findUnique({ where: { userId } }),
+      ]);
+      if (!employee) {
+        return res.status(404).json({ success: false, message: 'Lab employee profile not found' });
+      }
+      const isVerified = employee.verificationStatus === 'VERIFIED' && (userRef ? userRef.verificationStatus === 'VERIFIED' : true);
+      const isActive = Boolean(employee.isActive) && !employee.isSuspended && (userRef ? userRef.isActive && !userRef.isBlocked : true);
+      return res.json({
+        success: true,
+        userId,
+        employeeId: employee.employeeId,
+        verificationStatus: employee.verificationStatus,
+        isVerified,
+        isActive,
+        isSuspended: Boolean(employee.isSuspended),
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
   // Internal cross-service lookups for booking-dispatch-service, media-document-service & compliance-support-service
   app.get('/api/v1/directory/internal/lab/:id', requireInternalServiceSecret, async (req, res, next) => {
     try {
@@ -113,13 +172,16 @@ export function createDirectoryApp(
         userRef,
         provider: provider
           ? {
+              id: provider.id,
               userId: provider.userId,
+              carePulseId: userRef?.carePulseId || null,
               name: provider.fullName,
               avatarUrl: provider.photo,
               profilePhoto: provider.photo,
               qualification: provider.qualification,
               experienceYears: provider.experienceYears,
               rating: Number(provider.rating || 0),
+              reviewCount: provider.reviewCount || 0,
               phone: userRef?.phone || '',
               isVerified: userRef?.verificationStatus === 'VERIFIED',
               isCashSettlementOverdue: provider.isCashSettlementOverdue,

@@ -35,6 +35,39 @@ export class AuthController {
     };
   }
 
+  private setRefreshCookie(res: Response, refreshToken: string) {
+    res.cookie('vitlojas_rt', refreshToken, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: identityConfig.nodeEnv === 'production',
+      path: '/api/v1/auth',
+      maxAge: identityConfig.refreshTokenTtlSeconds * 1000,
+    });
+  }
+
+  private clearRefreshCookie(res: Response) {
+    res.clearCookie('vitlojas_rt', {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: identityConfig.nodeEnv === 'production',
+      path: '/api/v1/auth',
+    });
+  }
+
+  private readRefreshCookie(req: Request): string | undefined {
+    const raw = req.headers.cookie;
+    if (!raw) return undefined;
+    for (const part of raw.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx === -1) continue;
+      const k = part.slice(0, idx).trim();
+      if (k === 'vitlojas_rt') {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      }
+    }
+    return undefined;
+  }
+
   private sanitizeUser(user: any) {
     return {
       id: user.id,
@@ -44,6 +77,8 @@ export class AuthController {
       role: user.role,
       verificationStatus: user.verificationStatus,
       rejectionReason: user.rejectionReason,
+      reapplyWaitDays: user.reapplyWaitDays ?? null,
+      reapplyAfter: user.reapplyAfter ?? null,
       isPhoneVerified: user.isPhoneVerified,
       isEmailVerified: user.isEmailVerified,
       isActive: user.isActive,
@@ -141,6 +176,20 @@ export class AuthController {
         where: { phone, isPhoneVerified: true, isDeleted: false },
       });
       if (existingPhone) {
+        if (
+          existingPhone.verificationStatus === VerificationStatus.REJECTED &&
+          existingPhone.reapplyAfter &&
+          existingPhone.reapplyAfter > new Date()
+        ) {
+          const reapplyDateStr = existingPhone.reapplyAfter.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+          return res.status(403).json({
+            success: false,
+            code: 'REAPPLY_COOLDOWN_ACTIVE',
+            message: `This mobile number has a rejected application and cannot reapply on any category until ${reapplyDateStr}.`,
+            rejectionReason: existingPhone.rejectionReason,
+            reapplyAfter: existingPhone.reapplyAfter,
+          });
+        }
         return res.status(400).json({
           success: false,
           message: 'This mobile number is already registered across the platform. One mobile number = One account.',
@@ -222,6 +271,7 @@ export class AuthController {
       });
 
       const tokens = await this.tokenService.issueTokenPair(createdUser, this.sessionMeta(req));
+      this.setRefreshCookie(res, tokens.refreshToken);
 
       return res.status(201).json({
         success: true,
@@ -376,6 +426,7 @@ export class AuthController {
       });
 
       const tokens = await this.tokenService.issueTokenPair(updatedUser, this.sessionMeta(req));
+      this.setRefreshCookie(res, tokens.refreshToken);
 
       return res.json({
         success: true,
@@ -445,6 +496,7 @@ export class AuthController {
         }
 
         const tokens = await this.tokenService.issueTokenPair(adminUser, this.sessionMeta(req));
+        this.setRefreshCookie(res, tokens.refreshToken);
         return res.json({
           success: true,
           message: 'Administrator logged in successfully.',
@@ -477,14 +529,19 @@ export class AuthController {
 
   refreshToken = async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const parsed = refreshTokenSchema.safeParse(req.body);
-      if (!parsed.success) {
-        return res.status(400).json({ success: false, message: parsed.error.issues[0]?.message || 'refreshToken is required.' });
+      const bodyToken = typeof req.body?.refreshToken === 'string' && req.body.refreshToken.trim()
+        ? req.body.refreshToken.trim()
+        : undefined;
+      const rawToken = bodyToken || this.readRefreshCookie(req);
+      if (!rawToken) {
+        return res.status(401).json({ success: false, message: 'Refresh token is required.' });
       }
-      const rotated = await this.tokenService.rotateRefreshToken(parsed.data.refreshToken, this.sessionMeta(req));
+      const rotated = await this.tokenService.rotateRefreshToken(rawToken, this.sessionMeta(req));
       if (!rotated.success || !rotated.tokens) {
+        this.clearRefreshCookie(res);
         return res.status(rotated.statusCode || 401).json({ success: false, message: rotated.message });
       }
+      this.setRefreshCookie(res, rotated.tokens.refreshToken);
       return res.json({
         success: true,
         token: rotated.tokens.token,
@@ -498,8 +555,11 @@ export class AuthController {
 
   logout = async (req: IdentityAuthRequest, res: Response, next: NextFunction) => {
     try {
-      const refreshToken = typeof req.body?.refreshToken === 'string' ? req.body.refreshToken : undefined;
+      const refreshToken =
+        (typeof req.body?.refreshToken === 'string' ? req.body.refreshToken : undefined) ||
+        this.readRefreshCookie(req);
       await this.tokenService.revokeSingleSession(req.user?.jti, refreshToken);
+      this.clearRefreshCookie(res);
       return res.json({ success: true, message: 'Logged out cleanly.' });
     } catch (err) {
       return next(err);
@@ -526,6 +586,7 @@ export class AuthController {
       });
 
       await this.tokenService.revokeAllUserSessions(userId, updated.tokenVersion);
+      this.clearRefreshCookie(res);
 
       return res.json({
         success: true,
@@ -814,6 +875,9 @@ export class AuthController {
         data: {
           verificationStatus: status as VerificationStatus,
           rejectionReason: status === 'REJECTED' ? String(req.body?.rejectionReason || '') : null,
+          reapplyWaitDays: status === 'REJECTED' && req.body?.reapplyWaitDays != null ? Number(req.body.reapplyWaitDays) : null,
+          reapplyAfter:
+            status === 'REJECTED' && req.body?.reapplyAfter ? new Date(String(req.body.reapplyAfter)) : null,
         },
       });
 
@@ -1135,54 +1199,13 @@ export class AuthController {
     }
   };
 
-  verifySelf = async (req: IdentityAuthRequest, res: Response, next: NextFunction) => {
-    try {
-      const isDevEnvironment =
-        process.env.NODE_ENV === 'development' ||
-        process.env.ALLOW_DEV_SELF_VERIFICATION === 'true';
-
-      if (!isDevEnvironment) {
-        return res.status(403).json({
-          success: false,
-          message: 'Self-verification is disabled in production. Account verification requires administrator approval.',
-        });
-      }
-
-      const userId = req.user!.id;
-      const role = req.user!.role;
-      if (role === UserRole.CUSTOMER || role === UserRole.LAB_EMPLOYEE || role === UserRole.ADMIN) {
-        return res.status(403).json({
-          success: false,
-          message: 'Self-verification is not permitted for this role.',
-        });
-      }
-
-      const updated = await this.prisma.$transaction(async (tx) => {
-        const u = await tx.user.update({
-          where: { id: userId },
-          data: {
-            verificationStatus: VerificationStatus.VERIFIED,
-            rejectionReason: null,
-          },
-        });
-
-        await writeOutboxEvent(tx, {
-          eventType: 'identity.user.verification_updated',
-          aggregateId: u.id,
-          payload: { userId: u.id, status: VerificationStatus.VERIFIED },
-        });
-
-        return u;
-      });
-
-      return res.json({
-        success: true,
-        message: 'Account auto-verified successfully for local development/testing',
-        user: this.sanitizeUser(updated),
-      });
-    } catch (err) {
-      return next(err);
-    }
+  verifySelf = async (_req: IdentityAuthRequest, res: Response) => {
+    // Closed unconditionally: no provider/lab/clinic can ever self-approve without explicit Admin review (Item 6).
+    return res.status(403).json({
+      success: false,
+      code: 'SELF_VERIFICATION_DISABLED',
+      message: 'Self-verification is disabled. Account activation requires explicit administrator approval.',
+    });
   };
 
   sendRegisterEmailOtp = async (_req: Request, res: Response) => {

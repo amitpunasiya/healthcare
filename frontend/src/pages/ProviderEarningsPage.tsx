@@ -98,7 +98,28 @@ export const ProviderEarningsPage: React.FC = () => {
     try {
       const res = await api.get(`/providers/earnings/monthly?year=${year}`);
       if (res.data?.success) {
-        setMonthlyData(res.data.months || []);
+        if (Array.isArray(res.data.months)) {
+          setMonthlyData(res.data.months);
+        } else if (Array.isArray(res.data.monthlyBreakdown)) {
+          const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+          setMonthlyData(
+            res.data.monthlyBreakdown
+              .filter((m: any) => String(m.month || '').startsWith(String(year)))
+              .map((m: any) => {
+                const idx = Math.max(0, Math.min(11, Number(String(m.month).slice(5, 7)) - 1));
+                return {
+                  monthIndex: idx,
+                  monthName: MONTH_NAMES[idx] || m.month,
+                  totalBookings: Number(m.bookings || 0),
+                  totalServiceAmount: Number(m.gross || 0),
+                  platformFee: Number(m.platformCommission || 0),
+                  netEarnings: Number(m.net || 0),
+                };
+              })
+          );
+        } else {
+          setMonthlyData([]);
+        }
       }
     } catch (err) {
       console.error('Failed to load monthly earnings', err);
@@ -248,12 +269,46 @@ export const ProviderEarningsPage: React.FC = () => {
     return Array.from(map.values()).sort((a, b) => b.date.localeCompare(a.date));
   }, [settlements]);
 
-  const totalGrossValue = summary?.totalGross || 0;
-  const totalPlatformCharges = summary?.totalPlatformFee || 0;
-  const netProviderEarnings = summary?.totalNetEarnings || totalGrossValue - totalPlatformCharges;
-  const totalAmountReceived = (summary?.settledAmount || 0) + (summary?.totalCashCollected || 0);
-  const pendingPayments = summary?.pendingSettlementAmount || 0;
-  const outstandingDues = summary?.totalPlatformFeeDue || 0;
+  const derivedTotals = useMemo(() => {
+    let gross = 0;
+    let fee = 0;
+    let net = 0;
+    let cash = 0;
+    let settledOnline = 0;
+    let pendingOnline = 0;
+    let feeDue = 0;
+
+    settlements.forEach((s) => {
+      const g = Number(s.grossAmount || 0);
+      const f = Number(s.platformFee || s.platformCommission || 0);
+      const n = Number(s.netEarning ?? Math.max(0, g - f));
+      gross += g;
+      fee += f;
+      net += n;
+      const isCash = s.paymentMethod === 'CASH' || s.paymentMethod === 'CASH_OFFLINE';
+      if (isCash) {
+        cash += Number(s.cashCollectedByProvider || g);
+        if (s.platformSettlementStatus === 'DUE' || s.platformSettlementStatus === 'OVERDUE') {
+          feeDue += Number(s.platformPayableAmount || f);
+        }
+      } else if (s.status === 'SETTLED') {
+        settledOnline += n;
+      } else {
+        pendingOnline += n;
+      }
+    });
+
+    return { gross, fee, net, cash, settledOnline, pendingOnline, feeDue };
+  }, [settlements]);
+
+  const totalGrossValue = Number(summary?.totalGross ?? 0) || derivedTotals.gross;
+  const totalPlatformCharges = Number(summary?.totalPlatformFee ?? 0) || derivedTotals.fee;
+  const netProviderEarnings = Number(summary?.totalNetEarnings ?? 0) || derivedTotals.net || totalGrossValue - totalPlatformCharges;
+  const totalAmountReceived =
+    (Number(summary?.settledAmount ?? 0) || derivedTotals.settledOnline) +
+    (Number(summary?.totalCashCollected ?? 0) || derivedTotals.cash);
+  const pendingPayments = Number(summary?.pendingSettlementAmount ?? 0) || derivedTotals.pendingOnline;
+  const outstandingDues = Number(summary?.totalPlatformFeeDue ?? summary?.totalPlatformDue ?? 0) || derivedTotals.feeDue;
 
   const dailyColumns: TableColumn<DailyEarningRow>[] = [
     {

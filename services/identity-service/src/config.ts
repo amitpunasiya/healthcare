@@ -54,8 +54,8 @@ export const identityConfig = {
   redisUrl: process.env.REDIS_URL || 'redis://:vitlojas_redis_dev_pw@127.0.0.1:6379',
   rabbitmqUrl: process.env.RABBITMQ_URL || 'amqp://vitlojas_rmq:vitlojas_rmq_dev_pw@127.0.0.1:5672',
   jwtSecret: process.env.JWT_SECRET || (process.env.NODE_ENV === 'production' ? '' : 'dev_jwt_secret_change_in_prod'),
-  jwtAccessExpiresIn: process.env.JWT_EXPIRES_IN || '1d',
-  refreshTokenTtlSeconds: Number(process.env.REFRESH_TOKEN_TTL_SECONDS || 7 * 24 * 60 * 60),
+  jwtAccessExpiresIn: process.env.JWT_ACCESS_EXPIRES_IN || process.env.JWT_EXPIRES_IN || '15m',
+  refreshTokenTtlSeconds: Number(process.env.REFRESH_TOKEN_TTL_SECONDS || 365 * 24 * 60 * 60),
   internalServiceSecret:
     process.env.INTERNAL_SERVICE_SECRET ||
     (process.env.NODE_ENV === 'production' ? '' : 'dev_internal_secret'),

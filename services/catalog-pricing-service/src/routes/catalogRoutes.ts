@@ -16,6 +16,7 @@ export function buildServiceRoutes(ctrl: ServiceController): Router {
   router.post('/internal/by-ids', requireInternalServiceSecret, ctrl.getInternalServicesByIds);
 
   // Public read routes (Admin may pass ?includeInactive=true)
+  router.get('/suggest', ctrl.suggestCatalog);
   router.get('/categories', ctrl.getCategories);
   router.get('/categories/:slug', ctrl.getCategoryBySlug);
   router.get('/', optionalCatalogAuth, ctrl.getServices);

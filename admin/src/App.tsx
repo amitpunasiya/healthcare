@@ -51,6 +51,35 @@ import {
   ChevronRight,
 } from 'lucide-react';
 
+const AdminScrollToTop: React.FC = () => {
+  const { pathname, search, hash } = useLocation();
+  useEffect(() => {
+    if (typeof window !== 'undefined' && 'scrollRestoration' in window.history) {
+      window.history.scrollRestoration = 'manual';
+    }
+  }, []);
+
+  useEffect(() => {
+    if (hash) return;
+    const resetToTop = () => {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+      const mainEl = document.getElementById('admin-main-content');
+      if (mainEl) mainEl.scrollTop = 0;
+    };
+    resetToTop();
+    const raf = window.requestAnimationFrame(() => {
+      resetToTop();
+      const mainEl = document.getElementById('admin-main-content');
+      if (mainEl && document.activeElement !== mainEl) {
+        mainEl.focus({ preventScroll: true });
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [pathname, search, hash]);
+
+  return null;
+};
+
 interface NavGroup {
   id: string;
   label: string;
@@ -91,7 +120,6 @@ const NAV_GROUPS: NavGroup[] = [
         to: '/elder-care',
         label: 'Elder Care',
         icon: <UserCheck size={18} strokeWidth={2} aria-hidden="true" />,
-        aliases: ['/adult-care'],
       },
     ],
   },
@@ -285,6 +313,7 @@ export const App: React.FC = () => {
   return (
     <ToastProvider>
       <BrowserRouter>
+        <AdminScrollToTop />
         <div className="admin-layout">
           <header className="admin-mobile-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
@@ -331,7 +360,7 @@ export const App: React.FC = () => {
             <SidebarLinks onLogout={handleLogout} onNavigate={() => setMobileDrawerOpen(false)} />
           </aside>
 
-          <main className="admin-main">
+          <main id="admin-main-content" className="admin-main" tabIndex={-1} style={{ outline: 'none' }}>
             <OfflineBanner />
             <Routes>
               <Route path="/" element={<AdminDashboard />} />
@@ -365,16 +394,6 @@ export const App: React.FC = () => {
               />
               <Route
                 path="/elder-care"
-                element={
-                  <ServiceProvidersPage
-                    categorySlug="elder-care"
-                    title="Elder Care Specialists"
-                    subtitle="Manage senior companions, geriatric nurses, and daily living assistance providers"
-                  />
-                }
-              />
-              <Route
-                path="/adult-care"
                 element={
                   <ServiceProvidersPage
                     categorySlug="elder-care"

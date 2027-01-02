@@ -107,40 +107,33 @@ export function createGatewayApp(overrides: Partial<GatewayConfig> = {}): Gatewa
     });
   });
 
-  // Block external access to internal service endpoints and legacy unauthenticated auth-events webhook
-  app.use(
-    [
-      '/api/v1/auth/internal',
-      '/api/v1/directory/internal',
-      '/api/v1/documents/internal',
-      '/api/v1/reports/internal',
-      '/api/v1/labs/internal',
-      '/api/v1/services/internal',
-      '/api/v1/pricing/internal',
-      '/api/v1/coupons/internal',
-      '/api/v1/bookings/internal',
-      '/api/v1/payments/internal',
-      '/api/v1/refunds/internal',
-      '/api/v1/settlements/internal',
-      '/api/v1/notifications/internal',
-      '/api/v1/policies/internal',
-    ],
-    (req: GatewayRequest, res: Response) => {
-      res.status(403).json({
+  // Block external access to ALL internal service endpoints (any /api/.../<service>/internal path) and legacy auth-events webhook
+  app.use((req: GatewayRequest, res: Response, next: NextFunction) => {
+    const rawPath = (req.originalUrl || req.url || req.path || '').split('?')[0];
+    let decodedPath = rawPath;
+    try {
+      decodedPath = decodeURIComponent(rawPath);
+    } catch {
+      return res.status(400).json({
+        success: false,
+        requestId: req.requestId,
+        error: 'BAD_REQUEST',
+        message: 'Malformed request URL.',
+      });
+    }
+    const normalizedPath = decodedPath.replace(/\/+/g, '/');
+    if (
+      /^\/api(?:\/v1)?\/(?:[^/]+\/)*internal(?:\/|$)/i.test(normalizedPath) ||
+      /^\/api(?:\/v1)?\/webhooks\/auth-events(?:\/|$)/i.test(normalizedPath)
+    ) {
+      return res.status(403).json({
         success: false,
         requestId: req.requestId,
         error: 'FORBIDDEN',
         message: 'Internal endpoints are not reachable externally.',
       });
     }
-  );
-  app.use('/api/v1/webhooks/auth-events', (req: GatewayRequest, res: Response) => {
-    res.status(403).json({
-      success: false,
-      requestId: req.requestId,
-      error: 'FORBIDDEN',
-      message: 'Unauthenticated auth webhook endpoint is disabled.',
-    });
+    return next();
   });
 
   // Important: stream requests directly BEFORE body-parsing so multipart uploads & raw Razorpay webhook signatures remain exact!
@@ -198,11 +191,13 @@ export function createGatewayApp(overrides: Partial<GatewayConfig> = {}): Gatewa
   app.use('/api/v1/pricing', authenticate, requireRoles('ADMIN'), authUserLimiter, toCatalog);
   app.post(['/api/v1/coupons/validate', '/api/v1/coupons/apply'], optionalAuthenticate, publicIpLimiter, toCatalog);
   app.use('/api/v1/coupons', authenticate, requireRoles('ADMIN'), authUserLimiter, toCatalog);
+  app.get(['/api/v1/services/suggest', '/api/v1/search/suggest'], optionalAuthenticate, catalogReadLimiter, toCatalog);
   app.get(['/api/v1/services/categories', '/api/v1/services/categories/:slug'], optionalAuthenticate, catalogReadLimiter, toCatalog);
   app.get('/api/v1/services', optionalAuthenticate, catalogReadLimiter, toCatalog);
   app.use('/api/v1/services', authenticate, requireRoles('ADMIN'), authUserLimiter, toCatalog);
 
-  // 5. Booking & Dispatch Service Routes (Customer self-booking + Provider/Lab personal healthcare bookings)
+  // 5. Booking & Dispatch Service Routes (Read-only guest pricing quote rate-limited; all other routes authenticated)
+  app.post('/api/v1/bookings/pricing-quote', optionalAuthenticate, publicIpLimiter, toBooking);
   app.use('/api/v1/cart', authenticate, requireRoles('CUSTOMER', 'PROVIDER', 'LAB', 'ADMIN'), authUserLimiter, toBooking);
   app.use('/api/v1/bookings', authenticate, authUserLimiter, toBooking);
   app.use('/api/v1/reviews', optionalAuthenticate, discoveryReadLimiter, toBooking);

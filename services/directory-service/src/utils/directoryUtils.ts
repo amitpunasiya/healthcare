@@ -269,8 +269,6 @@ export function sanitizePublicProvider(p: any, userRef?: DirectoryUserRef | null
       ? {
           id: userRef.userId,
           _id: userRef.userId,
-          email: userRef.email,
-          phone: userRef.phone,
           verificationStatus: userRef.verificationStatus,
           isBlocked: userRef.isBlocked,
         }

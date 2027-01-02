@@ -32,5 +32,6 @@ export async function nextCarePulseId(tx: TxLike, role: UserRole | string): Prom
     create: { key, seq: 1 },
     update: { seq: { increment: 1 } },
   });
-  return `${getVitlojasPrefix(normalizedRole)}${String(counter.seq).padStart(6, '0')}`;
+  const padLength = normalizedRole === UserRole.LAB_EMPLOYEE ? 4 : 6;
+  return `${getVitlojasPrefix(normalizedRole)}${String(counter.seq).padStart(padLength, '0')}`;
 }

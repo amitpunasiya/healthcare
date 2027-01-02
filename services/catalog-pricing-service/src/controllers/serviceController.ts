@@ -88,7 +88,7 @@ export class ServiceController {
     try {
       const slugRaw = String(req.params.slug || '').trim().toLowerCase();
       let targetSlug = slugRaw;
-      if (slugRaw === 'lab-tests' || /^lab-test[_-]?\d*/i.test(slugRaw)) targetSlug = 'lab-test';
+      if (slugRaw === 'lab-tests' || slugRaw === 'laboratory-test' || /^lab-test[_-]?\d*/i.test(slugRaw)) targetSlug = 'lab-test';
       else if (slugRaw === 'adult-care' || /^adult-care[_-]?\d*/i.test(slugRaw)) targetSlug = 'elder-care';
 
       let category = await this.prisma.serviceCategory.findFirst({
@@ -121,9 +121,15 @@ export class ServiceController {
   getServices = async (req: CatalogAuthRequest, res: Response, next: NextFunction) => {
     try {
       const categoryId = typeof req.query.categoryId === 'string' ? req.query.categoryId.trim() : undefined;
+      const rawSlug =
+        typeof req.query.categorySlug === 'string'
+          ? req.query.categorySlug.trim().toLowerCase()
+          : typeof req.query.category === 'string'
+          ? req.query.category.trim().toLowerCase()
+          : undefined;
       const includeInactive = req.user?.role === 'ADMIN' && req.query.includeInactive === 'true';
 
-      const cacheKey = !includeInactive ? `vitlojas:catalog:services:${categoryId || 'all'}` : null;
+      const cacheKey = !includeInactive ? `vitlojas:catalog:services:${categoryId || rawSlug || 'all'}` : null;
       if (cacheKey) {
         const cached = await this.cache.getJson<any>(cacheKey);
         if (cached) return res.json({ success: true, services: cached, cached: true });
@@ -133,6 +139,24 @@ export class ServiceController {
       if (!includeInactive) where.isActive = true;
       if (categoryId) {
         where.OR = [{ categoryId }, { legacyMongoId: categoryId }];
+      } else if (rawSlug) {
+        let normalizedSlug = rawSlug;
+        if (rawSlug === 'lab-tests' || rawSlug === 'laboratory-test' || /^lab-test[_-]?\d*/i.test(rawSlug)) {
+          normalizedSlug = 'lab-test';
+        } else if (rawSlug === 'adult-care' || /^adult-care[_-]?\d*/i.test(rawSlug)) {
+          normalizedSlug = 'elder-care';
+        }
+        const matchedCategory = await this.prisma.serviceCategory.findFirst({
+          where: {
+            ...(includeInactive ? {} : { isActive: true }),
+            OR: [{ slug: normalizedSlug }, { slug: rawSlug }],
+          },
+          select: { id: true },
+        });
+        if (!matchedCategory) {
+          return res.json({ success: true, services: [] });
+        }
+        where.categoryId = matchedCategory.id;
       }
 
       const rows = await this.prisma.service.findMany({

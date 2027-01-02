@@ -21,8 +21,80 @@ export function generateStartOtp(): string {
   return String(crypto.randomInt(1000, 9999));
 }
 
-export function todayISTDate(): string {
-  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+export function todayISTDate(now: Date = new Date()): string {
+  return now.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
+export function currentISTMinutes(now: Date = new Date()): number {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+  const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? '0') % 24;
+  const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+  return hour * 60 + minute;
+}
+
+export function parseTimeSlotMinutes(rawTime: string): number | null {
+  const trimmed = String(rawTime || '').trim();
+  const m24 = trimmed.match(/^(\d{1,2}):(\d{2})$/);
+  if (m24) {
+    const h = Number(m24[1]);
+    const min = Number(m24[2]);
+    if (h >= 0 && h <= 23 && min >= 0 && min <= 59) return h * 60 + min;
+    return null;
+  }
+  const m12 = trimmed.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (m12) {
+    let h = Number(m12[1]);
+    const min = Number(m12[2]);
+    const period = m12[3].toUpperCase();
+    if (h < 1 || h > 12 || min < 0 || min > 59) return null;
+    if (period === 'PM' && h !== 12) h += 12;
+    if (period === 'AM' && h === 12) h = 0;
+    return h * 60 + min;
+  }
+  return null;
+}
+
+/**
+ * Validates that bookingDate (YYYY-MM-DD) and startTime are not in the past in IST (Asia/Kolkata).
+ */
+export function validateBookingDateTimeIST(
+  bookingDate: string,
+  startTime: string,
+  now: Date = new Date()
+): { valid: true } | { valid: false; message: string } {
+  const cleanDate = String(bookingDate || '').trim();
+  const match = cleanDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) {
+    return { valid: false, message: 'bookingDate must be a valid YYYY-MM-DD date.' };
+  }
+  const y = Number(match[1]);
+  const mo = Number(match[2]);
+  const d = Number(match[3]);
+  const check = new Date(Date.UTC(y, mo - 1, d));
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) {
+    return { valid: false, message: 'bookingDate is not a valid calendar date.' };
+  }
+
+  const todayIst = todayISTDate(now);
+  if (cleanDate < todayIst) {
+    return { valid: false, message: 'Booking date cannot be in the past (IST).' };
+  }
+
+  const slotMinutes = parseTimeSlotMinutes(startTime);
+  if (slotMinutes === null) {
+    return { valid: false, message: 'timeSlot.startTime must be a valid time (HH:mm or h:mm AM/PM).' };
+  }
+
+  if (cleanDate === todayIst && slotMinutes <= currentISTMinutes(now)) {
+    return { valid: false, message: 'Selected time slot has already passed today (IST). Please choose a future slot.' };
+  }
+
+  return { valid: true };
 }
 
 export function calculateDistanceMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {

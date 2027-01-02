@@ -110,8 +110,23 @@ export class LabClinicAvailabilityController {
           requiredTestIds.length > 0 ? requiredTestIds.every((id) => offeredSet.has(id)) : true;
         const userRef = userMap.get(lab.userId);
 
+        const {
+          phone: _phone,
+          email: _email,
+          ownerDob: _ownerDob,
+          ownerAadhaarDocId: _ownerAadhaarDocId,
+          ownerPanDocId: _ownerPanDocId,
+          labCertDocId: _labCertDocId,
+          labLicenseDocId: _labLicenseDocId,
+          dmltCertDocId: _dmltCertDocId,
+          ownershipProofDocId: _ownershipProofDocId,
+          addressProofDocId: _addressProofDocId,
+          gstCertDocId: _gstCertDocId,
+          ...publicLab
+        } = lab;
+
         return {
-          ...lab,
+          ...publicLab,
           _id: lab.id,
           ownerPhoto: resolveLabOwnerPhotoUrl(lab),
           homeCollectionFee: toNum(lab.homeCollectionFee, 150),
@@ -125,8 +140,6 @@ export class LabClinicAvailabilityController {
           user: userRef
             ? {
                 id: userRef.userId,
-                email: userRef.email,
-                phone: userRef.phone,
                 verificationStatus: userRef.verificationStatus,
               }
             : null,
@@ -159,11 +172,47 @@ export class LabClinicAvailabilityController {
     }
   };
 
+  getOwnLabProfile = async (req: DirectoryAuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.user!.id;
+      const lab = await this.prisma.labProfile.findUnique({
+        where: { userId },
+        include: { openingHours: true, customPricing: true },
+      });
+      if (!lab) {
+        return res.status(404).json({ success: false, message: 'Lab profile not found' });
+      }
+      return res.json({
+        success: true,
+        lab: {
+          ...lab,
+          _id: lab.id,
+          ownerPhoto: resolveLabOwnerPhotoUrl(lab),
+          homeCollectionFee: toNum(lab.homeCollectionFee, 150),
+          visitingChargeThreshold: toNum(lab.visitingChargeThreshold, 350),
+          visitingChargeAmount: toNum(lab.visitingChargeAmount, 30),
+          rating: toNum(lab.rating, 4.8),
+        },
+      });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
   getLabById = async (req: DirectoryAuthRequest, res: Response, next: NextFunction) => {
     try {
       const { id } = req.params;
+      const isUuid = UUID_REGEX.test(id);
+      const isLegacyMongoId = /^[0-9a-f]{24}$/i.test(id);
+      if (!isUuid && !isLegacyMongoId) {
+        return res.status(400).json({ success: false, message: 'Invalid lab identifier.' });
+      }
+      const orClauses: any[] = [];
+      if (isUuid) orClauses.push({ id }, { userId: id });
+      if (isLegacyMongoId) orClauses.push({ legacyMongoId: id });
+
       const lab = await this.prisma.labProfile.findFirst({
-        where: { OR: [{ id }, { userId: id }, { legacyMongoId: id }] },
+        where: { OR: orClauses },
         include: { openingHours: true, customPricing: true },
       });
 
@@ -180,10 +229,30 @@ export class LabClinicAvailabilityController {
         }
       }
 
+      const safeLab = isOwnerOrAdmin
+        ? lab
+        : (() => {
+            const {
+              phone: _phone,
+              email: _email,
+              ownerDob: _ownerDob,
+              ownerAadhaarDocId: _ownerAadhaarDocId,
+              ownerPanDocId: _ownerPanDocId,
+              labCertDocId: _labCertDocId,
+              labLicenseDocId: _labLicenseDocId,
+              dmltCertDocId: _dmltCertDocId,
+              ownershipProofDocId: _ownershipProofDocId,
+              addressProofDocId: _addressProofDocId,
+              gstCertDocId: _gstCertDocId,
+              ...publicLab
+            } = lab;
+            return publicLab;
+          })();
+
       return res.json({
         success: true,
         lab: {
-          ...lab,
+          ...safeLab,
           _id: lab.id,
           ownerPhoto: resolveLabOwnerPhotoUrl(lab),
           homeCollectionFee: toNum(lab.homeCollectionFee, 150),

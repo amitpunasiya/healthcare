@@ -31,6 +31,7 @@ import {
   todayISTDate,
   toNum,
   UUID_REGEX,
+  validateBookingDateTimeIST,
 } from '../utils/bookingUtils';
 
 const ACTIVE_STATUSES: BookingStatus[] = [
@@ -242,6 +243,13 @@ export class BookingController {
         success: false,
         message: 'bookingDate, timeSlot.startTime, and serviceAddress are required',
       });
+    }
+
+    if (source === BookingSource.ONLINE) {
+      const slotCheck = validateBookingDateTimeIST(String(bookingDate), String(timeSlot?.startTime || startTime));
+      if (!slotCheck.valid) {
+        return res.status(400).json({ success: false, message: slotCheck.message });
+      }
     }
 
     const validCategoryUuid =
@@ -1477,6 +1485,12 @@ export class BookingController {
       if (booking.customerId !== req.user!.id && req.user!.role.toUpperCase() !== 'ADMIN') {
         return res.status(403).json({ success: false, message: 'Only customer or admin can reschedule' });
       }
+      if (req.user!.role.toUpperCase() !== 'ADMIN') {
+        const slotCheck = validateBookingDateTimeIST(String(bookingDate), String(timeSlot?.startTime || startTime));
+        if (!slotCheck.valid) {
+          return res.status(400).json({ success: false, message: slotCheck.message });
+        }
+      }
       if (booking.providerArrivedAt || booking.status === BookingStatus.IN_PROGRESS || COMPLETED_STATUSES.includes(booking.status)) {
         return res.status(400).json({ success: false, message: 'Booking can no longer be rescheduled.' });
       }
@@ -1746,8 +1760,43 @@ export class BookingController {
     }
   };
 
+  private async assertVerifiedLabEmployee(req: BookingAuthRequest, res: Response): Promise<boolean> {
+    if (String(req.user?.role || '').toUpperCase() === 'ADMIN') return true;
+    const empUserId = req.user!.id;
+    const resp = await callInternalJson<any>(
+      `${bookingConfig.directoryServiceUrl}/api/v1/directory/internal/employee/${empUserId}/status`,
+      { method: 'GET' }
+    );
+    if (!resp.ok) {
+      res.status(resp.status === 404 ? 403 : 503).json({
+        success: false,
+        message:
+          resp.status === 404
+            ? 'Lab employee profile not found.'
+            : 'Unable to verify lab employee status right now.',
+      });
+      return false;
+    }
+    if (!resp.data?.isActive || resp.data?.isSuspended) {
+      res.status(403).json({
+        success: false,
+        message: 'Your Lab Employee account is currently inactive or suspended.',
+      });
+      return false;
+    }
+    if (!resp.data?.isVerified) {
+      res.status(403).json({
+        success: false,
+        message: 'Your Lab Employee account is pending verification and cannot view or accept bookings yet.',
+      });
+      return false;
+    }
+    return true;
+  }
+
   getEmployeeAssignedBookings = async (req: BookingAuthRequest, res: Response, next: NextFunction) => {
     try {
+      if (!(await this.assertVerifiedLabEmployee(req, res))) return;
       const empUserId = req.user!.id;
       const bookings = await this.prisma.booking.findMany({
         where: { assignedEmployeeId: empUserId },
@@ -1767,6 +1816,7 @@ export class BookingController {
 
   employeeAcceptBooking = async (req: BookingAuthRequest, res: Response, next: NextFunction) => {
     try {
+      if (!(await this.assertVerifiedLabEmployee(req, res))) return;
       const { id } = req.params;
       if (!UUID_REGEX.test(id)) return res.status(400).json({ success: false, message: 'Invalid booking UUID' });
       const booking = await this.prisma.booking.findUnique({ where: { id } });
@@ -1800,6 +1850,7 @@ export class BookingController {
 
   employeeRejectBooking = async (req: BookingAuthRequest, res: Response, next: NextFunction) => {
     try {
+      if (!(await this.assertVerifiedLabEmployee(req, res))) return;
       const { id } = req.params;
       const reason = String(req.body?.reason || 'Unable to attend sample collection');
       if (!UUID_REGEX.test(id)) return res.status(400).json({ success: false, message: 'Invalid booking UUID' });
@@ -1834,6 +1885,7 @@ export class BookingController {
 
   employeeUpdateCollectionStatus = async (req: BookingAuthRequest, res: Response, next: NextFunction) => {
     try {
+      if (!(await this.assertVerifiedLabEmployee(req, res))) return;
       const { id } = req.params;
       const { sampleCollectionStatus, status } = req.body || {};
       if (!UUID_REGEX.test(id)) return res.status(400).json({ success: false, message: 'Invalid booking UUID' });

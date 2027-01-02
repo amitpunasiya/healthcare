@@ -1,0 +1,75 @@
+{
+  "generatedAt": "2027-01-02T06:12:04.491Z",
+  "results": [
+    {
+      "id": "PRV-API-01V2",
+      "role": "PROVIDER",
+      "area": "Provider core endpoints (/me, pending-count, bookings/provider, analytics, team, earnings/monthly)",
+      "status": "FAIL",
+      "details": "me=200 pending=200 bookings=200 analytics=200 team=200 earnings/monthly=502 earnings(bare)=500"
+    },
+    {
+      "id": "PRV-API-02V2",
+      "role": "PROVIDER",
+      "area": "Unverified provider blocked from going online",
+      "status": "FAIL",
+      "details": "HTTP 200 msg=You are now ONLINE and ready to receive service requests."
+    },
+    {
+      "id": "DIR-API-UUID",
+      "role": "DIRECTORY",
+      "area": "Non-UUID ID on GET /providers/:id & /labs/:id returns 400/404 instead of 500",
+      "status": "FAIL",
+      "details": "providers=500 labs=500"
+    },
+    {
+      "id": "PRV-API-03V2",
+      "role": "PROVIDER",
+      "area": "Partner registration rejects missing mandatory profile photo",
+      "status": "PASS",
+      "details": "HTTP 400 msg=Profile photograph is mandatory for provider, clinic, and laboratory registration."
+    },
+    {
+      "id": "LAB-API-01V2",
+      "role": "LAB",
+      "area": "Lab owner endpoints (/owner/earnings, /owner/financials, /owner/catalogue, GET /labs/me)",
+      "status": "FAIL",
+      "details": "earnings=502 financials=502 catalogue=200 GET /labs/me=500"
+    },
+    {
+      "id": "EMP-API-01V2",
+      "role": "LAB_EMPLOYEE",
+      "area": "Verified active employee (qa-emp-1) login, profile, bookings",
+      "status": "PASS",
+      "details": "login=200 profile=200 bookings=200"
+    },
+    {
+      "id": "EMP-API-02V2",
+      "role": "LAB_EMPLOYEE",
+      "area": "Unverified (qa-emp-2) & Suspended (qa-emp-3) employee login/access gating",
+      "status": "PASS",
+      "details": "unverifiedLogin=200(Logged in successfully via Phone OTP) emp2Book=200 | suspendedLogin=403(Your Lab Employee account is currently inactive or suspended. Please contact your Lab Owner or Vitlojas Admin.) emp3Book=NO_LOGIN"
+    },
+    {
+      "id": "ADM-API-02V2",
+      "role": "ADMIN",
+      "area": "Admin real endpoints sweep (19 routes)",
+      "status": "PASS",
+      "details": "customers=200 providers=200 labs=200 labEmps=200 verifPending=200 usersSearch=200 pricingGlobal=200 pricingCats=200 pricingHist=200 catPricing=200 svcAudit=200 reportsAdmin=200 bookingsAdmin=200 policiesAll=200 policiesReport=200 complaintsAdmin=200 notifHistory=200 notifRecipients=200 settlements=200"
+    },
+    {
+      "id": "ADM-API-03",
+      "role": "ADMIN",
+      "area": "Admin cross-service user bookings & complaints (tests docker-compose SERVICE_URLs)",
+      "status": "FAIL",
+      "details": "userBookings=502(Failed to retrieve user bookings from booking service) userComplaints=500(Internal directory service error.)"
+    },
+    {
+      "id": "ADM-API-04",
+      "role": "ADMIN",
+      "area": "Legacy inactive categories in db_catalog",
+      "status": "PASS",
+      "details": "inactive=[]"
+    }
+  ]
+}

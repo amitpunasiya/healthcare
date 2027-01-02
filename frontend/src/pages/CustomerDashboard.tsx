@@ -61,9 +61,8 @@ export const CustomerDashboard: React.FC = () => {
     if (!cancelTargetId) return;
     setCancelling(true);
     try {
-      const res = await api.patch(`/bookings/${cancelTargetId}/status`, {
-        status: 'CANCELLED',
-        notes: 'Cancelled by customer',
+      const res = await api.patch(`/bookings/${cancelTargetId}/cancel`, {
+        reason: 'Cancelled by customer',
       });
       if (res.data.success) {
         toast.success('Booking cancelled.');

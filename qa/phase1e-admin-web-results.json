@@ -1,0 +1,140 @@
+{
+  "generatedAt": "2027-01-02T06:18:37.308Z",
+  "routes": [
+    {
+      "route": "/",
+      "landed": "/",
+      "textLen": 1000,
+      "overflowX": false,
+      "consoleErrs": 0,
+      "httpFails": [],
+      "title": "Vitl ojas ADMIN PORTAL OVERVIEW Dashboard Search Users Verification Queue USERS & PARTNERS"
+    },
+    {
+      "route": "/verifications",
+      "landed": "/verifications",
+      "textLen": 1565,
+      "overflowX": false,
+      "consoleErrs": 0,
+      "httpFails": [],
+      "title": "Vitl ojas ADMIN PORTAL OVERVIEW Dashboard Search Users Verification Queue USERS & PARTNERS"
+    },
+    {
+      "route": "/providers",
+      "landed": "/providers",
+      "textLen": 1409,
+      "overflowX": false,
+      "consoleErrs": 0,
+      "httpFails": [],
+      "title": "Vitl ojas ADMIN PORTAL OVERVIEW Dashboard Search Users Verification Queue USERS & PARTNERS"
+    },
+    {
+      "route": "/labs",
+      "landed": "/labs",
+      "textLen": 1249,
+      "overflowX": false,
+      "consoleErrs": 0,
+      "httpFails": [],
+      "title": "Vitl ojas ADMIN PORTAL OVERVIEW Dashboard Search Users Verification Queue USERS & PARTNERS"
+    },
+    {
+      "route": "/lab-employees",
+      "landed": "/lab-employees",
+      "textLen": 1484,
+      "overflowX": false,
+      "consoleErrs": 0,
+      "httpFails": [],
+      "title": "Vitl ojas ADMIN PORTAL OVERVIEW Dashboard Search Users Verification Queue USERS & PARTNERS"
+    },
+    {
+      "route": "/customers",
+      "landed": "/customers",
+      "textLen": 1102,
+      "overflowX": false,
+      "consoleErrs": 0,
+      "httpFails": [],
+      "title": "Vitl ojas ADMIN PORTAL OVERVIEW Dashboard Search Users Verification Queue USERS & PARTNERS"
+    },
+    {
+      "route": "/bookings",
+      "landed": "/bookings",
+      "textLen": 2211,
+      "overflowX": false,
+      "consoleErrs": 0,
+      "httpFails": [],
+      "title": "Vitl ojas ADMIN PORTAL OVERVIEW Dashboard Search Users Verification Queue USERS & PARTNERS"
+    },
+    {
+      "route": "/services",
+      "landed": "/services",
+      "textLen": 21082,
+      "overflowX": false,
+      "consoleErrs": 0,
+      "httpFails": [],
+      "title": "Vitl ojas ADMIN PORTAL OVERVIEW Dashboard Search Users Verification Queue USERS & PARTNERS"
+    },
+    {
+      "route": "/pricing",
+      "landed": "/pricing",
+      "textLen": 455,
+      "overflowX": false,
+      "consoleErrs": 0,
+      "httpFails": [],
+      "title": "Vitl ojas ADMIN PORTAL OVERVIEW Dashboard Search Users Verification Queue USERS & PARTNERS"
+    },
+    {
+      "route": "/reports",
+      "landed": "/reports",
+      "textLen": 455,
+      "overflowX": false,
+      "consoleErrs": 0,
+      "httpFails": [],
+      "title": "Vitl ojas ADMIN PORTAL OVERVIEW Dashboard Search Users Verification Queue USERS & PARTNERS"
+    },
+    {
+      "route": "/settlements",
+      "landed": "/settlements",
+      "textLen": 848,
+      "overflowX": false,
+      "consoleErrs": 0,
+      "httpFails": [],
+      "title": "Vitl ojas ADMIN PORTAL OVERVIEW Dashboard Search Users Verification Queue USERS & PARTNERS"
+    },
+    {
+      "route": "/notifications",
+      "landed": "/notifications",
+      "textLen": 1388,
+      "overflowX": false,
+      "consoleErrs": 0,
+      "httpFails": [],
+      "title": "Vitl ojas ADMIN PORTAL OVERVIEW Dashboard Search Users Verification Queue USERS & PARTNERS"
+    },
+    {
+      "route": "/policies",
+      "landed": "/policies",
+      "textLen": 1686,
+      "overflowX": false,
+      "consoleErrs": 0,
+      "httpFails": [],
+      "title": "Vitl ojas ADMIN PORTAL OVERVIEW Dashboard Search Users Verification Queue USERS & PARTNERS"
+    },
+    {
+      "route": "/complaints",
+      "landed": "/complaints",
+      "textLen": 455,
+      "overflowX": false,
+      "consoleErrs": 0,
+      "httpFails": [],
+      "title": "Vitl ojas ADMIN PORTAL OVERVIEW Dashboard Search Users Verification Queue USERS & PARTNERS"
+    },
+    {
+      "route": "/adult-care",
+      "landed": "/adult-care",
+      "textLen": 1304,
+      "overflowX": false,
+      "consoleErrs": 0,
+      "httpFails": [],
+      "title": "Vitl ojas ADMIN PORTAL OVERVIEW Dashboard Search Users Verification Queue USERS & PARTNERS"
+    }
+  ]
+}

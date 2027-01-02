@@ -1,0 +1,61 @@
+{
+  "generatedAt": "2027-01-02T06:13:15.992Z",
+  "results": [
+    {
+      "id": "E2E-01A",
+      "phase": "PHASE2",
+      "area": "Concurrent double-claim race (exactly 1 provider wins)",
+      "status": "PASS",
+      "details": "prv1=200 prv2=409 winners=1"
+    },
+    {
+      "id": "E2E-01B",
+      "phase": "PHASE2",
+      "area": "Full Physio Home Visit lifecycle (arrived -> wrong OTP -> start -> complete -> review)",
+      "status": "FAIL",
+      "details": "arrived=200 wrongOtp=400 start=400(otpLen=0) complete=400 review=400 finalStatus=ON_THE_WAY"
+    },
+    {
+      "id": "E2E-02",
+      "phase": "PHASE2",
+      "area": "Occupational Therapy & Elder Care booking creation",
+      "status": "PASS",
+      "details": "ot=201(SEARCHING) elder=201(SEARCHING)"
+    },
+    {
+      "id": "E2E-03",
+      "phase": "PHASE2",
+      "area": "Full Lab E2E (multi-test cart -> checkout -> assign emp -> collect -> PDF report -> customer view)",
+      "status": "FAIL",
+      "details": "add=200/200 checkout=201 assign=200 empAccept=200 collect=200 uploadRep=400(Valid UUID bookingId and customerId are required.) custRep=200 viewed=SKIP"
+    },
+    {
+      "id": "BR-01",
+      "phase": "PHASE3",
+      "area": "Visiting charge threshold (₹349/₹350/₹351) & global rule config",
+      "status": "PASS",
+      "details": "globalThreshold=₹350 defaultVisit=₹30 | quoteLow(₹80)=200(visit=undefined,total=64) | quoteHigh(₹360)=200(visit=undefined,total=288) | preview349=200 preview350=200 preview351=200"
+    },
+    {
+      "id": "BR-02",
+      "phase": "PHASE3",
+      "area": "Client price tampering ignored (server computes authoritative total)",
+      "status": "PASS",
+      "details": "sent totalAmount=1/discount=9999 -> server charged ₹450 (HTTP 201, keys=id,legacyMongoId,bookingNumber,bookingSource,createdById,customerId,customerCarePulseId,customerDetails,providerId,providerCarePulseId,providerPhotoSnapshot,assignedProviderId)"
+    },
+    {
+      "id": "BR-03",
+      "phase": "PHASE3",
+      "area": "Laboratory Test catalog sorted ascending by basePrice",
+      "status": "PASS",
+      "details": "count=146 sorted=true min=₹40 max=₹3200"
+    },
+    {
+      "id": "BR-04",
+      "phase": "PHASE3",
+      "area": "Past bookingDate rejected",
+      "status": "FAIL",
+      "details": "HTTP 201 msg=Booking created successfully"
+    }
+  ]
+}

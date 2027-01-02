@@ -6,6 +6,7 @@ import { DirectoryAuthRequest } from '../middlewares/contextAuth';
 import {
   buildProviderDocumentsList,
   buildProviderNestedDetails,
+  calculateHaversineDistance,
   calculateProviderRegistrationBreakdown,
   claimDocumentsInMediaService,
   collectProviderDocIds,
@@ -43,7 +44,7 @@ export class ProviderDirectoryController {
 
   getPublicProviders = async (req: DirectoryAuthRequest, res: Response, next: NextFunction) => {
     try {
-      const { categoryId, homeVisit, clinicVisit, city, gender } = req.query;
+      const { categoryId, homeVisit, clinicVisit, city, gender, lat, lng, latitude, longitude, radius } = req.query;
 
       const verifiedUsers = await this.prisma.directoryUserRef.findMany({
         where: {
@@ -78,7 +79,31 @@ export class ProviderDirectoryController {
         orderBy: [{ rating: 'desc' }, { createdAt: 'desc' }],
       });
 
-      const sanitized = providers.map((p) => sanitizePublicProvider(p, userMap.get(p.userId)));
+      const rawLat = lat !== undefined ? lat : latitude;
+      const rawLng = lng !== undefined ? lng : longitude;
+      const userLat = rawLat !== undefined && String(rawLat).trim() !== '' && !isNaN(Number(rawLat)) ? Number(rawLat) : undefined;
+      const userLng = rawLng !== undefined && String(rawLng).trim() !== '' && !isNaN(Number(rawLng)) ? Number(rawLng) : undefined;
+      const maxRadiusKm =
+        radius !== undefined && String(radius).trim() !== '' && !isNaN(Number(radius)) && Number(radius) > 0
+          ? Number(radius)
+          : 5.0;
+
+      let sanitized = providers.map((p) => {
+        const dto: any = sanitizePublicProvider(p, userMap.get(p.userId));
+        if (userLat !== undefined && userLng !== undefined && p.latitude != null && p.longitude != null) {
+          const distanceKm = calculateHaversineDistance(userLat, userLng, p.latitude, p.longitude);
+          dto.distanceKm = distanceKm;
+          dto.formattedDistance = `${distanceKm} KM`;
+        }
+        return dto;
+      });
+
+      if (userLat !== undefined && userLng !== undefined) {
+        sanitized = sanitized
+          .filter((p) => p.distanceKm !== undefined && p.distanceKm <= maxRadiusKm)
+          .sort((a, b) => a.distanceKm - b.distanceKm);
+      }
+
       return res.json({ success: true, count: sanitized.length, providers: sanitized });
     } catch (err) {
       return next(err);
@@ -88,10 +113,17 @@ export class ProviderDirectoryController {
   getProviderById = async (req: DirectoryAuthRequest, res: Response, next: NextFunction) => {
     try {
       const { id } = req.params;
+      const isUuid = UUID_REGEX.test(id);
+      const isLegacyMongoId = /^[0-9a-f]{24}$/i.test(id);
+      if (!isUuid && !isLegacyMongoId) {
+        return res.status(400).json({ success: false, message: 'Invalid provider identifier.' });
+      }
+      const orClauses: any[] = [];
+      if (isUuid) orClauses.push({ id }, { userId: id });
+      if (isLegacyMongoId) orClauses.push({ legacyMongoId: id });
+
       const provider = await this.prisma.providerProfile.findFirst({
-        where: {
-          OR: [{ id }, { userId: id }, { legacyMongoId: id }],
-        },
+        where: { OR: orClauses },
         include: { workingHours: true },
       });
 
@@ -298,7 +330,7 @@ export class ProviderDirectoryController {
   updateProviderAvailability = async (req: DirectoryAuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user!.id;
-      const { profile } = await this.findProviderWithOutboxGrace(userId);
+      const { profile, userRef } = await this.findProviderWithOutboxGrace(userId);
       if (!profile) {
         return res.status(404).json({ success: false, message: 'Provider profile not found.' });
       }
@@ -307,6 +339,17 @@ export class ProviderDirectoryController {
       let nextAvailable = !profile.isAvailable;
       if (typeof rawIsAvailable === 'boolean') nextAvailable = rawIsAvailable;
       else if (rawStatus === 'available' || rawStatus === 'offline') nextAvailable = rawStatus === 'available';
+
+      const isVerified = userRef?.verificationStatus === 'VERIFIED';
+      const isNotBlocked = !userRef?.isBlocked && (userRef?.isActive ?? true);
+      if (nextAvailable && (!isVerified || !isNotBlocked)) {
+        return res.status(403).json({
+          success: false,
+          message: !isVerified
+            ? 'Your account must be verified by an administrator before going ONLINE.'
+            : 'Your account is currently inactive or blocked and cannot go ONLINE.',
+        });
+      }
 
       const nextStatus: AvailabilityStatus = nextAvailable ? AvailabilityStatus.available : AvailabilityStatus.offline;
       const now = new Date();
@@ -339,9 +382,6 @@ export class ProviderDirectoryController {
         return saved;
       });
 
-      const userRef = await this.prisma.directoryUserRef.findUnique({ where: { userId } });
-      const isVerified = userRef?.verificationStatus === 'VERIFIED';
-      const isNotBlocked = !userRef?.isBlocked && (userRef?.isActive ?? true);
       const isEligibleForRequests = nextAvailable && isVerified && isNotBlocked && !updated.isCashSettlementOverdue;
 
       return res.json({

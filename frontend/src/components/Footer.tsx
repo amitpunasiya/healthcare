@@ -53,7 +53,7 @@ export const Footer: React.FC = () => {
             <li><Link to="/services/physiotherapy">Home Physiotherapy</Link></li>
             <li><Link to="/services/occupational-therapy">Occupational Therapy</Link></li>
             <li><Link to="/services/elder-care">Elder Care</Link></li>
-            <li><Link to="/services/laboratory-test">Laboratory Test</Link></li>
+            <li><Link to="/services/lab-test">Laboratory Test</Link></li>
           </ul>
         </div>
 

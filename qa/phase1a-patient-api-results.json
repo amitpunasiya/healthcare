@@ -1,0 +1,107 @@
+{
+  "generatedAt": "2027-01-02T06:06:26.809Z",
+  "results": [
+    {
+      "id": "PAT-API-01",
+      "area": "Register invalid phone rejected",
+      "status": "PASS",
+      "details": "HTTP 400: Please enter a valid 10-digit Indian mobile number starting with 6-9"
+    },
+    {
+      "id": "PAT-API-02",
+      "area": "Register non-Gmail rejected",
+      "status": "PASS",
+      "details": "HTTP 400: Only valid Gmail IDs (@gmail.com) are accepted for registration"
+    },
+    {
+      "id": "PAT-API-03",
+      "area": "One account works on both Web and Mobile sessions",
+      "status": "PASS",
+      "details": "webOk=true mobOk=true sameUserId=true"
+    },
+    {
+      "id": "PAT-API-04",
+      "area": "Profile & saved addresses parity (Web + Mobile + db_directory)",
+      "status": "PASS",
+      "details": "webAddresses=2 mobAddresses=2 dbRows=2"
+    },
+    {
+      "id": "PAT-API-05",
+      "area": "Public categories (4 active, no Child/Adult Care)",
+      "status": "PASS",
+      "details": "count=4 names=[\"Physiotherapy\",\"Occupational Therapy\",\"Elder Care\",\"Laboratory Test\"]"
+    },
+    {
+      "id": "PAT-API-06",
+      "area": "includeInactive=true category query leaks Child Care",
+      "status": "PASS",
+      "details": "returned=[\"Physiotherapy(active=true)\",\"Occupational Therapy(active=true)\",\"Elder Care(active=true)\",\"Laboratory Test(active=true)\"]"
+    },
+    {
+      "id": "PAT-API-07",
+      "area": "Services filter (?categoryId vs ?categorySlug) & 146 Lab tests ascending basePrice sort",
+      "status": "FAIL",
+      "details": "categorySlug=lab-test returned 165 (ignored filter!), categoryId=162a8aa5-8751-56b5-bde5-fd6565b69b6f returned 146 sorted=true first=FBS:40 last=HISTOPATHOLOGY SPECIAL:3200"
+    },
+    {
+      "id": "PAT-API-08",
+      "area": "Category slug lookup /laboratory-test (Footer link) vs /lab-test",
+      "status": "FAIL",
+      "details": "/laboratory-test HTTP 404; /lab-test HTTP 200"
+    },
+    {
+      "id": "PAT-API-09",
+      "area": "Lab 5km radius filter includes qa-lab-1 and excludes qa-lab-2",
+      "status": "PASS",
+      "details": "qaLab1Included=true qaLab2Excluded=true"
+    },
+    {
+      "id": "PAT-API-10",
+      "area": "Provider 5km radius filter, unverified exclusion, & public PII exposure",
+      "status": "FAIL",
+      "details": "unverifiedExcluded=true outside5kmProviderExcluded=false publicEmailOrPhoneExposed=true"
+    },
+    {
+      "id": "PAT-API-11",
+      "area": "Cart add (Web), read parity (Mobile), 409 different lab block, remove",
+      "status": "PASS",
+      "details": "add=200 mobItems=1 diffLabStatus=409 remove=200"
+    },
+    {
+      "id": "PAT-API-12",
+      "area": "POST /bookings/pricing-quote guest vs authenticated",
+      "status": "FAIL",
+      "details": "guest HTTP 401 (Authentication token is required.), auth HTTP 200"
+    },
+    {
+      "id": "PAT-API-13",
+      "area": "Create Physio booking & verify db_booking row",
+      "status": "PASS",
+      "details": "HTTP 201 db=SEARCHING|450.00|true"
+    },
+    {
+      "id": "PAT-API-14",
+      "area": "Booking Mobile read, reschedule, CustomerDashboard /status vs /cancel",
+      "status": "FAIL",
+      "details": "mobRead=200 resched=200 customerDashStatusEndpoint=403 cancel=200"
+    },
+    {
+      "id": "PAT-API-15",
+      "area": "Razorpay /payments/create-order without local keys (expected blocked/503 or unconfigured)",
+      "status": "BLOCKED",
+      "details": "HTTP 400: Online payment for home-visit services opens after service starts/completes (current status: CANCELLED)."
+    },
+    {
+      "id": "PAT-API-16",
+      "area": "Patient Reviews, Reports, Notifications, Policies & Support APIs",
+      "status": "PASS",
+      "details": "rev=200 rep=200 notif=200 pol=200(2) sup=200 chat=200"
+    },
+    {
+      "id": "PAT-API-17",
+      "area": "Refresh rotation & logout-all immediate token revocation at Gateway",
+      "status": "PASS",
+      "details": "refresh=200 logoutAll=200 revokedTokenCheck=401"
+    }
+  ]
+}
